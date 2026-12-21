@@ -1,0 +1,11 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ℕ, ◌*◌, ◌∷◌
+
+-- What the kernel computes for one element.
+abbrev pub twice : ℕ → ℕ
+twice x = 2 * x
+
+-- What a launch over a whole list computes.
+abbrev pub doubled : List ℕ → List ℕ
+doubled [] = []
+doubled (x ∷ rest) = twice x ∷ doubled rest

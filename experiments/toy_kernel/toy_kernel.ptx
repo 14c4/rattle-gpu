@@ -1,0 +1,188 @@
+// Hand-written PTX for parts of the verified ray tracer's `plain` crate.
+// Each function is a line-by-line translation of the MIR that `rattle mir` produced
+// (upstream commit 3237c1496). MIR locals become virtual registers named after them.
+// This is what rattle-ptx would emit, before any optimization of its own.
+//
+// Rules used throughout (see rattle-gpu-backend-plan.md, section 3.1):
+//   - every f64 operation is the IEEE-exact `.rn` form; never `.approx` or `.ftz`
+//   - `RoundingCast(Strict, Float, MaybeNan)` and `ChooseBits` are no-ops on the bits:
+//     MIR lets a NaN take any bits, and the hardware's NaN is one of them
+//   - a MIR `Call` becomes a PTX `call` to a `.func`; ptxas decides what to inline
+
+.version 8.5
+.target sm_89            // Ada (RTX 40 series, including the 4080 Super)
+.address_size 64
+
+// ---------------------------------------------------------------------------
+// plain_gpu::numbers::fraction(byte: u8) -> f64        source: `byte as f64 / 255.0`
+//   Assign(2, RoundingCast(Strict, Int(U8), Float(Binary64), Copy(0)))
+//   Assign(3, RoundingCast(Strict, Float(Binary64), MaybeNan(Binary64), Copy(2)))
+//   Assign(4, RoundingCast(Strict, Float(Binary64), MaybeNan(Binary64), Constant(.., 255.0)))
+//   Assign(5, Binary(Div(Strict), MaybeNan(Binary64), Copy(3), Copy(4)))
+//   Assign(1, ChooseBits(Binary64, Copy(5)))
+//   Return(Copy(1))
+.func (.reg .f64 %result) fraction(.reg .u32 %l0)
+{
+    .reg .f64 %l2, %l3, %l4, %l5;
+    cvt.rn.f64.u32  %l2, %l0;                 // exact: every u8 is a whole number below 2^53
+    mov.f64         %l3, %l2;                 // to MaybeNan: same bits
+    mov.f64         %l4, 0d406FE00000000000;  // 255.0 (bits 4643176031446892544)
+    div.rn.f64      %l5, %l3, %l4;            // IEEE division, round to nearest even
+    mov.f64         %result, %l5;             // ChooseBits: same bits
+    ret;
+}
+
+// ---------------------------------------------------------------------------
+// core::num::casts::impl-FloatCast-u8-for-f64::cast
+//   Assign(1, SaturatingCast(Float(Binary64), Int(U8), Copy(0)))
+// MIR: truncate toward zero, clamp to 0..=255, NaN gives 0.
+// PTX: float-to-integer `cvt` clamps to the destination's range and sends NaN to 0
+// (PTX ISA, cvt). M1.3's tests have to confirm this on the GPU for every edge case.
+// Under the PTX ABI a function can't return an 8- or 16-bit value (or a predicate), so
+// u8, u16 and bool travel in 32-bit registers across calls, zero-extended.
+.func (.reg .u32 %result) cast_u8(.reg .f64 %l0)
+{
+    .reg .u16 %narrow;
+    cvt.rzi.sat.u8.f64 %narrow, %l0;
+    cvt.u32.u16        %result, %narrow;
+    ret;
+}
+
+// ---------------------------------------------------------------------------
+// plain_gpu::numbers::develop(light: f64) -> u8
+// source:  let tone = light / (light + 1.0 / 32.0);  (255.0 * tone + 0.5) as u8
+.func (.reg .u32 %result) develop(.reg .f64 %l0)
+{
+    .reg .f64 %l2, %l3, %l4, %l5, %l6, %l7, %l8, %l9, %l10, %l11, %l12, %l13;
+    .reg .f64 %l14, %l15, %l16, %l17, %l18, %l19, %l20, %l21;
+    .reg .u32 %l1;
+    mov.f64     %l5, 0d3FF0000000000000;      // 1.0
+    mov.f64     %l6, 0d4040000000000000;      // 32.0
+    div.rn.f64  %l7, %l5, %l6;                // 1.0 / 32.0
+    mov.f64     %l4, %l7;
+    mov.f64     %l8, %l0;
+    mov.f64     %l9, %l4;
+    add.rn.f64  %l10, %l8, %l9;               // light + 1/32
+    mov.f64     %l3, %l10;
+    mov.f64     %l11, %l0;
+    mov.f64     %l12, %l3;
+    div.rn.f64  %l13, %l11, %l12;             // tone
+    mov.f64     %l2, %l13;
+    mov.f64     %l16, 0d406FE00000000000;     // 255.0
+    mov.f64     %l17, %l2;
+    mul.rn.f64  %l18, %l16, %l17;             // 255 * tone   (.rn: never fused with the add)
+    mov.f64     %l15, %l18;
+    mov.f64     %l19, %l15;
+    mov.f64     %l20, 0d3FE0000000000000;     // 0.5
+    add.rn.f64  %l21, %l19, %l20;
+    mov.f64     %l14, %l21;
+    call.uni (%l1), cast_u8, (%l14);
+    mov.u32     %result, %l1;
+    ret;
+}
+
+// ---------------------------------------------------------------------------
+// The generated entry for a map kernel over `develop`: out[i] = develop(input[i]).
+// rattle-ptx writes this wrapper; it isn't in the MIR.
+.visible .entry develop_kernel(
+    .param .u64 p_input,      // *const f64, n of them
+    .param .u64 p_out,        // *mut u8, n of them
+    .param .u32 p_n)
+{
+    .reg .pred %done;
+    .reg .u32  %i, %n, %block, %width, %thread;
+    .reg .u64  %input, %out, %i64, %at;
+    .reg .f64  %light;
+    .reg .u32  %byte;
+    .reg .u16  %narrow;
+
+    ld.param.u64   %input, [p_input];
+    ld.param.u64   %out,   [p_out];
+    ld.param.u32   %n,     [p_n];
+    mov.u32        %block,  %ctaid.x;
+    mov.u32        %width,  %ntid.x;
+    mov.u32        %thread, %tid.x;
+    mad.lo.u32     %i, %block, %width, %thread;
+    setp.ge.u32    %done, %i, %n;
+    @%done bra     EXIT;
+
+    cvt.u64.u32    %i64, %i;
+    cvta.to.global.u64 %input, %input;
+    cvta.to.global.u64 %out, %out;
+    mad.lo.u64     %at, %i64, 8, %input;      // the layout of f64: size 8
+    ld.global.f64  %light, [%at];
+    call.uni (%byte), develop, (%light);
+    add.u64        %at, %out, %i64;           // the layout of u8: size 1
+    cvt.u16.u32    %narrow, %byte;
+    st.global.u8   [%at], %narrow;
+EXIT:
+    ret;
+}
+
+// ---------------------------------------------------------------------------
+// The shape of `radiance`: a function that calls itself, here with a 24-byte Vec3 in
+// a local stack slot (MIR's `WithStorage`) and a depth bounded by its argument.
+// This checks how ptxas reports the stack of recursive code.
+.func (.reg .f64 %result) bounce(.reg .u64 %left, .reg .f64 %light)
+{
+    .local .align 8 .b8 slot[24];             // WithStorage of a Vec3
+    .reg .pred %stop;
+    .reg .u64  %next, %addr;
+    .reg .f64  %x, %below;
+    setp.eq.u64    %stop, %left, 0;
+    @%stop bra     BOTTOM;
+    mov.u64        %addr, slot;
+    st.local.f64   [%addr], %light;
+    sub.u64        %next, %left, 1;
+    mul.rn.f64     %x, %light, 0d3FE0000000000000;
+    call (%below), bounce, (%next, %x);
+    ld.local.f64   %x, [%addr];
+    add.rn.f64     %result, %x, %below;
+    ret;
+BOTTOM:
+    mov.f64        %result, 0d0000000000000000;
+    ret;
+}
+
+.visible .entry bounce_kernel(.param .u64 p_out, .param .u32 p_n)
+{
+    .reg .pred %done;
+    .reg .u32  %i, %n;
+    .reg .u64  %out, %at, %i64, %depth;
+    .reg .f64  %v;
+    ld.param.u64   %out, [p_out];
+    ld.param.u32   %n, [p_n];
+    mov.u32        %i, %tid.x;
+    setp.ge.u32    %done, %i, %n;
+    @%done bra     EXIT;
+    mov.u64        %depth, 4;                 // BOUNCES
+    call (%v), bounce, (%depth, 0d3FF0000000000000);
+    cvt.u64.u32    %i64, %i;
+    cvta.to.global.u64 %out, %out;
+    mad.lo.u64     %at, %i64, 8, %out;
+    st.global.f64  [%at], %v;
+EXIT:
+    ret;
+}
+
+// ---------------------------------------------------------------------------
+// MIR's u128 `Mul(Wrapping)`, used by core's argument reduction for sin_cos
+// (core::num::elementary::quarter_turns::turns_of). PTX has no 128-bit integers, so a
+// u128 is two u64 registers, and the low 128 bits of the product take three multiplies.
+// Returned as ONE 16-byte .param array: a .func with several return registers turns off
+// the PTX ABI, and without the ABI ptxas refuses recursive functions such as `radiance`.
+.func (.param .align 16 .b8 result[16]) mul_u128(
+    .param .align 16 .b8 a[16], .param .align 16 .b8 b[16])
+{
+    .reg .u64 %alo, %ahi, %blo, %bhi, %rlo, %rhi, %cross1, %cross2;
+    ld.param.v2.u64 {%alo, %ahi}, [a];        // little-endian: the low word first
+    ld.param.v2.u64 {%blo, %bhi}, [b];
+    mul.lo.u64  %rlo, %alo, %blo;
+    mul.hi.u64  %rhi, %alo, %blo;
+    mul.lo.u64  %cross1, %alo, %bhi;
+    mul.lo.u64  %cross2, %ahi, %blo;
+    add.u64     %rhi, %rhi, %cross1;
+    add.u64     %rhi, %rhi, %cross2;
+    st.param.v2.u64 [result], {%rlo, %rhi};
+    ret;
+}

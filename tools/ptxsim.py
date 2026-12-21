@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""A simulator for the subset of PTX that rattle-ptx writes, to test the backend without a GPU.
+
+It runs one thread at a time, as the PTX ISA defines each instruction. Floats are IEEE-754 doubles
+with round-to-nearest-even, which is what Python's float arithmetic, math.sqrt and math.fma give and
+what PTX's `.rn` instructions specify. It is a model: agreement with it shows that rattle-ptx
+lowered MIR correctly, not that a GPU or ptxas behave as the model does.
+
+Memory is one flat, byte-addressed space. Host memory (a dump of the scene) sits at its real
+addresses, as HMM would show it to the GPU; statics, stacks and the output go elsewhere.
+
+usage: ptxsim.py FILE.ptx ENTRY DUMP INDEX...
+    e.g. ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump 0 2285
+Prints one line for each pixel and exits 1 if any differs from the CPU's pixel in the dump.
+"""
+import math
+import re
+import struct
+import sys
+
+M32 = (1 << 32) - 1
+M64 = (1 << 64) - 1
+
+
+class Trap(Exception):
+    pass
+
+
+class Memory:
+    def __init__(self):
+        self.pages = {}
+
+    def page(self, address):
+        number = address >> 12
+        found = self.pages.get(number)
+        if found is None:
+            found = bytearray(4096)
+            self.pages[number] = found
+        return found
+
+    def read(self, address, size):
+        out = bytearray()
+        while size > 0:
+            page = self.page(address)
+            at = address & 4095
+            take = min(size, 4096 - at)
+            out += page[at:at + take]
+            address += take
+            size -= take
+        return bytes(out)
+
+    def write(self, address, data):
+        index = 0
+        while index < len(data):
+            page = self.page(address)
+            at = address & 4095
+            take = min(len(data) - index, 4096 - at)
+            page[at:at + take] = data[index:index + take]
+            address += take
+            index += take
+
+
+def f64(bits):
+    return struct.unpack('<d', struct.pack('<Q', bits & M64))[0]
+
+
+def bits64(value):
+    return struct.unpack('<Q', struct.pack('<d', value))[0]
+
+
+def reg_width(name):
+    if name.startswith('%rd') or name.startswith('%fd'):
+        return 64
+    if name.startswith('%rs'):
+        return 16
+    if name.startswith('%p'):
+        return 1
+    return 32
+
+
+SIZE = {'u8': 1, 's8': 1, 'u16': 2, 's16': 2, 'u32': 4, 's32': 4, 'b32': 4, 'f32': 4,
+        'u64': 8, 's64': 8, 'b64': 8, 'f64': 8}
+
+
+def signed(value, width):
+    value &= (1 << width) - 1
+    return value - (1 << width) if value >> (width - 1) else value
+
+
+class Function:
+    def __init__(self, name):
+        self.name = name
+        self.result = None      # (name, size)
+        self.params = []        # [(name, size)]
+        self.code = []          # decoded instructions
+        self.labels = {}
+        self.frame = 0
+
+
+def param_size(text):
+    m = re.match(r'\.param (?:\.align \d+ )?\.(\w+) (\w+)(?:\[(\d+)\])?', text.strip())
+    kind, name, count = m.group(1), m.group(2), m.group(3)
+    return name, int(count) if count else SIZE[kind]
+
+
+def parse(path):
+    text = open(path).read()
+    statics = {}
+    for m in re.finditer(r'\.global \.align \d+ \.b8 (\w+)\[(\d+)\](?: = \{([^}]*)\})?;', text):
+        values = bytes(int(v) for v in m.group(3).replace('\n', ' ').split(',')) if m.group(3) else bytes(int(m.group(2)))
+        statics[m.group(1)] = values
+    functions = {}
+    lines = text.split('\n')
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        head = re.match(r'(?:\.visible )?\.(func|entry) (?:\((.*?)\) )?(\w+)\((.*)$', line)
+        if head and not line.endswith(';'):
+            f = Function(head.group(3))
+            if head.group(2):
+                f.result = param_size(head.group(2))
+            signature = head.group(4)
+            while not signature.rstrip().endswith(')'):
+                i += 1
+                signature += ' ' + lines[i].strip()
+            signature = signature.rstrip()[:-1]
+            for part in signature.split(','):
+                if part.strip():
+                    f.params.append(param_size(part))
+            i += 1
+            assert lines[i].strip() == '{'
+            i += 1
+            while lines[i] != '}':
+                body = lines[i].strip()
+                i += 1
+                if not body or body.startswith('//') or body.startswith('.reg'):
+                    continue
+                m = re.match(r'\.local \.align \d+ \.b8 __frame\[(\d+)\];', body)
+                if m:
+                    f.frame = int(m.group(1))
+                    continue
+                if body.endswith(':'):
+                    f.labels[body[:-1]] = len(f.code)
+                    continue
+                f.code.append(body)
+            functions[f.name] = f
+        i += 1
+    return functions, statics
+
+
+class Machine:
+    def __init__(self, functions, statics):
+        self.functions = functions
+        self.memory = Memory()
+        self.symbols = {}
+        base = 0x600000000000
+        for name, data in statics.items():
+            self.symbols[name] = base
+            self.memory.write(base, data)
+            base += (len(data) + 15) // 16 * 16 + 16
+        self.stack = 0x700000000000
+        self.steps = 0
+
+    def value(self, regs, token, width):
+        token = token.strip()
+        if token.startswith('%'):
+            if token in ('%ctaid.x', '%ntid.x', '%tid.x'):
+                return regs[token]
+            return regs[token]
+        if token.startswith('0d'):
+            return int(token[2:], 16)
+        if token.startswith('0x'):
+            return int(token, 16) & ((1 << width) - 1)
+        if token in self.symbols:
+            return self.symbols[token]
+        if token == '__frame':
+            return regs['__frame']
+        return int(token) & ((1 << width) - 1)
+
+    def address(self, regs, params, operand):
+        inner = operand.strip()[1:-1]
+        if '+' in inner:
+            base, offset = inner.split('+')
+            offset = int(offset)
+        else:
+            base, offset = inner, 0
+        if base.startswith('%'):
+            return ('mem', (regs[base] + offset) & M64)
+        return ('param', base, offset)
+
+    def run(self, name, args):
+        """Runs a function. args is a list of bytearrays, one for each parameter."""
+        f = self.functions[name]
+        regs = {'%tid.x': 0, '%ntid.x': 1, '%ctaid.x': 0}
+        params = {}
+        for (pname, size), data in zip(f.params, args):
+            params[pname] = bytearray(data)
+        if f.result:
+            params[f.result[0]] = bytearray(f.result[1])
+        saved = self.stack
+        if f.frame:
+            self.stack -= (f.frame + 15) // 16 * 16 + 16
+            regs['__frame'] = self.stack
+        carry = 0
+        pc = 0
+        code = f.code
+        while True:
+            self.steps += 1
+            ins = code[pc]
+            pc += 1
+            if ins in ('{', '}'):
+                continue
+            if ins.startswith('@'):
+                guard, ins = ins.split(' ', 1)
+                negate = guard.startswith('@!')
+                p = regs[guard[2:] if negate else guard[1:]]
+                if bool(p) == negate:
+                    continue
+            if ins.startswith('.param'):
+                pname, size = param_size(ins.rstrip(';'))
+                params[pname] = bytearray(size)
+                continue
+            op, _, rest = ins.rstrip(';').partition(' ')
+            ops = [o.strip() for o in rest.split(',')] if rest else []
+            parts = op.split('.')
+            base = parts[0]
+            if base == 'bra':
+                pc = f.labels[ops[0]]
+                continue
+            if base == 'ret':
+                self.stack = saved
+                return params.get(f.result[0]) if f.result else None
+            if base == 'trap':
+                raise Trap(f'trap in {name}')
+            if base == 'call':
+                m = re.match(r'(?:\((\w+)\), )?(\w+), \((.*)\)', rest)
+                result, callee, arglist = m.group(1), m.group(2), m.group(3)
+                argv = [params[a.strip()] for a in arglist.split(',') if a.strip()]
+                out = self.run(callee, argv)
+                if result:
+                    params[result] = bytearray(out)
+                continue
+            if base in ('ld', 'st'):
+                ty = parts[-1]
+                size = SIZE[ty]
+                if base == 'ld':
+                    where = self.address(regs, params, ops[1])
+                    if where[0] == 'mem':
+                        data = self.memory.read(where[1], size)
+                    else:
+                        data = params[where[1]][where[2]:where[2] + size]
+                    v = int.from_bytes(data, 'little')
+                    if ty[0] == 's':
+                        v = signed(v, size * 8)
+                    regs[ops[0]] = v & ((1 << reg_width(ops[0])) - 1)
+                else:
+                    where = self.address(regs, params, ops[0])
+                    v = self.value(regs, ops[1], 64) & ((1 << (size * 8)) - 1)
+                    data = v.to_bytes(size, 'little')
+                    if where[0] == 'mem':
+                        self.memory.write(where[1], data)
+                    else:
+                        params[where[1]][where[2]:where[2] + size] = data
+                continue
+            d = ops[0] if ops else None
+            w = reg_width(d) if d else 64
+            ty = parts[-1]
+            def V(k):
+                return self.value(regs, ops[k], 64 if ty in ('u64', 's64', 'b64', 'f64') else 32)
+            if base == 'mov':
+                regs[d] = V(1) & ((1 << w) - 1)
+            elif base == 'cvta':
+                regs[d] = V(1)
+            elif base in ('add', 'sub', 'mul', 'div', 'rem', 'mad', 'fma', 'neg', 'abs', 'sqrt',
+                          'min', 'max') and ty == 'f64':
+                a = f64(V(1)) if len(ops) > 1 else None
+                if base == 'neg':
+                    regs[d] = V(1) ^ (1 << 63)
+                    continue
+                if base == 'abs':
+                    regs[d] = V(1) & ~(1 << 63) & M64
+                    continue
+                if base == 'sqrt':
+                    regs[d] = bits64(math.sqrt(a)) if a >= 0 else bits64(math.nan) if a == a else V(1)
+                    continue
+                b = f64(V(2))
+                if base == 'add':
+                    r = a + b
+                elif base == 'sub':
+                    r = a - b
+                elif base == 'mul':
+                    r = a * b
+                elif base == 'div':
+                    if b == 0.0:
+                        r = math.nan if (a == 0.0 or a != a) else math.copysign(math.inf, a) * math.copysign(1.0, b)
+                    else:
+                        r = a / b
+                elif base == 'fma':
+                    r = math.fma(a, b, f64(V(3)))
+                else:
+                    raise Trap('float op ' + op)
+                regs[d] = bits64(r)
+            elif base == 'setp':
+                cmp_, t = parts[1], parts[2]
+                if t == 'f64':
+                    a, b = f64(V(1)), f64(V(2))
+                    nan = a != a or b != b
+                    r = {'eq': a == b, 'ne': a != b and not nan, 'lt': a < b, 'le': a <= b,
+                         'gt': a > b, 'ge': a >= b, 'neu': nan or a != b, 'nan': nan}[cmp_]
+                else:
+                    width = 64 if t[1:] == '64' else 32
+                    a, b = V(1), V(2)
+                    if t[0] == 's':
+                        a, b = signed(a, width), signed(b, width)
+                    r = {'eq': a == b, 'ne': a != b, 'lt': a < b, 'le': a <= b, 'gt': a > b, 'ge': a >= b}[cmp_]
+                regs[d] = 1 if r else 0
+            elif base == 'selp':
+                regs[d] = V(1) if regs[ops[3]] else V(2)
+            elif base == 'cvt':
+                regs[d] = self.cvt(parts[1:], V(1), ops[1])
+            else:
+                width = 64 if ty in ('u64', 's64', 'b64') else 32
+                mask = (1 << width) - 1
+                a = V(1)
+                sgn = ty[0] == 's'
+                if base == 'add' and parts[1:2] == ['cc']:
+                    r = a + V(2)
+                    carry = r >> 64
+                elif base == 'addc':
+                    r = a + V(2) + carry
+                elif base == 'sub' and parts[1:2] == ['cc']:
+                    r = a - V(2)
+                    carry = 1 if r < 0 else 0
+                elif base == 'subc':
+                    r = a - V(2) - carry
+                elif base == 'add':
+                    r = a + V(2)
+                elif base == 'sub':
+                    r = a - V(2)
+                elif base == 'mul':
+                    x, y = (signed(a, width), signed(V(2), width)) if sgn else (a, V(2))
+                    r = (x * y) >> width if parts[1] == 'hi' else x * y
+                elif base == 'mad':
+                    x, y = (signed(a, width), signed(V(2), width)) if sgn else (a, V(2))
+                    r = x * y + V(3)
+                elif base in ('div', 'rem'):
+                    x, y = V(1), V(2)
+                    if sgn:
+                        x, y = signed(x, width), signed(y, width)
+                    if y == 0:
+                        raise Trap('integer division by zero')
+                    q = abs(x) // abs(y) * (1 if (x >= 0) == (y >= 0) else -1)
+                    r = q if base == 'div' else x - q * y
+                elif base == 'and':
+                    r = a & V(2)
+                elif base == 'or':
+                    r = a | V(2)
+                elif base == 'xor':
+                    r = a ^ V(2)
+                elif base == 'not':
+                    r = ~a
+                elif base == 'neg':
+                    r = -a
+                elif base == 'abs':
+                    r = abs(signed(a, width))
+                elif base == 'shl':
+                    n = self.value(regs, ops[2], 32)
+                    r = 0 if n >= width else a << n
+                elif base == 'shr':
+                    n = self.value(regs, ops[2], 32)
+                    n = min(n, width)
+                    r = (signed(a, width) >> n) if sgn else (a >> n if n < width else 0)
+                elif base == 'min':
+                    x, y = (signed(a, width), signed(V(2), width)) if sgn else (a, V(2))
+                    r = min(x, y)
+                elif base == 'max':
+                    x, y = (signed(a, width), signed(V(2), width)) if sgn else (a, V(2))
+                    r = max(x, y)
+                elif base == 'popc':
+                    r = bin(a & mask).count('1')
+                elif base == 'clz':
+                    r = width - (a & mask).bit_length()
+                else:
+                    raise Trap('unknown instruction ' + op)
+                regs[d] = r & ((1 << w) - 1)
+
+    def cvt(self, parts, v, source):
+        mode = None
+        if parts[0] in ('rn', 'rzi'):
+            mode = parts[0]
+            parts = parts[1:]
+        sat = parts[0] == 'sat'
+        if sat:
+            parts = parts[1:]
+        to, frm = parts
+        if frm == 'f64':
+            x = f64(v)
+            width = SIZE[to] * 8
+            lo, hi = (-(1 << (width - 1)), (1 << (width - 1)) - 1) if to[0] == 's' else (0, (1 << width) - 1)
+            if x != x:
+                n = 0
+            elif x == math.inf:
+                n = hi
+            elif x == -math.inf:
+                n = lo
+            else:
+                n = max(lo, min(hi, math.trunc(x)))
+            return n & ((1 << max(width, 16)) - 1) if width < 32 else n & ((1 << width) - 1)
+        if to == 'f64':
+            width = SIZE[frm] * 8
+            n = signed(v, width) if frm[0] == 's' else v & ((1 << width) - 1)
+            return bits64(float(n))
+        width_from = SIZE[frm] * 8
+        n = signed(v, width_from) if frm[0] == 's' else v & ((1 << width_from) - 1)
+        return n & ((1 << (SIZE[to] * 8)) - 1)
+
+
+def load_dump(machine, path):
+    pixels = None
+    lines = open(path).read().split('\n')
+    i = 0
+    regions = {}
+    while i < len(lines):
+        if not lines[i]:
+            i += 1
+            continue
+        fields = lines[i].split(' ')
+        if fields[0] == 'size':
+            i += 1
+            continue
+        if fields[0] == 'pixels':
+            pixels = bytes.fromhex(fields[1])
+            i += 1
+            continue
+        name, address, length = fields[0], int(fields[1], 16), int(fields[2])
+        data = bytes.fromhex(lines[i + 1])
+        assert len(data) == length
+        machine.memory.write(address, data)
+        regions[name] = address
+        i += 2
+    return regions, pixels
+
+
+def main():
+    path, entry, dump = sys.argv[1], sys.argv[2], sys.argv[3]
+    indices = [int(x) for x in sys.argv[4:]]
+    functions, statics = parse(path)
+    machine = Machine(functions, statics)
+    regions, expected = load_dump(machine, dump)
+    out = 0x500000000000
+    differing = 0
+    for index in indices:
+        args = [struct.pack('<Q', regions['scene']), struct.pack('<Q', out), struct.pack('<I', index + 1)]
+        f = functions[entry]
+        original = list(f.code)
+        # The entry reads %ctaid.x * %ntid.x + %tid.x; run it as block `index` of one thread.
+        before = machine.steps
+        f.code = [c.replace('%ctaid.x', str(index)) for c in original]
+        try:
+            machine.run(entry, args)
+        finally:
+            f.code = original
+        got = machine.memory.read(out + 3 * index, 3)
+        want = expected[3 * index:3 * index + 3]
+        status = 'same' if got == want else 'DIFFERENT'
+        differing += got != want
+        print(f'pixel {index}: gpu-model {got.hex()} cpu {want.hex()} {status} ({machine.steps - before} steps)', flush=True)
+    if differing:
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

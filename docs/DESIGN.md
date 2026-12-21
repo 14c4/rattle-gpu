@@ -1,0 +1,168 @@
+# Design
+
+How rattle-gpu works and why. Upstream paths refer to [anthropics/rattle](https://github.com/anthropics/rattle)
+at commit `3237c1496`, under its `rattle/` folder unless they say otherwise.
+
+## 1. Why this is feasible: facts from upstream
+
+1. **MIR's semantics take the target as a parameter.** `logic/semantics/language/src/Target.antt` defines a
+   `Target` record: pointer size and alignment, endianness, atomics, page size, and `has_system_calls`,
+   `has_mapping`, `has_threads`, `has_thread_locals` ("A kernel may have none of these, and still has
+   atomics"). The type checker refuses operations a target lacks. Only `x86_64` is defined.
+2. **Proofs hold for every target.** Each contract and goal takes a `ThisTarget` instance
+   (`compiler/proving/statements/README.md`, "A `usize`'s width"). A crate pins x86 only with
+   `#![targets("x86_64-linux")]` or a 64-bit-only constant or atomic. No ray tracer crate pins it.
+3. **The ray tracer already contains a kernel.** `examples/ray_tracer/plain/src/picture.rt`:
+   ```rust
+   pub(crate) fn pixel(self, at: u32) -> Color
+       requires { at < self.scene.now.width * self.scene.now.height }
+       ensures  { result ∈ spec.pixel ε self.scene.now lines.throws at }
+   ```
+   It allocates nothing, spawns nothing and makes no system call. `render` loops over `at`.
+4. **Backends can live outside the compiler.** [rattle-wasm](https://github.com/mikamika06/rattle-wasm) reads the
+   MIR that `rattle mir` writes, using the compiler's own `mir` and `layout` crates. rattle-ptx follows it.
+5. **Rattle programs can call the CUDA driver.** `compiler/backend/abi/ffi/README.md`: the foreign image may be
+   dynamically linked, so `libcuda.so` works; an import's contract becomes a printed axiom.
+6. **Upstream's backend theorem is per function and per thread** (`compiler/backend/refinement/function/README.md`),
+   the same shape as one GPU thread running one kernel call.
+
+## 2. The central decision: map kernels
+
+A **map kernel** is a Rattle function `fn(context: &C, index: u32) -> T`. A launch computes
+`out[i] = kernel(context, i)` for every `i < n`.
+
+- The kernel makes no writes through `context`, and uses no atomics, threads, system calls (beyond a panic's
+  report), memory mapping or heap allocation.
+- No two threads touch the same memory. Each thread needs only sequential semantics, so a launch means the same
+  as a CPU loop over `i`, and the kernel's existing MIR proof applies unchanged.
+- The memory model matters only at the launch boundary: host writes happen before the launch, and host reads
+  after synchronization.
+- This covers ray tracing, image filters, per-element math, fractals, and step functions of simulations.
+
+Reductions, shared memory, barriers and atomics come later ([ROADMAP.md](ROADMAP.md), "Beyond map kernels").
+
+## 3. Architecture
+
+```
+ kernel crate (.rt) ── rattle mir ──► .rtm ──┐
+ Rattle's library  ── rattle mir ──► .rtm ──┼─► rattle-ptx ──► kernel.ptx ──► driver JIT (ptxas) ──► GPU
+                                            │                       ▲
+ host program ── Rattle build ──────────────┘          libcuda: cuModuleLoadData, cuLaunchKernel
+```
+
+Until a Rattle host crate exists, `launcher/gpu_run.c` plays the host: it loads a scene dump
+(`tests/scene_dump`), launches the kernel once per pixel, and compares every byte with the CPU's.
+
+## 4. rattle-ptx
+
+`rattle-ptx/src/main.rs` reads `.rtm` files; `emit.rs` does everything else; `program.rs` (from rattle-wasm)
+stores functions and declarations. It is written in Rattle's Rust dialect and built by Rattle's compiler against
+the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_header`
+(`scripts/build_rattle_ptx.sh`).
+
+### 4.1 Compilation
+
+- **Monomorphization.** Starting from the kernel, every call `Function(id, args)` with fully known generic
+  arguments becomes one PTX `.func` instance. A table-driven generic argument, a witness method call or an
+  indirect call is refused.
+- **Entry.** `rattle-ptx --kernel PATH --entry NAME` writes `.visible .entry NAME(p_context, p_out, p_n)`, which
+  computes `i = ctaid.x * ntid.x + tid.x`, returns if `i >= n`, calls the kernel and stores the result's bytes at
+  `out + i * size`.
+- **Refusals** become `trap;` in the PTX plus a line `unsupported: FUNCTION: REASON`. rattle-ptx then exits 1,
+  but still writes the file so ptxas can check the rest.
+
+### 4.2 Values
+
+| MIR | PTX |
+|---|---|
+| `bool`, 8/16/32-bit integers | one `.b32` register, **canonical**: zero-extended if unsigned, sign-extended if signed, `bool` is 0 or 1. `normalize()` restores canonical form after wrapping operations |
+| 64-bit integers, `usize`, `isize`, pointers | one `.b64` register |
+| `f32`, `f64` (also `MaybeNan`) | one `.f32` / `.f64` register |
+| structs, enums, arrays, `u128`/`i128` | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
+| zero-sized types | nothing |
+
+Every load and store is a generic `ld`/`st`, so one code path serves the frame, GPU memory and, under HMM, host
+memory. Struct fields, enum tags (niches included) and element strides come from upstream's `layout` crate,
+with the same target parameters as x86-64, so host and GPU agree on every byte.
+
+### 4.3 Calls and the PTX ABI
+
+Every argument and the result travel through `.param` variables, and an aggregate travels as one
+`.param .align A .b8 name[size]` array. Two rules come from ptxas ([EVIDENCE.md](EVIDENCE.md), E2):
+
+1. **One result per function.** Several result registers turn the ABI off, and without the ABI ptxas refuses
+   recursion (`radiance` recurses).
+2. **No 8-bit, 16-bit or predicate values across a call.** Small integers and `bool` cross as `.b32`.
+
+### 4.4 Operations
+
+- **Floats:** only IEEE `.rn` forms (`add`, `sub`, `mul`, `div`, `fma`, `sqrt`). An instruction with an explicit
+  rounding mode is never fused, so results are bit-identical to the CPU (E3).
+- **Comparisons:** `setp` then `selp` into a 0/1 register. Float `!=` is `neu`, because NaN compares unequal.
+- **Casts:** float to integer uses `cvt.rzi` (MIR's casts take whole numbers that fit), and the saturating cast
+  uses `cvt.rzi.sat`. Integer to float uses `cvt.rn`. Integer to integer widens by signedness, narrows with
+  `cvt`, then normalizes.
+- **128-bit integers:** add, sub and mul inline on pairs of `u64`, using `add.cc/addc` and `mul.lo/hi`.
+  Shifts rely on PTX clamping amounts of 64 or more (the signed right shift picks a result with `selp`).
+- **Control flow:** `Block` gets an end label, and `Loop` a top label with a branch back. `Exit(k)` branches to
+  the k-th enclosing Block's end or Loop's top. `Cond` becomes `setp` and `@!p bra`, and `Switch` a chain of
+  compares.
+- **Statics:** initialized `.global .b8` arrays; `StaticPointer` is `mov` plus `cvta.global`.
+- **`Abort` and `Unreachable`** become `trap;`. MIR defines an abort, and the launch then fails on the host.
+
+### 4.5 Adding an MIR construct
+
+1. Find where it lands in `emit.rs` (statements in `statement()`, values in `assign()`, operators in
+   `unary()`/`binary()`, conversions in `cast()`). Its refusal message names the case.
+2. Read its meaning in upstream's semantics (`logic/semantics/denotation/`) or interpreter
+   (`compiler/interpreter`), and the PTX instruction's in the PTX ISA.
+3. Implement it. Add the instruction to `tools/ptxsim.py` if it's new, straight from the PTX ISA's definition.
+4. Add a test that executes it: a kernel or a direct function call in the simulator, compared with the CPU
+   (`tests/trig` is the pattern).
+5. `scripts/check.sh` is green.
+
+## 5. Memory between host and GPU
+
+- **HMM** (native Linux, NVIDIA open kernel modules, Turing or newer): the GPU dereferences ordinary host
+  pointers, so the kernel takes the host's `&Scene` as is.
+- **Managed memory** (`cuMemAllocManaged`): the fallback without HMM. `gpu_run` copies the dumped regions into
+  managed memory and rewrites the aligned words of the scene that pointed into them.
+- **Explicit device copies:** later, for speed.
+
+## 6. The host side and the theorem
+
+A Rattle host crate declares the launch as an `extern "C"` import whose contract states the kernel's
+postcondition for every index:
+
+> after `launch_pixel(scene, out)`, every `out[at]` satisfies `pixel`'s `ensures` for that `at`.
+
+The verdict prints that contract as an axiom, and `render_gpu`'s `ensures` (`result ∈ picture ε lines scene.now`)
+is proven from it, as `plain::render` is proven from its loop. The resulting claim: the pixels are a picture the
+spec allows, and the spec converges to the rendering equation. It holds given the kernel's MIR proof and one
+axiom that reads "rattle-ptx, ptxas, the driver and the GPU ran `pixel`'s MIR correctly". The mechanism works
+in a proved build (`experiments/axiom_test`, EVIDENCE.md E4). The real version needs `optics`'s and `plain`'s
+specs in the host crate's scope.
+
+## 7. Testing strategy
+
+| Layer | Oracle | Where |
+|---|---|---|
+| PTX is well-formed for sm_89 | ptxas | `scripts/make_kernel.sh` |
+| PTX computes what the MIR does, under PTX's semantics as modeled | CPU results, byte for byte, through `tools/ptxsim.py` | `scripts/check.sh` |
+| The model is right | the GPU, through `launcher/gpu_run` | needs an NVIDIA GPU |
+| Every generated function runs in some test | `tools/coverage.py` | by hand |
+| Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
+
+The simulator and rattle-ptx share an author, so a misreading of the PTX ISA can sit in both. The GPU run is
+the arbiter.
+
+## 8. References
+
+- NVIDIA: PTX ISA (state spaces, `ld`/`st`, `cvt`, rounding modifiers, `.func`/`.entry`, parameter state
+  space); CUDA Driver API (modules, `cuLaunchKernel`, memory, HMM).
+- Upstream: `logic/semantics/README.md`, `logic/semantics/language/src/Syntax.antt` (the whole MIR grammar),
+  `Target.antt`, `compiler/backend/README.md`, `compiler/backend/refinement/README.md` and `function/README.md`,
+  `compiler/backend/abi/ffi/README.md`, and `skills/rattle` and `skills/antt` at the repository's root.
+- rattle-wasm: `src/compiler.rs`, `driver.rs`, `rvalue.rs`, `statement.rs`, `call.rs`, `parts.rs`.
+- Prior work: Lustig et al., "A Formal Analysis of the NVIDIA PTX Memory Consistency Model" (ASPLOS 2019);
+  "CUDA au Coq"; ROCetta; TensorLean; GPUVerify; Faial; VerCors; CompCert and translation validation.

@@ -1,0 +1,170 @@
+// rattle-ptx: compiles one Rattle function, and everything it calls, from MIR to PTX.
+//
+// The function is the body of a map kernel: `fn(context: &C, index: u32) -> T`. The PTX module
+// gets an entry that runs it for every index below `n` and stores each result in `out[index]`.
+//
+// Unverified: no theorem covers the PTX this writes. See docs/DESIGN.md and docs/ROADMAP.md.
+// The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
+
+mod emit;
+mod program;
+
+use base::{ItemId, Name};
+use crate::program::Program;
+use encoding::{Decoder, Encode};
+use file_header::Header;
+use limits::CompilationConfig;
+use mir::{PackedDeclaration, PackedFunction};
+use std::io::Write;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...";
+
+struct Unit {
+    functions: Vec<(ItemId, Name, PackedFunction)>,
+    declarations: Vec<(ItemId, Name, PackedDeclaration)>,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(report) => {
+            let _ = std::io::stderr().write_all(format!("{}\n", report).as_bytes());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<ExitCode, String> {
+    let Ok(given) = std::env::try_args() else {
+        return Err(String::from("error: can't read the arguments as UTF-8"));
+    };
+    let mut words: Vec<String> = Vec::new();
+    for word in given.skip(1) {
+        words.push(word);
+    }
+    let mut kernel = String::new();
+    let mut entry = String::new();
+    let mut output = String::new();
+    let mut inputs: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let word = words[at].as_str();
+        if word == "--kernel" || word == "--entry" || word == "--output" {
+            if at + 1 >= words.len() {
+                return Err(String::from(USAGE));
+            }
+            if word == "--kernel" {
+                kernel = words[at + 1].clone();
+            } else if word == "--entry" {
+                entry = words[at + 1].clone();
+            } else {
+                output = words[at + 1].clone();
+            }
+            at += 2;
+        } else {
+            inputs.push(words[at].clone());
+            at += 1;
+        }
+    }
+    if kernel.is_empty() || entry.is_empty() || output.is_empty() || inputs.is_empty() {
+        return Err(String::from(USAGE));
+    }
+
+    let mut limits = CompilationConfig::default();
+    let mut units: Vec<Unit> = Vec::new();
+    for path in &inputs {
+        let (found, unit) = read_unit(path.as_str())?;
+        limits = found;
+        units.push(unit);
+    }
+    let mut program = Program::new(limits);
+    let mut kernel_id: Option<ItemId> = None;
+    for unit in &units {
+        for function in &unit.functions {
+            if function.1.as_str() == kernel.as_str() {
+                kernel_id = Some(function.0);
+            }
+            program.add_function(function.0, function.1.as_str(), function.2.clone());
+        }
+        for declaration in &unit.declarations {
+            program.add_declaration(declaration.0, declaration.1.as_str(), declaration.2.clone());
+        }
+    }
+    let Some(kernel_id) = kernel_id else {
+        return Err(format!("error: no function is named {}", kernel));
+    };
+
+    let mut compiler = emit::Compiler::new(&program);
+    let text = compiler.module(kernel_id, entry.as_str())?;
+    if std::fs::write(output.as_str(), text.as_bytes()).is_err() {
+        return Err(format!("error: can't write {}", output));
+    }
+    let report = compiler.report();
+    let _ = std::io::stderr().write_all(report.as_bytes());
+    if compiler.unsupported_count() > 0 {
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn read_unit(path: &str) -> Result<(CompilationConfig, Unit), String> {
+    let Ok(file) = std::fs::read(path) else {
+        return Err(format!("error: can't read {}", path));
+    };
+    let Some((header, rest)) = Header::split(file.as_slice()) else {
+        return Err(damaged(path));
+    };
+    if header.kind != "mir".as_bytes() {
+        return Err(format!("error: {} is not a MIR file, as `rattle mir` writes", path));
+    }
+    let Some((_, rest)) = file_header::split_versions(rest) else {
+        return Err(damaged(path));
+    };
+    let size = encoding::to_bytes(&CompilationConfig::default()).len();
+    let Some((first, rest)) = rest.split_at_checked(size) else {
+        return Err(damaged(path));
+    };
+    let Ok(limits) = encoding::from_bytes::<CompilationConfig>(first) else {
+        return Err(damaged(path));
+    };
+    let Ok(payload) = encoding::strip_checksum(rest) else {
+        return Err(damaged(path));
+    };
+    let mut input = Decoder::new(payload);
+    match decode_unit(&mut input) {
+        Some(unit) => Ok((limits, unit)),
+        None => Err(damaged(path)),
+    }
+}
+
+fn decode_unit(input: &mut Decoder<'_>) -> Option<Unit> {
+    let mut functions: Vec<(ItemId, Name, PackedFunction)> = Vec::new();
+    let count = input.read_count().ok()?;
+    let mut index = 0;
+    while index < count {
+        let id = ItemId::decode(input).ok()?;
+        let name = Name::decode(input).ok()?;
+        let item = PackedFunction::decode(input).ok()?;
+        functions.push((id, name, item));
+        index += 1;
+    }
+    let mut declarations: Vec<(ItemId, Name, PackedDeclaration)> = Vec::new();
+    let count = input.read_count().ok()?;
+    let mut index = 0;
+    while index < count {
+        let id = ItemId::decode(input).ok()?;
+        let name = Name::decode(input).ok()?;
+        let item = PackedDeclaration::decode(input).ok()?;
+        declarations.push((id, name, item));
+        index += 1;
+    }
+    Some(Unit {
+        functions,
+        declarations,
+    })
+}
+
+fn damaged(path: &str) -> String {
+    format!("error: {} is damaged or was written by another version of the compiler", path)
+}

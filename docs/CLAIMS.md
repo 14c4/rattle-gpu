@@ -1,0 +1,51 @@
+# Claims
+
+The single record of what this project has shown. Every statement of progress, in the README, an issue, a
+commit message or a write-up, cites a row here, and a row changes only with evidence.
+
+- **shown**: an experiment demonstrates it. The Evidence column names the experiment in [EVIDENCE.md](EVIDENCE.md)
+  and the command that reruns it.
+- **assumed**: relied on, and not yet tested.
+- **open**: not done.
+
+## rattle-ptx and the pixel kernel
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| C1 | rattle-ptx compiles `plain::pixel` and everything it calls (88 function instances, 89 PTX functions with the entry, 2 statics) with nothing refused | shown | E5, `scripts/check.sh` |
+| C2 | ptxas 12.9 accepts the PTX for sm_89 without warnings | shown | E5, `scripts/check.sh` |
+| C3 | The PTX computes the CPU's exact bytes under PTX semantics as `tools/ptxsim.py` models them: 9 pixels of `stairs` at 64×48 | shown | E6 |
+| C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
+| C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
+| C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines | E8 |
+| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | **assumed** (same author as rattle-ptx) | — |
+| C9 | **An NVIDIA GPU produces the CPU's bytes** | **open** | run `launcher/gpu_run` |
+| C10 | The MIR compiled is the MIR the ray tracer's proof covers | **open**: `golden/pixel.ptx` comes from `rattle mir` on an unproved copy of `plain` | use `rattle verdict --mir` |
+| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn` and witness method calls, indirect calls, bulk copies, SIMD, atomics, coroutines; untested: f32, saturating integer arithmetic, rotates |
+| C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified) | ROADMAP.md, Levels 1–2 |
+
+## The proof side
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| P1 | An `extern "C"` launch contract becomes a printed axiom, and a caller's contract is proven from it in a proved build | shown | E4 |
+| P2 | An import can take `&Scene` (not `repr(C)`, owns `Vec`s), and its clause can read `scene.now`'s fields; a false clause is refused | shown | E4 |
+| P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4 |
+| P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open** | — |
+
+## Facts about the target
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| T1 | Under the PTX ABI, a function with several results disables the ABI, and recursion then fails; 8/16-bit and predicate results are refused | shown (ptxas 12.9) | E2 |
+| T2 | `mul.rn.f64` then `add.rn.f64` stay separate (`DMUL`, `DADD`) in sm_89 machine code | shown (ptxas 12.9, nvdisasm 13.5) | E3 |
+| T3 | `radiance`'s frame is 1,320 bytes, so a thread needs about 10 KB of stack | shown for rattle-ptx v0's frame layout | E5 |
+| T4 | `cvt.rzi.sat.u8.f64` saturates and maps NaN to 0 on real hardware | **assumed** (the PTX ISA says so) | — |
+| T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
+
+## Not claimed
+
+- Anything about speed. Nothing has been timed on a GPU.
+- Novelty as research. A MIR-to-PTX backend under a trusted compiler is engineering. See ROADMAP.md, "Research
+  directions", for what would be new.

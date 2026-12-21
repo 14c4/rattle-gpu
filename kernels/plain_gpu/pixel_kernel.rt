@@ -1,0 +1,7 @@
+
+/// The GPU kernel: one pixel, for one thread. No allocation, IO or threads.
+pub fn pixel_kernel(scene: &Scene, at: u32) -> Color
+    requires { at < scene.now.width * scene.now.height }
+{
+    Tracer { scene }.pixel(at)
+}

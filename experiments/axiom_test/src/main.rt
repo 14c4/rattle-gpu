@@ -1,0 +1,39 @@
+//! A toy of the GPU launch axiom (rattle-gpu-backend-plan.md, section 3.4).
+//!
+//! `double` is the kernel: proven Rattle code that the GPU backend would compile to PTX.
+//! `launch_double` stands for the launch. Its contract says that every slot of `out` holds
+//! what `double` gives for that input, and the verdict prints it as an axiom. Here a C
+//! function plays the GPU.
+
+#![targets("x86_64-linux")]
+
+/// The kernel. Its contract is what the launch's axiom repeats for every element.
+#[total]
+pub fn double(x: u32) -> u64
+    ensures { result ≡ specs.twice x }
+{
+    x as u64 * 2
+}
+
+unsafe extern "C" {
+    /// The launch: out[i] = double(input[i]) for every i.
+    safe fn launch_double(input: &[u32], out: &mut [u64])
+        requires { length input.now ≡ length out.old }
+        ensures { out.new ≡ specs.doubled input.now };
+}
+
+/// What a host program calls. Proven from the axiom alone.
+pub fn run_on_gpu(input: &[u32], out: &mut [u64])
+    requires { length input.now ≡ length out.old }
+    ensures { out.new ≡ specs.doubled input.now }
+{
+    launch_double(input, out)
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let input = [1u32, 2, 3];
+    let mut out = [0u64; 3];
+    run_on_gpu(&input, &mut out);
+    if double(3) == 6 && out[2] == 6 { 42 } else { 1 }
+}

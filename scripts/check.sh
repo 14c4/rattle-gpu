@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# The project's gate: green means a change is done.
+#
+#   scripts/check.sh                   quick: two simulated pixels (about 2 minutes)
+#   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
+#   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx, once every other check passes
+#
+# Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
+# warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
+# 128-bit angle test and the simulated pixels must equal the CPU's bytes.
+# Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+full=0
+update=0
+for arg in "$@"; do
+  case $arg in
+    --full) full=1 ;;
+    --update-golden) update=1 ;;
+    *) echo "usage: scripts/check.sh [--full] [--update-golden]" >&2; exit 2 ;;
+  esac
+done
+
+results=()
+failed=0
+pass() { results+=("  ok    $1"); }
+fail() { results+=("  FAIL  $1"); failed=1; }
+finish() {
+  echo
+  echo "== check"
+  printf '%s\n' "${results[@]}"
+  if [ $failed = 0 ]; then echo "GREEN"; else echo "RED"; fi
+  exit $failed
+}
+
+for tool in ptxas python3.13 cc; do
+  command -v "$tool" > /dev/null || { echo "check: $tool isn't on PATH; run scripts/setup.sh, then . ~/rattle-gpu-env/env.sh" >&2; exit 2; }
+done
+[ -x "${RATTLE_HOME:-$HOME/.rattle}/bin/rattle" ] || { echo "check: no Rattle compiler; run scripts/setup.sh" >&2; exit 2; }
+[ -d "${RATTLE_SRC:-$HOME/rattle-gpu-env/rattle/rattle}/compiler" ] || { echo "check: no upstream source; run scripts/setup.sh" >&2; exit 2; }
+
+echo "== build rattle-ptx"
+if scripts/build_rattle_ptx.sh; then pass "rattle-ptx builds"; else fail "rattle-ptx builds"; finish; fi
+
+echo "== rebuild the pixel kernel"
+rm -rf out/regen
+if scripts/make_kernel.sh out/regen; then
+  pass "rattle-ptx compiles the pixel kernel with nothing refused"
+else
+  fail "rattle-ptx compiles the pixel kernel with nothing refused"
+  finish
+fi
+if [ -f out/regen/pixel.cubin ] && ! grep -qi 'warning\|error' out/regen/ptxas.log; then
+  pass "ptxas accepts it for sm_89 with no warnings"
+else
+  fail "ptxas accepts it for sm_89 with no warnings (see out/regen/ptxas.log)"
+fi
+echo "   $(grep -m1 -E 'Used [0-9]+ registers' out/regen/ptxas.log | sed 's/ptxas info *: //')"
+echo "   radiance: $(grep -A1 'Tracer__radiance' out/regen/ptxas.log | tail -1 | sed 's/^ *//')"
+
+golden_changed=0
+if cmp -s out/regen/pixel.ptx golden/pixel.ptx; then
+  pass "pixel.ptx equals golden/pixel.ptx"
+else
+  golden_changed=1
+  if [ $update = 1 ]; then
+    pass "pixel.ptx differs from golden/pixel.ptx (accepted with --update-golden if all else passes)"
+  else
+    fail "pixel.ptx differs from golden/pixel.ptx: if intended, rerun with --update-golden"
+  fi
+fi
+
+echo "== launcher"
+if cc -O2 -Wall -Wextra -Werror -o build/gpu_run launcher/gpu_run.c -ldl \
+   && build/gpu_run out/regen/pixel.ptx pixel golden/stairs_64x48.dump --dry-run; then
+  pass "gpu_run builds and dry-runs"
+else
+  fail "gpu_run builds and dry-runs"
+fi
+
+echo "== simulation"
+if python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
+  pass "sin_cos at 8 angles equals the CPU, 128-bit paths included"
+else
+  fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
+fi
+if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
+mkdir -p out/sim
+pids=()
+for p in "${pixels[@]}"; do
+  python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
+  pids+=($!)
+done
+sim_ok=1
+for i in "${!pids[@]}"; do
+  if wait "${pids[$i]}"; then
+    cat "out/sim/${pixels[$i]}.log"
+  else
+    sim_ok=0
+    echo "pixel ${pixels[$i]}: failed"
+    tail -5 "out/sim/${pixels[$i]}.log"
+  fi
+done
+if [ $sim_ok = 1 ]; then
+  pass "${#pixels[@]} simulated pixels equal the CPU's bytes"
+else
+  fail "simulated pixels equal the CPU's bytes (see out/sim/)"
+fi
+
+if [ $update = 1 ] && [ $golden_changed = 1 ] && [ $failed = 0 ]; then
+  cp out/regen/pixel.ptx golden/pixel.ptx
+  cp out/regen/ptxas.log golden/ptxas.log
+  pass "golden/pixel.ptx and golden/ptxas.log updated"
+fi
+finish

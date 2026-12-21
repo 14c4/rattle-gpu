@@ -1,0 +1,23 @@
+rattle-gpu
+Copyright 2026 the rattle-gpu contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). Unofficial: not affiliated with or
+endorsed by Anthropic.
+
+Builds on
+
+  Rattle (https://github.com/anthropics/rattle), Copyright 2026 Anthropic PBC, Apache License 2.0.
+    rattle-ptx is built against Rattle's compiler crates. scripts/make_kernel.sh copies upstream's
+    examples/ray_tracer/optics and plain crates at build time, and kernels/plain_gpu/pixel_kernel.rt
+    is added to the copy of plain. golden/ holds outputs computed from those crates and Rattle's
+    library: the PTX, MIR listings, scene dumps and the reference image.
+
+  rattle-wasm (https://github.com/mikamika06/rattle-wasm), Copyright 2026 the rattle-wasm authors,
+  Apache License 2.0.
+    rattle-ptx/src/program.rs, and tools/mirdump/show.rs, are copied from it. The MIR reader in
+    rattle-ptx/src/main.rs and tools/mirdump/main.rs follows its src/main.rs, and rattle-ptx's
+    compiler state (instances, layouts, statics, enum tags) follows its src/.
+
+  rattleup (https://github.com/mikamika06/rattleup) supplies the prebuilt Rattle compiler and AnTT
+  that scripts/setup.sh installs. NVIDIA's ptxas and nvdisasm come from NVIDIA's PyPI packages under
+  NVIDIA's own license; they are downloaded, not redistributed.

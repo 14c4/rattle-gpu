@@ -1,0 +1,138 @@
+# Evidence
+
+The experiments behind [CLAIMS.md](CLAIMS.md). Each one says what was run, what came out, and how to rerun it.
+Commands run from the repository's root after `scripts/setup.sh`. Tools: Rattle at upstream `3237c1496`
+(rattleup's build), ptxas 12.9.86, nvdisasm 13.5.76, Python 3.13.
+
+## E1. The pixel kernel's MIR
+
+`rattle mir` writes a crate's MIR. `tools/mirdump` (built on the compiler's `mir` crate) prints it as text, and
+`tools/analysis/` walks the call graph from `plain_gpu::pixel_kernel` through `optics`, `core` and `alloc`.
+Outputs are in `golden/mir/`.
+
+- **86 functions** are reachable (48 in the ray tracer, 38 in `core`/`alloc`), and every body is available
+  (`pixel_kernel_reach.txt`).
+- **No** method calls through witnesses, no indirect calls, and no generic argument read from a table. Every
+  generic call (`Vec` deref, slice index, slice iterator) has known types, so the kernel monomorphizes completely.
+- **No** system calls, allocation, threads or atomics. The crate is `#![total]`, so no panic paths remain. Three
+  `Unreachable` statements remain.
+- **f64 only**: `+ − × ÷`, `sqrt`, one `mul_add`, `abs`, `neg`, comparisons, exact integer/float casts, and one
+  saturating f64 → u8 cast (`pixel_kernel_ops.txt`).
+- `core`'s `f64::min`/`max` are compare-and-select in MIR, not a min/max operation.
+- **128-bit integers** appear only in `core`'s large-angle reduction for `sin_cos` (`quarter_turns::*`).
+- **Two statics**: `core`'s `SINES` and `TWO_OVER_PI` tables.
+- **One recursion cycle**: `radiance`, at most 4 bounces deep.
+
+## E2. PTX ABI constraints (from ptxas)
+
+Hand-written PTX (`experiments/toy_kernel/toy_kernel.ptx`, a line-by-line translation of `fraction`, `develop`
+and a recursive function shaped like `radiance`) was refused twice by `ptxas -arch=sm_89`:
+
+```
+ptxas warning : Function 'mul_u128' with multiple return values found, disabling ABI
+ptxas fatal   : Function 'bounce' is recursive
+ptxas fatal   : In ABI compilation, returning predicate, 8-bit and 16-bit values from device functions is not supported
+```
+
+After returning aggregates as one `.param .b8` array and widening small values to 32 bits, it assembles, and the
+recursive function gets a 40-byte stack frame with real `CALL`/`RET`. These are documented ABI rules that
+NVIDIA's own compiler follows; rattle-ptx follows them too (DESIGN.md, 4.3).
+
+Rerun: `ptxas -arch=sm_89 -v experiments/toy_kernel/toy_kernel.ptx -o /tmp/toy.cubin`
+
+## E3. Unfused IEEE arithmetic in machine code
+
+`nvdisasm -c` on the assembled toy kernel shows `develop`'s `255.0 * tone + 0.5` as separate instructions:
+
+```
+DMUL R2, R2, 255 ;
+DADD R2, R2, 0.5 ;                 not fused into DFMA, so the rounding matches the CPU
+F2I.U8.F64.TRUNC R2, R2 ;          the saturating cast: one instruction; its NaN/range behavior is the hardware's
+```
+
+`div.rn.f64` becomes a Newton–Raphson sequence with NVIDIA's slow path `__cuda_sm20_div_rn_f64_full`.
+
+Rerun: `nvdisasm -c /tmp/toy.cubin | grep -E 'DMUL|DADD|DFMA|F2I'`
+
+## E4. The launch axiom in a proved build
+
+`experiments/axiom_test/` is a Rattle crate with:
+- a kernel `double` and its contract
+- `launch_double`, an `extern "C"` import whose contract says `out.new ≡ specs.doubled input.now`
+  (`launch.c` stands in for the GPU)
+- `run_on_gpu`, proven from that contract alone
+
+It was built through the proved steps (`bodies`, `theorem`), then `object`, `imports`, `cc` to make the image,
+and finally `verdict --image image --axiom app::launch_double`. The verdict is conditional and prints exactly
+one axiom (`app.verdict.axioms`), and the executable exits 42 as `main` intends. It is a dynamically linked PIE
+using glibc, which is how `libcuda.so` would be linked.
+
+A variant whose import takes `&Scene` (a struct that isn't `repr(C)` and owns a `Vec`) passes the same steps,
+and a clause reading `scene.now.width` and `length scene.now.things` proves. Changing a `+ 3` in that clause to
+`+ 4` makes the theorem step fail with `goal launch_scene-requires ... (length out.old ≡ length scene.now.things + 4)`,
+and the context lists the launch axiom as a known fact.
+
+Rerun: the steps are those of `rattle-run --proved`, plus `--image` and `--axiom` on the verdict (see
+`compiler/backend/abi/ffi/README.md` upstream). Scripting this is a roadmap item.
+
+## E5. rattle-ptx on the pixel kernel
+
+```
+rattle-ptx: 88 functions, 2 statics, 0 unsupported
+ptxas info : Compiling entry function 'pixel' for 'sm_89'          (no warnings)
+ptxas info : Used 56 registers, 864 bytes cumulative stack size
+ptxas info : Function properties for f_plain_gpu__light__impl_Tracer__radiance_21
+    1320 bytes stack frame, 100 bytes spill stores, 100 bytes spill loads
+```
+
+The PTX is 8,355 lines (`golden/pixel.ptx`), and the full report is `golden/ptxas.log`. Because `radiance`
+recurses up to 5 deep, a thread needs roughly 864 + 5 × 1,320 + 1,272 bytes plus small frames, about 9–10 KB.
+CUDA's default stack is 1 KB, so `launcher/gpu_run` sets 16 KB. The frames are large because v0 gives every
+aggregate local its own slot for the whole function.
+
+Rerun: `scripts/check.sh` (rebuilds, compares with `golden/pixel.ptx`, assembles).
+
+## E6. Simulated pixels
+
+`tools/ptxsim.py` runs PTX one thread at a time, from the PTX ISA's definitions, with IEEE doubles (Python
+floats, `math.sqrt` and `math.fma` all round to nearest). The scene's memory comes from `tests/scene_dump` at
+its original addresses, as HMM would show it, and the expected bytes come from the CPU renderer in the same
+process.
+
+| Pixel (64×48 `stairs`) | What it sees | Simulated | CPU | Instructions |
+|---|---|---|---|---|
+| 0 | top-left corner | `cb9256` | `cb9256` | 33.6 M |
+| 667 | red door | `292831` | `292831` | 32.8 M |
+| 975 | lit wall | `cc9356` | `cc9356` | 33.9 M |
+| 1290 | wall | `cb9255` | `cb9255` | 35.3 M |
+| 1720 | shadowed wall | `1a222d` | `1a222d` | 34.7 M |
+| 1945 | stairs | `332223` | `332223` | 45.0 M |
+| 2285 | matte ball | `ce924d` | `ce924d` | 49.1 M |
+| 2395 | mirror ball | `282025` | `282025` | 42.1 M |
+| 2920 | floor reflection | `6c3e21` | `6c3e21` | 47.9 M |
+
+**Mutation check.** Replacing one `add.rn.f64` in `develop` with a subtraction (`255*tone - 0.5`) made pixel 0
+come out `ca9155`, one lower in every channel. So the comparison detects wrong code.
+
+Rerun: `python3.13 tools/ptxsim.py golden/pixel.ptx pixel golden/stairs_64x48.dump 0 667 975 1290 1720 1945 2285 2395 2920`
+(about 1.5 minutes per pixel)
+
+## E7. Coverage, and the 128-bit path
+
+`tools/coverage.py golden/pixel.ptx golden/stairs_64x48.dump 2285` reports that pixel 2285 executes 73 of the
+89 functions. The 16 it misses are all in `sin_cos`'s large-angle reduction (`reduce_large`, `turns_of`,
+`digits`, `part`, `word`, `Double::mul` and so on), because the ray tracer only takes sines of angles below 2π.
+
+`tests/trig/` closes this gap. `main.rs`, built with Rattle, records the CPU's `f64::sin_cos` for 8 angles from
+0.5 to 1e300 in `cpu.txt`. `sim_trig.py` runs the generated `sin_cos` on the same angles. All 16 sines and
+cosines are bit-identical, and all 16 missed functions run. Together with pixel 2285, every generated function
+has run.
+
+Rerun: `python3.13 tests/trig/sim_trig.py golden/pixel.ptx` (seconds; part of `scripts/check.sh`)
+
+## E8. Reproducibility
+
+On two independent machines, a fresh Ubuntu 24.04 setup (`scripts/setup.sh`, then a rebuild of rattle-ptx and
+the kernel) produced PTX byte-identical to `golden/pixel.ptx`.
+
+Rerun: `scripts/check.sh`

@@ -1,0 +1,2302 @@
+// MIR to PTX. One `.func` for each instance of a function, after monomorphization.
+//
+// Values:
+//   - A scalar local is one virtual register. bool, u8, i8, u16, i16, u32 and i32 live in a .b32
+//     register, zero-extended if unsigned and sign-extended if signed ("canonical"); bool is 0 or 1.
+//     u64, i64, usize, isize and pointers are .b64; f32 and f64 are .f32 and .f64.
+//   - Every other local (structs, enums, arrays, u128, i128) has a slot in the function's .local
+//     frame, at a fixed offset from %rd0, a generic pointer to the frame.
+//   - Memory is reached by generic loads and stores, so the same code reads the frame, the GPU's
+//     memory and, under HMM, the host's.
+// Calls:
+//   - Every argument and the result travel in .param variables: a struct as one .b8 array.
+//     ptxas needs the PTX ABI for recursion, and the ABI allows one result and no 8- or 16-bit
+//     values across a call (docs/DESIGN.md, 4.3; docs/EVIDENCE.md, E2).
+// Floats: only the IEEE-exact `.rn` forms, never `.approx` or `.ftz`.
+// Anything unsupported becomes `trap;` and a line in the report.
+
+use crate::program::Program;
+use base::ItemId;
+use layout::{Concrete, Environment, Types, View};
+use mir::{
+    AbortKind, Arm, BinaryOp, Body, Constant, Entry, Format, FunctionRef, GenericArg, Generics,
+    IntTy, Intrinsic, List, Local, Mode, Operand, Place, Projection, Rvalue, Statement, Ty,
+    UnaryOp,
+};
+use std::collections::HashMap;
+
+pub type Lower<T> = Result<T, String>;
+
+fn no<T>(text: &str) -> Lower<T> {
+    Err(String::from(text))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Zero,
+    B32,
+    B64,
+    F32,
+    F64,
+    Mem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    Unit,
+    Bool,
+    Int(IntTy),
+    Pointer,
+    Float(Format),
+}
+
+#[derive(Clone, Copy)]
+pub struct Info {
+    pub kind: Kind,
+    pub size: u64,
+    pub align: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    kind: Kind,
+    size: u64,
+    align: u64,
+    reg: u32,
+    frame: u64,
+    ty: Concrete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctl {
+    Block(u32),
+    Loop(u32),
+    Other,
+}
+
+struct Inst {
+    id: ItemId,
+    args: Vec<Concrete>,
+    name: String,
+    params: Vec<Info>,
+    result: Info,
+    proto: String,
+}
+
+struct Func {
+    name: String,
+    env: Option<Environment>,
+    locals: Vec<Slot>,
+    lines: Vec<String>,
+    counts: [u32; 6],
+    frame_top: u64,
+    frame_max: u64,
+    labels: u32,
+    control: Vec<Ctl>,
+    result: Info,
+}
+
+impl Func {
+    fn new() -> Func {
+        Func {
+            name: String::new(),
+            env: None,
+            locals: Vec::new(),
+            lines: Vec::new(),
+            // %rd0 is the frame pointer.
+            counts: [0, 1, 0, 0, 0, 0],
+            frame_top: 0,
+            frame_max: 0,
+            labels: 0,
+            control: Vec::new(),
+            result: Info {
+                kind: Kind::Zero,
+                size: 0,
+                align: 1,
+            },
+        }
+    }
+}
+
+const R32: usize = 0;
+const R64: usize = 1;
+const RF32: usize = 2;
+const RF64: usize = 3;
+const RPRED: usize = 4;
+const R16: usize = 5;
+const PREFIX: [&str; 6] = ["%r", "%rd", "%f", "%fd", "%p", "%rs"];
+const DECLARED: [&str; 6] = [".b32", ".b64", ".f32", ".f64", ".pred", ".b16"];
+const MOST_UNROLLED_BYTES: u64 = 4096;
+
+pub struct Compiler<'p> {
+    program: &'p Program,
+    types: Types<'p>,
+    insts: Vec<Inst>,
+    queue: Vec<usize>,
+    bodies: Vec<String>,
+    statics: HashMap<ItemId, String>,
+    static_text: Vec<String>,
+    unsupported: Vec<String>,
+    f: Func,
+}
+
+pub fn scalar_of(ty: Ty) -> Option<Scalar> {
+    match ty {
+        Ty::Unit => Some(Scalar::Unit),
+        Ty::Bool => Some(Scalar::Bool),
+        Ty::Usize => Some(Scalar::Int(IntTy::U64)),
+        Ty::Isize => Some(Scalar::Int(IntTy::I64)),
+        Ty::RawPointer | Ty::NonNull => Some(Scalar::Pointer),
+        Ty::Int(int) => Some(Scalar::Int(int)),
+        Ty::Float(format) | Ty::MaybeNan(format) => Some(Scalar::Float(format)),
+        Ty::Term(_) => None,
+    }
+}
+
+pub fn kind_of(scalar: Scalar) -> Kind {
+    match scalar {
+        Scalar::Unit => Kind::Zero,
+        Scalar::Bool => Kind::B32,
+        Scalar::Int(int) => {
+            if int.width() <= 32 {
+                Kind::B32
+            } else if int.width() == 64 {
+                Kind::B64
+            } else {
+                Kind::Mem
+            }
+        }
+        Scalar::Pointer => Kind::B64,
+        Scalar::Float(Format::Binary32) => Kind::F32,
+        Scalar::Float(Format::Binary64) => Kind::F64,
+    }
+}
+
+fn is_signed(scalar: Scalar) -> bool {
+    match scalar {
+        Scalar::Int(int) => int.is_signed(),
+        _ => false,
+    }
+}
+
+fn width(scalar: Scalar) -> u32 {
+    match scalar {
+        Scalar::Bool => 1,
+        Scalar::Int(int) => int.width(),
+        Scalar::Pointer => 64,
+        Scalar::Float(Format::Binary32) => 32,
+        Scalar::Float(Format::Binary64) => 64,
+        Scalar::Unit => 0,
+    }
+}
+
+fn is_wide(scalar: Scalar) -> bool {
+    matches!(scalar, Scalar::Int(IntTy::U128) | Scalar::Int(IntTy::I128))
+}
+
+/// The .param type of a scalar kind.
+fn param_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::B32 => ".b32",
+        Kind::B64 => ".b64",
+        Kind::F32 => ".f32",
+        Kind::F64 => ".f64",
+        _ => ".b8",
+    }
+}
+
+fn bits_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::B32 => "b32",
+        Kind::B64 => "b64",
+        Kind::F32 => "f32",
+        Kind::F64 => "f64",
+        _ => "b8",
+    }
+}
+
+/// The suffix of an integer instruction for a scalar held in its register kind.
+fn int_suffix(scalar: Scalar) -> &'static str {
+    let wide = kind_of(scalar) == Kind::B64;
+    match (is_signed(scalar), wide) {
+        (true, true) => "s64",
+        (true, false) => "s32",
+        (false, true) => "u64",
+        (false, false) => "u32",
+    }
+}
+
+fn float_suffix(format: Format) -> &'static str {
+    match format {
+        Format::Binary32 => "f32",
+        Format::Binary64 => "f64",
+    }
+}
+
+fn memory_suffix(scalar: Scalar) -> Lower<&'static str> {
+    match scalar {
+        Scalar::Bool | Scalar::Int(IntTy::U8) => Ok("u8"),
+        Scalar::Int(IntTy::I8) => Ok("s8"),
+        Scalar::Int(IntTy::U16) => Ok("u16"),
+        Scalar::Int(IntTy::I16) => Ok("s16"),
+        Scalar::Int(IntTy::U32) => Ok("u32"),
+        Scalar::Int(IntTy::I32) => Ok("s32"),
+        Scalar::Int(IntTy::U64) | Scalar::Pointer => Ok("u64"),
+        Scalar::Int(IntTy::I64) => Ok("s64"),
+        Scalar::Float(Format::Binary32) => Ok("f32"),
+        Scalar::Float(Format::Binary64) => Ok("f64"),
+        _ => no("a scalar with no load or store"),
+    }
+}
+
+/// A constant's bits as its register holds them.
+fn canonical(scalar: Scalar, bits: u128) -> u64 {
+    match scalar {
+        Scalar::Bool => (bits & 1) as u64,
+        Scalar::Int(int) => {
+            let w = int.width();
+            if w >= 64 {
+                return bits as u64;
+            }
+            let masked = (bits as u64) & ((1u64 << w) - 1);
+            if int.is_signed() && w < 32 {
+                let shift = 32 - w;
+                let extended = ((masked as u32) << shift) as i32 >> shift;
+                return extended as u32 as u64;
+            }
+            masked
+        }
+        _ => bits as u64,
+    }
+}
+
+fn class_index(kind: Kind) -> usize {
+    match kind {
+        Kind::B32 => R32,
+        Kind::B64 => R64,
+        Kind::F32 => RF32,
+        _ => RF64,
+    }
+}
+
+fn ref_text(base: &str, offset: u64) -> String {
+    if offset == 0 {
+        format!("[{}]", base)
+    } else {
+        format!("[{}+{}]", base, offset)
+    }
+}
+
+fn write_number(bytes: &mut Vec<u8>, at: u64, size: u64, value: u128) {
+    let le = value.to_le_bytes();
+    let mut index = 0;
+    while (index as u64) < size && index < 16 {
+        bytes[(at as usize) + index] = le[index];
+        index += 1;
+    }
+}
+
+fn hex32(value: u64) -> String {
+    format!("0x{:08x}", value as u32)
+}
+
+fn hex64(value: u64) -> String {
+    format!("0x{:016x}", value)
+}
+
+fn sanitize(name: &str) -> String {
+    let mut out = String::from("f_");
+    for c in name.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+            out.push(c);
+        } else {
+            out.push('_');
+        }
+    }
+    out
+}
+
+fn chunk(align: u64, size: u64, at: u64) -> u64 {
+    let mut width = 8;
+    while width > 1 && (align % width != 0 || at % width != 0 || size - at < width) {
+        width /= 2;
+    }
+    width
+}
+
+fn is_comparison(operator: BinaryOp) -> bool {
+    matches!(
+        operator,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    )
+}
+
+impl<'p> Compiler<'p> {
+    pub fn new(program: &'p Program) -> Compiler<'p> {
+        Compiler {
+            program,
+            types: Types::new(program.items()),
+            insts: Vec::new(),
+            queue: Vec::new(),
+            bodies: Vec::new(),
+            statics: HashMap::new(),
+            static_text: Vec::new(),
+            unsupported: Vec::new(),
+            f: Func::new(),
+        }
+    }
+
+    pub fn unsupported_count(&self) -> usize {
+        self.unsupported.len()
+    }
+
+    pub fn report(&self) -> String {
+        let mut text = format!(
+            "rattle-ptx: {} functions, {} statics, {} unsupported\n",
+            self.insts.len(),
+            self.statics.len(),
+            self.unsupported.len()
+        );
+        let mut index = 0;
+        while index < self.unsupported.len() {
+            text.push_str("  unsupported: ");
+            text.push_str(self.unsupported[index].as_str());
+            text.push('\n');
+            index += 1;
+        }
+        text
+    }
+
+    // ---------------------------------------------------------------- the module
+
+    pub fn module(&mut self, kernel: ItemId, entry: &str) -> Lower<String> {
+        let root = self.instance(kernel, Vec::new())?;
+        while !self.queue.is_empty() {
+            let next = self.queue.remove(0);
+            self.compile(next);
+        }
+        let entry_text = self.entry(root, entry)?;
+        let mut out = String::new();
+        out.push_str("// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.\n");
+        out.push_str(".version 8.5\n.target sm_89\n.address_size 64\n\n");
+        let mut index = 0;
+        while index < self.static_text.len() {
+            out.push_str(self.static_text[index].as_str());
+            out.push('\n');
+            index += 1;
+        }
+        out.push('\n');
+        index = 0;
+        while index < self.insts.len() {
+            out.push_str(self.insts[index].proto.as_str());
+            out.push_str(";\n");
+            index += 1;
+        }
+        out.push('\n');
+        index = 0;
+        while index < self.bodies.len() {
+            out.push_str(self.bodies[index].as_str());
+            out.push('\n');
+            index += 1;
+        }
+        out.push_str(entry_text.as_str());
+        Ok(out)
+    }
+
+    /// The kernel's entry: out[i] = kernel(context, i) for every i below n.
+    fn entry(&mut self, root: usize, name: &str) -> Lower<String> {
+        let params = self.insts[root].params.clone();
+        let result = self.insts[root].result;
+        if params.len() != 2 || params[0].kind != Kind::B64 || params[1].kind != Kind::B32 {
+            return no("the kernel isn't fn(&Context, u32) -> T");
+        }
+        if result.kind == Kind::Zero {
+            return no("the kernel returns nothing");
+        }
+        let callee = self.insts[root].name.clone();
+        let mut t = String::new();
+        t.push_str(format!(".visible .entry {}(\n    .param .u64 p_context,\n    .param .u64 p_out,\n    .param .u32 p_n)\n{{\n", name).as_str());
+        t.push_str("    .reg .pred %p<2>;\n    .reg .b32 %r<8>;\n    .reg .b64 %rd<8>;\n    .reg .f32 %f<2>;\n    .reg .f64 %fd<2>;\n");
+        t.push_str("    ld.param.u64 %rd1, [p_context];\n    ld.param.u64 %rd2, [p_out];\n    ld.param.u32 %r1, [p_n];\n");
+        t.push_str("    mov.u32 %r2, %ctaid.x;\n    mov.u32 %r3, %ntid.x;\n    mov.u32 %r4, %tid.x;\n");
+        t.push_str("    mad.lo.u32 %r5, %r2, %r3, %r4;\n    setp.ge.u32 %p1, %r5, %r1;\n    @%p1 bra $DONE;\n");
+        t.push_str("    cvta.to.global.u64 %rd2, %rd2;\n    cvt.u64.u32 %rd3, %r5;\n");
+        t.push_str(format!("    mad.lo.u64 %rd4, %rd3, {}, %rd2;\n", result.size).as_str());
+        t.push_str("    {\n    .param .b64 a0;\n    st.param.b64 [a0], %rd1;\n    .param .b32 a1;\n    st.param.b32 [a1], %r5;\n");
+        match result.kind {
+            Kind::Mem => {
+                t.push_str(format!("    .param .align {} .b8 ret[{}];\n", result.align, result.size).as_str());
+                t.push_str(format!("    call (ret), {}, (a0, a1);\n", callee).as_str());
+                let mut at = 0;
+                while at < result.size {
+                    let w = chunk(result.align, result.size, at);
+                    let (reg, ty) = match w {
+                        8 => ("%rd5", "u64"),
+                        4 => ("%r6", "u32"),
+                        2 => ("%r6", "u16"),
+                        _ => ("%r6", "u8"),
+                    };
+                    t.push_str(format!("    ld.param.{} {}, [ret+{}];\n", ty, reg, at).as_str());
+                    t.push_str(format!("    st.global.{} [%rd4+{}], {};\n", ty, at, reg).as_str());
+                    at += w;
+                }
+            }
+            kind => {
+                let (reg, store) = match kind {
+                    Kind::B32 => ("%r6", "u32"),
+                    Kind::B64 => ("%rd5", "u64"),
+                    Kind::F32 => ("%f1", "f32"),
+                    _ => ("%fd1", "f64"),
+                };
+                t.push_str(format!("    .param {} ret;\n", param_type(kind)).as_str());
+                t.push_str(format!("    call (ret), {}, (a0, a1);\n", callee).as_str());
+                t.push_str(format!("    ld.param.{} {}, [ret];\n", bits_type(kind), reg).as_str());
+                let narrow = if kind == Kind::B32 && result.size < 4 {
+                    if result.size == 1 { "u8" } else { "u16" }
+                } else {
+                    store
+                };
+                t.push_str(format!("    st.global.{} [%rd4], {};\n", narrow, reg).as_str());
+            }
+        }
+        t.push_str("    }\n$DONE:\n    ret;\n}\n");
+        Ok(t)
+    }
+
+    // ---------------------------------------------------------------- types
+
+    pub fn info(&mut self, ty: Concrete) -> Lower<Info> {
+        let layout = match self.types.layout(ty) {
+            Ok(layout) => layout,
+            Err(_) => return no("a type has no layout"),
+        };
+        let size = layout.size();
+        let align = layout.align();
+        if size == 0 {
+            return Ok(Info { kind: Kind::Zero, size, align });
+        }
+        let kind = match self.types.view(ty) {
+            View::Scalar(scalar) => match scalar_of(scalar) {
+                Some(found) => kind_of(found),
+                None => return no("a scalar is a term"),
+            },
+            _ => Kind::Mem,
+        };
+        Ok(Info { kind, size, align })
+    }
+
+    fn scalar(&self, ty: Concrete) -> Lower<Scalar> {
+        match self.types.view(ty) {
+            View::Scalar(scalar) => match scalar_of(scalar) {
+                Some(found) => Ok(found),
+                None => no("a scalar is a term"),
+            },
+            _ => no("a value is not a scalar"),
+        }
+    }
+
+    fn resolve(&self, ty: Ty) -> Lower<Concrete> {
+        match &self.f.env {
+            Some(env) => match env.resolve(ty) {
+                Ok(found) => Ok(found),
+                Err(_) => no("a type has no value here"),
+            },
+            None => no("no function is open"),
+        }
+    }
+
+    fn lookup(&self, index: mir::TermIndex) -> Lower<Concrete> {
+        match &self.f.env {
+            Some(env) => match env.lookup(index) {
+                Ok(found) => Ok(found),
+                Err(_) => no("a term has no value here"),
+            },
+            None => no("no function is open"),
+        }
+    }
+
+    fn scalar_of_ty(&self, ty: Ty) -> Lower<Scalar> {
+        let concrete = self.resolve(ty)?;
+        self.scalar(concrete)
+    }
+
+    fn field(&mut self, ty: Concrete, variant: u32, index: u64) -> Lower<(u64, Concrete)> {
+        self.info(ty)?;
+        match self.types.try_shape(ty) {
+            Some(shape) => match shape.field(variant, index) {
+                Some(found) => Ok(found),
+                None => no("a variant has no such field"),
+            },
+            None => no("a type has no fields"),
+        }
+    }
+
+    // ---------------------------------------------------------------- instances
+
+    fn instance(&mut self, id: ItemId, args: Vec<Concrete>) -> Lower<usize> {
+        let mut index = 0;
+        while index < self.insts.len() {
+            if self.insts[index].id == id && self.insts[index].args == args {
+                return Ok(index);
+            }
+            index += 1;
+        }
+        let function = match self.program.function(id) {
+            Some(function) => function,
+            None => return Err(format!("no body for {}", self.program.item_name(id))),
+        };
+        let env = match self.types.instantiate(&function.generics, args.as_slice()) {
+            Ok(env) => env,
+            Err(_) => return no("a function's generic arguments do not fit"),
+        };
+        if !env.all_have_values() {
+            return no("a function's terms have no values");
+        }
+        let mut params: Vec<Info> = Vec::new();
+        for parameter in function.parameters.clone() {
+            let concrete = match env.resolve(parameter) {
+                Ok(found) => found,
+                Err(_) => return no("a parameter has no type"),
+            };
+            params.push(self.info(concrete)?);
+        }
+        let result = match env.resolve(function.result) {
+            Ok(found) => self.info(found)?,
+            Err(_) => return no("a result has no type"),
+        };
+        let name = format!("{}_{}", sanitize(self.program.function_name(id).as_str()), self.insts.len());
+        let mut proto = String::from(".func ");
+        match result.kind {
+            Kind::Zero => {}
+            Kind::Mem => proto.push_str(format!("(.param .align {} .b8 retval[{}]) ", result.align, result.size).as_str()),
+            kind => proto.push_str(format!("(.param {} retval) ", param_type(kind)).as_str()),
+        }
+        proto.push_str(name.as_str());
+        proto.push('(');
+        let mut first = true;
+        let mut position = 0;
+        while position < params.len() {
+            let p = params[position];
+            if p.kind != Kind::Zero {
+                if !first {
+                    proto.push_str(", ");
+                }
+                first = false;
+                if p.kind == Kind::Mem {
+                    proto.push_str(format!(".param .align {} .b8 p{}[{}]", p.align, position, p.size).as_str());
+                } else {
+                    proto.push_str(format!(".param {} p{}", param_type(p.kind), position).as_str());
+                }
+            }
+            position += 1;
+        }
+        proto.push(')');
+        self.insts.push(Inst {
+            id,
+            args,
+            name,
+            params,
+            result,
+            proto,
+        });
+        let index = self.insts.len() - 1;
+        self.queue.push(index);
+        Ok(index)
+    }
+
+    fn compile(&mut self, index: usize) {
+        let id = self.insts[index].id;
+        let args = self.insts[index].args.clone();
+        let function = match self.program.function(id) {
+            Some(function) => function,
+            None => return,
+        };
+        let saved = std::mem::replace(&mut self.f, Func::new());
+        self.f.name = self.program.function_name(id);
+        self.f.result = self.insts[index].result;
+        let prologue = match self.prepare(index, &args) {
+            Ok(lines) => lines,
+            Err(reason) => {
+                let message = format!("{}: {}", self.f.name, reason);
+                self.unsupported.push(message);
+                Vec::new()
+            }
+        };
+        match function.entry {
+            Entry::Start => self.body(function.body.clone()),
+            Entry::Resume(_, _, _) => {
+                let message = format!("{}: coroutines are outside v0", self.f.name);
+                self.unsupported.push(message);
+                self.line("trap;");
+            }
+        }
+        self.line("trap;");
+        self.line("ret;");
+
+        let mut t = String::new();
+        t.push_str(format!("// {}\n", self.f.name).as_str());
+        t.push_str(self.insts[index].proto.as_str());
+        t.push_str("\n{\n");
+        let frame = (self.f.frame_max + 15) / 16 * 16;
+        if frame > 0 {
+            t.push_str(format!("    .local .align 16 .b8 __frame[{}];\n", frame).as_str());
+        }
+        let mut kind = 0;
+        while kind < 6 {
+            if self.f.counts[kind] > 0 {
+                t.push_str(format!("    .reg {} {}<{}>;\n", DECLARED[kind], PREFIX[kind], self.f.counts[kind]).as_str());
+            }
+            kind += 1;
+        }
+        if frame > 0 {
+            t.push_str("    mov.u64 %rd0, __frame;\n    cvta.local.u64 %rd0, %rd0;\n");
+        }
+        let mut position = 0;
+        while position < prologue.len() {
+            t.push_str("    ");
+            t.push_str(prologue[position].as_str());
+            t.push('\n');
+            position += 1;
+        }
+        position = 0;
+        while position < self.f.lines.len() {
+            let text = self.f.lines[position].as_str();
+            if text.ends_with(":") {
+                t.push_str(text);
+            } else {
+                t.push_str("    ");
+                t.push_str(text);
+            }
+            t.push('\n');
+            position += 1;
+        }
+        t.push_str("}\n");
+        self.bodies.push(t);
+        self.f = saved;
+    }
+
+    /// Opens the function: locals for its parameters, loaded from .param space, and variables.
+    fn prepare(&mut self, index: usize, args: &Vec<Concrete>) -> Lower<Vec<String>> {
+        let id = self.insts[index].id;
+        let function = match self.program.function(id) {
+            Some(function) => function,
+            None => return no("no body"),
+        };
+        let env = match self.types.instantiate(&function.generics, args.as_slice()) {
+            Ok(env) => env,
+            Err(_) => return no("a function's generic arguments do not fit"),
+        };
+        self.f.env = Some(env);
+        let mut position: usize = 0;
+        for parameter in function.parameters.clone() {
+            let concrete = self.resolve(parameter)?;
+            self.add_local(concrete)?;
+            let slot = self.f.locals[position];
+            match slot.kind {
+                Kind::Zero => {}
+                Kind::Mem => {
+                    let from = format!("p{}", position);
+                    self.copy_bytes(".param", from.as_str(), 0, "", "%rd0", slot.frame, slot.size, slot.align);
+                }
+                kind => {
+                    let reg = self.name_of(kind, slot.reg);
+                    self.line(format!("ld.param.{} {}, [p{}];", bits_type(kind), reg, position).as_str());
+                }
+            }
+            position += 1;
+        }
+        for variable in function.variables.clone() {
+            let concrete = self.resolve(variable)?;
+            self.add_local(concrete)?;
+        }
+        // The loads above went to the body's lines; move them to the prologue.
+        let lines = std::mem::replace(&mut self.f.lines, Vec::new());
+        Ok(lines)
+    }
+
+    fn add_local(&mut self, ty: Concrete) -> Lower<()> {
+        let info = self.info(ty)?;
+        let mut reg = 0;
+        let mut frame = 0;
+        match info.kind {
+            Kind::Zero => {}
+            Kind::Mem => frame = self.frame_alloc(info.size, info.align)?,
+            kind => reg = self.new_reg(kind),
+        }
+        self.f.locals.push(Slot {
+            kind: info.kind,
+            size: info.size,
+            align: info.align,
+            reg,
+            frame,
+            ty,
+        });
+        Ok(())
+    }
+
+    fn frame_alloc(&mut self, size: u64, align: u64) -> Lower<u64> {
+        let align = if align == 0 { 1 } else { align };
+        if align > 16 {
+            return no("a value aligned to more than 16 bytes");
+        }
+        let start = (self.f.frame_top + align - 1) / align * align;
+        self.f.frame_top = start + size;
+        if self.f.frame_top > self.f.frame_max {
+            self.f.frame_max = self.f.frame_top;
+        }
+        Ok(start)
+    }
+
+    // ---------------------------------------------------------------- registers and lines
+
+    fn line(&mut self, text: &str) {
+        self.f.lines.push(String::from(text));
+    }
+
+    fn label(&mut self) -> u32 {
+        self.f.labels += 1;
+        self.f.labels
+    }
+
+    fn new_reg(&mut self, kind: Kind) -> u32 {
+        let class = class_index(kind);
+        let number = self.f.counts[class];
+        self.f.counts[class] += 1;
+        number
+    }
+
+    fn name_of(&self, kind: Kind, number: u32) -> String {
+        format!("{}{}", PREFIX[class_index(kind)], number)
+    }
+
+    fn temp(&mut self, kind: Kind) -> String {
+        let number = self.new_reg(kind);
+        self.name_of(kind, number)
+    }
+
+    fn pred(&mut self) -> String {
+        let number = self.f.counts[RPRED];
+        self.f.counts[RPRED] += 1;
+        format!("%p{}", number)
+    }
+
+    fn reg16(&mut self) -> String {
+        let number = self.f.counts[R16];
+        self.f.counts[R16] += 1;
+        format!("%rs{}", number)
+    }
+
+    fn slot(&self, local: Local) -> Lower<Slot> {
+        if (local as usize) < self.f.locals.len() {
+            Ok(self.f.locals[local as usize])
+        } else {
+            no("a local is out of range")
+        }
+    }
+
+    fn local_reg(&self, local: Local) -> Lower<String> {
+        let slot = self.slot(local)?;
+        match slot.kind {
+            Kind::Zero | Kind::Mem => no("a local in memory is used as a scalar"),
+            kind => Ok(self.name_of(kind, slot.reg)),
+        }
+    }
+
+    // ---------------------------------------------------------------- operands
+
+    fn operand_type(&self, operand: Operand) -> Lower<Concrete> {
+        match operand {
+            Operand::Copy(local) => Ok(self.slot(local)?.ty),
+            Operand::Constant(ty, _) => self.resolve(ty),
+            Operand::WideConstant(ty, _) => self.resolve(ty),
+        }
+    }
+
+    fn operand_scalar(&self, operand: Operand) -> Lower<Scalar> {
+        let ty = self.operand_type(operand)?;
+        self.scalar(ty)
+    }
+
+    /// A register holding a scalar operand.
+    fn value(&mut self, operand: Operand) -> Lower<String> {
+        match operand {
+            Operand::Copy(local) => self.local_reg(local),
+            Operand::Constant(ty, bits) => {
+                let scalar = self.scalar_of_ty(ty)?;
+                self.constant(scalar, bits as u128)
+            }
+            Operand::WideConstant(ty, bits) => {
+                let scalar = self.scalar_of_ty(ty)?;
+                self.constant(scalar, bits)
+            }
+        }
+    }
+
+    fn constant(&mut self, scalar: Scalar, bits: u128) -> Lower<String> {
+        let kind = kind_of(scalar);
+        let reg = match kind {
+            Kind::Zero | Kind::Mem => return no("a constant in memory is used as a scalar"),
+            kind => self.temp(kind),
+        };
+        let literal = match kind {
+            Kind::B32 => hex32(canonical(scalar, bits)),
+            Kind::B64 => hex64(bits as u64),
+            Kind::F32 => format!("0f{:08x}", bits as u32),
+            _ => format!("0d{:016x}", bits as u64),
+        };
+        self.line(format!("mov.{} {}, {};", bits_type(kind), reg, literal).as_str());
+        Ok(reg)
+    }
+
+    /// The generic address of a value in memory: a base register and a constant offset.
+    fn address(&mut self, operand: Operand) -> Lower<(String, u64)> {
+        match operand {
+            Operand::Copy(local) => {
+                let slot = self.slot(local)?;
+                match slot.kind {
+                    Kind::Mem | Kind::Zero => Ok((String::from("%rd0"), slot.frame)),
+                    _ => no("a scalar is read as a value in memory"),
+                }
+            }
+            Operand::Constant(ty, bits) => self.constant_in_memory(ty, bits as u128),
+            Operand::WideConstant(ty, bits) => self.constant_in_memory(ty, bits),
+        }
+    }
+
+    /// A constant aggregate or wide integer, written to a fresh frame slot.
+    fn constant_in_memory(&mut self, ty: Ty, bits: u128) -> Lower<(String, u64)> {
+        let concrete = self.resolve(ty)?;
+        let info = self.info(concrete)?;
+        let at = self.frame_alloc(info.size, info.align)?;
+        let is_int = match self.types.view(concrete) {
+            View::Scalar(_) => true,
+            _ => false,
+        };
+        if is_int && info.size == 16 {
+            let lo = self.temp(Kind::B64);
+            let hi = self.temp(Kind::B64);
+            self.line(format!("mov.b64 {}, {};", lo, hex64(bits as u64)).as_str());
+            self.line(format!("mov.b64 {}, {};", hi, hex64((bits >> 64) as u64)).as_str());
+            self.line(format!("st.u64 [%rd0+{}], {};", at, lo).as_str());
+            self.line(format!("st.u64 [%rd0+{}], {};", at + 8, hi).as_str());
+        } else if bits == 0 {
+            self.zero_bytes("%rd0", at, info.size, info.align);
+        } else {
+            return no("an aggregate constant with bits");
+        }
+        Ok((String::from("%rd0"), at))
+    }
+
+    // ---------------------------------------------------------------- memory
+
+    /// Copies bytes in the widest pieces that the alignment allows. A space is "" (generic) or
+    /// ".param", whose base is the name of a .param variable.
+    fn copy_bytes(&mut self, from_space: &str, from: &str, from_at: u64, to_space: &str, to: &str, to_at: u64, size: u64, align: u64) {
+        let mut at = 0;
+        while at < size {
+            let w = chunk(align, size, at);
+            let (kind, ty) = match w {
+                8 => (Kind::B64, "u64"),
+                4 => (Kind::B32, "u32"),
+                2 => (Kind::B32, "u16"),
+                _ => (Kind::B32, "u8"),
+            };
+            let reg = self.temp(kind);
+            let source = ref_text(from, from_at + at);
+            let target = ref_text(to, to_at + at);
+            self.line(format!("ld{}.{} {}, {};", from_space, ty, reg, source).as_str());
+            self.line(format!("st{}.{} {}, {};", to_space, ty, target, reg).as_str());
+            at += w;
+        }
+    }
+
+    fn zero_bytes(&mut self, to: &str, to_at: u64, size: u64, align: u64) {
+        let mut at = 0;
+        while at < size {
+            let w = chunk(align, size, at);
+            let ty = match w {
+                8 => "u64",
+                4 => "u32",
+                2 => "u16",
+                _ => "u8",
+            };
+            let target = ref_text(to, to_at + at);
+            let reg = if w == 8 { self.temp(Kind::B64) } else { self.temp(Kind::B32) };
+            let bits = if w == 8 { "b64" } else { "b32" };
+            self.line(format!("mov.{} {}, 0;", bits, reg).as_str());
+            self.line(format!("st.{} {}, {};", ty, target, reg).as_str());
+            at += w;
+        }
+    }
+
+    fn load_scalar(&mut self, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
+        let suffix = memory_suffix(scalar)?;
+        let at = ref_text(base, offset);
+        self.line(format!("ld.{} {}, {};", suffix, reg, at).as_str());
+        Ok(())
+    }
+
+    fn store_scalar(&mut self, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
+        let suffix = match memory_suffix(scalar)? {
+            "s8" => "u8",
+            "s16" => "u16",
+            "s32" => "u32",
+            "s64" => "u64",
+            other => other,
+        };
+        let at = ref_text(base, offset);
+        self.line(format!("st.{} {}, {};", suffix, at, reg).as_str());
+        Ok(())
+    }
+
+    /// Writes an operand of type `ty` to memory.
+    fn store_operand(&mut self, operand: Operand, ty: Concrete, base: &str, offset: u64) -> Lower<()> {
+        let info = self.info(ty)?;
+        match info.kind {
+            Kind::Zero => Ok(()),
+            Kind::Mem => {
+                let (from, at) = self.address(operand)?;
+                self.copy_bytes("", from.as_str(), at, "", base, offset, info.size, info.align);
+                Ok(())
+            }
+            _ => {
+                let scalar = self.scalar(ty)?;
+                let reg = self.value(operand)?;
+                self.store_scalar(reg.as_str(), scalar, base, offset)
+            }
+        }
+    }
+
+    /// Reads a value of type `ty` from memory into a local.
+    fn load_into(&mut self, target: Local, ty: Concrete, base: &str, offset: u64) -> Lower<()> {
+        let slot = self.slot(target)?;
+        let info = self.info(ty)?;
+        match slot.kind {
+            Kind::Zero => Ok(()),
+            Kind::Mem => {
+                self.copy_bytes("", base, offset, "", "%rd0", slot.frame, info.size, info.align);
+                Ok(())
+            }
+            kind => {
+                let scalar = self.scalar(ty)?;
+                let reg = self.name_of(kind, slot.reg);
+                self.load_scalar(reg.as_str(), scalar, base, offset)
+            }
+        }
+    }
+
+    /// A place's address: a base register and a constant offset, and its type.
+    fn place(&mut self, place: &Place<'_>) -> Lower<(String, u64, Concrete)> {
+        let mut base = self.value(place.pointer)?;
+        let mut copied = false;
+        let mut ty = self.resolve(place.ty)?;
+        let mut offset: u64 = 0;
+        for projection in place.projections.clone() {
+            match projection {
+                Projection::Field(variant, index) => {
+                    let (more, field) = self.field(ty, variant, index as u64)?;
+                    offset = offset.wrapping_add(more);
+                    ty = field;
+                }
+                Projection::Element(index) => {
+                    let (element, count) = match self.types.view(ty) {
+                        View::Array(element, count) => (element, count),
+                        View::Simd(element, count) => (element, count),
+                        _ => return no("an index into a type that is not an array"),
+                    };
+                    let _ = count;
+                    let size = self.info(element)?.size;
+                    self.scaled(index, size, &mut base, &mut copied, &mut offset)?;
+                    ty = element;
+                }
+                Projection::Further(count) => {
+                    let size = self.info(ty)?.size;
+                    self.scaled(count, size, &mut base, &mut copied, &mut offset)?;
+                }
+                Projection::Unaligned => {}
+            }
+        }
+        Ok((base, offset, ty))
+    }
+
+    fn scaled(&mut self, count: Operand, size: u64, base: &mut String, copied: &mut bool, offset: &mut u64) -> Lower<()> {
+        match count {
+            Operand::Constant(_, bits) => {
+                *offset = offset.wrapping_add(bits.wrapping_mul(size));
+                Ok(())
+            }
+            _ => {
+                if size == 0 {
+                    return Ok(());
+                }
+                let reg = self.value(count)?;
+                let scalar = self.operand_scalar(count)?;
+                let wide = if kind_of(scalar) == Kind::B64 {
+                    reg
+                } else {
+                    let t = self.temp(Kind::B64);
+                    let from = if is_signed(scalar) { "s32" } else { "u32" };
+                    let to = if is_signed(scalar) { "s64" } else { "u64" };
+                    self.line(format!("cvt.{}.{} {}, {};", to, from, t, reg).as_str());
+                    t
+                };
+                let next = self.temp(Kind::B64);
+                self.line(format!("mad.lo.u64 {}, {}, {}, {};", next, wide, size, base).as_str());
+                *base = next;
+                *copied = true;
+                Ok(())
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- enums
+
+    /// The variant of an enum value in memory, as a u32 register.
+    fn variant_at(&mut self, base: &str, offset: u64, ty: Concrete) -> Lower<String> {
+        self.info(ty)?;
+        let mut tags: Vec<(u32, u64)> = Vec::new();
+        let (count, untagged, tag_offset, tag_size) = match self.types.try_shape(ty) {
+            Some(shape) => {
+                let count = shape.variant_count();
+                let mut variant = 0;
+                while variant < count {
+                    match shape.tag_of_variant(variant) {
+                        Some(number) => tags.push((variant, number)),
+                        None => {}
+                    }
+                    variant += 1;
+                }
+                (count, shape.untagged(), shape.tag().offset(), shape.tag().size())
+            }
+            None => return no("a type has no variants"),
+        };
+        let _ = count;
+        let result = self.temp(Kind::B32);
+        let otherwise = match untagged {
+            Some(variant) => variant,
+            None => 0,
+        };
+        self.line(format!("mov.b32 {}, {};", result, otherwise).as_str());
+        if tags.is_empty() {
+            return Ok(result);
+        }
+        let (kind, load) = match tag_size {
+            1 => (Kind::B32, "u8"),
+            2 => (Kind::B32, "u16"),
+            4 => (Kind::B32, "u32"),
+            8 => (Kind::B64, "u64"),
+            _ => return no("a tag of an odd size"),
+        };
+        let tag = self.temp(kind);
+        let at = ref_text(base, offset + tag_offset);
+        self.line(format!("ld.{} {}, {};", load, tag, at).as_str());
+        let mut index = 0;
+        while index < tags.len() {
+            let (variant, number) = tags[index];
+            let p = self.pred();
+            if kind == Kind::B64 {
+                self.line(format!("setp.eq.u64 {}, {}, {};", p, tag, hex64(number)).as_str());
+            } else {
+                self.line(format!("setp.eq.u32 {}, {}, {};", p, tag, hex32(number)).as_str());
+            }
+            self.line(format!("selp.b32 {}, {}, {}, {};", result, variant, result, p).as_str());
+            index += 1;
+        }
+        Ok(result)
+    }
+
+    fn write_tag(&mut self, base: &str, offset: u64, ty: Concrete, variant: u32) -> Lower<()> {
+        let found = match self.types.try_shape(ty) {
+            Some(shape) => match shape.tag_of_variant(variant) {
+                Some(number) => Some((number, shape.tag().offset(), shape.tag().size())),
+                None => None,
+            },
+            None => None,
+        };
+        let (number, tag_offset, tag_size) = match found {
+            Some(found) => found,
+            None => return Ok(()),
+        };
+        let at = ref_text(base, offset + tag_offset);
+        if tag_size == 8 {
+            let reg = self.temp(Kind::B64);
+            self.line(format!("mov.b64 {}, {};", reg, hex64(number)).as_str());
+            self.line(format!("st.u64 {}, {};", at, reg).as_str());
+            return Ok(());
+        }
+        let store = match tag_size {
+            1 => "u8",
+            2 => "u16",
+            4 => "u32",
+            _ => return no("a tag of an odd size"),
+        };
+        let reg = self.temp(Kind::B32);
+        self.line(format!("mov.b32 {}, {};", reg, hex32(number)).as_str());
+        self.line(format!("st.{} {}, {};", store, at, reg).as_str());
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- statements
+
+    fn body(&mut self, body: Body<'_>) {
+        for statement in body {
+            self.guarded(&statement);
+        }
+    }
+
+    fn guarded(&mut self, statement: &Statement<'_>) {
+        let mark = self.f.lines.len();
+        let control = self.f.control.len();
+        match self.statement(statement) {
+            Ok(()) => {}
+            Err(reason) => {
+                self.f.lines.truncate(mark);
+                self.f.control.truncate(control);
+                self.line("trap;");
+                let message = format!("{}: {}", self.f.name, reason);
+                self.unsupported.push(message);
+            }
+        }
+    }
+
+    fn statement(&mut self, statement: &Statement<'_>) -> Lower<()> {
+        match statement {
+            Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
+            Statement::Store(place, source) => {
+                let (base, offset, ty) = self.place(place)?;
+                self.store_operand(*source, ty, base.as_str(), offset)
+            }
+            Statement::Call(target, callee, operands) => self.call(*target, callee, operands),
+            Statement::WithStorage(target, ty, body) => {
+                let concrete = self.resolve(*ty)?;
+                let info = self.info(concrete)?;
+                let saved = self.f.frame_top;
+                let at = self.frame_alloc(info.size, info.align)?;
+                let reg = self.local_reg(*target)?;
+                self.line(format!("add.u64 {}, %rd0, {};", reg, at).as_str());
+                self.body(body.clone());
+                self.f.frame_top = saved;
+                Ok(())
+            }
+            Statement::Cond(test, on_true, on_false) => {
+                let reg = self.value(*test)?;
+                let p = self.pred();
+                let otherwise = self.label();
+                let done = self.label();
+                self.line(format!("setp.ne.u32 {}, {}, 0;", p, reg).as_str());
+                self.line(format!("@!{} bra $L{};", p, otherwise).as_str());
+                self.f.control.push(Ctl::Other);
+                self.body(on_true.clone());
+                self.line(format!("bra $L{};", done).as_str());
+                self.line(format!("$L{}:", otherwise).as_str());
+                self.body(on_false.clone());
+                self.line(format!("$L{}:", done).as_str());
+                self.f.control.pop();
+                Ok(())
+            }
+            Statement::Switch(source, arms, otherwise) => self.switch(*source, arms, otherwise),
+            Statement::Block(body) => {
+                let end = self.label();
+                self.f.control.push(Ctl::Block(end));
+                self.body(body.clone());
+                self.f.control.pop();
+                self.line(format!("$L{}:", end).as_str());
+                Ok(())
+            }
+            Statement::Loop(body) => {
+                let top = self.label();
+                self.line(format!("$L{}:", top).as_str());
+                self.f.control.push(Ctl::Loop(top));
+                self.body(body.clone());
+                self.f.control.pop();
+                self.line(format!("bra $L{};", top).as_str());
+                Ok(())
+            }
+            Statement::Exit(depth) => {
+                let mut wanted = *depth;
+                let mut position = self.f.control.len();
+                while position > 0 {
+                    position -= 1;
+                    match self.f.control[position] {
+                        Ctl::Other => {}
+                        Ctl::Block(end) => {
+                            if wanted == 0 {
+                                self.line(format!("bra $L{};", end).as_str());
+                                return Ok(());
+                            }
+                            wanted -= 1;
+                        }
+                        Ctl::Loop(top) => {
+                            if wanted == 0 {
+                                self.line(format!("bra $L{};", top).as_str());
+                                return Ok(());
+                            }
+                            wanted -= 1;
+                        }
+                    }
+                }
+                no("an exit leaves the function")
+            }
+            Statement::Return(source) => self.return_(*source),
+            Statement::Abort(kind) => {
+                let _ = match kind {
+                    AbortKind::UserAbort => 0,
+                    _ => 1,
+                };
+                self.line("trap;");
+                Ok(())
+            }
+            Statement::Unreachable => {
+                self.line("trap;");
+                Ok(())
+            }
+            Statement::Vector(_, _) => no("vector operations are outside v0"),
+            Statement::Bulk(_, _, _) => no("bulk operations are outside v0"),
+            Statement::ReadConstant(_, _, _, _) => no("reading a witness's constant is outside v0"),
+            Statement::WithWitness(_, _, _, _, _) => no("opening a table is outside v0"),
+            Statement::Label(_) => no("coroutines are outside v0"),
+        }
+    }
+
+    fn return_(&mut self, source: Operand) -> Lower<()> {
+        let result = self.f.result;
+        match result.kind {
+            Kind::Zero => {}
+            Kind::Mem => {
+                let (from, at) = self.address(source)?;
+                self.copy_bytes("", from.as_str(), at, ".param", "retval", 0, result.size, result.align);
+            }
+            kind => {
+                let reg = self.value(source)?;
+                self.line(format!("st.param.{} [retval], {};", bits_type(kind), reg).as_str());
+            }
+        }
+        self.line("ret;");
+        Ok(())
+    }
+
+    fn switch(&mut self, source: Operand, arms: &List<'_, Arm<'_>>, otherwise: &Body<'_>) -> Lower<()> {
+        let scalar = self.operand_scalar(source)?;
+        let kind = kind_of(scalar);
+        if kind != Kind::B32 && kind != Kind::B64 {
+            return no("a switch on a value that is not an integer of 64 bits or fewer");
+        }
+        let reg = self.value(source)?;
+        let w = width(scalar);
+        let done = self.label();
+        let other = self.label();
+        let mut targets: Vec<u32> = Vec::new();
+        for arm in arms.clone() {
+            let target = self.label();
+            targets.push(target);
+            for key in arm.keys.clone() {
+                let key = if w < 128 { key & ((1u128 << w) - 1) } else { key };
+                let p = self.pred();
+                if kind == Kind::B64 {
+                    self.line(format!("setp.eq.b64 {}, {}, {};", p, reg, hex64(key as u64)).as_str());
+                } else {
+                    self.line(format!("setp.eq.b32 {}, {}, {};", p, reg, hex32(canonical(scalar, key))).as_str());
+                }
+                self.line(format!("@{} bra $L{};", p, target).as_str());
+            }
+        }
+        self.line(format!("bra $L{};", other).as_str());
+        self.f.control.push(Ctl::Other);
+        let mut index = 0;
+        for arm in arms.clone() {
+            self.line(format!("$L{}:", targets[index]).as_str());
+            self.body(arm.body.clone());
+            self.line(format!("bra $L{};", done).as_str());
+            index += 1;
+        }
+        self.line(format!("$L{}:", other).as_str());
+        self.body(otherwise.clone());
+        self.f.control.pop();
+        self.line(format!("$L{}:", done).as_str());
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- calls
+
+    fn known_all(&self, sources: &List<'_, GenericArg>) -> Lower<Vec<Concrete>> {
+        let mut found: Vec<Concrete> = Vec::new();
+        for source in sources.clone() {
+            match source {
+                GenericArg::Known(term) => found.push(self.lookup(term)?),
+                _ => return no("a generic argument read from a table is outside v0"),
+            }
+        }
+        Ok(found)
+    }
+
+    fn call(&mut self, target: Local, callee: &FunctionRef<'_>, operands: &List<'_, Operand>) -> Lower<()> {
+        let (id, generic) = match callee {
+            FunctionRef::Function(id, generic) => (*id, generic),
+            FunctionRef::Method(_, _, _, _) => return no("method calls through a witness are outside v0"),
+            FunctionRef::Indirect(_) => return no("calls through a pointer are outside v0"),
+            FunctionRef::IndirectC(_) => return no("foreign functions can't run on the GPU"),
+        };
+        let args = self.known_all(generic)?;
+        let index = self.instance(id, args)?;
+        let params = self.insts[index].params.clone();
+        let result = self.insts[index].result;
+        let name = self.insts[index].name.clone();
+        let mut sources: Vec<Operand> = Vec::new();
+        for operand in operands.clone() {
+            sources.push(operand);
+        }
+        if sources.len() != params.len() {
+            return no("a call with the wrong number of arguments");
+        }
+        // Scalars are read before the scope opens, so constants get their registers first.
+        let mut regs: Vec<String> = Vec::new();
+        let mut position = 0;
+        while position < sources.len() {
+            match params[position].kind {
+                Kind::Zero | Kind::Mem => regs.push(String::new()),
+                _ => {
+                    let reg = self.value(sources[position])?;
+                    regs.push(reg);
+                }
+            }
+            position += 1;
+        }
+        let mut addresses: Vec<(String, u64)> = Vec::new();
+        position = 0;
+        while position < sources.len() {
+            if params[position].kind == Kind::Mem {
+                let found = self.address(sources[position])?;
+                addresses.push(found);
+            } else {
+                addresses.push((String::new(), 0));
+            }
+            position += 1;
+        }
+        self.line("{");
+        let mut list = String::new();
+        position = 0;
+        while position < sources.len() {
+            let p = params[position];
+            let arg = format!("a{}", position);
+            match p.kind {
+                Kind::Zero => {}
+                Kind::Mem => {
+                    self.line(format!(".param .align {} .b8 {}[{}];", p.align, arg, p.size).as_str());
+                    let (from, at) = addresses[position].clone();
+                    self.copy_bytes("", from.as_str(), at, ".param", arg.as_str(), 0, p.size, p.align);
+                }
+                kind => {
+                    self.line(format!(".param {} {};", param_type(kind), arg).as_str());
+                    self.line(format!("st.param.{} [{}], {};", bits_type(kind), arg, regs[position]).as_str());
+                }
+            }
+            if p.kind != Kind::Zero {
+                if !list.is_empty() {
+                    list.push_str(", ");
+                }
+                list.push_str(arg.as_str());
+            }
+            position += 1;
+        }
+        let slot = self.slot(target)?;
+        match result.kind {
+            Kind::Zero => self.line(format!("call {}, ({});", name, list).as_str()),
+            Kind::Mem => {
+                self.line(format!(".param .align {} .b8 r[{}];", result.align, result.size).as_str());
+                self.line(format!("call (r), {}, ({});", name, list).as_str());
+                if slot.kind == Kind::Mem {
+                    self.copy_bytes(".param", "r", 0, "", "%rd0", slot.frame, result.size, result.align);
+                }
+            }
+            kind => {
+                self.line(format!(".param {} r;", param_type(kind)).as_str());
+                self.line(format!("call (r), {}, ({});", name, list).as_str());
+                if slot.kind == kind {
+                    let reg = self.name_of(kind, slot.reg);
+                    self.line(format!("ld.param.{} {}, [r];", bits_type(kind), reg).as_str());
+                }
+            }
+        }
+        self.line("}");
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- rvalues
+
+    fn assign(&mut self, target: Local, rvalue: &Rvalue<'_>) -> Lower<()> {
+        let slot = self.slot(target)?;
+        if slot.kind == Kind::Zero {
+            return match rvalue {
+                Rvalue::Load(place) => {
+                    self.place(place)?;
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+        match rvalue {
+            Rvalue::Operand(source) => match slot.kind {
+                Kind::Mem => {
+                    let (from, at) = self.address(*source)?;
+                    if from.as_str() == "%rd0" && at == slot.frame {
+                        return Ok(());
+                    }
+                    self.copy_bytes("", from.as_str(), at, "", "%rd0", slot.frame, slot.size, slot.align);
+                    Ok(())
+                }
+                kind => {
+                    let reg = self.value(*source)?;
+                    let to = self.name_of(kind, slot.reg);
+                    self.line(format!("mov.{} {}, {};", bits_type(kind), to, reg).as_str());
+                    Ok(())
+                }
+            },
+            Rvalue::Unary(operator, ty, source) => {
+                let scalar = self.scalar_of_ty(*ty)?;
+                let reg = self.unary(*operator, scalar, *source)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::Binary(operator, ty, left, right) => {
+                let scalar = self.scalar_of_ty(*ty)?;
+                if is_wide(scalar) && !is_comparison(*operator) {
+                    return self.wide_binary(*operator, scalar, *left, *right, slot);
+                }
+                let reg = self.binary(*operator, scalar, *left, *right)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::MulAdd(_, ty, a, b, c) => {
+                let scalar = self.scalar_of_ty(*ty)?;
+                let format = match scalar {
+                    Scalar::Float(format) => format,
+                    _ => return no("a fused multiply-add on integers"),
+                };
+                let (ra, rb, rc) = (self.value(*a)?, self.value(*b)?, self.value(*c)?);
+                let kind = kind_of(scalar);
+                let out = self.temp(kind);
+                self.line(format!("fma.rn.{} {}, {}, {}, {};", float_suffix(format), out, ra, rb, rc).as_str());
+                self.set(target, out.as_str())
+            }
+            Rvalue::Cast(from, to, source) => self.cast(*from, *to, *source, slot, false),
+            Rvalue::TruncatingCast(from, to, source) => self.cast(*from, *to, *source, slot, true),
+            Rvalue::RoundingCast(_, from, to, source) => self.cast(*from, *to, *source, slot, false),
+            Rvalue::SaturatingCast(from, to, source) => {
+                let origin = self.scalar_of_ty(*from)?;
+                let goal = self.scalar_of_ty(*to)?;
+                let format = match origin {
+                    Scalar::Float(format) => format,
+                    _ => return no("a saturating cast from an integer is outside v0"),
+                };
+                let reg = self.value(*source)?;
+                let out = self.temp(kind_of(goal));
+                let suffix = match memory_suffix(goal)? {
+                    "f32" | "f64" => return no("a saturating cast to a float"),
+                    other => other,
+                };
+                if width(goal) < 32 {
+                    // Into a 16-bit register at the target's width, which clamps; then widen.
+                    let narrow = self.reg16();
+                    self.line(format!("cvt.rzi.sat.{}.{} {}, {};", suffix, float_suffix(format), narrow, reg).as_str());
+                    let widen = if is_signed(goal) { "cvt.s32.s16" } else { "cvt.u32.u16" };
+                    self.line(format!("{} {}, {};", widen, out, narrow).as_str());
+                } else {
+                    self.line(format!("cvt.rzi.sat.{}.{} {}, {};", suffix, float_suffix(format), out, reg).as_str());
+                }
+                self.set(target, out.as_str())
+            }
+            Rvalue::BitCast(_, _, source) => {
+                let reg = self.value(*source)?;
+                let kind = slot.kind;
+                let to = self.name_of(kind, slot.reg);
+                let bits = if kind == Kind::B64 || kind == Kind::F64 { "b64" } else { "b32" };
+                self.line(format!("mov.{} {}, {};", bits, to, reg).as_str());
+                Ok(())
+            }
+            Rvalue::ChooseBits(_, source) => {
+                // A NaN may take any bits, and the register's are among them.
+                let reg = self.value(*source)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::Construct(ty, variant, sources) => {
+                let concrete = self.resolve(*ty)?;
+                let info = self.info(concrete)?;
+                if info.kind != Kind::Mem {
+                    // A one-field value that is a scalar.
+                    let mut index = 0;
+                    for source in sources.clone() {
+                        if index == 0 {
+                            let reg = self.value(source)?;
+                            self.set(target, reg.as_str())?;
+                        }
+                        index += 1;
+                    }
+                    return Ok(());
+                }
+                let mut aliased = false;
+                for source in sources.clone() {
+                    if source == Operand::Copy(target) {
+                        aliased = true;
+                    }
+                }
+                let at = if aliased { self.frame_alloc(info.size, info.align)? } else { slot.frame };
+                let mut index: u64 = 0;
+                for source in sources.clone() {
+                    let (offset, field) = self.field(concrete, *variant, index)?;
+                    self.store_operand(source, field, "%rd0", at + offset)?;
+                    index += 1;
+                }
+                self.write_tag("%rd0", at, concrete, *variant)?;
+                if aliased {
+                    self.copy_bytes("", "%rd0", at, "", "%rd0", slot.frame, info.size, info.align);
+                }
+                Ok(())
+            }
+            Rvalue::Extract(source, variant, index) => {
+                let ty = self.operand_type(*source)?;
+                let (offset, field) = self.field(ty, *variant, *index as u64)?;
+                let (base, at) = self.address(*source)?;
+                self.load_into(target, field, base.as_str(), at + offset)
+            }
+            Rvalue::VariantOf(source) => {
+                let ty = self.operand_type(*source)?;
+                let (base, at) = self.address(*source)?;
+                let reg = self.variant_at(base.as_str(), at, ty)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::Load(place) => {
+                let (base, offset, ty) = self.place(place)?;
+                self.load_into(target, ty, base.as_str(), offset)
+            }
+            Rvalue::AddressOf(place) => {
+                let (base, offset, _) = self.place(place)?;
+                let out = self.temp(Kind::B64);
+                self.line(format!("add.u64 {}, {}, {};", out, base, offset).as_str());
+                self.set(target, out.as_str())
+            }
+            Rvalue::VariantAt(place) => {
+                let (base, offset, ty) = self.place(place)?;
+                let reg = self.variant_at(base.as_str(), offset, ty)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::SizeOf(ty) => {
+                let concrete = self.resolve(*ty)?;
+                let size = self.info(concrete)?.size;
+                let reg = self.constant(Scalar::Int(IntTy::U64), size as u128)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::AlignOf(ty) => {
+                let concrete = self.resolve(*ty)?;
+                let align = self.info(concrete)?.align;
+                let reg = self.constant(Scalar::Int(IntTy::U64), align as u128)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::ConstValue(index) => {
+                let concrete = self.lookup(*index)?;
+                let number = match self.types.view(concrete) {
+                    View::Const(number) => number,
+                    _ => return no("a term is not a number"),
+                };
+                let reg = self.constant(Scalar::Int(IntTy::U64), number as u128)?;
+                self.set(target, reg.as_str())
+            }
+            Rvalue::StaticPointer(id) => {
+                let name = self.static_name(*id)?;
+                let out = self.temp(Kind::B64);
+                self.line(format!("mov.u64 {}, {};", out, name).as_str());
+                self.line(format!("cvta.global.u64 {}, {};", out, out).as_str());
+                self.set(target, out.as_str())
+            }
+            Rvalue::Intrinsic(intrinsic, operands) => self.intrinsic(target, intrinsic, operands),
+            _ => no("this rvalue is outside v0"),
+        }
+    }
+
+    /// Moves a register into a scalar local.
+    fn set(&mut self, target: Local, reg: &str) -> Lower<()> {
+        let slot = self.slot(target)?;
+        match slot.kind {
+            Kind::Zero => Ok(()),
+            Kind::Mem => no("a scalar is assigned to a value in memory"),
+            kind => {
+                let to = self.name_of(kind, slot.reg);
+                self.line(format!("mov.{} {}, {};", bits_type(kind), to, reg).as_str());
+                Ok(())
+            }
+        }
+    }
+
+    /// Brings a 32-bit register back to its canonical form for a narrow type.
+    fn normalize(&mut self, reg: &str, scalar: Scalar) {
+        let w = width(scalar);
+        if kind_of(scalar) != Kind::B32 || w >= 32 {
+            return;
+        }
+        if is_signed(scalar) {
+            let shift = 32 - w;
+            self.line(format!("shl.b32 {}, {}, {};", reg, reg, shift).as_str());
+            self.line(format!("shr.s32 {}, {}, {};", reg, reg, shift).as_str());
+        } else {
+            let mask = (1u64 << w) - 1;
+            self.line(format!("and.b32 {}, {}, {};", reg, reg, hex32(mask)).as_str());
+        }
+    }
+
+    fn unary(&mut self, operator: UnaryOp, scalar: Scalar, source: Operand) -> Lower<String> {
+        let reg = self.value(source)?;
+        let kind = kind_of(scalar);
+        match scalar {
+            Scalar::Float(format) => {
+                let f = float_suffix(format);
+                match operator {
+                    UnaryOp::Neg => {
+                        let out = self.temp(kind);
+                        self.line(format!("neg.{} {}, {};", f, out, reg).as_str());
+                        Ok(out)
+                    }
+                    UnaryOp::Abs(_) => {
+                        let out = self.temp(kind);
+                        self.line(format!("abs.{} {}, {};", f, out, reg).as_str());
+                        Ok(out)
+                    }
+                    UnaryOp::Sqrt(_) => {
+                        let out = self.temp(kind);
+                        self.line(format!("sqrt.rn.{} {}, {};", f, out, reg).as_str());
+                        Ok(out)
+                    }
+                    UnaryOp::IsNan => {
+                        let p = self.pred();
+                        let out = self.temp(Kind::B32);
+                        self.line(format!("setp.nan.{} {}, {}, {};", f, p, reg, reg).as_str());
+                        self.line(format!("selp.b32 {}, 1, 0, {};", out, p).as_str());
+                        Ok(out)
+                    }
+                    _ => no("this float operation is outside v0"),
+                }
+            }
+            Scalar::Bool => match operator {
+                UnaryOp::Not => {
+                    let out = self.temp(Kind::B32);
+                    self.line(format!("xor.b32 {}, {}, 1;", out, reg).as_str());
+                    Ok(out)
+                }
+                _ => no("this operation on a bool is outside v0"),
+            },
+            Scalar::Int(_) => {
+                let b = if kind == Kind::B64 { "b64" } else { "b32" };
+                let out = self.temp(kind);
+                match operator {
+                    UnaryOp::Neg => {
+                        let s = if kind == Kind::B64 { "s64" } else { "s32" };
+                        self.line(format!("neg.{} {}, {};", s, out, reg).as_str());
+                    }
+                    UnaryOp::Not => self.line(format!("not.{} {}, {};", b, out, reg).as_str()),
+                    UnaryOp::Abs(_) => {
+                        let s = if kind == Kind::B64 { "s64" } else { "s32" };
+                        self.line(format!("abs.{} {}, {};", s, out, reg).as_str());
+                    }
+                    UnaryOp::CountOnes => {
+                        if kind == Kind::B64 {
+                            let narrow = self.temp(Kind::B32);
+                            self.line(format!("popc.b64 {}, {};", narrow, reg).as_str());
+                            self.line(format!("cvt.u64.u32 {}, {};", out, narrow).as_str());
+                        } else {
+                            let masked = self.temp(Kind::B32);
+                            self.line(format!("mov.b32 {}, {};", masked, reg).as_str());
+                            if width(scalar) < 32 {
+                                let mask = (1u64 << width(scalar)) - 1;
+                                self.line(format!("and.b32 {}, {}, {};", masked, masked, hex32(mask)).as_str());
+                            }
+                            self.line(format!("popc.b32 {}, {};", out, masked).as_str());
+                        }
+                        return Ok(out);
+                    }
+                    UnaryOp::LeadingZeros => {
+                        if kind == Kind::B64 {
+                            let narrow = self.temp(Kind::B32);
+                            self.line(format!("clz.b64 {}, {};", narrow, reg).as_str());
+                            self.line(format!("cvt.u64.u32 {}, {};", out, narrow).as_str());
+                            return Ok(out);
+                        }
+                        let w = width(scalar);
+                        let masked = self.temp(Kind::B32);
+                        self.line(format!("mov.b32 {}, {};", masked, reg).as_str());
+                        if w < 32 {
+                            let mask = (1u64 << w) - 1;
+                            self.line(format!("and.b32 {}, {}, {};", masked, masked, hex32(mask)).as_str());
+                        }
+                        self.line(format!("clz.b32 {}, {};", out, masked).as_str());
+                        if w < 32 {
+                            self.line(format!("sub.u32 {}, {}, {};", out, out, 32 - w).as_str());
+                        }
+                        return Ok(out);
+                    }
+                    _ => return no("this integer operation is outside v0"),
+                }
+                self.normalize(out.as_str(), scalar);
+                Ok(out)
+            }
+            _ => no("an operation on a pointer"),
+        }
+    }
+
+    fn binary(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand) -> Lower<String> {
+        let a = self.value(left)?;
+        let kind = kind_of(scalar);
+        if is_comparison(operator) {
+            let b = self.value(right)?;
+            let p = self.pred();
+            let out = self.temp(Kind::B32);
+            let ty = match scalar {
+                Scalar::Float(format) => float_suffix(format),
+                Scalar::Bool => "u32",
+                Scalar::Pointer => "u64",
+                _ => int_suffix(scalar),
+            };
+            let is_float = matches!(scalar, Scalar::Float(_));
+            let cmp = match operator {
+                BinaryOp::Eq => "eq",
+                // A NaN is unequal to everything, itself included.
+                BinaryOp::Ne => {
+                    if is_float {
+                        "neu"
+                    } else {
+                        "ne"
+                    }
+                }
+                BinaryOp::Lt => "lt",
+                BinaryOp::Le => "le",
+                BinaryOp::Gt => "gt",
+                _ => "ge",
+            };
+            self.line(format!("setp.{}.{} {}, {}, {};", cmp, ty, p, a, b).as_str());
+            self.line(format!("selp.b32 {}, 1, 0, {};", out, p).as_str());
+            return Ok(out);
+        }
+        let b = self.value(right)?;
+        let out = self.temp(kind);
+        match scalar {
+            Scalar::Float(format) => {
+                let f = float_suffix(format);
+                let op = match operator {
+                    BinaryOp::Add(_) => "add.rn",
+                    BinaryOp::Sub(_) => "sub.rn",
+                    BinaryOp::Mul(_) => "mul.rn",
+                    BinaryOp::Div(_) => "div.rn",
+                    _ => return no("this float operation is outside v0"),
+                };
+                self.line(format!("{}.{} {}, {}, {};", op, f, out, a, b).as_str());
+                Ok(out)
+            }
+            Scalar::Bool => {
+                let op = match operator {
+                    BinaryOp::BitAnd => "and",
+                    BinaryOp::BitOr => "or",
+                    BinaryOp::BitXor => "xor",
+                    _ => return no("this operation on bools is outside v0"),
+                };
+                self.line(format!("{}.b32 {}, {}, {};", op, out, a, b).as_str());
+                Ok(out)
+            }
+            Scalar::Int(_) => {
+                let s = int_suffix(scalar);
+                let bits = if kind == Kind::B64 { "b64" } else { "b32" };
+                match operator {
+                    BinaryOp::Add(Mode::Strict) | BinaryOp::Add(Mode::Wrapping) => {
+                        self.line(format!("add.{} {}, {}, {};", s, out, a, b).as_str());
+                    }
+                    BinaryOp::Sub(Mode::Strict) | BinaryOp::Sub(Mode::Wrapping) => {
+                        self.line(format!("sub.{} {}, {}, {};", s, out, a, b).as_str());
+                    }
+                    BinaryOp::Mul(Mode::Strict) | BinaryOp::Mul(Mode::Wrapping) => {
+                        self.line(format!("mul.lo.{} {}, {}, {};", s, out, a, b).as_str());
+                    }
+                    BinaryOp::Div(Mode::Strict) => self.line(format!("div.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::Rem(Mode::Strict) => self.line(format!("rem.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::Min(_) => self.line(format!("min.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::Max(_) => self.line(format!("max.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::BitAnd => self.line(format!("and.{} {}, {}, {};", bits, out, a, b).as_str()),
+                    BinaryOp::BitOr => self.line(format!("or.{} {}, {}, {};", bits, out, a, b).as_str()),
+                    BinaryOp::BitXor => self.line(format!("xor.{} {}, {}, {};", bits, out, a, b).as_str()),
+                    BinaryOp::Shl(Mode::Strict) | BinaryOp::Shl(Mode::Wrapping) => {
+                        let amount = self.shift_amount(right, b.as_str())?;
+                        self.line(format!("shl.{} {}, {}, {};", bits, out, a, amount).as_str());
+                    }
+                    BinaryOp::Shr(Mode::Strict) | BinaryOp::Shr(Mode::Wrapping) => {
+                        let amount = self.shift_amount(right, b.as_str())?;
+                        let shift = if is_signed(scalar) {
+                            if kind == Kind::B64 { "s64" } else { "s32" }
+                        } else if kind == Kind::B64 {
+                            "u64"
+                        } else {
+                            "u32"
+                        };
+                        self.line(format!("shr.{} {}, {}, {};", shift, out, a, amount).as_str());
+                    }
+                    _ => return no("this integer operation is outside v0"),
+                }
+                self.normalize(out.as_str(), scalar);
+                Ok(out)
+            }
+            _ => no("arithmetic on a pointer"),
+        }
+    }
+
+    /// A shift amount as a u32 register. MIR's strict shifts have amounts below the width.
+    fn shift_amount(&mut self, operand: Operand, reg: &str) -> Lower<String> {
+        let scalar = self.operand_scalar(operand)?;
+        match kind_of(scalar) {
+            Kind::B32 => Ok(String::from(reg)),
+            Kind::B64 => {
+                let out = self.temp(Kind::B32);
+                self.line(format!("cvt.u32.u64 {}, {};", out, reg).as_str());
+                Ok(out)
+            }
+            _ => no("a shift amount that is not an integer of 64 bits or fewer"),
+        }
+    }
+
+    // ---------------------------------------------------------------- casts
+
+    fn cast(&mut self, from: Ty, to: Ty, source: Operand, slot: Slot, truncating: bool) -> Lower<()> {
+        let origin = self.scalar_of_ty(from)?;
+        let goal = self.scalar_of_ty(to)?;
+        let _ = truncating;
+        if is_wide(origin) || is_wide(goal) {
+            return self.wide_cast(origin, goal, source, slot);
+        }
+        let reg = self.value(source)?;
+        let kind = kind_of(goal);
+        if slot.kind != kind {
+            return no("a cast's result has another kind than its local");
+        }
+        let to_reg = self.name_of(kind, slot.reg);
+        match (origin, goal) {
+            (Scalar::Float(a), Scalar::Float(b)) => {
+                if a == b {
+                    self.line(format!("mov.{} {}, {};", float_suffix(a), to_reg, reg).as_str());
+                } else if b == Format::Binary32 {
+                    self.line(format!("cvt.rn.f32.f64 {}, {};", to_reg, reg).as_str());
+                } else {
+                    self.line(format!("cvt.f64.f32 {}, {};", to_reg, reg).as_str());
+                }
+                Ok(())
+            }
+            (Scalar::Float(a), _) => {
+                // MIR's plain and rounding casts to an integer take whole numbers that fit.
+                let s = int_suffix(goal);
+                self.line(format!("cvt.rzi.{}.{} {}, {};", s, float_suffix(a), to_reg, reg).as_str());
+                self.normalize(to_reg.as_str(), goal);
+                Ok(())
+            }
+            (_, Scalar::Float(b)) => {
+                let s = int_suffix(origin);
+                self.line(format!("cvt.rn.{}.{} {}, {};", float_suffix(b), s, to_reg, reg).as_str());
+                Ok(())
+            }
+            _ => {
+                let a = kind_of(origin);
+                match (a, kind) {
+                    (Kind::B32, Kind::B32) | (Kind::B64, Kind::B64) => {
+                        self.line(format!("mov.{} {}, {};", bits_type(kind), to_reg, reg).as_str());
+                    }
+                    (Kind::B32, Kind::B64) => {
+                        let conversion = if is_signed(origin) { "cvt.s64.s32" } else { "cvt.u64.u32" };
+                        self.line(format!("{} {}, {};", conversion, to_reg, reg).as_str());
+                    }
+                    (Kind::B64, Kind::B32) => {
+                        self.line(format!("cvt.u32.u64 {}, {};", to_reg, reg).as_str());
+                    }
+                    _ => return no("a cast between these kinds is outside v0"),
+                }
+                self.normalize(to_reg.as_str(), goal);
+                Ok(())
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 128-bit integers
+
+    /// The two halves of a wide value, as .b64 registers.
+    fn halves(&mut self, operand: Operand) -> Lower<(String, String)> {
+        let lo = self.temp(Kind::B64);
+        let hi = self.temp(Kind::B64);
+        match operand {
+            Operand::Constant(_, bits) => {
+                self.line(format!("mov.b64 {}, {};", lo, hex64(bits)).as_str());
+                self.line(format!("mov.b64 {}, 0;", hi).as_str());
+            }
+            Operand::WideConstant(_, bits) => {
+                self.line(format!("mov.b64 {}, {};", lo, hex64(bits as u64)).as_str());
+                self.line(format!("mov.b64 {}, {};", hi, hex64((bits >> 64) as u64)).as_str());
+            }
+            Operand::Copy(_) => {
+                let (base, at) = self.address(operand)?;
+                self.line(format!("ld.u64 {}, {};", lo, ref_text(base.as_str(), at)).as_str());
+                self.line(format!("ld.u64 {}, {};", hi, ref_text(base.as_str(), at + 8)).as_str());
+            }
+        }
+        Ok((lo, hi))
+    }
+
+    fn store_halves(&mut self, slot: Slot, lo: &str, hi: &str) -> Lower<()> {
+        if slot.kind != Kind::Mem || slot.size != 16 {
+            return no("a wide result into a local that is not 16 bytes in memory");
+        }
+        self.line(format!("st.u64 [%rd0+{}], {};", slot.frame, lo).as_str());
+        self.line(format!("st.u64 [%rd0+{}], {};", slot.frame + 8, hi).as_str());
+        Ok(())
+    }
+
+    fn wide_binary(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand, slot: Slot) -> Lower<()> {
+        let (alo, ahi) = self.halves(left)?;
+        let lo = self.temp(Kind::B64);
+        let hi = self.temp(Kind::B64);
+        match operator {
+            BinaryOp::Add(Mode::Strict) | BinaryOp::Add(Mode::Wrapping) => {
+                let (blo, bhi) = self.halves(right)?;
+                self.line(format!("add.cc.u64 {}, {}, {};", lo, alo, blo).as_str());
+                self.line(format!("addc.u64 {}, {}, {};", hi, ahi, bhi).as_str());
+            }
+            BinaryOp::Sub(Mode::Strict) | BinaryOp::Sub(Mode::Wrapping) => {
+                let (blo, bhi) = self.halves(right)?;
+                self.line(format!("sub.cc.u64 {}, {}, {};", lo, alo, blo).as_str());
+                self.line(format!("subc.u64 {}, {}, {};", hi, ahi, bhi).as_str());
+            }
+            BinaryOp::Mul(Mode::Strict) | BinaryOp::Mul(Mode::Wrapping) => {
+                let (blo, bhi) = self.halves(right)?;
+                let cross = self.temp(Kind::B64);
+                self.line(format!("mul.lo.u64 {}, {}, {};", lo, alo, blo).as_str());
+                self.line(format!("mul.hi.u64 {}, {}, {};", hi, alo, blo).as_str());
+                self.line(format!("mad.lo.u64 {}, {}, {}, {};", hi, alo, bhi, hi).as_str());
+                self.line(format!("mad.lo.u64 {}, {}, {}, {};", hi, ahi, blo, hi).as_str());
+                let _ = cross;
+            }
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                let (blo, bhi) = self.halves(right)?;
+                let op = match operator {
+                    BinaryOp::BitAnd => "and",
+                    BinaryOp::BitOr => "or",
+                    _ => "xor",
+                };
+                self.line(format!("{}.b64 {}, {}, {};", op, lo, alo, blo).as_str());
+                self.line(format!("{}.b64 {}, {}, {};", op, hi, ahi, bhi).as_str());
+            }
+            BinaryOp::Shl(Mode::Strict) | BinaryOp::Shl(Mode::Wrapping) => {
+                // n below 128. PTX clamps a shift of 64 or more to all zeros, and a "negative"
+                // u32 amount is huge, so each term is zero where it doesn't apply.
+                let n = self.wide_amount(right)?;
+                let (left_of, n_minus) = self.amount_pair(n.as_str());
+                let t1 = self.temp(Kind::B64);
+                let t2 = self.temp(Kind::B64);
+                let t3 = self.temp(Kind::B64);
+                self.line(format!("shl.b64 {}, {}, {};", lo, alo, n).as_str());
+                self.line(format!("shl.b64 {}, {}, {};", t1, ahi, n).as_str());
+                self.line(format!("shr.u64 {}, {}, {};", t2, alo, left_of).as_str());
+                self.line(format!("shl.b64 {}, {}, {};", t3, alo, n_minus).as_str());
+                self.line(format!("or.b64 {}, {}, {};", hi, t1, t2).as_str());
+                self.line(format!("or.b64 {}, {}, {};", hi, hi, t3).as_str());
+            }
+            BinaryOp::Shr(Mode::Strict) | BinaryOp::Shr(Mode::Wrapping) => {
+                let n = self.wide_amount(right)?;
+                let (left_of, n_minus) = self.amount_pair(n.as_str());
+                let t1 = self.temp(Kind::B64);
+                let t2 = self.temp(Kind::B64);
+                if is_signed(scalar) {
+                    // Below 64: (lo >> n) | (hi << (64 - n)); else hi >> (n - 64), arithmetic.
+                    let small = self.temp(Kind::B64);
+                    let large = self.temp(Kind::B64);
+                    let p = self.pred();
+                    self.line(format!("shr.s64 {}, {}, {};", hi, ahi, n).as_str());
+                    self.line(format!("shr.u64 {}, {}, {};", t1, alo, n).as_str());
+                    self.line(format!("shl.b64 {}, {}, {};", t2, ahi, left_of).as_str());
+                    self.line(format!("or.b64 {}, {}, {};", small, t1, t2).as_str());
+                    self.line(format!("shr.s64 {}, {}, {};", large, ahi, n_minus).as_str());
+                    self.line(format!("setp.lt.u32 {}, {}, 64;", p, n).as_str());
+                    self.line(format!("selp.b64 {}, {}, {}, {};", lo, small, large, p).as_str());
+                } else {
+                    let t3 = self.temp(Kind::B64);
+                    self.line(format!("shr.u64 {}, {}, {};", hi, ahi, n).as_str());
+                    self.line(format!("shr.u64 {}, {}, {};", t1, alo, n).as_str());
+                    self.line(format!("shl.b64 {}, {}, {};", t2, ahi, left_of).as_str());
+                    self.line(format!("shr.u64 {}, {}, {};", t3, ahi, n_minus).as_str());
+                    self.line(format!("or.b64 {}, {}, {};", lo, t1, t2).as_str());
+                    self.line(format!("or.b64 {}, {}, {};", lo, lo, t3).as_str());
+                }
+            }
+            _ => return no("this 128-bit operation is outside v0"),
+        }
+        self.store_halves(slot, lo.as_str(), hi.as_str())
+    }
+
+    fn wide_amount(&mut self, operand: Operand) -> Lower<String> {
+        let scalar = self.operand_scalar(operand)?;
+        if is_wide(scalar) {
+            let (lo, _) = self.halves(operand)?;
+            let out = self.temp(Kind::B32);
+            self.line(format!("cvt.u32.u64 {}, {};", out, lo).as_str());
+            return Ok(out);
+        }
+        let reg = self.value(operand)?;
+        self.shift_amount(operand, reg.as_str())
+    }
+
+    /// 64 - n and n - 64, as u32 registers that wrap.
+    fn amount_pair(&mut self, n: &str) -> (String, String) {
+        let left_of = self.temp(Kind::B32);
+        let n_minus = self.temp(Kind::B32);
+        self.line(format!("sub.u32 {}, 64, {};", left_of, n).as_str());
+        self.line(format!("sub.u32 {}, {}, 64;", n_minus, n).as_str());
+        (left_of, n_minus)
+    }
+
+    fn wide_cast(&mut self, origin: Scalar, goal: Scalar, source: Operand, slot: Slot) -> Lower<()> {
+        match (is_wide(origin), is_wide(goal)) {
+            (true, true) => {
+                let (lo, hi) = self.halves(source)?;
+                self.store_halves(slot, lo.as_str(), hi.as_str())
+            }
+            (true, false) => {
+                let (lo, _) = self.halves(source)?;
+                match slot.kind {
+                    Kind::B64 => {
+                        let to = self.name_of(Kind::B64, slot.reg);
+                        self.line(format!("mov.b64 {}, {};", to, lo).as_str());
+                        Ok(())
+                    }
+                    Kind::B32 => {
+                        let to = self.name_of(Kind::B32, slot.reg);
+                        self.line(format!("cvt.u32.u64 {}, {};", to, lo).as_str());
+                        self.normalize(to.as_str(), goal);
+                        Ok(())
+                    }
+                    _ => no("a cast from a wide integer to this kind is outside v0"),
+                }
+            }
+            (false, true) => {
+                if matches!(origin, Scalar::Float(_)) {
+                    return no("a cast from a float to a wide integer is outside v0");
+                }
+                let reg = self.value(source)?;
+                let lo = self.temp(Kind::B64);
+                let hi = self.temp(Kind::B64);
+                if kind_of(origin) == Kind::B64 {
+                    self.line(format!("mov.b64 {}, {};", lo, reg).as_str());
+                } else if is_signed(origin) {
+                    self.line(format!("cvt.s64.s32 {}, {};", lo, reg).as_str());
+                } else {
+                    self.line(format!("cvt.u64.u32 {}, {};", lo, reg).as_str());
+                }
+                if is_signed(origin) {
+                    self.line(format!("shr.s64 {}, {}, 63;", hi, lo).as_str());
+                } else {
+                    self.line(format!("mov.b64 {}, 0;", hi).as_str());
+                }
+                self.store_halves(slot, lo.as_str(), hi.as_str())
+            }
+            _ => no("not a wide cast"),
+        }
+    }
+
+    // ---------------------------------------------------------------- intrinsics
+
+    fn intrinsic(&mut self, target: Local, intrinsic: &Intrinsic<'_>, operands: &List<'_, Operand>) -> Lower<()> {
+        let mut sources: Vec<Operand> = Vec::new();
+        for operand in operands.clone() {
+            sources.push(operand);
+        }
+        match intrinsic {
+            // A pointer's address, and a pointer with another address: the bits don't change.
+            Intrinsic::Addr | Intrinsic::ExposeProvenance => {
+                let reg = self.value(sources[0])?;
+                self.set(target, reg.as_str())
+            }
+            Intrinsic::WithAddr => {
+                let reg = self.value(sources[1])?;
+                self.set(target, reg.as_str())
+            }
+            Intrinsic::WithExposedProvenance => {
+                let reg = self.value(sources[0])?;
+                self.set(target, reg.as_str())
+            }
+            Intrinsic::Repeat(ty) => {
+                let array = self.resolve(*ty)?;
+                let slot = self.slot(target)?;
+                let info = self.info(array)?;
+                if info.kind == Kind::Zero {
+                    return Ok(());
+                }
+                if slot.kind != Kind::Mem {
+                    return no("a repeat into a scalar");
+                }
+                let (element, count) = match self.types.view(array) {
+                    View::Array(element, count) => (element, count),
+                    _ => return no("a repeat into a type that is not an array"),
+                };
+                let size = self.info(element)?.size;
+                if size * count > MOST_UNROLLED_BYTES {
+                    return no("a repeat larger than this backend unrolls");
+                }
+                let mut index = 0;
+                while index < count {
+                    self.store_operand(sources[0], element, "%rd0", slot.frame + index * size)?;
+                    index += 1;
+                }
+                Ok(())
+            }
+            Intrinsic::BlackBox(_) => {
+                let slot = self.slot(target)?;
+                match slot.kind {
+                    Kind::Zero => Ok(()),
+                    Kind::Mem => {
+                        let (from, at) = self.address(sources[0])?;
+                        self.copy_bytes("", from.as_str(), at, "", "%rd0", slot.frame, slot.size, slot.align);
+                        Ok(())
+                    }
+                    _ => {
+                        let reg = self.value(sources[0])?;
+                        self.set(target, reg.as_str())
+                    }
+                }
+            }
+            Intrinsic::Prefetch | Intrinsic::SpinLoop | Intrinsic::Fence => Ok(()),
+            _ => no("this intrinsic is outside v0"),
+        }
+    }
+
+    // ---------------------------------------------------------------- statics
+
+    fn static_name(&mut self, id: ItemId) -> Lower<String> {
+        match self.statics.get(&id) {
+            Some(name) => return Ok(name.clone()),
+            None => {}
+        }
+        let found = match self.program.find_static(id) {
+            Some(found) => found,
+            None => return Err(format!("no static {}", self.program.item_name(id))),
+        };
+        let generics = Generics {
+            parameter_count: 0,
+            terms: found.terms.clone(),
+        };
+        let env = match self.types.instantiate(&generics, &[]) {
+            Ok(env) => env,
+            Err(_) => return no("a static's terms have no values"),
+        };
+        let ty = match env.resolve(found.ty) {
+            Ok(ty) => ty,
+            Err(_) => return no("a static's type has no value"),
+        };
+        let info = self.info(ty)?;
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.resize(info.size as usize, 0);
+        self.write_constant(&mut bytes, 0, &found.initial, &env)?;
+        let name = format!("s_{}_{}", sanitize(self.program.item_name(id).as_str()), self.statics.len());
+        let mut text = format!(".global .align {} .b8 {}[{}]", if info.align == 0 { 1 } else { info.align }, name, if info.size == 0 { 1 } else { info.size });
+        if info.size > 0 {
+            text.push_str(" = {");
+            let mut index = 0;
+            while index < bytes.len() {
+                if index > 0 {
+                    text.push_str(", ");
+                }
+                if index % 16 == 0 {
+                    text.push_str("\n    ");
+                }
+                text.push_str(format!("{}", bytes[index]).as_str());
+                index += 1;
+            }
+            text.push_str("}");
+        }
+        text.push(';');
+        self.static_text.push(text);
+        self.statics.insert(id, name.clone());
+        Ok(name)
+    }
+
+    fn write_constant(&mut self, bytes: &mut Vec<u8>, at: u64, constant: &Constant<'_>, env: &Environment) -> Lower<()> {
+        match constant {
+            Constant::Scalar(ty, bits) => {
+                let concrete = match env.resolve(*ty) {
+                    Ok(found) => found,
+                    Err(_) => return no("a constant's type has no value"),
+                };
+                let info = self.info(concrete)?;
+                if info.kind == Kind::Zero {
+                    return Ok(());
+                }
+                write_number(bytes, at, info.size, *bits);
+                Ok(())
+            }
+            Constant::Aggregate(ty, variant, fields) => {
+                let concrete = match env.resolve(*ty) {
+                    Ok(found) => found,
+                    Err(_) => return no("a constant's type has no value"),
+                };
+                let info = self.info(concrete)?;
+                if info.kind == Kind::Zero {
+                    return Ok(());
+                }
+                match fields.as_bytes() {
+                    Some(raw) => {
+                        let is_array = matches!(self.types.view(concrete), View::Array(_, _));
+                        if is_array && raw.len() > 0 {
+                            let (first, _) = self.field(concrete, *variant, 0)?;
+                            let mut index = 0;
+                            while index < raw.len() {
+                                bytes[(at + first) as usize + index] = raw[index];
+                                index += 1;
+                            }
+                        } else {
+                            let mut index = 0;
+                            while index < raw.len() {
+                                let (offset, _) = self.field(concrete, *variant, index as u64)?;
+                                bytes[(at + offset) as usize] = raw[index];
+                                index += 1;
+                            }
+                        }
+                    }
+                    None => {
+                        let mut index: u64 = 0;
+                        for field in fields.clone() {
+                            let (offset, _) = self.field(concrete, *variant, index)?;
+                            self.write_constant(bytes, at + offset, &field, env)?;
+                            index += 1;
+                        }
+                    }
+                }
+                let found = match self.types.try_shape(concrete) {
+                    Some(shape) => match shape.tag_of_variant(*variant) {
+                        Some(number) => Some((number, shape.tag().offset(), shape.tag().size())),
+                        None => None,
+                    },
+                    None => None,
+                };
+                match found {
+                    Some((number, offset, size)) => write_number(bytes, at + offset, size, number as u128),
+                    None => {}
+                }
+                Ok(())
+            }
+            Constant::Repeat(ty, count, repeated) => {
+                let concrete = match env.resolve(*ty) {
+                    Ok(found) => found,
+                    Err(_) => return no("a constant's type has no value"),
+                };
+                let element = match self.types.view(concrete) {
+                    View::Array(element, _) => element,
+                    _ => return no("a repeated constant that is not an array"),
+                };
+                let size = self.info(element)?.size;
+                let value = repeated.get();
+                let mut index: u64 = 0;
+                while index < *count {
+                    self.write_constant(bytes, at + index * size, &value, env)?;
+                    index += 1;
+                }
+                Ok(())
+            }
+            Constant::Static(_, _) => no("a static that points to another static is outside v0"),
+            Constant::Function(_, _) => no("a static that holds a function is outside v0"),
+            Constant::Table(_) => no("a static that holds a table is outside v0"),
+        }
+    }
+}

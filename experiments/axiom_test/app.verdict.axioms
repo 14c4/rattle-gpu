@@ -1,0 +1,11 @@
+this verdict is conditional: the program's MIR keeps `main`'s contract if these axioms hold
+
+axiom app::launch_double, of the symbol `launch_double`
+    // Its type is `fn(core::slice::RefSlice<'0, u32>, core::slice::MutSlice<'1, u64>) -> ()`.
+    // A clause can assume more than it reads. See "With foreign code" in docs/THREAT_MODEL.md.
+    safe fn launch_double(input: &[u32], out: &mut [u64])
+        requires { length input.now ≡ length out.old }
+        ensures { out.new ≡ specs.doubled input.now };
+
+Each also says that what it gives is valid at its type, and that it doesn't exit unless it is unconfined.
+No theorem covers the executable. It also trusts the backend, the link, libc and all other code in the image.

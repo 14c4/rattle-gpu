@@ -1,1 +1,71 @@
 # rattle-gpu
+
+Proven [Rattle](https://github.com/anthropics/rattle) kernels on GPUs.
+
+Rattle proves programs correct down to their MIR. rattle-gpu compiles that MIR to NVIDIA PTX, runs it,
+and checks the result byte for byte against the CPU. The goal is a shrinking trusted base: today the
+compiler from MIR to PTX is trusted, and the roadmap ends with a per-kernel proof that the PTX does what the
+proven MIR does.
+
+The first kernel is the pixel function of upstream's verified ray tracer, whose contract places every pixel in
+a picture that provably converges to the rendering equation.
+
+Unofficial: not affiliated with or endorsed by Anthropic. Research-grade and unverified at the GPU level.
+
+## Status
+
+At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In short:
+
+- rattle-ptx compiles the ray tracer's whole pixel kernel (88 functions, recursion, 128-bit integer
+  arithmetic, enums, statics), and ptxas accepts it for sm_89.
+- In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
+- **It has not yet run on a GPU.**
+
+[docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
+
+## Quick start
+
+On Ubuntu 24.04, x86-64 with AVX2. No GPU is needed for development:
+
+```sh
+bash scripts/setup.sh           # Rattle (prebuilt), AnTT, Python 3.13, ptxas, upstream source; asks for sudo once
+. ~/rattle-gpu-env/env.sh
+scripts/check.sh                # build, regenerate, assemble, simulate: prints GREEN or RED
+```
+
+On a machine with an NVIDIA GPU and its driver (no CUDA toolkit needed):
+
+```sh
+cc -O2 -o build/gpu_run launcher/gpu_run.c -ldl
+build/gpu_run golden/pixel.ptx pixel golden/stairs_64x48.dump --out gpu.ppm
+build/gpu_run golden/pixel.ptx pixel golden/stairs_320x240.dump --out gpu.ppm
+```
+
+`gpu_run` prints the device, whether HMM is available (otherwise it uses CUDA managed memory), the JIT log
+and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES` (16384 by default),
+`--block N` and `--managed`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `program.rs` stores items |
+| `launcher/gpu_run.c` | Runs a map kernel on the GPU and checks every byte |
+| `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate |
+| `scripts/` | `setup.sh`, `check.sh` (the gate), `build_rattle_ptx.sh`, `make_kernel.sh` |
+| `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
+| `tests/` | `trig/` (128-bit paths of `sin_cos`), `scene_dump/` (writes scene dumps) |
+| `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, the CPU image, MIR listings |
+| `experiments/` | `toy_kernel` (hand-written PTX), `axiom_test` (the launch axiom in a proved build) |
+| `docs/` | [DESIGN](docs/DESIGN.md), [ROADMAP](docs/ROADMAP.md), [CLAIMS](docs/CLAIMS.md), [EVIDENCE](docs/EVIDENCE.md) |
+
+## Working with AI agents
+
+The project is developed with heavy AI assistance. [AGENTS.md](AGENTS.md) (also read as `CLAUDE.md`) gives
+agents the scope, the loop and the rules for claims. Upstream's `skills/rattle` and `skills/antt` teach them
+Rattle and AnTT.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for what comes from Rattle, rattle-wasm and
+rattleup.
