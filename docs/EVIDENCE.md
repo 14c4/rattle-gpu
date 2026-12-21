@@ -85,7 +85,7 @@ ptxas info : Function properties for f_plain_gpu__light__impl_Tracer__radiance_2
     1320 bytes stack frame, 100 bytes spill stores, 100 bytes spill loads
 ```
 
-The PTX is 8,355 lines (`golden/pixel.ptx`), and the full report is `golden/ptxas.log`. Because `radiance`
+The PTX is 8,370 lines (`golden/pixel.ptx`), and the full report is `golden/ptxas.log`. Because `radiance`
 recurses up to 5 deep, a thread needs roughly 864 + 5 × 1,320 + 1,272 bytes plus small frames, about 9–10 KB.
 CUDA's default stack is 1 KB, so `launcher/gpu_run` sets 16 KB. The frames are large because v0 gives every
 aggregate local its own slot for the whole function.
@@ -147,14 +147,83 @@ MIR's `wrapping` shifts take the amount modulo the width (`Syntax.antt`, `Binary
 clamp it. rattle-ptx used to pass the amount through, so `5u32.wrapping_shl(32)` gave 0 instead of 5. The pixel
 kernel has only `strict` shifts, so no other test saw it.
 
-`tests/shifts/main.rs` shifts 3 values by 16 amounts from 0 to 4294967295, left and right, in every integer type
-from `u8` to `i128`. `main`, built with Rattle, records the CPU's results in `cpu.txt`, and `sim_shifts.py` runs
-the generated kernel on the same inputs:
+The kernel `wrapping_shifts` in `tests/kernels/main.rs` shifts 4 values by 16 amounts from 0 to 4294967295, left
+and right, in every integer type from `u8` to `i128`. When the bug was found, with 3 of those values, 398 of
+1,152 results differed from the CPU's. After the fix none do.
+
+Rerun: `python3.13 tests/kernels/run.py` (after `scripts/make_kernel.sh`; part of `scripts/check.sh`)
+
+## E10. Small kernels, and the launcher without a GPU
+
+`tests/kernels/main.rs` has small map kernels, each for one part of rattle-ptx. `main` prints a dump for each: the
+context's bytes, and the result for every index. `run.py` gets those results from the CPU (Rattle's x86 backend)
+and from Rattle's interpreter, compiles each kernel with rattle-ptx, assembles it for sm_75 and sm_89, simulates
+every index, and compares all three. It also checks that `refused.rs`'s kernels are refused.
 
 ```
-before the fix:  wrapping shifts: 1152 results, 398 differ
-after:           wrapping shifts: 1152 results, all equal
+wrapping_shifts 64 indices, small_integers 64, saturating_casts 16, sign_bits 16, float_arithmetic 16,
+float_comparisons 16, negative_tags 4, negative_offsets 56, long_offsets 64: all equal
+unaligned_load, unaligned_store: refused
 ```
 
-Rerun: `tests/shifts/make_ptx.sh && python3.13 tests/shifts/sim_shifts.py out/regen/shifts.ptx` (after
-`scripts/make_kernel.sh`; part of `scripts/check.sh`)
+Any NaN counts as equal to any other. The rule is needed: for infinity minus infinity, the CPU gives a NaN with
+the sign bit set, and the simulator one without.
+
+`golden/kernels` holds the PTX and dumps, which `launcher/gpu_run` runs on a GPU. `tests/launcher/run.py` tests
+`gpu_run` on a fake `libcuda` that copies given results into the output. It passes equal results, with and
+without HMM, and other NaNs. It fails on one wrong channel of one pixel, on a NaN in place of a number, and on a
+missing entry. The fake runs no PTX, so this shows nothing about a GPU.
+
+Rerun: `python3.13 tests/kernels/run.py`, then `python3.13 tests/launcher/run.py build/gpu_run out/launcher`
+(both part of `scripts/check.sh`)
+
+## E11. An audit of what rattle-ptx ignored
+
+After E9, every pattern in `emit.rs` that ignored part of an MIR construct was compared with upstream's
+`logic/semantics/language/src/Operators.antt` and `Syntax.antt`. Three could give wrong code:
+
+| Ignored | MIR | What rattle-ptx did | Now |
+|---|---|---|---|
+| A NaN in a saturating cast | gives 0 | relied on `cvt.rzi.sat`, which gives 0 only if the source isn't `.f64` and the result isn't 64 bits, and otherwise the result type's top bit alone: 128 for a `u8` (PTX ISA, `cvt`, "Integer Notes") | picks 0 itself |
+| A NaN in `neg` and `abs` of a `float` | changes the sign bit only | used PTX's `neg.f64`, which gives an unspecified NaN, and `abs.f64`, which passes a NaN through with its sign | works on the bits |
+| `unaligned` on a place | any address | a load or store that needs alignment | refused |
+
+The ray tracer's kernel uses both of the first two operations, but none of the tested pixels was wrong. Also:
+
+- The modes of `add`, `sub`, `mul`, `div`, `sqrt`, `abs`, `min`, `max`, `mul_add` and the rounding cast were
+  ignored. No wrong code came of it, but a saturating integer `abs` would have been wrong. Each is now matched by
+  name, and any other is refused.
+- Correct as they were: `bit_cast` (always between a float and an integer of its size), `choose_bits` (any NaN
+  will do), an abort's kind (each traps), `black_box`, `prefetch` and `spin_loop` (hints), and `fence` (a map kernel
+  shares nothing).
+- Constant offsets in an address were written as unsigned 64-bit numbers, and PTX's are signed and have 32 bits.
+  They are now written signed, and a longer one is added to the pointer first. `long_offsets` covers that: without
+  the guard, the simulator traps on it.
+
+The simulator was too lenient to notice. It now traps on a misaligned access and on an offset beyond 32 bits, and
+treats NaNs in `cvt`, `neg` and `abs` as the PTX ISA says. Its `fma` also crashed on a NaN result and on
+overflow, which is fixed. With the compiler from before the audit, `run.py` reports `saturating_casts` and
+`sign_bits` wrong and both unaligned kernels not refused.
+
+Rerun: `python3.13 tests/kernels/run.py`
+
+## E12. The simulator against the PTX ISA
+
+`tools/ptxsim.py` was read against NVIDIA's PTX ISA, release 9.5, for each instruction that rattle-ptx emits: the
+integer, extended-precision, `f64`, comparison, selection, logic and shift instructions, `mov`, `ld`, `st`, `cvta`,
+`cvt`, `bra`, `call`, `ret` and `trap`. The two agree, with these notes:
+
+| Instruction | The PTX ISA | Here |
+|---|---|---|
+| `cvt` to an integer | clamps, with or without `.sat`. A NaN is as in E11 | modeled so |
+| `ld`, `st` | a misaligned address is undefined behavior | the simulator traps |
+| `shl`, `shr` | the amount is an unsigned 32-bit number, clamped to the width | modeled so |
+| `add.rn` and the like | "treated conservatively by the code optimizer", which fuses only instructions without a rounding modifier | what E3 saw in machine code |
+| `div`, `rem` by 0 | an unspecified value | the simulator traps. MIR's `strict` operators never divide by 0 |
+| **`rem` of negative numbers** | **machine-dependent** | **assumed to follow a `div` that rounds toward zero** |
+| **`abs`, `neg` of the least integer** | **not said** | **assumed to wrap** |
+
+The last two are open until a GPU runs them. The pixel kernel uses neither: its `rem` is unsigned.
+`small_integers` runs `abs.s32` on 32-bit values in the simulator.
+
+This was a reading by the same author as the simulator, not a test. `f32` isn't modeled yet.

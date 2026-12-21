@@ -1,0 +1,715 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+
+.func (.param .align 4 .b8 retval[56]) f_kernels__small_integers_0(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_kernels__a_of_1(.param .b64 p0, .param .b32 p1);
+.func (.param .b32 retval) f_kernels__b_of_2(.param .b64 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_3(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i8__wrapping_add_4(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u16__wrapping_mul_5(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i16__wrapping_mul_6(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_sub_7(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i8__wrapping_sub_8(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__wrapping_abs_9(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__wrapping_abs_10(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__saturating_abs_11(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__saturating_abs_12(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__bits__impl_u8_2__leading_zeros_13(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__direct__impl_i8__count_ones_14(.param .b32 p0);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_15(.param .b64 p0, .param .b64 p1);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_16(.param .b64 p0, .param .b64 p1);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__saturating_neg_17(.param .b32 p0);
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__saturating_neg_18(.param .b32 p0);
+
+// kernels::small_integers
+.func (.param .align 4 .b8 retval[56]) f_kernels__small_integers_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[80];
+    .reg .b32 %r<66>;
+    .reg .b64 %rd<10>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b64 r;
+    call (r), f_kernels__a_of_1, (a0, a1);
+    ld.param.b64 %rd3, [r];
+    }
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b32 r;
+    call (r), f_kernels__b_of_2, (a0, a1);
+    ld.param.b32 %r2, [r];
+    }
+    st.u64 [%rd0+56], %rd3;
+    st.u32 [%rd0+64], %r2;
+    ld.u64 %rd2, [%rd0+56];
+    ld.u32 %r1, [%rd0+64];
+    cvt.u32.u64 %r5, %rd2;
+    and.b32 %r5, %r5, 0x000000ff;
+    mov.b32 %r6, %r1;
+    and.b32 %r6, %r6, 0x000000ff;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r5;
+    .param .b32 a1;
+    st.param.b32 [a1], %r6;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_3, (a0, a1);
+    ld.param.b32 %r4, [r];
+    }
+    mov.b32 %r3, %r4;
+    cvt.u32.u64 %r9, %rd2;
+    shl.b32 %r9, %r9, 24;
+    shr.s32 %r9, %r9, 24;
+    mov.b32 %r10, %r1;
+    shl.b32 %r10, %r10, 24;
+    shr.s32 %r10, %r10, 24;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r9;
+    .param .b32 a1;
+    st.param.b32 [a1], %r10;
+    .param .b32 r;
+    call (r), f_core__num__signed__arithmetic__impl_i8__wrapping_add_4, (a0, a1);
+    ld.param.b32 %r8, [r];
+    }
+    mov.b32 %r7, %r8;
+    cvt.u32.u64 %r13, %rd2;
+    and.b32 %r13, %r13, 0x0000ffff;
+    mov.b32 %r14, %r1;
+    and.b32 %r14, %r14, 0x0000ffff;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r13;
+    .param .b32 a1;
+    st.param.b32 [a1], %r14;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u16__wrapping_mul_5, (a0, a1);
+    ld.param.b32 %r12, [r];
+    }
+    mov.b32 %r11, %r12;
+    cvt.u32.u64 %r17, %rd2;
+    shl.b32 %r17, %r17, 16;
+    shr.s32 %r17, %r17, 16;
+    mov.b32 %r18, %r1;
+    shl.b32 %r18, %r18, 16;
+    shr.s32 %r18, %r18, 16;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r17;
+    .param .b32 a1;
+    st.param.b32 [a1], %r18;
+    .param .b32 r;
+    call (r), f_core__num__signed__arithmetic__impl_i16__wrapping_mul_6, (a0, a1);
+    ld.param.b32 %r16, [r];
+    }
+    mov.b32 %r15, %r16;
+    cvt.u32.u64 %r21, %rd2;
+    and.b32 %r21, %r21, 0x000000ff;
+    mov.b32 %r22, %r1;
+    and.b32 %r22, %r22, 0x000000ff;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r21;
+    .param .b32 a1;
+    st.param.b32 [a1], %r22;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u8__wrapping_sub_7, (a0, a1);
+    ld.param.b32 %r20, [r];
+    }
+    mov.b32 %r19, %r20;
+    cvt.u32.u64 %r25, %rd2;
+    shl.b32 %r25, %r25, 24;
+    shr.s32 %r25, %r25, 24;
+    mov.b32 %r26, %r1;
+    shl.b32 %r26, %r26, 24;
+    shr.s32 %r26, %r26, 24;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r25;
+    .param .b32 a1;
+    st.param.b32 [a1], %r26;
+    .param .b32 r;
+    call (r), f_core__num__signed__arithmetic__impl_i8__wrapping_sub_8, (a0, a1);
+    ld.param.b32 %r24, [r];
+    }
+    mov.b32 %r23, %r24;
+    cvt.u32.u64 %r29, %rd2;
+    and.b32 %r29, %r29, 0x000000ff;
+    not.b32 %r50, %r29;
+    and.b32 %r50, %r50, 0x000000ff;
+    mov.b32 %r28, %r50;
+    mov.b32 %r27, %r28;
+    cvt.u32.u64 %r32, %rd2;
+    shl.b32 %r32, %r32, 16;
+    shr.s32 %r32, %r32, 16;
+    not.b32 %r51, %r32;
+    shl.b32 %r51, %r51, 16;
+    shr.s32 %r51, %r51, 16;
+    mov.b32 %r31, %r51;
+    mov.b32 %r30, %r31;
+    cvt.u32.u64 %r35, %rd2;
+    shl.b32 %r35, %r35, 24;
+    shr.s32 %r35, %r35, 24;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r35;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i8__wrapping_abs_9, (a0);
+    ld.param.b32 %r34, [r];
+    }
+    mov.b32 %r33, %r34;
+    cvt.u32.u64 %r37, %rd2;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r37;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i32__wrapping_abs_10, (a0);
+    ld.param.b32 %r36, [r];
+    }
+    cvt.u32.u64 %r40, %rd2;
+    shl.b32 %r40, %r40, 24;
+    shr.s32 %r40, %r40, 24;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r40;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i8__saturating_abs_11, (a0);
+    ld.param.b32 %r39, [r];
+    }
+    mov.b32 %r38, %r39;
+    cvt.u32.u64 %r42, %rd2;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r42;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i32__saturating_abs_12, (a0);
+    ld.param.b32 %r41, [r];
+    }
+    cvt.u32.u64 %r45, %rd2;
+    and.b32 %r45, %r45, 0x000000ff;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r45;
+    .param .b32 r;
+    call (r), f_core__num__bits__impl_u8_2__leading_zeros_13, (a0);
+    ld.param.b32 %r44, [r];
+    }
+    mov.b32 %r43, %r44;
+    cvt.u32.u64 %r48, %rd2;
+    shl.b32 %r48, %r48, 24;
+    shr.s32 %r48, %r48, 24;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r48;
+    .param .b32 r;
+    call (r), f_core__num__direct__impl_i8__count_ones_14, (a0);
+    ld.param.b32 %r47, [r];
+    }
+    mov.b32 %r46, %r47;
+    st.u32 [%rd0], %r3;
+    st.u32 [%rd0+4], %r7;
+    st.u32 [%rd0+8], %r11;
+    st.u32 [%rd0+12], %r15;
+    st.u32 [%rd0+16], %r19;
+    st.u32 [%rd0+20], %r23;
+    st.u32 [%rd0+24], %r27;
+    st.u32 [%rd0+28], %r30;
+    st.u32 [%rd0+32], %r33;
+    st.u32 [%rd0+36], %r36;
+    st.u32 [%rd0+40], %r38;
+    st.u32 [%rd0+44], %r41;
+    st.u32 [%rd0+48], %r43;
+    st.u32 [%rd0+52], %r46;
+    ld.u32 %r52, [%rd0];
+    st.param.u32 [retval], %r52;
+    ld.u32 %r53, [%rd0+4];
+    st.param.u32 [retval+4], %r53;
+    ld.u32 %r54, [%rd0+8];
+    st.param.u32 [retval+8], %r54;
+    ld.u32 %r55, [%rd0+12];
+    st.param.u32 [retval+12], %r55;
+    ld.u32 %r56, [%rd0+16];
+    st.param.u32 [retval+16], %r56;
+    ld.u32 %r57, [%rd0+20];
+    st.param.u32 [retval+20], %r57;
+    ld.u32 %r58, [%rd0+24];
+    st.param.u32 [retval+24], %r58;
+    ld.u32 %r59, [%rd0+28];
+    st.param.u32 [retval+28], %r59;
+    ld.u32 %r60, [%rd0+32];
+    st.param.u32 [retval+32], %r60;
+    ld.u32 %r61, [%rd0+36];
+    st.param.u32 [retval+36], %r61;
+    ld.u32 %r62, [%rd0+40];
+    st.param.u32 [retval+40], %r62;
+    ld.u32 %r63, [%rd0+44];
+    st.param.u32 [retval+44], %r63;
+    ld.u32 %r64, [%rd0+48];
+    st.param.u32 [retval+48], %r64;
+    ld.u32 %r65, [%rd0+52];
+    st.param.u32 [retval+52], %r65;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::a_of
+.func (.param .b64 retval) f_kernels__a_of_1(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<16>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd14, %rd1, 0;
+    mov.b64 %rd6, %rd14;
+    add.u64 %rd15, %rd6, 0;
+    mov.b64 %rd5, %rd15;
+    mov.b64 %rd4, %rd5;
+    cvt.u64.u32 %rd7, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd4;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd7;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_15, (a0, a1);
+    ld.param.b64 %rd3, [r];
+    }
+    ld.u64 %rd2, [%rd3];
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::b_of
+.func (.param .b32 retval) f_kernels__b_of_2(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<15>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd13, %rd1, 512;
+    mov.b64 %rd5, %rd13;
+    add.u64 %rd14, %rd5, 0;
+    mov.b64 %rd4, %rd14;
+    mov.b64 %rd3, %rd4;
+    cvt.u64.u32 %rd6, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd3;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd6;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_16, (a0, a1);
+    ld.param.b64 %rd2, [r];
+    }
+    ld.u32 %r1, [%rd2];
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u8::wrapping_add
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_3(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    add.u32 %r4, %r0, %r1;
+    and.b32 %r4, %r4, 0x000000ff;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::arithmetic::impl-i8::wrapping_add
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i8__wrapping_add_4(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    add.s32 %r4, %r0, %r1;
+    shl.b32 %r4, %r4, 24;
+    shr.s32 %r4, %r4, 24;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u16::wrapping_mul
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u16__wrapping_mul_5(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    mul.lo.u32 %r4, %r0, %r1;
+    and.b32 %r4, %r4, 0x0000ffff;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::arithmetic::impl-i16::wrapping_mul
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i16__wrapping_mul_6(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    mul.lo.s32 %r4, %r0, %r1;
+    shl.b32 %r4, %r4, 16;
+    shr.s32 %r4, %r4, 16;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u8::wrapping_sub
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_sub_7(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    sub.u32 %r4, %r0, %r1;
+    and.b32 %r4, %r4, 0x000000ff;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::arithmetic::impl-i8::wrapping_sub
+.func (.param .b32 retval) f_core__num__signed__arithmetic__impl_i8__wrapping_sub_8(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    sub.s32 %r4, %r0, %r1;
+    shl.b32 %r4, %r4, 24;
+    shr.s32 %r4, %r4, 24;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i8::wrapping_abs
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__wrapping_abs_9(.param .b32 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    abs.s32 %r3, %r0;
+    shl.b32 %r3, %r3, 24;
+    shr.s32 %r3, %r3, 24;
+    mov.b32 %r1, %r3;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i32::wrapping_abs
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__wrapping_abs_10(.param .b32 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    abs.s32 %r3, %r0;
+    mov.b32 %r1, %r3;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i8::saturating_abs
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__saturating_abs_11(.param .b32 p0)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<7>;
+    .reg .pred %p<2>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r4, 0x00000000;
+    setp.lt.s32 %p0, %r0, %r4;
+    selp.b32 %r5, 1, 0, %p0;
+    mov.b32 %r2, %r5;
+    setp.ne.u32 %p1, %r2, 0;
+    @!%p1 bra $L1;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r0;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i8__saturating_neg_17, (a0);
+    ld.param.b32 %r1, [r];
+    }
+    bra $L2;
+$L1:
+    mov.b32 %r1, %r0;
+$L2:
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i32::saturating_abs
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__saturating_abs_12(.param .b32 p0)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<7>;
+    .reg .pred %p<2>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r4, 0x00000000;
+    setp.lt.s32 %p0, %r0, %r4;
+    selp.b32 %r5, 1, 0, %p0;
+    mov.b32 %r2, %r5;
+    setp.ne.u32 %p1, %r2, 0;
+    @!%p1 bra $L1;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r0;
+    .param .b32 r;
+    call (r), f_core__num__signed__signs__impl_i32__saturating_neg_18, (a0);
+    ld.param.b32 %r1, [r];
+    }
+    bra $L2;
+$L1:
+    mov.b32 %r1, %r0;
+$L2:
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::bits::impl-u8-2::leading_zeros
+.func (.param .b32 retval) f_core__num__bits__impl_u8_2__leading_zeros_13(.param .b32 p0)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r5, %r0;
+    and.b32 %r5, %r5, 0x000000ff;
+    clz.b32 %r4, %r5;
+    sub.u32 %r4, %r4, 24;
+    mov.b32 %r2, %r4;
+    mov.b32 %r1, %r2;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::direct::impl-i8::count_ones
+.func (.param .b32 retval) f_core__num__direct__impl_i8__count_ones_14(.param .b32 p0)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r5, %r0;
+    and.b32 %r5, %r5, 0x000000ff;
+    popc.b32 %r4, %r5;
+    mov.b32 %r2, %r4;
+    mov.b32 %r1, %r2;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_15(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000008;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_16(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000004;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i8::saturating_neg
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i8__saturating_neg_17(.param .b32 p0)
+{
+    .reg .b32 %r<10>;
+    .reg .b64 %rd<7>;
+    .reg .pred %p<2>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r5, 0x0000007f;
+    neg.s32 %r6, %r5;
+    shl.b32 %r6, %r6, 24;
+    shr.s32 %r6, %r6, 24;
+    mov.b32 %r3, %r6;
+    setp.lt.s32 %p0, %r0, %r3;
+    selp.b32 %r7, 1, 0, %p0;
+    mov.b32 %r2, %r7;
+    setp.ne.u32 %p1, %r2, 0;
+    @!%p1 bra $L1;
+    mov.b32 %r8, 0x0000007f;
+    mov.b32 %r1, %r8;
+    bra $L2;
+$L1:
+    neg.s32 %r9, %r0;
+    shl.b32 %r9, %r9, 24;
+    shr.s32 %r9, %r9, 24;
+    mov.b32 %r1, %r9;
+$L2:
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::signed::signs::impl-i32::saturating_neg
+.func (.param .b32 retval) f_core__num__signed__signs__impl_i32__saturating_neg_18(.param .b32 p0)
+{
+    .reg .b32 %r<10>;
+    .reg .b64 %rd<7>;
+    .reg .pred %p<2>;
+    ld.param.b32 %r0, [p0];
+    mov.b32 %r5, 0x7fffffff;
+    neg.s32 %r6, %r5;
+    mov.b32 %r3, %r6;
+    setp.lt.s32 %p0, %r0, %r3;
+    selp.b32 %r7, 1, 0, %p0;
+    mov.b32 %r2, %r7;
+    setp.ne.u32 %p1, %r2, 0;
+    @!%p1 bra $L1;
+    mov.b32 %r8, 0x7fffffff;
+    mov.b32 %r1, %r8;
+    bra $L2;
+$L1:
+    neg.s32 %r9, %r0;
+    mov.b32 %r1, %r9;
+$L2:
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry small_integers(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 56, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 4 .b8 ret[56];
+    call (ret), f_kernels__small_integers_0, (a0, a1);
+    ld.param.u32 %r6, [ret+0];
+    st.global.u32 [%rd4+0], %r6;
+    ld.param.u32 %r6, [ret+4];
+    st.global.u32 [%rd4+4], %r6;
+    ld.param.u32 %r6, [ret+8];
+    st.global.u32 [%rd4+8], %r6;
+    ld.param.u32 %r6, [ret+12];
+    st.global.u32 [%rd4+12], %r6;
+    ld.param.u32 %r6, [ret+16];
+    st.global.u32 [%rd4+16], %r6;
+    ld.param.u32 %r6, [ret+20];
+    st.global.u32 [%rd4+20], %r6;
+    ld.param.u32 %r6, [ret+24];
+    st.global.u32 [%rd4+24], %r6;
+    ld.param.u32 %r6, [ret+28];
+    st.global.u32 [%rd4+28], %r6;
+    ld.param.u32 %r6, [ret+32];
+    st.global.u32 [%rd4+32], %r6;
+    ld.param.u32 %r6, [ret+36];
+    st.global.u32 [%rd4+36], %r6;
+    ld.param.u32 %r6, [ret+40];
+    st.global.u32 [%rd4+40], %r6;
+    ld.param.u32 %r6, [ret+44];
+    st.global.u32 [%rd4+44], %r6;
+    ld.param.u32 %r6, [ret+48];
+    st.global.u32 [%rd4+48], %r6;
+    ld.param.u32 %r6, [ret+52];
+    st.global.u32 [%rd4+52], %r6;
+    }
+$DONE:
+    ret;
+}

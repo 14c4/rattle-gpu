@@ -1,0 +1,383 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+
+.func (.param .align 8 .b8 retval[64]) f_kernels__saturating_casts_0(.param .b64 p0, .param .b32 p1);
+.func (.param .f64 retval) f_kernels__x_of_1(.param .b64 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u8_for_f64__cast_2(.param .f64 p0);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i8_for_f64__cast_3(.param .f64 p0);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u16_for_f64__cast_4(.param .f64 p0);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i16_for_f64__cast_5(.param .f64 p0);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u32_for_f64__cast_6(.param .f64 p0);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i32_for_f64__cast_7(.param .f64 p0);
+.func (.param .b64 retval) f_core__num__casts__impl_FloatCast_u64_for_f64__cast_8(.param .f64 p0);
+.func (.param .b64 retval) f_core__num__casts__impl_FloatCast_i64_for_f64__cast_9(.param .f64 p0);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_10(.param .b64 p0, .param .b64 p1);
+
+// kernels::saturating_casts
+.func (.param .align 8 .b8 retval[64]) f_kernels__saturating_casts_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[64];
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<25>;
+    .reg .f64 %fd<1>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .f64 r;
+    call (r), f_kernels__x_of_1, (a0, a1);
+    ld.param.f64 %fd0, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_u8_for_f64__cast_2, (a0);
+    ld.param.b32 %r1, [r];
+    }
+    cvt.u64.u32 %rd2, %r1;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_i8_for_f64__cast_3, (a0);
+    ld.param.b32 %r2, [r];
+    }
+    cvt.s64.s32 %rd3, %r2;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_u16_for_f64__cast_4, (a0);
+    ld.param.b32 %r3, [r];
+    }
+    cvt.u64.u32 %rd4, %r3;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_i16_for_f64__cast_5, (a0);
+    ld.param.b32 %r4, [r];
+    }
+    cvt.s64.s32 %rd5, %r4;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_u32_for_f64__cast_6, (a0);
+    ld.param.b32 %r5, [r];
+    }
+    cvt.u64.u32 %rd6, %r5;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_i32_for_f64__cast_7, (a0);
+    ld.param.b32 %r6, [r];
+    }
+    cvt.s64.s32 %rd7, %r6;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b64 r;
+    call (r), f_core__num__casts__impl_FloatCast_u64_for_f64__cast_8, (a0);
+    ld.param.b64 %rd9, [r];
+    }
+    mov.b64 %rd8, %rd9;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b64 r;
+    call (r), f_core__num__casts__impl_FloatCast_i64_for_f64__cast_9, (a0);
+    ld.param.b64 %rd10, [r];
+    }
+    st.u64 [%rd0], %rd2;
+    st.u64 [%rd0+8], %rd3;
+    st.u64 [%rd0+16], %rd4;
+    st.u64 [%rd0+24], %rd5;
+    st.u64 [%rd0+32], %rd6;
+    st.u64 [%rd0+40], %rd7;
+    st.u64 [%rd0+48], %rd8;
+    st.u64 [%rd0+56], %rd10;
+    ld.u64 %rd17, [%rd0];
+    st.param.u64 [retval], %rd17;
+    ld.u64 %rd18, [%rd0+8];
+    st.param.u64 [retval+8], %rd18;
+    ld.u64 %rd19, [%rd0+16];
+    st.param.u64 [retval+16], %rd19;
+    ld.u64 %rd20, [%rd0+24];
+    st.param.u64 [retval+24], %rd20;
+    ld.u64 %rd21, [%rd0+32];
+    st.param.u64 [retval+32], %rd21;
+    ld.u64 %rd22, [%rd0+40];
+    st.param.u64 [retval+40], %rd22;
+    ld.u64 %rd23, [%rd0+48];
+    st.param.u64 [retval+48], %rd23;
+    ld.u64 %rd24, [%rd0+56];
+    st.param.u64 [retval+56], %rd24;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::x_of
+.func (.param .f64 retval) f_kernels__x_of_1(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<15>;
+    .reg .f64 %fd<1>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd13, %rd1, 0;
+    mov.b64 %rd5, %rd13;
+    add.u64 %rd14, %rd5, 0;
+    mov.b64 %rd4, %rd14;
+    mov.b64 %rd3, %rd4;
+    cvt.u64.u32 %rd6, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd3;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd6;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_10, (a0, a1);
+    ld.param.b64 %rd2, [r];
+    }
+    ld.f64 %fd0, [%rd2];
+    st.param.f64 [retval], %fd0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-u8-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u8_for_f64__cast_2(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    .reg .b16 %rs<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.u8.f64 %rs0, %fd0;
+    cvt.u32.u16 %r2, %rs0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-i8-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i8_for_f64__cast_3(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    .reg .b16 %rs<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.s8.f64 %rs0, %fd0;
+    cvt.s32.s16 %r2, %rs0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-u16-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u16_for_f64__cast_4(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    .reg .b16 %rs<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.u16.f64 %rs0, %fd0;
+    cvt.u32.u16 %r2, %rs0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-i16-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i16_for_f64__cast_5(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    .reg .b16 %rs<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.s16.f64 %rs0, %fd0;
+    cvt.s32.s16 %r2, %rs0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-u32-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_u32_for_f64__cast_6(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.u32.f64 %r2, %fd0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-i32-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i32_for_f64__cast_7(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.s32.f64 %r2, %fd0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-u64-for-f64::cast
+.func (.param .b64 retval) f_core__num__casts__impl_FloatCast_u64_for_f64__cast_8(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.u64.f64 %rd8, %fd0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b64 %rd9, 0, %rd8, %p0;
+    mov.b64 %rd1, %rd9;
+    st.param.b64 [retval], %rd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-i64-for-f64::cast
+.func (.param .b64 retval) f_core__num__casts__impl_FloatCast_i64_for_f64__cast_9(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.s64.f64 %rd8, %fd0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b64 %rd9, 0, %rd8, %p0;
+    mov.b64 %rd1, %rd9;
+    st.param.b64 [retval], %rd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_10(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000008;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry saturating_casts(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 64, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 8 .b8 ret[64];
+    call (ret), f_kernels__saturating_casts_0, (a0, a1);
+    ld.param.u64 %rd5, [ret+0];
+    st.global.u64 [%rd4+0], %rd5;
+    ld.param.u64 %rd5, [ret+8];
+    st.global.u64 [%rd4+8], %rd5;
+    ld.param.u64 %rd5, [ret+16];
+    st.global.u64 [%rd4+16], %rd5;
+    ld.param.u64 %rd5, [ret+24];
+    st.global.u64 [%rd4+24], %rd5;
+    ld.param.u64 %rd5, [ret+32];
+    st.global.u64 [%rd4+32], %rd5;
+    ld.param.u64 %rd5, [ret+40];
+    st.global.u64 [%rd4+40], %rd5;
+    ld.param.u64 %rd5, [ret+48];
+    st.global.u64 [%rd4+48], %rd5;
+    ld.param.u64 %rd5, [ret+56];
+    st.global.u64 [%rd4+56], %rd5;
+    }
+$DONE:
+    ret;
+}

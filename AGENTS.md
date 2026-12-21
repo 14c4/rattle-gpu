@@ -48,7 +48,7 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 - **Canonical form:** small integers and `bool` live in `.b32` registers. Call `normalize()` after any wrapping
   operation on them.
 - **The oracle is byte-identical output.** CPU, simulator and GPU all do IEEE `.rn` arithmetic in the same
-  order, so a one-bit difference is a bug.
+  order, so a one-bit difference is a bug. The one exception is a NaN, which equals any other NaN.
 - **Upstream crates link into `third_party/`,** so copy them with `cp -rL`.
 - **A `.rs` file is already in the Rust dialect.** Leave `#![dialect(Rust)]` to `.rt` files.
 - **`tools/ptxsim.py` needs Python 3.13** (`math.fma`) and runs about 25 million instructions a minute. Simulate

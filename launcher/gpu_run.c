@@ -2,12 +2,17 @@
  * gpu_run: runs a map kernel that rattle-ptx wrote, on an NVIDIA GPU, and checks it against the
  * CPU's answer.
  *
- *   gpu_run KERNEL.ptx ENTRY SCENE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]
+ *   gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]
  *
- * SCENE.dump comes from tests/scene_dump (golden/stairs_64x48.dump, golden/stairs_320x240.dump): the bytes of a Scene and of the
- * buffers its Vecs own, at the addresses they had, and the pixels that the CPU renderer gave.
- * This program copies each region into fresh memory, rewrites the Scene's pointers to match, runs
- * the kernel once for each pixel, and compares every byte with the CPU's.
+ * FILE.dump is one of two forms, which tools/ptxsim.py (class Dump) describes and reads too:
+ *   - a scene, from tests/scene_dump (golden/stairs_64x48.dump, golden/stairs_320x240.dump): the
+ *     bytes of a Scene and of the buffers its Vecs own, at the addresses they had, and the pixels
+ *     that the CPU renderer gave
+ *   - a kernel, from tests/kernels (golden/kernels): the bytes of a context with no pointers, and the
+ *     CPU's result for each index
+ * This program copies each region into fresh memory, rewrites a Scene's pointers to match, runs the
+ * kernel once for each index, and compares every byte with the CPU's. Any NaN equals any other, since
+ * MIR lets arithmetic give any NaN, and x86's differs from NVIDIA's.
  *
  * Memory: with HMM (CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS), the GPU reads plain malloc'd
  * memory, which is how a Rattle program would hand it its own &Scene. Without it, or with
@@ -110,7 +115,11 @@ static Region regions[8];
 static int region_count;
 static unsigned char *expected;
 static size_t expected_length;
-static unsigned width, height;
+static unsigned width, height; /* of a scene */
+static unsigned count;
+static char scalars[64][4] = {"u8", "u8", "u8"}; /* the scalars in one result, in order */
+static int scalar_count = 3;
+static size_t element = 3; /* the bytes in one result */
 
 static int hex_value(int c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -132,6 +141,48 @@ static unsigned char *read_hex(FILE *file, size_t length) {
     return out;
 }
 
+static size_t scalar_size(const char *scalar) {
+    int bits = atoi(scalar + 1);
+    if (!strchr("usf", scalar[0]) || (bits != 8 && bits != 16 && bits != 32 && bits != 64)) {
+        fprintf(stderr, "gpu_run: the dump has an unknown scalar, %s\n", scalar);
+        exit(2);
+    }
+    return bits / 8;
+}
+
+/* Reads a list such as "f64,s32*2". */
+static void read_scalars(char *text) {
+    scalar_count = 0;
+    element = 0;
+    for (char *part = strtok(text, ","); part; part = strtok(NULL, ",")) {
+        char *star = strchr(part, '*');
+        int times = star ? atoi(star + 1) : 1;
+        if (star) *star = 0;
+        for (int i = 0; i < times; i++) {
+            if (scalar_count == 64 || strlen(part) > 3) {
+                fprintf(stderr, "gpu_run: the dump's results have too many scalars\n");
+                exit(2);
+            }
+            strcpy(scalars[scalar_count++], part);
+            element += scalar_size(part);
+        }
+    }
+}
+
+static int is_nan(const char *scalar, const unsigned char *bytes) {
+    if (strcmp(scalar, "f64") == 0) {
+        double x;
+        memcpy(&x, bytes, 8);
+        return x != x;
+    }
+    if (strcmp(scalar, "f32") == 0) {
+        float x;
+        memcpy(&x, bytes, 4);
+        return x != x;
+    }
+    return 0;
+}
+
 static void read_dump(const char *path) {
     FILE *file = fopen(path, "r");
     if (!file) {
@@ -143,13 +194,19 @@ static void read_dump(const char *path) {
         if (strcmp(word, "size") == 0) {
             if (fscanf(file, "%u %u", &width, &height) != 2) exit(2);
             fgetc(file);
-        } else if (strcmp(word, "pixels") == 0) {
+            count = width * height;
+        } else if (strcmp(word, "kernel") == 0) {
+            char list[256];
+            if (fscanf(file, "%*s %u %255s", &count, list) != 2) exit(2);
+            fgetc(file);
+            read_scalars(list);
+        } else if (strcmp(word, "pixels") == 0 || strcmp(word, "results") == 0) {
             fgetc(file);
             long start = ftell(file);
-            size_t count = 0;
-            while (hex_value(fgetc(file)) >= 0) count++;
+            size_t digits = 0;
+            while (hex_value(fgetc(file)) >= 0) digits++;
             fseek(file, start, SEEK_SET);
-            expected_length = count / 2;
+            expected_length = digits / 2;
             expected = read_hex(file, expected_length);
         } else {
             if (region_count == 8) exit(2);
@@ -165,8 +222,8 @@ static void read_dump(const char *path) {
         }
     }
     fclose(file);
-    if (!expected || !width || !height || expected_length != (size_t)width * height * 3) {
-        fprintf(stderr, "gpu_run: the dump has no size or pixels\n");
+    if (!expected || !count || !region_count || expected_length != count * element) {
+        fprintf(stderr, "gpu_run: the dump has no context, count or results, or they don't fit\n");
         exit(2);
     }
 }
@@ -179,18 +236,15 @@ static void *allocate(size_t size, int managed) {
     return (void *)(uintptr_t)pointer;
 }
 
-/* Copies each region, then rewrites any aligned word of the scene that pointed into a region. */
+/* Copies each region, and gives the context's address. If it is a scene, any aligned word of it that
+ * pointed into a region is rewritten. Another context has no pointers, only numbers like them. */
 static unsigned char *place_regions(int managed) {
-    Region *scene = NULL;
+    Region *scene = &regions[0];
     for (int i = 0; i < region_count; i++) {
         regions[i].copy = allocate(regions[i].length, managed);
         memcpy(regions[i].copy, regions[i].bytes, regions[i].length);
-        if (strcmp(regions[i].name, "scene") == 0) scene = &regions[i];
     }
-    if (!scene) {
-        fprintf(stderr, "gpu_run: the dump has no scene\n");
-        exit(2);
-    }
+    if (strcmp(scene->name, "scene") != 0) return scene->copy;
     int moved = 0;
     for (size_t at = 0; at + 8 <= scene->length; at += 8) {
         uint64_t word;
@@ -232,7 +286,7 @@ static char *read_file(const char *path) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: gpu_run KERNEL.ptx ENTRY SCENE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]\n");
+        fprintf(stderr, "usage: gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]\n");
         return 2;
     }
     const char *ptx_path = argv[1], *entry = argv[2], *dump_path = argv[3], *out_path = NULL;
@@ -251,11 +305,16 @@ int main(int argc, char **argv) {
         }
     }
     read_dump(dump_path);
-    unsigned n = width * height;
-    printf("scene: %ux%u, %u pixels\n", width, height, n);
+    unsigned n = count;
+    if (width) printf("scene: %ux%u, %u pixels\n", width, height, n);
+    else printf("kernel: %u results of %zu bytes\n", n, element);
+    if (out_path && !width) {
+        fprintf(stderr, "gpu_run: --out writes an image, and this isn't a scene\n");
+        return 2;
+    }
     if (dry_run) {
         unsigned char *scene = place_regions(0);
-        printf("dry run: the scene is at %p; no GPU was used\n", (void *)scene);
+        printf("dry run: the context is at %p; no GPU was used\n", (void *)scene);
         return 0;
     }
 
@@ -277,7 +336,7 @@ int main(int argc, char **argv) {
     int managed = force_managed || !pageable;
     printf("memory: %s\n", managed ? "CUDA managed memory" : "plain host memory, through HMM");
     unsigned char *scene = place_regions(managed);
-    unsigned char *out = allocate((size_t)n * 3, managed);
+    unsigned char *out = allocate(expected_length, managed);
 
     char info_log[8192] = "", error_log[8192] = "";
     int options[] = {CU_JIT_INFO_LOG_BUFFER, CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES, CU_JIT_ERROR_LOG_BUFFER,
@@ -305,7 +364,7 @@ int main(int argc, char **argv) {
     void *params[] = {&context_pointer, &out_pointer, &n};
     unsigned grid = (n + block - 1) / block;
     for (int run = 1; run <= 2; run++) {
-        memset(out, 0, (size_t)n * 3);
+        memset(out, 0, expected_length);
         double t = seconds();
         check(cuLaunchKernel(function, grid, 1, 1, block, 1, 1, 0, NULL, params, NULL), "cuLaunchKernel");
         check(cuCtxSynchronize(), "the kernel (cuCtxSynchronize)");
@@ -313,24 +372,35 @@ int main(int argc, char **argv) {
     }
 
     size_t wrong = 0;
-    for (size_t i = 0; i < (size_t)n * 3; i++) {
-        if (out[i] != expected[i]) {
-            if (wrong < 10)
-                printf("  pixel %zu channel %zu: GPU %u, CPU %u\n", i / 3, i % 3, out[i], expected[i]);
-            wrong++;
+    size_t at = 0;
+    for (size_t i = 0; i < n; i++) {
+        for (int s = 0; s < scalar_count; s++) {
+            size_t size = scalar_size(scalars[s]);
+            if (memcmp(out + at, expected + at, size) != 0
+                && !(is_nan(scalars[s], out + at) && is_nan(scalars[s], expected + at))) {
+                if (wrong < 10) {
+                    uint64_t got = 0, want = 0;
+                    memcpy(&got, out + at, size);
+                    memcpy(&want, expected + at, size);
+                    printf("  index %zu, scalar %d (%s): GPU 0x%llx, CPU 0x%llx\n", i, s, scalars[s],
+                           (unsigned long long)got, (unsigned long long)want);
+                }
+                wrong++;
+            }
+            at += size;
         }
     }
     if (out_path) {
         FILE *file = fopen(out_path, "wb");
         fprintf(file, "P6 %u %u 255\n", width, height);
-        fwrite(out, 1, (size_t)n * 3, file);
+        fwrite(out, 1, expected_length, file);
         fclose(file);
         printf("wrote %s\n", out_path);
     }
     if (wrong == 0) {
-        printf("PASS: all %zu bytes equal the CPU's\n", (size_t)n * 3);
+        printf("PASS: all %zu bytes equal the CPU's\n", expected_length);
         return 0;
     }
-    printf("FAIL: %zu of %zu bytes differ from the CPU's\n", wrong, (size_t)n * 3);
+    printf("FAIL: %zu of %zu values differ from the CPU's\n", wrong, (size_t)n * scalar_count);
     return 1;
 }

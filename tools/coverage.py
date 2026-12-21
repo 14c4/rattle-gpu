@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lists which functions of a PTX file a simulated pixel run executes.
+"""Lists which functions of a PTX file a simulated run executes.
 
 usage: coverage.py FILE.ptx DUMP INDEX...      e.g. coverage.py golden/pixel.ptx golden/stairs_64x48.dump 2285
 """
@@ -23,12 +23,13 @@ def counted(self, name, args):
 
 ptxsim.Machine.run = counted
 ptx, dump, indices = sys.argv[1], sys.argv[2], sys.argv[3:]
-sys.argv = ["ptxsim.py", ptx, "pixel", dump] + indices
+functions, _ = ptxsim.parse(ptx)
+entry = next(f.name for f in functions.values() if f.is_entry)
+sys.argv = ["ptxsim.py", ptx, entry, dump] + indices
 try:
     ptxsim.main()
 except SystemExit:
     pass
-functions, _ = ptxsim.parse(ptx)
 never = sorted(n for n in functions if n not in calls)
 print(f"\nexecuted {len(calls)} of {len(functions)} functions; never executed ({len(never)}):")
 for n in never:
