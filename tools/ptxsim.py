@@ -451,13 +451,20 @@ class Machine:
 
     def cvt(self, parts, v, source):
         mode = None
-        if parts[0] in ('rn', 'rzi'):
+        if parts[0] in ('rn', 'rzi', 'rni', 'rmi', 'rpi'):
             mode = parts[0]
             parts = parts[1:]
         sat = parts[0] == 'sat'
         if sat:
             parts = parts[1:]
         to, frm = parts
+        if mode in ('rzi', 'rni', 'rmi', 'rpi') and frm == to and frm in ('f32', 'f64'):
+            x = f32(v) if frm == 'f32' else f64(v)
+            if not math.isfinite(x):
+                return v
+            whole = {'rzi': math.trunc, 'rni': round, 'rmi': math.floor, 'rpi': math.ceil}[mode](x)
+            whole = math.copysign(float(whole), x)  # a zero keeps the sign, as in IEEE 754
+            return bits32(whole) if frm == 'f32' else bits64(whole)
         if frm == 'f32' and to == 'f64':
             return bits64(f32(v))
         if frm == 'f64' and to == 'f32':
@@ -492,7 +499,8 @@ class Dump:
     """A kernel's memory and the CPU's results. Two forms, which launcher/gpu_run reads too:
 
     a scene:  size WIDTH HEIGHT, regions, pixels HEX       the scene's pointers lead to the other regions
-    a kernel: kernel NAME COUNT SCALARS, regions, results HEX
+    a kernel: kernel NAME COUNT SCALARS, regions, results HEX, or `panics` if the launch has to fail,
+              and size WIDTH HEIGHT too, if the results are an image
 
     A region is NAME ADDRESS(hex) LENGTH and a line of hex. The first one is the context. SCALARS
     names the scalars in one result, in order, as in "u8*3" or "f64,s32*2".
@@ -514,6 +522,8 @@ def read_dump(text):
             dump.count = int(fields[1]) * int(fields[2])
         elif fields[0] == 'kernel':
             dump.count, dump.scalars = int(fields[2]), fields[3]
+        elif fields[0] == 'panics':
+            dump.results = bytes(dump.count * element_size(dump.scalars))
         elif fields[0] in ('pixels', 'results'):
             dump.results = bytes.fromhex(fields[1])
         else:

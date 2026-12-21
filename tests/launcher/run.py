@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests launcher/gpu_run without a GPU, on fake_cuda.c in place of NVIDIA's driver: that it reads both
-forms of dump, passes equal results, takes any NaN for any other, and finds a wrong value.
+"""Tests launcher/gpu_run and scripts/gpu_test.sh without a GPU, on fake_cuda.c in place of NVIDIA's driver:
+that they read every dump, pass equal results, take any NaN for any other, find a wrong value, and tell
+a launch that has to fail from one that mustn't.
 
-usage: run.py GPU_RUN WORK_DIR        (needs golden/kernels)
+usage: run.py GPU_RUN WORK_DIR        (needs golden/)
 """
 import os
 import struct
@@ -51,5 +52,30 @@ number = next(i for i, x in enumerate(values) if x == x)
 lost = floats[:8 * number] + struct.pack("<d", float("nan")) + floats[8 * number + 8:]
 check("a NaN for a number", f"kernels/{name}.ptx", name, f"kernels/{name}.dump", lost, 1, "FAIL: 1 of 96 values")
 check("no such entry", f"kernels/{name}.ptx", "missing", f"kernels/{name}.dump", floats, 1, "cuModuleGetFunction")
+name = "index_out_of_bounds"
+check("a panic", f"panics/{name}.ptx", name, f"panics/{name}.dump", b"", 0, "PASS: the kernel panics")
+check("no panic where one has to be", f"panics/{name}.ptx", name, f"panics/{name}.dump", bytes(32), 1, "FAIL: the kernel panics")
+name = "filter"
+check("a panic where none has to be", "filter/filter.ptx", name, "filter/filter_64x48.dump", b"", 1, "it may have panicked")
+
+# The whole script, on a folder with every kernel's results, and then with one of them wrong.
+answers = f"{work}/answers"
+os.makedirs(answers, exist_ok=True)
+for folder in ("golden", "golden/kernels", "golden/filter"):
+    for file in os.listdir(f"{root}/{folder}"):
+        if file.endswith(".dump"):
+            dump = ptxsim.read_dump(open(f"{root}/{folder}/{file}").read())
+            entry = "pixel" if folder == "golden" else "filter" if folder == "golden/filter" else file[:-5]
+            with open(f"{answers}/{entry}_{dump.count}", "wb") as out:
+                out.write(dump.results)
+env = dict(os.environ, LD_LIBRARY_PATH=work, FAKE_CUDA_RESULTS=answers, GPU_TEST_OUT=f"{work}/gpu")
+for wrong, code, text in ((False, 0, "PASS\nwrote"), (True, 1, "1 FAILED:\n  edges\n")):
+    if wrong:
+        with open(f"{answers}/edges_1", "r+b") as out:
+            out.write(b"\xff")
+    done = subprocess.run([f"{root}/scripts/gpu_test.sh"], capture_output=True, text=True, env=env)
+    ok = done.returncode == code and text in done.stdout and (not wrong or "== edges (exit 1)" in open(f"{work}/gpu/report.txt").read())
+    bad += not ok
+    print(f"  gpu_test.sh, {'one wrong' if wrong else 'all right'}: " + ("ok" if ok else f"WRONG, exit {done.returncode}\n{done.stdout}{done.stderr}"))
 print("launcher: " + (f"{bad} problems" if bad else "all as expected"))
 sys.exit(1 if bad else 0)

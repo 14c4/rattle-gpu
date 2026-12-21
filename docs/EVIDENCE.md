@@ -167,8 +167,8 @@ context's bytes, and the result for every index. `run.py` gets those results fro
 and from Rattle's interpreter, compiles each kernel with rattle-ptx, assembles it for sm_75 and sm_89, simulates
 every index, and compares all three. It also checks that `refused.rs`'s kernels are refused.
 
-The first nine kernels came with the audit (E11), sixteen with E13, and the last three with E15. All 28 are equal,
-and `refused.rs`'s eight are refused.
+The first nine kernels came with the audit (E11), sixteen with E13, two with E14 and three with E15. All 30 are
+equal, and `refused.rs`'s eight are refused.
 
 Any NaN counts as equal to any other. The rule is needed: for infinity minus infinity, the CPU gives a NaN with
 the sign bit set, and the simulator one without.
@@ -250,6 +250,28 @@ bounds checks. `tests/kernels` now covers:
   tie), comparisons, and conversions, which round from 64-bit integers and doubles.
 
 Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)
+
+## E14. A second kernel, and the GPU test script
+
+`kernels/filter/main.rs` is a bilateral filter: each pixel becomes an average of its 5x5 neighbors, weighted by `exp`
+of their distance and color difference, in `f32`. It was written as ordinary Rust before trying it. rattle-ptx refused
+three functions of its 102, all for rounding a float to a whole number, in `round` and in the library's `exp`. With
+rounding, `min`, `max` and `copysign` added (`whole_doubles` and `whole_singles` in `tests/kernels`), nothing is
+refused, and ptxas accepts it for sm_75 and sm_89.
+
+| Input | Compared with the CPU |
+|---|---|
+| A made-up 16x12 image | Rattle's interpreter, all 192 pixels; simulated, 32 |
+| The ray tracer's picture at 64x48 | simulated, all 3,072 pixels, once by hand; 64 in `scripts/check.sh`, 512 with `--full` |
+| The same at 320x240 | nothing yet; it is for a GPU |
+
+A pixel takes about 79,000 PTX instructions in the simulator.
+
+`scripts/gpu_test.sh` runs all of `golden/` on a GPU and writes a report. One kernel, `golden/panics`, has to make the
+launch fail. `tests/launcher/run.py` tests the script on the fake driver: with every result right, and with one wrong.
+That shows nothing about a GPU.
+
+Rerun: `python3.13 tests/kernels/run.py --full` and `python3.13 tests/launcher/run.py build/gpu_run out/launcher`
 
 ## E15. An independent review of rattle-ptx
 

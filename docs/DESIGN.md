@@ -106,6 +106,9 @@ Every argument and the result travel through `.param` variables, and an aggregat
   rounding mode is never fused, so results are bit-identical to the CPU (E3).
   `neg` and `abs` change the sign bit with `xor` and `and` on the float's bits: MIR fixes what they do to a NaN of
   type `float`, and PTX's own `neg` and `abs` may give any NaN.
+  `cvt.rmi`, `.rpi`, `.rzi` and `.rni` round to whole numbers. Ties away from zero have no such form, so `round`
+  steps from the truncated number if the fraction is a half or more. `min` and `max` are comparisons, because PTX's
+  own put -0 below +0 and MIR's don't.
 - **Comparisons:** `setp` then `selp` into a 0/1 register. Float `!=` is `neu`, because NaN compares unequal.
 - **Casts:** float to integer uses `cvt.rzi` (MIR's casts take whole numbers that fit), and the saturating cast
   uses `cvt.rzi.sat`, then picks 0 for a NaN itself, because what `cvt` gives depends on the types. Integer to

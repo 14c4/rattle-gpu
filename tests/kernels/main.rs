@@ -320,6 +320,20 @@ pub fn unaligned(c: &Pairs, i: u32) -> [u64; 3] {
     [sum, pair[0] as u64, pair[1] as u64]
 }
 
+/// Rounding to whole numbers, and choosing between floats, zeros' signs and NaNs included.
+macro_rules! wholes {
+    ($name:ident, $C:ident, $T:ident, $count:literal) => {
+        pub fn $name(c: &$C, i: u32) -> [$T; 9] {
+            let x = c.x[i as usize % $count] ;
+            let y = c.x[(i / $count) as usize % $count];
+            let near = (x as i32 % 1000) as $T * 0.5;
+            [x.floor(), x.ceil(), x.trunc(), x.round(), near.round(), near.round_ties_even(), x.min(y), x.max(y), x.copysign(y)]
+        }
+    };
+}
+wholes!(whole_doubles, Floats, f64, 16);
+wholes!(whole_singles, Singles, f32, 32);
+
 pub struct Singles {
     x: [f32; 32],
 }
@@ -597,6 +611,8 @@ fn main() {
     dump("unaligned", "u64*3", 64, &pairs, unaligned);
     dump("single_arithmetic", "f32*8", 1024, &singles, single_arithmetic);
     dump("single_conversions", "f32*6,s32*4,s64*2,f64", 128, &singles, single_conversions);
+    dump("whole_doubles", "f64*9", 256, &floats, whole_doubles);
+    dump("whole_singles", "f32*9", 1024, &singles, whole_singles);
     dump("single_comparisons", "u32*8", 1024, &singles, single_comparisons);
     dump("no_size_option", "u32", 12, &pairs, no_size_option);
     dump("no_size_trait", "u32", 12, &pairs, no_size_trait);

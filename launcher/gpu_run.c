@@ -8,9 +8,10 @@
  *   - a scene, from tests/scene_dump (golden/stairs_64x48.dump, golden/stairs_320x240.dump): the
  *     bytes of a Scene and of the buffers its Vecs own, at the addresses they had, and the pixels
  *     that the CPU renderer gave
- *   - a kernel, from tests/kernels (golden/kernels): the bytes of a context with no pointers, and the
- *     CPU's result for each index
- * This program copies each region into fresh memory, rewrites a Scene's pointers to match, runs the
+ *   - a kernel, from tests/kernels or kernels/filter (golden/kernels, golden/filter, golden/panics):
+ *     the bytes of a context and of any buffer it points to, and the CPU's result for each index, or
+ *     `panics` if the launch has to fail
+ * This program copies each region into fresh memory, rewrites the first one's pointers to match, runs the
  * kernel once for each index, and compares every byte with the CPU's. Any NaN equals any other, since
  * MIR lets arithmetic give any NaN, and x86's differs from NVIDIA's.
  *
@@ -120,6 +121,7 @@ static unsigned count;
 static char scalars[64][4] = {"u8", "u8", "u8"}; /* the scalars in one result, in order */
 static int scalar_count = 3;
 static size_t element = 3; /* the bytes in one result */
+static int has_to_fail;
 
 static int hex_value(int c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -200,6 +202,8 @@ static void read_dump(const char *path) {
             if (fscanf(file, "%*s %u %255s", &count, list) != 2) exit(2);
             fgetc(file);
             read_scalars(list);
+        } else if (strcmp(word, "panics") == 0) {
+            has_to_fail = 1;
         } else if (strcmp(word, "pixels") == 0 || strcmp(word, "results") == 0) {
             fgetc(file);
             long start = ftell(file);
@@ -222,6 +226,10 @@ static void read_dump(const char *path) {
         }
     }
     fclose(file);
+    if (has_to_fail) {
+        expected_length = count * element;
+        expected = calloc(expected_length + 1, 1);
+    }
     if (!expected || !count || !region_count || expected_length != count * element) {
         fprintf(stderr, "gpu_run: the dump has no context, count or results, or they don't fit\n");
         exit(2);
@@ -236,15 +244,15 @@ static void *allocate(size_t size, int managed) {
     return (void *)(uintptr_t)pointer;
 }
 
-/* Copies each region, and gives the context's address. If it is a scene, any aligned word of it that
- * pointed into a region is rewritten. Another context has no pointers, only numbers like them. */
+/* Copies each region, and gives the address of the first, the context. If there are others, it points
+ * to them, so any aligned word of it that pointed into a region is rewritten. */
 static unsigned char *place_regions(int managed) {
     Region *scene = &regions[0];
     for (int i = 0; i < region_count; i++) {
         regions[i].copy = allocate(regions[i].length, managed);
         memcpy(regions[i].copy, regions[i].bytes, regions[i].length);
     }
-    if (strcmp(scene->name, "scene") != 0) return scene->copy;
+    if (region_count == 1) return scene->copy;
     int moved = 0;
     for (size_t at = 0; at + 8 <= scene->length; at += 8) {
         uint64_t word;
@@ -306,10 +314,10 @@ int main(int argc, char **argv) {
     }
     read_dump(dump_path);
     unsigned n = count;
-    if (width) printf("scene: %ux%u, %u pixels\n", width, height, n);
+    if (width) printf("image: %ux%u, %u pixels\n", width, height, n);
     else printf("kernel: %u results of %zu bytes\n", n, element);
     if (out_path && !width) {
-        fprintf(stderr, "gpu_run: --out writes an image, and this isn't a scene\n");
+        fprintf(stderr, "gpu_run: --out writes an image, and these results aren't one\n");
         return 2;
     }
     if (dry_run) {
@@ -367,7 +375,14 @@ int main(int argc, char **argv) {
         memset(out, 0, expected_length);
         double t = seconds();
         check(cuLaunchKernel(function, grid, 1, 1, block, 1, 1, 0, NULL, params, NULL), "cuLaunchKernel");
-        check(cuCtxSynchronize(), "the kernel (cuCtxSynchronize)");
+        CUresult finished = cuCtxSynchronize();
+        if (has_to_fail) {
+            const char *text = "unknown error";
+            cuGetErrorString(finished, &text);
+            printf("%s: the kernel panics, and the launch gave: %s (%d)\n", finished ? "PASS" : "FAIL", text, finished);
+            return finished ? 0 : 1;
+        }
+        check(finished, "the kernel (it may have panicked, which is a trap)");
         printf("run %d: %u blocks of %u threads, %.3f s\n", run, grid, block, seconds() - t);
     }
 

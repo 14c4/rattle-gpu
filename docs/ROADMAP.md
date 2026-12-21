@@ -26,8 +26,8 @@ Map kernels keep Level 2 within reach: each thread is sequential, so the PTX sem
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
 
 ### M1. First light on the GPU
-- `launcher/gpu_run golden/pixel.ptx pixel golden/stairs_64x48.dump`, then the same with the 320×240 dump.
-- **Done when** both print `PASS` on an NVIDIA GPU and CLAIMS C9 is shown. A mismatch is triaged with the
+- `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
+- **Done when** all of them print `PASS` on an NVIDIA GPU, `report.txt` is in EVIDENCE.md, and CLAIMS C9 is shown. A mismatch is triaged with the
   simulator: if the simulator agrees with the CPU, the PTX model (C8) or the hardware differs; otherwise
   rattle-ptx has a bug.
 
@@ -46,8 +46,8 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
 - Turn upstream programs (`tests/first_programs`, `tests/programs`, `tests/language`) into map kernels, and
   compare the simulator's results, and the GPU's where one is available, with the CPU's or with
   `rattle interpret`.
-- Implement what they need: bulk copies, float rounding to whole numbers, 128-bit division, statics that point to
-  statics. Done so far (E13): panics, traits with known types, f32, saturating arithmetic, rotates, bit operations.
+- Implement what they need: bulk copies, 128-bit division, statics that point to
+  statics. Done so far (E13): panics, traits with known types, f32, float `min`, `max` and rounding (E14), saturating arithmetic, rotates, bit operations.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 
