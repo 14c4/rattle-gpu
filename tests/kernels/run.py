@@ -34,11 +34,12 @@ def run(*command, **options):
 
 
 def make_mir(crate, source, out):
+    # The path as given ends up in statics, for panics' locations, so it has to be the same everywhere.
     interfaces = []
     for c in LIBRARIES:
         interfaces += ["--interface", f"{home}/lib/{c}.rti", "--codegen-interface", f"{home}/lib/{c}.rtc"]
     run(rattle, "mir", "--library-crates", ",".join(LIBRARIES), "--crate-name", crate,
-        "--output", f"{out}/mir/{crate}.rtm", *interfaces, source)
+        "--output", f"{out}/mir/{crate}.rtm", *interfaces, source, cwd=here)
     return [f"{out}/mir/{c}.rtm" for c in [crate] + LIBRARIES]
 
 
@@ -101,16 +102,15 @@ def split(text):
 def main():
     arguments = [a for a in sys.argv[1:] if a != "--update-golden"]
     update = len(arguments) + 1 < len(sys.argv)
-    regen = arguments[0] if arguments else os.path.join(root, "out", "regen")
+    regen = os.path.abspath(arguments[0]) if arguments else os.path.join(root, "out", "regen")
     out = os.path.join(regen, "kernels")
     golden = os.path.join(root, "golden", "kernels")
     os.makedirs(out, exist_ok=True)
-    source = os.path.join(here, "main.rs")
 
     library = [f"{c}={home}/lib/{c}.rti" for c in LIBRARIES]
     run(rattle, "build", "--unproved", "--crate-name", "kernels", "--output", f"{out}/cpu",
-        "--library-crates", ",".join(LIBRARIES), *library, f"kernels={source},core,std")
-    mir = make_mir("kernels", source, regen)
+        "--library-crates", ",".join(LIBRARIES), *library, "kernels=main.rs,core,std", cwd=here)
+    mir = make_mir("kernels", "main.rs", regen)
     cpu = split(run(f"{out}/cpu"))
     interpreted = split(run(rattle, "interpret", "--library-crates", ",".join(LIBRARIES),
                             "--crate-name", "kernels", "--output", f"{out}/interpreted", *mir))
@@ -123,9 +123,8 @@ def main():
                 for name, dump in cpu.items()]
         bad += sum(job.result() for job in jobs)
 
-    refused = os.path.join(here, "refused.rs")
-    mir = make_mir("refused", refused, regen)
-    for reason, name in re.findall(r"// refused: (.*)\npub fn (\w+)", open(refused).read()):
+    mir = make_mir("refused", "refused.rs", regen)
+    for reason, name in re.findall(r"// refused: (.*)\npub fn (\w+)", open(os.path.join(here, "refused.rs")).read()):
         done = compile_kernel("refused", name, mir, f"{out}/{name}.refused.ptx")
         right = done.returncode == 1 and reason in done.stdout + done.stderr
         print(f"  {name}: " + ("refused" if right else f"NOT REFUSED for '{reason}': {done.stdout}{done.stderr}"))
