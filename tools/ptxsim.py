@@ -194,6 +194,8 @@ class Machine:
         if '+' in inner:
             base, offset = inner.split('+')
             offset = int(offset)
+            if not -1 << 31 <= offset < 1 << 31:
+                raise Trap(f'an offset beyond 32 bits: {operand}')
         else:
             base, offset = inner, 0
         if base.startswith('%'):
@@ -300,7 +302,7 @@ class Machine:
                     continue
                 if base == 'abs':
                     a = V(1)
-                    regs[d] = a & ~(1 << 63) & M64 if f64(a) == f64(a) else bits64(math.nan)
+                    regs[d] = a & ~(1 << 63) & M64 if f64(a) == f64(a) else a  # a NaN passes through
                     continue
                 if base == 'sqrt':
                     regs[d] = bits64(math.sqrt(a)) if a >= 0 else bits64(math.nan) if a == a else V(1)

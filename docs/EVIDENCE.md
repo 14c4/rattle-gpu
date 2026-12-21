@@ -162,7 +162,7 @@ every index, and compares all three. It also checks that `refused.rs`'s kernels 
 
 ```
 wrapping_shifts 64 indices, small_integers 64, saturating_casts 16, sign_bits 16, float_arithmetic 16,
-float_comparisons 16, negative_tags 4, negative_offsets 56: all equal
+float_comparisons 16, negative_tags 4, negative_offsets 56, long_offsets 64: all equal
 unaligned_load, unaligned_store: refused
 ```
 
@@ -180,12 +180,12 @@ Rerun: `python3.13 tests/kernels/run.py`, then `python3.13 tests/launcher/run.py
 ## E11. An audit of what rattle-ptx ignored
 
 After E9, every pattern in `emit.rs` that ignored part of an MIR construct was compared with upstream's
-`logic/semantics/language/src/Operators.antt` and `Syntax.antt`. Three gave wrong code:
+`logic/semantics/language/src/Operators.antt` and `Syntax.antt`. Three could give wrong code:
 
 | Ignored | MIR | What rattle-ptx did | Now |
 |---|---|---|---|
-| A NaN in a saturating cast | gives 0 | relied on `cvt.rzi.sat`. The PTX ISA, as quoted in [LLVM's PR 159530](https://github.com/llvm/llvm-project/pull/159530), gives 0 only if the source isn't `.f64` and the result isn't 64 bits | picks 0 itself |
-| A NaN in `neg` and `abs` of a `float` | changes the sign bit only | used PTX's `neg` and `abs`, which may give any NaN | works on the bits |
+| A NaN in a saturating cast | gives 0 | relied on `cvt.rzi.sat`, which gives 0 only if the source isn't `.f64` and the result isn't 64 bits, and otherwise the result type's top bit alone: 128 for a `u8` (PTX ISA, `cvt`, "Integer Notes") | picks 0 itself |
+| A NaN in `neg` and `abs` of a `float` | changes the sign bit only | used PTX's `neg.f64`, which gives an unspecified NaN, and `abs.f64`, which passes a NaN through with its sign | works on the bits |
 | `unaligned` on a place | any address | a load or store that needs alignment | refused |
 
 The ray tracer's kernel uses both of the first two operations, but none of the tested pixels was wrong. Also:
@@ -196,13 +196,34 @@ The ray tracer's kernel uses both of the first two operations, but none of the t
 - Correct as they were: `bit_cast` (always between a float and an integer of its size), `choose_bits` (any NaN
   will do), an abort's kind (each traps), `black_box`, `prefetch` and `spin_loop` (hints), and `fence` (a map kernel
   shares nothing).
-- Negative constant offsets are written as large unsigned numbers. ptxas reads them as intended, and
-  `negative_offsets` covers them in the simulator.
+- Constant offsets in an address were written as unsigned 64-bit numbers, and PTX's are signed and have 32 bits.
+  They are now written signed, and a longer one is added to the pointer first. `long_offsets` covers that: without
+  the guard, the simulator traps on it.
 
-The simulator was too lenient to notice, so it now traps on a misaligned access, gives a NaN cast from `f64` the
-least convenient result, and lets `neg` and `abs` lose a NaN's bits. Its `fma` also crashed on a NaN result and on
+The simulator was too lenient to notice. It now traps on a misaligned access and on an offset beyond 32 bits, and
+treats NaNs in `cvt`, `neg` and `abs` as the PTX ISA says. Its `fma` also crashed on a NaN result and on
 overflow, which is fixed. With the compiler from before the audit, `run.py` reports `saturating_casts` and
-`sign_bits` wrong and both unaligned kernels not refused. NVIDIA's own documentation couldn't be reached from the machine
-that did this audit, so C8 stays assumed.
+`sign_bits` wrong and both unaligned kernels not refused.
 
 Rerun: `python3.13 tests/kernels/run.py`
+
+## E12. The simulator against the PTX ISA
+
+`tools/ptxsim.py` was read against NVIDIA's PTX ISA, release 9.5, for each instruction that rattle-ptx emits: the
+integer, extended-precision, `f64`, comparison, selection, logic and shift instructions, `mov`, `ld`, `st`, `cvta`,
+`cvt`, `bra`, `call`, `ret` and `trap`. The two agree, with these notes:
+
+| Instruction | The PTX ISA | Here |
+|---|---|---|
+| `cvt` to an integer | clamps, with or without `.sat`. A NaN is as in E11 | modeled so |
+| `ld`, `st` | a misaligned address is undefined behavior | the simulator traps |
+| `shl`, `shr` | the amount is an unsigned 32-bit number, clamped to the width | modeled so |
+| `add.rn` and the like | "treated conservatively by the code optimizer", which fuses only instructions without a rounding modifier | what E3 saw in machine code |
+| `div`, `rem` by 0 | an unspecified value | the simulator traps. MIR's `strict` operators never divide by 0 |
+| **`rem` of negative numbers** | **machine-dependent** | **assumed to follow a `div` that rounds toward zero** |
+| **`abs`, `neg` of the least integer** | **not said** | **assumed to wrap** |
+
+The last two are open until a GPU runs them. The pixel kernel uses neither: its `rem` is unsigned.
+`small_integers` runs `abs.s32` on 32-bit values in the simulator.
+
+This was a reading by the same author as the simulator, not a test. `f32` isn't modeled yet.

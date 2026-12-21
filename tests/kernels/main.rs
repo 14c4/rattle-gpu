@@ -161,12 +161,25 @@ pub fn negative_tags(_c: &Pairs, i: u32) -> [i32; 2] {
     [a, b]
 }
 
-/// Constant steps back from a pointer, whose offsets are below zero.
+/// Steps back from a pointer, whose byte counts are below zero.
 pub fn negative_offsets(c: &Pairs, i: u32) -> u64 {
     unsafe {
         let end = (&c.a as *const [u64; 64] as *const u64).add(i as usize).add(8);
         (*end.sub(8)).wrapping_add(*end.sub(1))
     }
+}
+
+/// More than 2 GiB of padding, so that `x` has an offset past PTX's signed 32 bits.
+struct Far {
+    _padding: [u64; 0x1200_0000],
+    x: u64,
+}
+
+/// A field at a long constant offset, from a pointer as far below the context.
+pub fn long_offsets(c: &Pairs, i: u32) -> u64 {
+    let start = (&c.a as *const [u64; 64] as *const u64).wrapping_add(i as usize);
+    let far = start.wrapping_sub(0x1200_0000) as *const Far;
+    unsafe { (*far).x }
 }
 
 fn hex<T>(value: &T) {
@@ -223,4 +236,5 @@ fn main() {
     dump("float_comparisons", "u8*7", 16, &floats, float_comparisons);
     dump("negative_tags", "s32*2", 4, &pairs, negative_tags);
     dump("negative_offsets", "u64", 56, &pairs, negative_offsets);
+    dump("long_offsets", "u64", 64, &pairs, long_offsets);
 }

@@ -279,11 +279,15 @@ fn class_index(kind: Kind) -> usize {
     }
 }
 
+/// The largest constant offset from a register that a place leaves in its address. PTX's offsets are
+/// signed and have 32 bits; this leaves room for the parts of a value there.
+const MOST_OFFSET: i64 = 1 << 30;
+
 fn ref_text(base: &str, offset: u64) -> String {
     if offset == 0 {
         format!("[{}]", base)
     } else {
-        format!("[{}+{}]", base, offset)
+        format!("[{}+{}]", base, offset as i64)
     }
 }
 
@@ -1020,6 +1024,12 @@ impl<'p> Compiler<'p> {
             // A PTX load or store has to be aligned to its size.
             return no("an unaligned place is outside v0");
         }
+        if (offset as i64) < -MOST_OFFSET || (offset as i64) > MOST_OFFSET {
+            let next = self.temp(Kind::B64);
+            self.line(format!("add.u64 {}, {}, {};", next, base, hex64(offset)).as_str());
+            base = next;
+            offset = 0;
+        }
         Ok((base, offset, ty))
     }
 
@@ -1579,7 +1589,7 @@ impl<'p> Compiler<'p> {
             Rvalue::AddressOf(place) => {
                 let (base, offset, _) = self.place(place)?;
                 let out = self.temp(Kind::B64);
-                self.line(format!("add.u64 {}, {}, {};", out, base, offset).as_str());
+                self.line(format!("add.u64 {}, {}, {};", out, base, offset as i64).as_str());
                 self.set(target, out.as_str())
             }
             Rvalue::VariantAt(place) => {
