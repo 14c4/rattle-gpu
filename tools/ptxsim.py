@@ -17,6 +17,7 @@ import math
 import re
 import struct
 import sys
+from fractions import Fraction
 
 M32 = (1 << 32) - 1
 M64 = (1 << 64) - 1
@@ -68,6 +69,15 @@ def bits64(value):
     return struct.unpack('<Q', struct.pack('<d', value))[0]
 
 
+def fma(a, b, c):
+    try:
+        return math.fma(a, b, c)
+    except ValueError:  # infinity times zero, or infinity minus infinity
+        return math.nan
+    except OverflowError:
+        return math.inf if Fraction(a) * Fraction(b) + Fraction(c) > 0 else -math.inf
+
+
 def reg_width(name):
     if name.startswith('%rd') or name.startswith('%fd'):
         return 64
@@ -95,6 +105,7 @@ class Function:
         self.code = []          # decoded instructions
         self.labels = {}
         self.frame = 0
+        self.is_entry = False
 
 
 def param_size(text):
@@ -117,6 +128,7 @@ def parse(path):
         head = re.match(r'(?:\.visible )?\.(func|entry) (?:\((.*?)\) )?(\w+)\((.*)$', line)
         if head and not line.endswith(';'):
             f = Function(head.group(3))
+            f.is_entry = head.group(1) == 'entry'
             if head.group(2):
                 f.result = param_size(head.group(2))
             signature = head.group(4)
@@ -188,6 +200,11 @@ class Machine:
             return ('mem', (regs[base] + offset) & M64)
         return ('param', base, offset)
 
+    def aligned(self, where, size, ins):
+        """An address has to be aligned to the access's size; hardware faults otherwise."""
+        if where[-1] % size:
+            raise Trap(f'misaligned: {ins} at {where[-1]:#x}')
+
     def run(self, name, args):
         """Runs a function. args is a list of bytearrays, one for each parameter."""
         f = self.functions[name]
@@ -245,6 +262,7 @@ class Machine:
                 size = SIZE[ty]
                 if base == 'ld':
                     where = self.address(regs, params, ops[1])
+                    self.aligned(where, size, ins)
                     if where[0] == 'mem':
                         data = self.memory.read(where[1], size)
                     else:
@@ -255,6 +273,7 @@ class Machine:
                     regs[ops[0]] = v & ((1 << reg_width(ops[0])) - 1)
                 else:
                     where = self.address(regs, params, ops[0])
+                    self.aligned(where, size, ins)
                     v = self.value(regs, ops[1], 64) & ((1 << (size * 8)) - 1)
                     data = v.to_bytes(size, 'little')
                     if where[0] == 'mem':
@@ -275,10 +294,13 @@ class Machine:
                           'min', 'max') and ty == 'f64':
                 a = f64(V(1)) if len(ops) > 1 else None
                 if base == 'neg':
-                    regs[d] = V(1) ^ (1 << 63)
+                    a = V(1)
+                    # A NaN may come out as any NaN.
+                    regs[d] = a ^ (1 << 63) if f64(a) == f64(a) else bits64(math.nan)
                     continue
                 if base == 'abs':
-                    regs[d] = V(1) & ~(1 << 63) & M64
+                    a = V(1)
+                    regs[d] = a & ~(1 << 63) & M64 if f64(a) == f64(a) else bits64(math.nan)
                     continue
                 if base == 'sqrt':
                     regs[d] = bits64(math.sqrt(a)) if a >= 0 else bits64(math.nan) if a == a else V(1)
@@ -296,7 +318,7 @@ class Machine:
                     else:
                         r = a / b
                 elif base == 'fma':
-                    r = math.fma(a, b, f64(V(3)))
+                    r = fma(a, b, f64(V(3)))
                 else:
                     raise Trap('float op ' + op)
                 regs[d] = bits64(r)
@@ -398,7 +420,8 @@ class Machine:
             width = SIZE[to] * 8
             lo, hi = (-(1 << (width - 1)), (1 << (width - 1)) - 1) if to[0] == 's' else (0, (1 << width) - 1)
             if x != x:
-                n = 0
+                # The PTX ISA gives 0 only if the source isn't .f64 and the result isn't 64 bits.
+                n = 1 << (width - 1)
             elif x == math.inf:
                 n = hi
             elif x == -math.inf:
@@ -415,56 +438,117 @@ class Machine:
         return n & ((1 << (SIZE[to] * 8)) - 1)
 
 
-def load_dump(machine, path):
-    pixels = None
-    lines = open(path).read().split('\n')
+class Dump:
+    """A kernel's memory and the CPU's results. Two forms, which launcher/gpu_run reads too:
+
+    a scene:  size WIDTH HEIGHT, regions, pixels HEX       the scene's pointers lead to the other regions
+    a kernel: kernel NAME COUNT SCALARS, regions, results HEX
+
+    A region is NAME ADDRESS(hex) LENGTH and a line of hex. The first one is the context. SCALARS
+    names the scalars in one result, in order, as in "u8*3" or "f64,s32*2".
+    """
+    def __init__(self):
+        self.scalars, self.count, self.regions, self.results = 'u8*3', 0, [], b''
+
+
+def read_dump(text):
+    dump = Dump()
+    lines = text.split('\n')
     i = 0
-    regions = {}
     while i < len(lines):
-        if not lines[i]:
-            i += 1
-            continue
         fields = lines[i].split(' ')
+        i += 1
+        if fields == ['']:
+            continue
         if fields[0] == 'size':
+            dump.count = int(fields[1]) * int(fields[2])
+        elif fields[0] == 'kernel':
+            dump.count, dump.scalars = int(fields[2]), fields[3]
+        elif fields[0] in ('pixels', 'results'):
+            dump.results = bytes.fromhex(fields[1])
+        else:
+            data = bytes.fromhex(lines[i])
             i += 1
-            continue
-        if fields[0] == 'pixels':
-            pixels = bytes.fromhex(fields[1])
-            i += 1
-            continue
-        name, address, length = fields[0], int(fields[1], 16), int(fields[2])
-        data = bytes.fromhex(lines[i + 1])
-        assert len(data) == length
+            assert len(data) == int(fields[2])
+            dump.regions.append((int(fields[1], 16), data))
+    assert dump.regions and len(dump.results) == dump.count * element_size(dump.scalars)
+    return dump
+
+
+def each_scalar(scalars):
+    for part in scalars.split(','):
+        scalar, _, count = part.partition('*')
+        yield from [scalar] * int(count or 1)
+
+
+def element_size(scalars):
+    return sum(SIZE[s] for s in each_scalar(scalars))
+
+
+def is_nan(scalar, data):
+    if scalar not in ('f32', 'f64'):
+        return False
+    x = struct.unpack('<f' if scalar == 'f32' else '<d', data)[0]
+    return x != x
+
+
+def differences(scalars, want, got):
+    """Where two lists of results differ, as (byte offset, scalar, want, got). NaNs are all equal."""
+    assert len(want) == len(got)
+    found = []
+    at = 0
+    while at < len(want):
+        for s in each_scalar(scalars):
+            w, g = want[at:at + SIZE[s]], got[at:at + SIZE[s]]
+            if w != g and not (is_nan(s, w) and is_nan(s, g)):
+                found.append((at, s, w, g))
+            at += SIZE[s]
+    return found
+
+
+def load_dump(machine, path):
+    dump = read_dump(open(path).read())
+    for address, data in dump.regions:
         machine.memory.write(address, data)
-        regions[name] = address
-        i += 2
-    return regions, pixels
+    return dump
+
+
+OUT = 0x500000000000
+
+
+def run_entry(machine, dump, indices, entry=None):
+    """Runs the entry once for each index, and gives the results' bytes one after another."""
+    f = machine.functions[entry] if entry else next(f for f in machine.functions.values() if f.is_entry)
+    size = element_size(dump.scalars)
+    original = f.code
+    got = b''
+    for index in indices:
+        args = [struct.pack('<Q', dump.regions[0][0]), struct.pack('<Q', OUT), struct.pack('<I', dump.count)]
+        # The entry reads %ctaid.x * %ntid.x + %tid.x; run it as block `index` of one thread.
+        f.code = [c.replace('%ctaid.x', str(index)) for c in original]
+        try:
+            machine.run(f.name, args)
+        finally:
+            f.code = original
+        got += machine.memory.read(OUT + size * index, size)
+    return got
 
 
 def main():
-    path, entry, dump = sys.argv[1], sys.argv[2], sys.argv[3]
+    path, entry, dump_path = sys.argv[1], sys.argv[2], sys.argv[3]
     indices = [int(x) for x in sys.argv[4:]]
-    functions, statics = parse(path)
-    machine = Machine(functions, statics)
-    regions, expected = load_dump(machine, dump)
-    out = 0x500000000000
+    machine = Machine(*parse(path))
+    dump = load_dump(machine, dump_path)
+    size = element_size(dump.scalars)
     differing = 0
     for index in indices:
-        args = [struct.pack('<Q', regions['scene']), struct.pack('<Q', out), struct.pack('<I', index + 1)]
-        f = functions[entry]
-        original = list(f.code)
-        # The entry reads %ctaid.x * %ntid.x + %tid.x; run it as block `index` of one thread.
         before = machine.steps
-        f.code = [c.replace('%ctaid.x', str(index)) for c in original]
-        try:
-            machine.run(entry, args)
-        finally:
-            f.code = original
-        got = machine.memory.read(out + 3 * index, 3)
-        want = expected[3 * index:3 * index + 3]
-        status = 'same' if got == want else 'DIFFERENT'
-        differing += got != want
-        print(f'pixel {index}: gpu-model {got.hex()} cpu {want.hex()} {status} ({machine.steps - before} steps)', flush=True)
+        got = run_entry(machine, dump, [index], entry)
+        want = dump.results[size * index:size * (index + 1)]
+        same = not differences(dump.scalars, want, got)
+        differing += not same
+        print(f'pixel {index}: gpu-model {got.hex()} cpu {want.hex()} {"same" if same else "DIFFERENT"} '
+              f'({machine.steps - before} steps)', flush=True)
     if differing:
         sys.exit(1)
 

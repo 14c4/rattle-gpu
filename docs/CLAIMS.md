@@ -25,6 +25,9 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: anything that can panic (overflow and bounds checks), `dyn` and witness method calls, indirect calls, bulk copies, SIMD, atomics, coroutines; saturating integer arithmetic, rotates, trailing zeros; untested: f32 |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified) | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
+| C14 | On the 8 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
+| C15 | rattle-ptx handles or refuses every mode and marker of the operators, casts and places it accepts | shown by review against upstream's `Operators.antt`, not proven | E11 |
+| C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 
 ## The proof side
 
@@ -42,7 +45,7 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | T1 | Under the PTX ABI, a function with several results disables the ABI, and recursion then fails; 8/16-bit and predicate results are refused | shown (ptxas 12.9) | E2 |
 | T2 | `mul.rn.f64` then `add.rn.f64` stay separate (`DMUL`, `DADD`) in sm_89 machine code | shown (ptxas 12.9, nvdisasm 13.5) | E3 |
 | T3 | `radiance`'s frame is 1,320 bytes, so a thread needs about 10 KB of stack | shown for rattle-ptx v0's frame layout | E5 |
-| T4 | `cvt.rzi.sat.u8.f64` saturates and maps NaN to 0 on real hardware | **assumed** (the PTX ISA says so) | — |
+| T4 | `cvt.rzi.sat` from `f64` saturates on real hardware. What it gives for a NaN no longer matters (E11) | **assumed** | — |
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
 
 ## Not claimed

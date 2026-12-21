@@ -100,10 +100,15 @@ Every argument and the result travel through `.param` variables, and an aggregat
 
 - **Floats:** only IEEE `.rn` forms (`add`, `sub`, `mul`, `div`, `fma`, `sqrt`). An instruction with an explicit
   rounding mode is never fused, so results are bit-identical to the CPU (E3).
+  `neg` and `abs` change the sign bit with `xor` and `and` on the float's bits: MIR fixes what they do to a NaN of
+  type `float`, and PTX's own `neg` and `abs` may give any NaN.
 - **Comparisons:** `setp` then `selp` into a 0/1 register. Float `!=` is `neu`, because NaN compares unequal.
 - **Casts:** float to integer uses `cvt.rzi` (MIR's casts take whole numbers that fit), and the saturating cast
-  uses `cvt.rzi.sat`. Integer to float uses `cvt.rn`. Integer to integer widens by signedness, narrows with
+  uses `cvt.rzi.sat`, then picks 0 for a NaN itself, because what `cvt` gives depends on the types. Integer to float uses `cvt.rn`. Integer to integer widens by signedness, narrows with
   `cvt`, then normalizes.
+- **Modes:** each operator matches the modes that its MIR allows by name, and refuses any other. Don't write
+  `_` for a mode: that is how the wrapping shifts went wrong (E9).
+- **Unaligned places** are refused, because a PTX load or store has to be aligned to its size.
 - **Shifts:** PTX clamps an amount at or above the width, and MIR's `wrapping` shifts take it modulo the width, so
   those mask the amount first. `strict` amounts are always below the width.
 - **128-bit integers:** add, sub and mul inline on pairs of `u64`, using `add.cc/addc` and `mul.lo/hi`.
@@ -121,8 +126,8 @@ Every argument and the result travel through `.param` variables, and an aggregat
 2. Read its meaning in upstream's semantics (`logic/semantics/denotation/`) or interpreter
    (`compiler/interpreter`), and the PTX instruction's in the PTX ISA.
 3. Implement it. Add the instruction to `tools/ptxsim.py` if it's new, straight from the PTX ISA's definition.
-4. Add a test that executes it: a kernel or a direct function call in the simulator, compared with the CPU
-   (`tests/trig` is the pattern).
+4. Add a test that executes it: a kernel in `tests/kernels/main.rs`, whose head says how. What rattle-ptx has to
+   refuse goes in `refused.rs`.
 5. `scripts/check.sh` is green.
 
 ## 5. Memory between host and GPU
@@ -153,9 +158,14 @@ specs in the host crate's scope.
 |---|---|---|
 | PTX is well-formed for sm_75 and sm_89 | ptxas | `scripts/make_kernel.sh` |
 | PTX computes what the MIR does, under PTX's semantics as modeled | CPU results, byte for byte, through `tools/ptxsim.py` | `scripts/check.sh` |
+| Each part of rattle-ptx, one small kernel at a time | the CPU and Rattle's interpreter, through the simulator | `tests/kernels`, in `scripts/check.sh` |
+| The launcher reads, runs and compares correctly | a fake driver | `tests/launcher`, in `scripts/check.sh` |
 | The model is right | the GPU, through `launcher/gpu_run` | needs an NVIDIA GPU |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
+
+Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,
+and x86's differs from NVIDIA's. Each dump names its results' scalars so that both checkers can tell.
 
 The simulator and rattle-ptx share an author, so a misreading of the PTX ISA can sit in both. The GPU run is
 the arbiter.

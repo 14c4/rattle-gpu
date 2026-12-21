@@ -3,11 +3,13 @@
 #
 #   scripts/check.sh                   quick: two simulated pixels (about 2 minutes)
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
-#   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx, once every other check passes
+#   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
+#                                      changed golden/kernels once those kernels do
 #
 # Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
-# 128-bit angle test, the wrapping shifts and the simulated pixels must equal the CPU's bytes.
+# 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
+# the launcher must behave on a fake driver.
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -87,10 +89,17 @@ if python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
 else
   fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
 fi
-if tests/shifts/make_ptx.sh out/regen && python3.13 tests/shifts/sim_shifts.py out/regen/shifts.ptx; then
-  pass "wrapping shifts at every integer width equal the CPU"
+options=()
+[ $update = 1 ] && options=(--update-golden)
+if python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
+  pass "the small kernels: CPU, interpreter and simulator agree, and golden/kernels is current"
 else
-  fail "wrapping shifts at every integer width equal the CPU"
+  fail "the small kernels: CPU, interpreter and simulator agree, and golden/kernels is current"
+fi
+if python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
+  pass "gpu_run reads, runs and compares as expected, on a fake driver"
+else
+  fail "gpu_run reads, runs and compares as expected, on a fake driver"
 fi
 if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
 mkdir -p out/sim

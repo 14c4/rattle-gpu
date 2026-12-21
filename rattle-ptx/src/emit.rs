@@ -992,6 +992,7 @@ impl<'p> Compiler<'p> {
         let mut copied = false;
         let mut ty = self.resolve(place.ty)?;
         let mut offset: u64 = 0;
+        let mut unaligned = false;
         for projection in place.projections.clone() {
             match projection {
                 Projection::Field(variant, index) => {
@@ -1000,12 +1001,10 @@ impl<'p> Compiler<'p> {
                     ty = field;
                 }
                 Projection::Element(index) => {
-                    let (element, count) = match self.types.view(ty) {
-                        View::Array(element, count) => (element, count),
-                        View::Simd(element, count) => (element, count),
+                    let element = match self.types.view(ty) {
+                        View::Array(element, _) | View::Simd(element, _) => element,
                         _ => return no("an index into a type that is not an array"),
                     };
-                    let _ = count;
                     let size = self.info(element)?.size;
                     self.scaled(index, size, &mut base, &mut copied, &mut offset)?;
                     ty = element;
@@ -1014,8 +1013,12 @@ impl<'p> Compiler<'p> {
                     let size = self.info(ty)?.size;
                     self.scaled(count, size, &mut base, &mut copied, &mut offset)?;
                 }
-                Projection::Unaligned => {}
+                Projection::Unaligned => unaligned = true,
             }
+        }
+        if unaligned && self.info(ty)?.align > 1 {
+            // A PTX load or store has to be aligned to its size.
+            return no("an unaligned place is outside v0");
         }
         Ok((base, offset, ty))
     }
@@ -1465,7 +1468,7 @@ impl<'p> Compiler<'p> {
                 let reg = self.binary(*operator, scalar, *left, *right)?;
                 self.set(target, reg.as_str())
             }
-            Rvalue::MulAdd(_, ty, a, b, c) => {
+            Rvalue::MulAdd(Mode::Strict | Mode::AnyNan, ty, a, b, c) => {
                 let scalar = self.scalar_of_ty(*ty)?;
                 let format = match scalar {
                     Scalar::Float(format) => format,
@@ -1477,9 +1480,9 @@ impl<'p> Compiler<'p> {
                 self.line(format!("fma.rn.{} {}, {}, {}, {};", float_suffix(format), out, ra, rb, rc).as_str());
                 self.set(target, out.as_str())
             }
-            Rvalue::Cast(from, to, source) => self.cast(*from, *to, *source, slot, false),
-            Rvalue::TruncatingCast(from, to, source) => self.cast(*from, *to, *source, slot, true),
-            Rvalue::RoundingCast(_, from, to, source) => self.cast(*from, *to, *source, slot, false),
+            Rvalue::Cast(from, to, source) => self.cast(*from, *to, *source, slot),
+            Rvalue::TruncatingCast(from, to, source) => self.cast(*from, *to, *source, slot),
+            Rvalue::RoundingCast(Mode::Strict | Mode::AnyNan, from, to, source) => self.cast(*from, *to, *source, slot),
             Rvalue::SaturatingCast(from, to, source) => {
                 let origin = self.scalar_of_ty(*from)?;
                 let goal = self.scalar_of_ty(*to)?;
@@ -1488,7 +1491,7 @@ impl<'p> Compiler<'p> {
                     _ => return no("a saturating cast from an integer is outside v0"),
                 };
                 let reg = self.value(*source)?;
-                let out = self.temp(kind_of(goal));
+                let clamped = self.temp(kind_of(goal));
                 let suffix = match memory_suffix(goal)? {
                     "f32" | "f64" => return no("a saturating cast to a float"),
                     other => other,
@@ -1498,10 +1501,16 @@ impl<'p> Compiler<'p> {
                     let narrow = self.reg16();
                     self.line(format!("cvt.rzi.sat.{}.{} {}, {};", suffix, float_suffix(format), narrow, reg).as_str());
                     let widen = if is_signed(goal) { "cvt.s32.s16" } else { "cvt.u32.u16" };
-                    self.line(format!("{} {}, {};", widen, out, narrow).as_str());
+                    self.line(format!("{} {}, {};", widen, clamped, narrow).as_str());
                 } else {
-                    self.line(format!("cvt.rzi.sat.{}.{} {}, {};", suffix, float_suffix(format), out, reg).as_str());
+                    self.line(format!("cvt.rzi.sat.{}.{} {}, {};", suffix, float_suffix(format), clamped, reg).as_str());
                 }
+                // MIR gives 0 for a NaN. What cvt gives depends on the types, and isn't always 0.
+                let p = self.pred();
+                let out = self.temp(kind_of(goal));
+                let bits = if kind_of(goal) == Kind::B64 { "b64" } else { "b32" };
+                self.line(format!("setp.nan.{} {}, {}, {};", float_suffix(format), p, reg, reg).as_str());
+                self.line(format!("selp.{} {}, 0, {}, {};", bits, out, clamped, p).as_str());
                 self.set(target, out.as_str())
             }
             Rvalue::BitCast(_, _, source) => {
@@ -1648,17 +1657,12 @@ impl<'p> Compiler<'p> {
             Scalar::Float(format) => {
                 let f = float_suffix(format);
                 match operator {
-                    UnaryOp::Neg => {
-                        let out = self.temp(kind);
-                        self.line(format!("neg.{} {}, {};", f, out, reg).as_str());
-                        Ok(out)
+                    // Only the sign bit changes, even a NaN's. PTX's neg and abs may give any NaN.
+                    UnaryOp::Neg => Ok(self.sign_bit(reg.as_str(), format, "xor", 0x8000_0000_0000_0000)),
+                    UnaryOp::Abs(Mode::Strict) => {
+                        Ok(self.sign_bit(reg.as_str(), format, "and", 0x7fff_ffff_ffff_ffff))
                     }
-                    UnaryOp::Abs(_) => {
-                        let out = self.temp(kind);
-                        self.line(format!("abs.{} {}, {};", f, out, reg).as_str());
-                        Ok(out)
-                    }
-                    UnaryOp::Sqrt(_) => {
+                    UnaryOp::Sqrt(Mode::Strict | Mode::AnyNan) => {
                         let out = self.temp(kind);
                         self.line(format!("sqrt.rn.{} {}, {};", f, out, reg).as_str());
                         Ok(out)
@@ -1690,7 +1694,7 @@ impl<'p> Compiler<'p> {
                         self.line(format!("neg.{} {}, {};", s, out, reg).as_str());
                     }
                     UnaryOp::Not => self.line(format!("not.{} {}, {};", b, out, reg).as_str()),
-                    UnaryOp::Abs(_) => {
+                    UnaryOp::Abs(Mode::Strict | Mode::Wrapping) => {
                         let s = if kind == Kind::B64 { "s64" } else { "s32" };
                         self.line(format!("abs.{} {}, {};", s, out, reg).as_str());
                     }
@@ -1739,6 +1743,20 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    /// Combines a float's bits with a mask, whose high half serves a 32-bit float.
+    fn sign_bit(&mut self, reg: &str, format: Format, op: &str, mask: u64) -> String {
+        let (kind, float, bits, mask) = match format {
+            Format::Binary32 => (Kind::B32, Kind::F32, "b32", hex32(mask >> 32)),
+            Format::Binary64 => (Kind::B64, Kind::F64, "b64", hex64(mask)),
+        };
+        let raw = self.temp(kind);
+        let out = self.temp(float);
+        self.line(format!("mov.{} {}, {};", bits, raw, reg).as_str());
+        self.line(format!("{}.{} {}, {}, {};", op, bits, raw, raw, mask).as_str());
+        self.line(format!("mov.{} {}, {};", bits, out, raw).as_str());
+        out
+    }
+
     fn binary(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand) -> Lower<String> {
         let a = self.value(left)?;
         let kind = kind_of(scalar);
@@ -1778,10 +1796,10 @@ impl<'p> Compiler<'p> {
             Scalar::Float(format) => {
                 let f = float_suffix(format);
                 let op = match operator {
-                    BinaryOp::Add(_) => "add.rn",
-                    BinaryOp::Sub(_) => "sub.rn",
-                    BinaryOp::Mul(_) => "mul.rn",
-                    BinaryOp::Div(_) => "div.rn",
+                    BinaryOp::Add(Mode::Strict | Mode::AnyNan) => "add.rn",
+                    BinaryOp::Sub(Mode::Strict | Mode::AnyNan) => "sub.rn",
+                    BinaryOp::Mul(Mode::Strict | Mode::AnyNan) => "mul.rn",
+                    BinaryOp::Div(Mode::Strict | Mode::AnyNan) => "div.rn",
                     _ => return no("this float operation is outside v0"),
                 };
                 self.line(format!("{}.{} {}, {}, {};", op, f, out, a, b).as_str());
@@ -1812,8 +1830,8 @@ impl<'p> Compiler<'p> {
                     }
                     BinaryOp::Div(Mode::Strict) => self.line(format!("div.{} {}, {}, {};", s, out, a, b).as_str()),
                     BinaryOp::Rem(Mode::Strict) => self.line(format!("rem.{} {}, {}, {};", s, out, a, b).as_str()),
-                    BinaryOp::Min(_) => self.line(format!("min.{} {}, {}, {};", s, out, a, b).as_str()),
-                    BinaryOp::Max(_) => self.line(format!("max.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::Min(Mode::Strict) => self.line(format!("min.{} {}, {}, {};", s, out, a, b).as_str()),
+                    BinaryOp::Max(Mode::Strict) => self.line(format!("max.{} {}, {}, {};", s, out, a, b).as_str()),
                     BinaryOp::BitAnd => self.line(format!("and.{} {}, {}, {};", bits, out, a, b).as_str()),
                     BinaryOp::BitOr => self.line(format!("or.{} {}, {}, {};", bits, out, a, b).as_str()),
                     BinaryOp::BitXor => self.line(format!("xor.{} {}, {}, {};", bits, out, a, b).as_str()),
@@ -1868,10 +1886,9 @@ impl<'p> Compiler<'p> {
 
     // ---------------------------------------------------------------- casts
 
-    fn cast(&mut self, from: Ty, to: Ty, source: Operand, slot: Slot, truncating: bool) -> Lower<()> {
+    fn cast(&mut self, from: Ty, to: Ty, source: Operand, slot: Slot) -> Lower<()> {
         let origin = self.scalar_of_ty(from)?;
         let goal = self.scalar_of_ty(to)?;
-        let _ = truncating;
         if is_wide(origin) || is_wide(goal) {
             return self.wide_cast(origin, goal, source, slot);
         }
@@ -1975,12 +1992,10 @@ impl<'p> Compiler<'p> {
             }
             BinaryOp::Mul(Mode::Strict) | BinaryOp::Mul(Mode::Wrapping) => {
                 let (blo, bhi) = self.halves(right)?;
-                let cross = self.temp(Kind::B64);
                 self.line(format!("mul.lo.u64 {}, {}, {};", lo, alo, blo).as_str());
                 self.line(format!("mul.hi.u64 {}, {}, {};", hi, alo, blo).as_str());
                 self.line(format!("mad.lo.u64 {}, {}, {}, {};", hi, alo, bhi, hi).as_str());
                 self.line(format!("mad.lo.u64 {}, {}, {}, {};", hi, ahi, blo, hi).as_str());
-                let _ = cross;
             }
             BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
                 let (blo, bhi) = self.halves(right)?;

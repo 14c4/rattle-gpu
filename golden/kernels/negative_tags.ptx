@@ -1,0 +1,262 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_kernels__file_path_0_0[256] = {
+    43, 47, 104, 111, 109, 101, 47, 117, 115, 101, 114, 47, 114, 97, 116, 116, 
+    108, 101, 45, 103, 112, 117, 47, 116, 101, 115, 116, 115, 47, 107, 101, 114, 
+    110, 101, 108, 115, 47, 109, 97, 105, 110, 46, 114, 115, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .align 4 .b8 retval[8]) f_kernels__negative_tags_0(.param .b64 p0, .param .b32 p1);
+.func (.param .align 1 .b8 retval[2]) f_kernels__choose_1(.param .b32 p0);
+
+// kernels::negative_tags
+.func (.param .align 4 .b8 retval[8]) f_kernels__negative_tags_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<24>;
+    .reg .b64 %rd<9>;
+    .reg .pred %p<15>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd2, %rd0, 12;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r0;
+    .param .align 1 .b8 r[2];
+    call (r), f_kernels__choose_1, (a0);
+    ld.param.u8 %r4, [r];
+    st.u8 [%rd0+9], %r4;
+    ld.param.u8 %r5, [r+1];
+    st.u8 [%rd0+10], %r5;
+    }
+    ld.u8 %r6, [%rd0+9];
+    st.u8 [%rd0+8], %r6;
+    ld.u8 %r7, [%rd0+10];
+    st.u8 [%rd0+11], %r7;
+    ld.u8 %r8, [%rd0+11];
+    st.u8 [%rd2], %r8;
+    mov.b32 %r9, 0;
+    ld.u8 %r10, [%rd0+8];
+    setp.eq.u32 %p0, %r10, 0x000000ff;
+    selp.b32 %r9, 0, %r9, %p0;
+    setp.eq.u32 %p1, %r10, 0x00000080;
+    selp.b32 %r9, 1, %r9, %p1;
+    setp.eq.u32 %p2, %r10, 0x00000007;
+    selp.b32 %r9, 2, %r9, %p2;
+    mov.b32 %r3, %r9;
+    setp.eq.b32 %p3, %r3, 0x00000000;
+    @%p3 bra $L3;
+    setp.eq.b32 %p4, %r3, 0x00000001;
+    @%p4 bra $L4;
+    setp.eq.b32 %p5, %r3, 0x00000002;
+    @%p5 bra $L5;
+    bra $L2;
+$L3:
+    mov.b32 %r11, 0x00000001;
+    mov.b32 %r1, %r11;
+    bra $L1;
+$L4:
+    mov.b32 %r12, 0x00000002;
+    mov.b32 %r1, %r12;
+    bra $L1;
+$L5:
+    mov.b32 %r13, 0x00000003;
+    mov.b32 %r1, %r13;
+    bra $L1;
+$L2:
+    trap;
+$L1:
+    mov.b32 %r14, 1;
+    ld.u8 %r15, [%rd2];
+    setp.eq.u32 %p6, %r15, 0x000000fe;
+    selp.b32 %r14, 0, %r14, %p6;
+    mov.b32 %r3, %r14;
+    setp.eq.b32 %p7, %r3, 0x00000000;
+    @%p7 bra $L8;
+    setp.eq.b32 %p8, %r3, 0x00000001;
+    @%p8 bra $L9;
+    bra $L7;
+$L8:
+    mov.b32 %r16, 0x00000000;
+    mov.b32 %r2, %r16;
+    bra $L6;
+$L9:
+    mov.b32 %r17, 0;
+    ld.u8 %r18, [%rd2];
+    setp.eq.u32 %p9, %r18, 0x000000ff;
+    selp.b32 %r17, 0, %r17, %p9;
+    setp.eq.u32 %p10, %r18, 0x00000080;
+    selp.b32 %r17, 1, %r17, %p10;
+    setp.eq.u32 %p11, %r18, 0x00000007;
+    selp.b32 %r17, 2, %r17, %p11;
+    mov.b32 %r3, %r17;
+    setp.eq.b32 %p12, %r3, 0x00000000;
+    @%p12 bra $L12;
+    setp.eq.b32 %p13, %r3, 0x00000001;
+    @%p13 bra $L13;
+    setp.eq.b32 %p14, %r3, 0x00000002;
+    @%p14 bra $L14;
+    bra $L11;
+$L12:
+    mov.b32 %r19, 0x00000001;
+    mov.b32 %r2, %r19;
+    bra $L10;
+$L13:
+    mov.b32 %r20, 0x00000002;
+    mov.b32 %r2, %r20;
+    bra $L10;
+$L14:
+    mov.b32 %r21, 0x00000003;
+    mov.b32 %r2, %r21;
+    bra $L10;
+$L11:
+    trap;
+$L10:
+    bra $L6;
+$L7:
+    trap;
+$L6:
+    st.u32 [%rd0], %r1;
+    st.u32 [%rd0+4], %r2;
+    ld.u32 %r22, [%rd0];
+    st.param.u32 [retval], %r22;
+    ld.u32 %r23, [%rd0+4];
+    st.param.u32 [retval+4], %r23;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::choose
+.func (.param .align 1 .b8 retval[2]) f_kernels__choose_1(.param .b32 p0)
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<27>;
+    .reg .b64 %rd<9>;
+    .reg .pred %p<3>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b32 %r0, [p0];
+    mov.u64 %rd8, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd8, %rd8;
+    mov.b64 %rd1, %rd8;
+    mov.b32 %r4, 0x00000004;
+    rem.u32 %r5, %r0, %r4;
+    mov.b32 %r1, %r5;
+    mov.b32 %r2, %r1;
+    setp.eq.b32 %p0, %r2, 0x00000000;
+    @%p0 bra $L3;
+    setp.eq.b32 %p1, %r2, 0x00000001;
+    @%p1 bra $L4;
+    setp.eq.b32 %p2, %r2, 0x00000002;
+    @%p2 bra $L5;
+    bra $L2;
+$L3:
+    mov.b32 %r6, 0x000000ff;
+    st.u8 [%rd0+2], %r6;
+    mov.b32 %r7, 0x000000fe;
+    st.u8 [%rd0+3], %r7;
+    ld.u8 %r8, [%rd0+2];
+    st.u8 [%rd0], %r8;
+    ld.u8 %r9, [%rd0+3];
+    st.u8 [%rd0+1], %r9;
+    bra $L1;
+$L4:
+    mov.b32 %r10, 0x00000080;
+    st.u8 [%rd0+4], %r10;
+    mov.b32 %r11, 0x00000080;
+    st.u8 [%rd0+6], %r11;
+    ld.u8 %r12, [%rd0+6];
+    st.u8 [%rd0+5], %r12;
+    ld.u8 %r13, [%rd0+4];
+    st.u8 [%rd0], %r13;
+    ld.u8 %r14, [%rd0+5];
+    st.u8 [%rd0+1], %r14;
+    bra $L1;
+$L5:
+    mov.b32 %r15, 0x00000007;
+    st.u8 [%rd0+7], %r15;
+    mov.b32 %r16, 0x000000ff;
+    st.u8 [%rd0+9], %r16;
+    ld.u8 %r17, [%rd0+9];
+    st.u8 [%rd0+8], %r17;
+    ld.u8 %r18, [%rd0+7];
+    st.u8 [%rd0], %r18;
+    ld.u8 %r19, [%rd0+8];
+    st.u8 [%rd0+1], %r19;
+    bra $L1;
+$L2:
+    mov.b32 %r20, 0x000000ff;
+    st.u8 [%rd0+10], %r20;
+    mov.b32 %r21, 0x00000007;
+    st.u8 [%rd0+12], %r21;
+    ld.u8 %r22, [%rd0+12];
+    st.u8 [%rd0+11], %r22;
+    ld.u8 %r23, [%rd0+10];
+    st.u8 [%rd0], %r23;
+    ld.u8 %r24, [%rd0+11];
+    st.u8 [%rd0+1], %r24;
+$L1:
+    ld.u8 %r25, [%rd0];
+    st.param.u8 [retval], %r25;
+    ld.u8 %r26, [%rd0+1];
+    st.param.u8 [retval+1], %r26;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry negative_tags(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 8, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 4 .b8 ret[8];
+    call (ret), f_kernels__negative_tags_0, (a0, a1);
+    ld.param.u32 %r6, [ret+0];
+    st.global.u32 [%rd4+0], %r6;
+    ld.param.u32 %r6, [ret+4];
+    st.global.u32 [%rd4+4], %r6;
+    }
+$DONE:
+    ret;
+}
