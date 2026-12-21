@@ -44,6 +44,8 @@ done
 ptxas=${PTXAS:-$(command -v ptxas || true)}
 if [ -n "$ptxas" ]; then
   "$ptxas" -arch=sm_89 -v -o "$out/pixel.cubin" "$out/pixel.ptx" > "$out/ptxas.log" 2>&1
+  # The PTX's own target, the oldest GPU it promises to run on.
+  "$ptxas" -arch=sm_75 -v -o "$out/pixel.sm_75.cubin" "$out/pixel.ptx" > "$out/ptxas.sm_75.log" 2>&1
   echo "ptxas accepted it: $out/pixel.cubin ($(grep -c 'Function properties' "$out/ptxas.log") functions)"
 else
   echo "no ptxas found; skipped assembling"

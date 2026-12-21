@@ -17,7 +17,7 @@ Unofficial: not affiliated with or endorsed by Anthropic. Research-grade and unv
 At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In short:
 
 - rattle-ptx compiles the ray tracer's whole pixel kernel (88 functions, recursion, 128-bit integer
-  arithmetic, enums, statics), and ptxas accepts it for sm_89.
+  arithmetic, enums, statics), and ptxas accepts it for sm_75 (Turing) and sm_89 (Ada).
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
 - **It has not yet run on a GPU.**
 
@@ -33,7 +33,8 @@ bash scripts/setup.sh           # Rattle (prebuilt), AnTT, Python 3.13, ptxas, u
 scripts/check.sh                # build, regenerate, assemble, simulate: prints GREEN or RED
 ```
 
-On a machine with an NVIDIA GPU and its driver (no CUDA toolkit needed):
+On a machine with an NVIDIA GPU, Turing (GTX 16, RTX 20 series) or newer, and a driver for CUDA 12.5 or newer
+(no CUDA toolkit needed):
 
 ```sh
 cc -O2 -o build/gpu_run launcher/gpu_run.c -ldl
@@ -54,7 +55,7 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 | `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate |
 | `scripts/` | `setup.sh`, `check.sh` (the gate), `build_rattle_ptx.sh`, `make_kernel.sh` |
 | `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
-| `tests/` | `trig/` (128-bit paths of `sin_cos`), `scene_dump/` (writes scene dumps) |
+| `tests/` | `trig/` (128-bit paths of `sin_cos`), `shifts/` (wrapping shifts at every width), `scene_dump/` (writes scene dumps) |
 | `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, the CPU image, MIR listings |
 | `experiments/` | `toy_kernel` (hand-written PTX), `axiom_test` (the launch axiom in a proved build) |
 | `docs/` | [DESIGN](docs/DESIGN.md), [ROADMAP](docs/ROADMAP.md), [CLAIMS](docs/CLAIMS.md), [EVIDENCE](docs/EVIDENCE.md) |

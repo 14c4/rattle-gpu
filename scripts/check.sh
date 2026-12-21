@@ -7,7 +7,7 @@
 #
 # Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
-# 128-bit angle test and the simulated pixels must equal the CPU's bytes.
+# 128-bit angle test, the wrapping shifts and the simulated pixels must equal the CPU's bytes.
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -52,10 +52,11 @@ else
   fail "rattle-ptx compiles the pixel kernel with nothing refused"
   finish
 fi
-if [ -f out/regen/pixel.cubin ] && ! grep -qi 'warning\|error' out/regen/ptxas.log; then
-  pass "ptxas accepts it for sm_89 with no warnings"
+if [ -f out/regen/pixel.cubin ] && [ -f out/regen/pixel.sm_75.cubin ] \
+   && ! grep -qi 'warning\|error' out/regen/ptxas.log out/regen/ptxas.sm_75.log; then
+  pass "ptxas accepts it for sm_75 and sm_89 with no warnings"
 else
-  fail "ptxas accepts it for sm_89 with no warnings (see out/regen/ptxas.log)"
+  fail "ptxas accepts it for sm_75 and sm_89 with no warnings (see out/regen/ptxas*.log)"
 fi
 echo "   $(grep -m1 -E 'Used [0-9]+ registers' out/regen/ptxas.log | sed 's/ptxas info *: //')"
 echo "   radiance: $(grep -A1 'Tracer__radiance' out/regen/ptxas.log | tail -1 | sed 's/^ *//')"
@@ -85,6 +86,11 @@ if python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
   pass "sin_cos at 8 angles equals the CPU, 128-bit paths included"
 else
   fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
+fi
+if tests/shifts/make_ptx.sh out/regen && python3.13 tests/shifts/sim_shifts.py out/regen/shifts.ptx; then
+  pass "wrapping shifts at every integer width equal the CPU"
+else
+  fail "wrapping shifts at every integer width equal the CPU"
 fi
 if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
 mkdir -p out/sim

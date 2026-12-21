@@ -378,7 +378,8 @@ impl<'p> Compiler<'p> {
         let entry_text = self.entry(root, entry)?;
         let mut out = String::new();
         out.push_str("// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.\n");
-        out.push_str(".version 8.5\n.target sm_89\n.address_size 64\n\n");
+        // Turing, the oldest architecture with HMM. The driver compiles it for newer ones too.
+        out.push_str(".version 8.5\n.target sm_75\n.address_size 64\n\n");
         let mut index = 0;
         while index < self.static_text.len() {
             out.push_str(self.static_text[index].as_str());
@@ -1816,12 +1817,12 @@ impl<'p> Compiler<'p> {
                     BinaryOp::BitAnd => self.line(format!("and.{} {}, {}, {};", bits, out, a, b).as_str()),
                     BinaryOp::BitOr => self.line(format!("or.{} {}, {}, {};", bits, out, a, b).as_str()),
                     BinaryOp::BitXor => self.line(format!("xor.{} {}, {}, {};", bits, out, a, b).as_str()),
-                    BinaryOp::Shl(Mode::Strict) | BinaryOp::Shl(Mode::Wrapping) => {
-                        let amount = self.shift_amount(right, b.as_str())?;
+                    BinaryOp::Shl(mode @ (Mode::Strict | Mode::Wrapping)) => {
+                        let amount = self.shift_amount(right, b.as_str(), mode, width(scalar))?;
                         self.line(format!("shl.{} {}, {}, {};", bits, out, a, amount).as_str());
                     }
-                    BinaryOp::Shr(Mode::Strict) | BinaryOp::Shr(Mode::Wrapping) => {
-                        let amount = self.shift_amount(right, b.as_str())?;
+                    BinaryOp::Shr(mode @ (Mode::Strict | Mode::Wrapping)) => {
+                        let amount = self.shift_amount(right, b.as_str(), mode, width(scalar))?;
                         let shift = if is_signed(scalar) {
                             if kind == Kind::B64 { "s64" } else { "s32" }
                         } else if kind == Kind::B64 {
@@ -1840,18 +1841,29 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    /// A shift amount as a u32 register. MIR's strict shifts have amounts below the width.
-    fn shift_amount(&mut self, operand: Operand, reg: &str) -> Lower<String> {
+    /// A shift amount as a u32 register. MIR's strict shifts have amounts below the width, and its
+    /// wrapping shifts take the amount modulo the width, where PTX's shifts would clamp it.
+    fn shift_amount(&mut self, operand: Operand, reg: &str, mode: Mode, bits: u32) -> Lower<String> {
         let scalar = self.operand_scalar(operand)?;
-        match kind_of(scalar) {
-            Kind::B32 => Ok(String::from(reg)),
+        let amount = match kind_of(scalar) {
+            Kind::B32 => String::from(reg),
             Kind::B64 => {
                 let out = self.temp(Kind::B32);
                 self.line(format!("cvt.u32.u64 {}, {};", out, reg).as_str());
-                Ok(out)
+                out
             }
-            _ => no("a shift amount that is not an integer of 64 bits or fewer"),
+            _ => return no("a shift amount that is not an integer of 64 bits or fewer"),
+        };
+        Ok(self.wrapped_amount(amount, mode, bits))
+    }
+
+    fn wrapped_amount(&mut self, amount: String, mode: Mode, bits: u32) -> String {
+        if mode != Mode::Wrapping {
+            return amount;
         }
+        let out = self.temp(Kind::B32);
+        self.line(format!("and.b32 {}, {}, {};", out, amount, bits - 1).as_str());
+        out
     }
 
     // ---------------------------------------------------------------- casts
@@ -1980,10 +1992,10 @@ impl<'p> Compiler<'p> {
                 self.line(format!("{}.b64 {}, {}, {};", op, lo, alo, blo).as_str());
                 self.line(format!("{}.b64 {}, {}, {};", op, hi, ahi, bhi).as_str());
             }
-            BinaryOp::Shl(Mode::Strict) | BinaryOp::Shl(Mode::Wrapping) => {
+            BinaryOp::Shl(mode @ (Mode::Strict | Mode::Wrapping)) => {
                 // n below 128. PTX clamps a shift of 64 or more to all zeros, and a "negative"
                 // u32 amount is huge, so each term is zero where it doesn't apply.
-                let n = self.wide_amount(right)?;
+                let n = self.wide_amount(right, mode)?;
                 let (left_of, n_minus) = self.amount_pair(n.as_str());
                 let t1 = self.temp(Kind::B64);
                 let t2 = self.temp(Kind::B64);
@@ -1995,8 +2007,8 @@ impl<'p> Compiler<'p> {
                 self.line(format!("or.b64 {}, {}, {};", hi, t1, t2).as_str());
                 self.line(format!("or.b64 {}, {}, {};", hi, hi, t3).as_str());
             }
-            BinaryOp::Shr(Mode::Strict) | BinaryOp::Shr(Mode::Wrapping) => {
-                let n = self.wide_amount(right)?;
+            BinaryOp::Shr(mode @ (Mode::Strict | Mode::Wrapping)) => {
+                let n = self.wide_amount(right, mode)?;
                 let (left_of, n_minus) = self.amount_pair(n.as_str());
                 let t1 = self.temp(Kind::B64);
                 let t2 = self.temp(Kind::B64);
@@ -2027,16 +2039,16 @@ impl<'p> Compiler<'p> {
         self.store_halves(slot, lo.as_str(), hi.as_str())
     }
 
-    fn wide_amount(&mut self, operand: Operand) -> Lower<String> {
+    fn wide_amount(&mut self, operand: Operand, mode: Mode) -> Lower<String> {
         let scalar = self.operand_scalar(operand)?;
         if is_wide(scalar) {
             let (lo, _) = self.halves(operand)?;
             let out = self.temp(Kind::B32);
             self.line(format!("cvt.u32.u64 {}, {};", out, lo).as_str());
-            return Ok(out);
+            return Ok(self.wrapped_amount(out, mode, 128));
         }
         let reg = self.value(operand)?;
-        self.shift_amount(operand, reg.as_str())
+        self.shift_amount(operand, reg.as_str(), mode, 128)
     }
 
     /// 64 - n and n - 64, as u32 registers that wrap.
