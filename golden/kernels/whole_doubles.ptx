@@ -1,0 +1,572 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_kernels__file_path_0_0[256] = {
+    7, 109, 97, 105, 110, 46, 114, 115, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .align 8 .b8 retval[72]) f_kernels__whole_doubles_0(.param .b64 p0, .param .b32 p1);
+.func f_core__slice__check_bound_1(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16]);
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i32_for_f64__cast_2(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__floor_3(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__ceil_4(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__trunc_5(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__round_6(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__round_ties_even_7(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__min_8(.param .f64 p0, .param .f64 p1);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__max_9(.param .f64 p0, .param .f64 p1);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__copysign_10(.param .f64 p0, .param .f64 p1);
+.func f_core__slice__out_of_bounds_11(.param .align 8 .b8 p0[16]);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__or_nan_12(.param .f64 p0);
+
+// kernels::whole_doubles
+.func (.param .align 8 .b8 retval[72]) f_kernels__whole_doubles_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[112];
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<39>;
+    .reg .f64 %fd<18>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd13, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd13, %rd13;
+    mov.b64 %rd2, %rd13;
+    cvt.u64.u32 %rd4, %r0;
+    mov.b64 %rd14, 0x0000000000000010;
+    rem.u64 %rd15, %rd4, %rd14;
+    mov.b64 %rd3, %rd15;
+    st.u64 [%rd0+72], %rd2;
+    mov.b64 %rd16, 0x0000014d00000000;
+    st.u64 [%rd0+80], %rd16;
+    mov.b64 %rd17, 0x0000000000000010;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd3;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd17;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd18, [%rd0+72];
+    st.param.u64 [a2], %rd18;
+    ld.u64 %rd19, [%rd0+80];
+    st.param.u64 [a2+8], %rd19;
+    call f_core__slice__check_bound_1, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd20, %rd3, 8, %rd1;
+    add.u64 %rd21, %rd20, 0;
+    mov.b64 %rd11, %rd21;
+    ld.f64 %fd0, [%rd11];
+    mov.b32 %r5, 0x00000010;
+    div.u32 %r6, %r0, %r5;
+    mov.b32 %r1, %r6;
+    cvt.u64.u32 %rd6, %r1;
+    mov.b64 %rd22, 0x0000000000000010;
+    rem.u64 %rd23, %rd6, %rd22;
+    mov.b64 %rd5, %rd23;
+    st.u64 [%rd0+88], %rd2;
+    mov.b64 %rd24, 0x0000014d00000000;
+    st.u64 [%rd0+96], %rd24;
+    mov.b64 %rd25, 0x0000000000000010;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd5;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd25;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd26, [%rd0+88];
+    st.param.u64 [a2], %rd26;
+    ld.u64 %rd27, [%rd0+96];
+    st.param.u64 [a2+8], %rd27;
+    call f_core__slice__check_bound_1, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd28, %rd5, 8, %rd1;
+    add.u64 %rd29, %rd28, 0;
+    mov.b64 %rd11, %rd29;
+    ld.f64 %fd1, [%rd11];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b32 r;
+    call (r), f_core__num__casts__impl_FloatCast_i32_for_f64__cast_2, (a0);
+    ld.param.b32 %r3, [r];
+    }
+    mov.b32 %r7, 0x000003e8;
+    rem.s32 %r8, %r3, %r7;
+    mov.b32 %r2, %r8;
+    cvt.rn.f64.s32 %fd3, %r2;
+    mov.f64 %fd4, %fd3;
+    mov.f64 %fd16, 0d3fe0000000000000;
+    mov.f64 %fd5, %fd16;
+    mul.rn.f64 %fd17, %fd4, %fd5;
+    mov.f64 %fd6, %fd17;
+    mov.f64 %fd2, %fd6;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__floor_3, (a0);
+    ld.param.f64 %fd7, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__ceil_4, (a0);
+    ld.param.f64 %fd8, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__trunc_5, (a0);
+    ld.param.f64 %fd9, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__round_6, (a0);
+    ld.param.f64 %fd10, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd2;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__round_6, (a0);
+    ld.param.f64 %fd11, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd2;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__round_ties_even_7, (a0);
+    ld.param.f64 %fd12, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd1;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__min_8, (a0, a1);
+    ld.param.f64 %fd13, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd1;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__max_9, (a0, a1);
+    ld.param.f64 %fd14, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd1;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__copysign_10, (a0, a1);
+    ld.param.f64 %fd15, [r];
+    }
+    st.f64 [%rd0], %fd7;
+    st.f64 [%rd0+8], %fd8;
+    st.f64 [%rd0+16], %fd9;
+    st.f64 [%rd0+24], %fd10;
+    st.f64 [%rd0+32], %fd11;
+    st.f64 [%rd0+40], %fd12;
+    st.f64 [%rd0+48], %fd13;
+    st.f64 [%rd0+56], %fd14;
+    st.f64 [%rd0+64], %fd15;
+    ld.u64 %rd30, [%rd0];
+    st.param.u64 [retval], %rd30;
+    ld.u64 %rd31, [%rd0+8];
+    st.param.u64 [retval+8], %rd31;
+    ld.u64 %rd32, [%rd0+16];
+    st.param.u64 [retval+16], %rd32;
+    ld.u64 %rd33, [%rd0+24];
+    st.param.u64 [retval+24], %rd33;
+    ld.u64 %rd34, [%rd0+32];
+    st.param.u64 [retval+32], %rd34;
+    ld.u64 %rd35, [%rd0+40];
+    st.param.u64 [retval+40], %rd35;
+    ld.u64 %rd36, [%rd0+48];
+    st.param.u64 [retval+48], %rd36;
+    ld.u64 %rd37, [%rd0+56];
+    st.param.u64 [retval+56], %rd37;
+    ld.u64 %rd38, [%rd0+64];
+    st.param.u64 [retval+64], %rd38;
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::check_bound
+.func f_core__slice__check_bound_1(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16])
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<13>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.u64 %rd3, [p2];
+    st.u64 [%rd0], %rd3;
+    ld.param.u64 %rd4, [p2+8];
+    st.u64 [%rd0+8], %rd4;
+    setp.ge.u64 %p0, %rd1, %rd2;
+    selp.b32 %r2, 1, 0, %p0;
+    mov.b32 %r0, %r2;
+    setp.ne.u32 %p1, %r0, 0;
+    @!%p1 bra $L1;
+    {
+    .param .align 8 .b8 a0[16];
+    ld.u64 %rd11, [%rd0];
+    st.param.u64 [a0], %rd11;
+    ld.u64 %rd12, [%rd0+8];
+    st.param.u64 [a0+8], %rd12;
+    call f_core__slice__out_of_bounds_11, (a0);
+    }
+    trap;
+    bra $L2;
+$L1:
+$L2:
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::casts::impl-FloatCast-i32-for-f64::cast
+.func (.param .b32 retval) f_core__num__casts__impl_FloatCast_i32_for_f64__cast_2(.param .f64 p0)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<1>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    cvt.rzi.sat.s32.f64 %r2, %fd0;
+    setp.nan.f64 %p0, %fd0, %fd0;
+    selp.b32 %r3, 0, %r2, %p0;
+    mov.b32 %r0, %r3;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::floor
+.func (.param .f64 retval) f_core__num__floats__impl_f64__floor_3(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<5>;
+    ld.param.f64 %fd0, [p0];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_12, (a0);
+    ld.param.f64 %fd3, [r];
+    }
+    cvt.rmi.f64.f64 %fd4, %fd3;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd1, %fd2;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::ceil
+.func (.param .f64 retval) f_core__num__floats__impl_f64__ceil_4(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<5>;
+    ld.param.f64 %fd0, [p0];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_12, (a0);
+    ld.param.f64 %fd3, [r];
+    }
+    cvt.rpi.f64.f64 %fd4, %fd3;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd1, %fd2;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::trunc
+.func (.param .f64 retval) f_core__num__floats__impl_f64__trunc_5(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<5>;
+    ld.param.f64 %fd0, [p0];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_12, (a0);
+    ld.param.f64 %fd3, [r];
+    }
+    cvt.rzi.f64.f64 %fd4, %fd3;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd1, %fd2;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::round
+.func (.param .f64 retval) f_core__num__floats__impl_f64__round_6(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<11>;
+    .reg .f64 %fd<10>;
+    .reg .pred %p<1>;
+    ld.param.f64 %fd0, [p0];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_12, (a0);
+    ld.param.f64 %fd3, [r];
+    }
+    cvt.rzi.f64.f64 %fd4, %fd3;
+    sub.rn.f64 %fd5, %fd3, %fd4;
+    mov.b64 %rd7, %fd5;
+    and.b64 %rd7, %rd7, 0x7fffffffffffffff;
+    mov.b64 %fd7, %rd7;
+    setp.ge.f64 %p0, %fd7, 0d3fe0000000000000;
+    mov.f64 %fd6, 0d3ff0000000000000;
+    mov.b64 %rd8, %fd6;
+    and.b64 %rd8, %rd8, 0x7fffffffffffffff;
+    mov.b64 %fd8, %rd8;
+    mov.b64 %rd9, %fd8;
+    mov.b64 %rd10, %fd3;
+    and.b64 %rd10, %rd10, 0x8000000000000000;
+    or.b64 %rd9, %rd9, %rd10;
+    mov.b64 %fd9, %rd9;
+    add.rn.f64 %fd6, %fd4, %fd9;
+    selp.f64 %fd4, %fd6, %fd4, %p0;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd1, %fd2;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::round_ties_even
+.func (.param .f64 retval) f_core__num__floats__impl_f64__round_ties_even_7(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<5>;
+    ld.param.f64 %fd0, [p0];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_12, (a0);
+    ld.param.f64 %fd3, [r];
+    }
+    cvt.rni.f64.f64 %fd4, %fd3;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd1, %fd2;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::min
+.func (.param .f64 retval) f_core__num__floats__impl_f64__min_8(.param .f64 p0, .param .f64 p1)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<3>;
+    .reg .pred %p<3>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p1];
+    setp.lt.f64 %p0, %fd0, %fd1;
+    selp.b32 %r4, 1, 0, %p0;
+    mov.b32 %r1, %r4;
+    setp.neu.f64 %p1, %fd1, %fd1;
+    selp.b32 %r5, 1, 0, %p1;
+    mov.b32 %r2, %r5;
+    or.b32 %r6, %r1, %r2;
+    mov.b32 %r0, %r6;
+    setp.ne.u32 %p2, %r0, 0;
+    @!%p2 bra $L1;
+    mov.f64 %fd2, %fd0;
+    bra $L2;
+$L1:
+    mov.f64 %fd2, %fd1;
+$L2:
+    st.param.f64 [retval], %fd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::max
+.func (.param .f64 retval) f_core__num__floats__impl_f64__max_9(.param .f64 p0, .param .f64 p1)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<3>;
+    .reg .pred %p<3>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p1];
+    setp.gt.f64 %p0, %fd0, %fd1;
+    selp.b32 %r4, 1, 0, %p0;
+    mov.b32 %r1, %r4;
+    setp.neu.f64 %p1, %fd1, %fd1;
+    selp.b32 %r5, 1, 0, %p1;
+    mov.b32 %r2, %r5;
+    or.b32 %r6, %r1, %r2;
+    mov.b32 %r0, %r6;
+    setp.ne.u32 %p2, %r0, 0;
+    @!%p2 bra $L1;
+    mov.f64 %fd2, %fd0;
+    bra $L2;
+$L1:
+    mov.f64 %fd2, %fd1;
+$L2:
+    st.param.f64 [retval], %fd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::copysign
+.func (.param .f64 retval) f_core__num__floats__impl_f64__copysign_10(.param .f64 p0, .param .f64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<6>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p1];
+    mov.b64 %rd7, %fd0;
+    and.b64 %rd7, %rd7, 0x7fffffffffffffff;
+    mov.b64 %fd4, %rd7;
+    mov.b64 %rd8, %fd4;
+    mov.b64 %rd9, %fd1;
+    and.b64 %rd9, %rd9, 0x8000000000000000;
+    or.b64 %rd8, %rd8, %rd9;
+    mov.b64 %fd5, %rd8;
+    mov.f64 %fd2, %fd5;
+    st.param.f64 [retval], %fd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::out_of_bounds
+.func f_core__slice__out_of_bounds_11(.param .align 8 .b8 p0[16])
+{
+    .local .align 16 .b8 __frame[48];
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<10>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.u64 %rd1, [p0];
+    st.u64 [%rd0], %rd1;
+    ld.param.u64 %rd2, [p0+8];
+    st.u64 [%rd0+8], %rd2;
+    trap;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::or_nan
+.func (.param .f64 retval) f_core__num__floats__impl_f64__or_nan_12(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<2>;
+    ld.param.f64 %fd0, [p0];
+    mov.f64 %fd1, %fd0;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry whole_doubles(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 72, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 8 .b8 ret[72];
+    call (ret), f_kernels__whole_doubles_0, (a0, a1);
+    ld.param.u64 %rd5, [ret+0];
+    st.global.u64 [%rd4+0], %rd5;
+    ld.param.u64 %rd5, [ret+8];
+    st.global.u64 [%rd4+8], %rd5;
+    ld.param.u64 %rd5, [ret+16];
+    st.global.u64 [%rd4+16], %rd5;
+    ld.param.u64 %rd5, [ret+24];
+    st.global.u64 [%rd4+24], %rd5;
+    ld.param.u64 %rd5, [ret+32];
+    st.global.u64 [%rd4+32], %rd5;
+    ld.param.u64 %rd5, [ret+40];
+    st.global.u64 [%rd4+40], %rd5;
+    ld.param.u64 %rd5, [ret+48];
+    st.global.u64 [%rd4+48], %rd5;
+    ld.param.u64 %rd5, [ret+56];
+    st.global.u64 [%rd4+56], %rd5;
+    ld.param.u64 %rd5, [ret+64];
+    st.global.u64 [%rd4+64], %rd5;
+    }
+$DONE:
+    ret;
+}

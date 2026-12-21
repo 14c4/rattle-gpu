@@ -21,7 +21,7 @@ use layout::{Concrete, Environment, Types, View};
 use mir::{
     AbortKind, Arm, BinaryOp, Body, Constant, Declaration, Entry, Format, FunctionRef, GenericArg,
     Generics, ImplConstant, IntTy, Intrinsic, List, Local, Mode, Operand, Place, Projection, Rvalue, Statement, Ty,
-    UnaryOp, WideOp,
+    UnaryOp, WideOp, Rounding,
 };
 use std::collections::HashMap;
 
@@ -1841,6 +1841,43 @@ impl<'p> Compiler<'p> {
                         self.line(format!("selp.b32 {}, 1, 0, {};", out, p).as_str());
                         Ok(out)
                     }
+                    UnaryOp::ToWhole(Mode::Strict | Mode::AnyNan, way) => {
+                        let out = self.temp(kind);
+                        let round = match way {
+                            Rounding::TowardZero | Rounding::TiesAway => "rzi",
+                            Rounding::TowardNegative => "rmi",
+                            Rounding::TowardPositive => "rpi",
+                            Rounding::TiesEven => "rni",
+                        };
+                        self.line(format!("cvt.{}.{}.{} {}, {};", round, f, f, out, reg).as_str());
+                        if way == Rounding::TiesAway {
+                            // PTX has no such rounding. The fraction is exact, so if it is a half or
+                            // more, the answer is one further from zero.
+                            let (rest, further, p) = (self.temp(kind), self.temp(kind), self.pred());
+                            let (half, one) = match format {
+                                Format::Binary32 => ("0f3f000000", "0f3f800000"),
+                                Format::Binary64 => ("0d3fe0000000000000", "0d3ff0000000000000"),
+                            };
+                            self.line(format!("sub.rn.{} {}, {}, {};", f, rest, reg, out).as_str());
+                            let rest = self.sign_bit(rest.as_str(), format, "and", 0x7fff_ffff_ffff_ffff);
+                            self.line(format!("setp.ge.{} {}, {}, {};", f, p, rest, half).as_str());
+                            self.line(format!("mov.{} {}, {};", f, further, one).as_str());
+                            let step = self.copy_sign(further.as_str(), reg.as_str(), format);
+                            self.line(format!("add.rn.{} {}, {}, {};", f, further, out, step).as_str());
+                            self.line(format!("selp.{} {}, {}, {}, {};", f, out, further, out, p).as_str());
+                        }
+                        Ok(out)
+                    }
+                    UnaryOp::Canonical => {
+                        let nan = match format {
+                            Format::Binary32 => "0f7fc00000",
+                            Format::Binary64 => "0d7ff8000000000000",
+                        };
+                        let (p, out) = (self.pred(), self.temp(kind));
+                        self.line(format!("setp.nan.{} {}, {}, {};", f, p, reg, reg).as_str());
+                        self.line(format!("selp.{} {}, {}, {}, {};", f, out, nan, reg, p).as_str());
+                        Ok(out)
+                    }
                     _ => no("this float operation is outside v0"),
                 }
             }
@@ -1967,6 +2004,22 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    /// The first float with the second one's sign.
+    fn copy_sign(&mut self, value: &str, sign: &str, format: Format) -> String {
+        let (kind, float, bits, mask) = match format {
+            Format::Binary32 => (Kind::B32, Kind::F32, "b32", hex32(0x8000_0000)),
+            Format::Binary64 => (Kind::B64, Kind::F64, "b64", hex64(0x8000_0000_0000_0000)),
+        };
+        let size = self.sign_bit(value, format, "and", 0x7fff_ffff_ffff_ffff);
+        let (low, high, out) = (self.temp(kind), self.temp(kind), self.temp(float));
+        self.line(format!("mov.{} {}, {};", bits, low, size).as_str());
+        self.line(format!("mov.{} {}, {};", bits, high, sign).as_str());
+        self.line(format!("and.{} {}, {}, {};", bits, high, high, mask).as_str());
+        self.line(format!("or.{} {}, {}, {};", bits, low, low, high).as_str());
+        self.line(format!("mov.{} {}, {};", bits, out, low).as_str());
+        out
+    }
+
     /// Combines a float's bits with a mask, whose high half serves a 32-bit float.
     fn sign_bit(&mut self, reg: &str, format: Format, op: &str, mask: u64) -> String {
         let (kind, float, bits, mask) = match format {
@@ -2034,6 +2087,20 @@ impl<'p> Compiler<'p> {
         match scalar {
             Scalar::Float(format) => {
                 let f = float_suffix(format);
+                match operator {
+                    BinaryOp::CopySign => return Ok(self.copy_sign(a.as_str(), b.as_str(), format)),
+                    BinaryOp::Min(Mode::Strict | Mode::AnyNan) | BinaryOp::Max(Mode::Strict | Mode::AnyNan) => {
+                        // A tie gives the first, and a NaN gives way. PTX's own puts -0 below +0.
+                        let (is_nan, better) = (self.pred(), self.pred());
+                        let cmp = if matches!(operator, BinaryOp::Min(_)) { "lt" } else { "gt" };
+                        self.line(format!("setp.nan.{} {}, {}, {};", f, is_nan, a, a).as_str());
+                        self.line(format!("setp.{}.{} {}, {}, {};", cmp, f, better, b, a).as_str());
+                        self.line(format!("selp.{} {}, {}, {}, {};", f, out, b, a, better).as_str());
+                        self.line(format!("selp.{} {}, {}, {}, {};", f, out, b, out, is_nan).as_str());
+                        return Ok(out);
+                    }
+                    _ => {}
+                }
                 let op = match operator {
                     BinaryOp::Add(Mode::Strict | Mode::AnyNan) => "add.rn",
                     BinaryOp::Sub(Mode::Strict | Mode::AnyNan) => "sub.rn",

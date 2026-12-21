@@ -37,13 +37,15 @@ On a machine with an NVIDIA GPU, Turing (GTX 16, RTX 20 series) or newer, and a 
 (no CUDA toolkit needed):
 
 ```sh
-cc -O2 -o build/gpu_run launcher/gpu_run.c -ldl
-build/gpu_run golden/pixel.ptx pixel golden/stairs_64x48.dump --out gpu.ppm
-build/gpu_run golden/pixel.ptx pixel golden/stairs_320x240.dump --out gpu.ppm
+scripts/gpu_test.sh
 ```
 
-The same command runs any small kernel in `golden/kernels`, such as
-`build/gpu_run golden/kernels/wrapping_shifts.ptx wrapping_shifts golden/kernels/wrapping_shifts.dump`.
+It runs every small kernel, the image filter and the ray tracer, prints `PASS` or `FAIL` for each, and writes
+`out/gpu/report.txt` and the pictures. To run one of them:
+
+```sh
+build/gpu_run golden/pixel.ptx pixel golden/stairs_320x240.dump --out gpu.ppm
+```
 
 `gpu_run` prints the device, whether HMM is available (otherwise it uses CUDA managed memory), the JIT log
 and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES` (16384 by default),
@@ -56,7 +58,8 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 | `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `program.rs` stores items |
 | `launcher/gpu_run.c` | Runs a map kernel on the GPU and checks every byte |
 | `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate |
-| `scripts/` | `setup.sh`, `check.sh` (the gate), `build_rattle_ptx.sh`, `make_kernel.sh` |
+| `kernels/filter/` | An image filter in ordinary Rust, the second kernel |
+| `scripts/` | `setup.sh`, `check.sh` (the gate), `gpu_test.sh` (everything on a GPU), `build_rattle_ptx.sh`, `make_kernel.sh` |
 | `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
 | `tests/` | `trig/` (128-bit paths of `sin_cos`), `kernels/` (small kernels, one for each part of rattle-ptx), `launcher/` (`gpu_run` on a fake driver), `scene_dump/` (writes scene dumps) |
 | `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, the CPU image, MIR listings |
