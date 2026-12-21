@@ -90,7 +90,10 @@ recurses up to 5 deep, a thread needs roughly 864 + 5 × 1,320 + 1,272 bytes plu
 CUDA's default stack is 1 KB, so `launcher/gpu_run` sets 16 KB. The frames are large because v0 gives every
 aggregate local its own slot for the whole function.
 
-Rerun: `scripts/check.sh` (rebuilds, compares with `golden/pixel.ptx`, assembles).
+The PTX's target is sm_75, and ptxas also accepts it for sm_75 without warnings. While the target was sm_89,
+ptxas refused it for sm_75, sm_80 and sm_86 (`SM version specified by .target is higher than default SM version`).
+
+Rerun: `scripts/check.sh` (rebuilds, compares with `golden/pixel.ptx`, assembles for both).
 
 ## E6. Simulated pixels
 
@@ -137,3 +140,21 @@ the kernel) produced PTX byte-identical to `golden/pixel.ptx`. GitHub Actions (`
 does the same from a clean runner on every push; its first run was GREEN.
 
 Rerun: `scripts/check.sh`
+
+## E9. Wrapping shifts
+
+MIR's `wrapping` shifts take the amount modulo the width (`Syntax.antt`, `BinaryOp`), and PTX's `shl` and `shr`
+clamp it. rattle-ptx used to pass the amount through, so `5u32.wrapping_shl(32)` gave 0 instead of 5. The pixel
+kernel has only `strict` shifts, so no other test saw it.
+
+`tests/shifts/main.rs` shifts 3 values by 16 amounts from 0 to 4294967295, left and right, in every integer type
+from `u8` to `i128`. `main`, built with Rattle, records the CPU's results in `cpu.txt`, and `sim_shifts.py` runs
+the generated kernel on the same inputs:
+
+```
+before the fix:  wrapping shifts: 1152 results, 398 differ
+after:           wrapping shifts: 1152 results, all equal
+```
+
+Rerun: `tests/shifts/make_ptx.sh && python3.13 tests/shifts/sim_shifts.py out/regen/shifts.ptx` (after
+`scripts/make_kernel.sh`; part of `scripts/check.sh`)

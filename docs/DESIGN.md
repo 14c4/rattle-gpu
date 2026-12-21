@@ -68,6 +68,8 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 - **Entry.** `rattle-ptx --kernel PATH --entry NAME` writes `.visible .entry NAME(p_context, p_out, p_n)`, which
   computes `i = ctaid.x * ntid.x + tid.x`, returns if `i >= n`, calls the kernel and stores the result's bytes at
   `out + i * size`.
+- **Target.** The PTX says `.target sm_75`, the oldest architecture with HMM (section 5). A driver compiles PTX
+  for its own GPU if that is the target or newer, and refuses it otherwise.
 - **Refusals** become `trap;` in the PTX plus a line `unsupported: FUNCTION: REASON`. rattle-ptx then exits 1,
   but still writes the file so ptxas can check the rest.
 
@@ -102,6 +104,8 @@ Every argument and the result travel through `.param` variables, and an aggregat
 - **Casts:** float to integer uses `cvt.rzi` (MIR's casts take whole numbers that fit), and the saturating cast
   uses `cvt.rzi.sat`. Integer to float uses `cvt.rn`. Integer to integer widens by signedness, narrows with
   `cvt`, then normalizes.
+- **Shifts:** PTX clamps an amount at or above the width, and MIR's `wrapping` shifts take it modulo the width, so
+  those mask the amount first. `strict` amounts are always below the width.
 - **128-bit integers:** add, sub and mul inline on pairs of `u64`, using `add.cc/addc` and `mul.lo/hi`.
   Shifts rely on PTX clamping amounts of 64 or more (the signed right shift picks a result with `selp`).
 - **Control flow:** `Block` gets an end label, and `Loop` a top label with a branch back. `Exit(k)` branches to
@@ -147,7 +151,7 @@ specs in the host crate's scope.
 
 | Layer | Oracle | Where |
 |---|---|---|
-| PTX is well-formed for sm_89 | ptxas | `scripts/make_kernel.sh` |
+| PTX is well-formed for sm_75 and sm_89 | ptxas | `scripts/make_kernel.sh` |
 | PTX computes what the MIR does, under PTX's semantics as modeled | CPU results, byte for byte, through `tools/ptxsim.py` | `scripts/check.sh` |
 | The model is right | the GPU, through `launcher/gpu_run` | needs an NVIDIA GPU |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
