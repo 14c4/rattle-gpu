@@ -4,7 +4,7 @@
 #   scripts/check.sh                   quick: two simulated pixels (about 2 minutes)
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
 #   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
-#                                      changed golden/kernels once those kernels do
+#                                      changed small kernels and filter once those do
 #
 # Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
@@ -90,11 +90,12 @@ else
   fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
 fi
 options=()
-[ $update = 1 ] && options=(--update-golden)
+[ $update = 1 ] && options+=(--update-golden)
+[ $full = 1 ] && options+=(--full)
 if python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
-  pass "the small kernels: CPU, interpreter and simulator agree, and golden/kernels is current"
+  pass "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
 else
-  fail "the small kernels: CPU, interpreter and simulator agree, and golden/kernels is current"
+  fail "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
 fi
 if python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
   pass "gpu_run reads, runs and compares as expected, on a fake driver"

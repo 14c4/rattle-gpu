@@ -1,6 +1,7 @@
 /*
  * A stand-in for NVIDIA's driver, to test launcher/gpu_run without a GPU. It runs no PTX: a launch
- * copies the file that FAKE_CUDA_RESULTS names into the output, once it has checked the launch.
+ * copies the file that FAKE_CUDA_RESULTS names into the output, once it has checked the launch. If that is a
+ * folder, the file is ENTRY_COUNT in it. With no such file the launch fails, as after a trap.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,14 +24,17 @@ int cuCtxCreate_v2(void **context, unsigned flags, int device) { *context = NULL
 static size_t stack;
 int cuCtxSetLimit(int limit, size_t value) { stack = value; return limit; }
 int cuCtxGetLimit(size_t *value, int limit) { *value = stack; return limit; }
-int cuCtxSynchronize(void) { return 0; }
+static int failed;
+int cuCtxSynchronize(void) { return failed; }
 int cuModuleLoadDataEx(void **module, const void *image, unsigned count, int *options, void **values) {
     (void)count, (void)options, (void)values;
     *module = (void *)image;
     return 0;
 }
+static char launched[128];
 int cuModuleGetFunction(void **function, void *module, const char *name) {
     char entry[256];
+    snprintf(launched, sizeof launched, "%s", name);
     snprintf(entry, sizeof entry, ".entry %s(", name);
     *function = module;
     return strstr(module, entry) ? 0 : 500;
@@ -50,9 +54,15 @@ int cuLaunchKernel(void *function, unsigned gx, unsigned gy, unsigned gz, unsign
     const char *context = *(const char **)params[0];
     char *out = *(char **)params[1];
     unsigned n = *(unsigned *)params[2];
-    FILE *file = fopen(getenv("FAKE_CUDA_RESULTS"), "rb");
-    if (!context || !file || gx * bx < n || gy * gz * by * bz != 1) return 1;
-    for (int c; (c = fgetc(file)) != EOF;) *out++ = (char)c;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s_%u", getenv("FAKE_CUDA_RESULTS"), launched, n);
+    FILE *file = fopen(path, "rb");
+    if (!file) file = fopen(getenv("FAKE_CUDA_RESULTS"), "rb");
+    if (!context || gx * bx < n || gy * gz * by * bz != 1) return 1;
+    int c = file ? fgetc(file) : EOF; /* a folder opens, and gives nothing */
+    failed = c == EOF ? 715 : 0;
+    if (!file) return 0;
+    for (; c != EOF; c = fgetc(file)) *out++ = (char)c;
     fclose(file);
     return 0;
 }

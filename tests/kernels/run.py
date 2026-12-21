@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Compiles the kernels of main.rs with rattle-ptx and compares four answers for every index:
+"""Tests rattle-ptx on small kernels, and on the image filter of kernels/filter.
+
+Compiles the kernels of main.rs with rattle-ptx and compares four answers for every index:
 the CPU's (Rattle's x86 backend), Rattle's interpreter's, the simulated PTX's, and, by way of
 golden/kernels, a GPU's (launcher/gpu_run). Checks too that panics.rs traps where the CPU panics, and that
 refused.rs is refused.
 
-usage: run.py [OUT_DIR] [--update-golden]     (default: out/regen, after scripts/make_kernel.sh)
+usage: run.py [OUT_DIR] [--update-golden] [--full]     (default: out/regen, after scripts/make_kernel.sh)
+
+--full simulates 512 of the filtered image's pixels in place of 64.
 
 Bytes have to be equal, except that any NaN equals any other: MIR lets arithmetic give any NaN, and
 x86's differs from NVIDIA's. Needs RATTLE_HOME, ptxas and Python 3.13.
@@ -21,6 +25,7 @@ root = os.path.dirname(os.path.dirname(here))
 sys.path.insert(0, os.path.join(root, "tools"))
 import ptxsim
 
+picture = os.path.join(root, "golden", "stairs_320x240_cpu.ppm")
 LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
 home = os.environ.get("RATTLE_HOME", os.path.expanduser("~/.rattle"))
 rattle = os.path.join(home, "bin", "rattle")
@@ -34,13 +39,13 @@ def run(*command, **options):
     return done.stdout
 
 
-def make_mir(crate, source, out):
+def make_mir(crate, source, out, folder=here):
     # The path as given ends up in statics, for panics' locations, so it has to be the same everywhere.
     interfaces = []
     for c in LIBRARIES:
         interfaces += ["--interface", f"{home}/lib/{c}.rti", "--codegen-interface", f"{home}/lib/{c}.rtc"]
     run(rattle, "mir", "--library-crates", ",".join(LIBRARIES), "--crate-name", crate,
-        "--output", f"{out}/mir/{crate}.rtm", *interfaces, source, cwd=here)
+        "--output", f"{out}/mir/{crate}.rtm", *interfaces, source, cwd=folder)
     return [f"{out}/mir/{c}.rtm" for c in [crate] + LIBRARIES]
 
 
@@ -128,17 +133,85 @@ def panics(name, mir, out):
     return bad
 
 
+def filter_part(ptx, path, indices):
+    """How many scalars of these pixels are wrong."""
+    machine = ptxsim.Machine(*ptxsim.parse(ptx))
+    dump = ptxsim.load_dump(machine, path)
+    size = ptxsim.element_size(dump.scalars)
+    want = b"".join(dump.results[i * size:(i + 1) * size] for i in indices)
+    return compare("filter", dump.scalars, want, ptxsim.run_entry(machine, dump, indices), "simulated")
+
+
+def filtered(pool, regen, library, full):
+    """Tests kernels/filter: a made-up image on the CPU, in the interpreter and simulated, and the ray
+    tracer's picture on the CPU and partly simulated. Gives what goes to golden/filter, and the count."""
+    folder = os.path.join(root, "kernels", "filter")
+    out = os.path.join(regen, "filter")
+    os.makedirs(out, exist_ok=True)
+    run(rattle, "build", "--unproved", "--crate-name", "filter", "--output", f"{out}/cpu",
+        "--library-crates", ",".join(LIBRARIES), *library, "filter=main.rs,core,std", cwd=folder)
+    mir = make_mir("filter", "main.rs", regen, folder)
+    ptx = f"{out}/filter.ptx"
+    done = compile_kernel("filter", "filter", mir, ptx)
+    problem = f"rattle-ptx: {done.stdout}{done.stderr}" if done.returncode else assemble("filter", ptx, out)
+    if problem:
+        print(f"  filter: {problem}")
+        return {}, 1
+    dumps = {}
+    for name, arguments, source in (("made_up", [], os.devnull), ("filter_64x48", [], picture), ("filter_320x240", ["full"], picture)):
+        with open(source, "rb") as file, open(f"{out}/{name}.dump", "w") as dump:
+            subprocess.run([f"{out}/cpu", *arguments], stdin=file, stdout=dump, check=True)
+        dumps[name] = open(f"{out}/{name}.dump").read()
+    with open(os.devnull) as nothing:
+        interpreted = run(rattle, "interpret", "--library-crates", ",".join(LIBRARIES), "--crate-name", "filter",
+                          "--output", f"{out}/interpreted", *mir, stdin=nothing)
+    if not interpreted:
+        sys.exit(f"run.py: the interpreter: {open(f'{out}/interpreted').read()}")
+    want = ptxsim.read_dump(dumps["made_up"])
+    bad = compare("filter", want.scalars, want.results, ptxsim.read_dump(interpreted).results, "interpreter")
+    count = 512 if full else 64
+    jobs = []
+    for name, total, some in (("made_up", 192, 32), ("filter_64x48", 64 * 48, count)):
+        indices = list(range(0, total, total // some))
+        jobs += [pool.submit(filter_part, ptx, f"{out}/{name}.dump", indices[k::8]) for k in range(8)]
+    bad += sum(job.result() for job in jobs)
+    print(f"  filter: 192 pixels interpreted, 32 of them and {count} of 64x48 simulated, " + (f"{bad} WRONG" if bad else "all equal"))
+    del dumps["made_up"]
+    return {f"{name}.dump": text for name, text in dumps.items()} | {"filter.ptx": open(ptx).read()}, bad
+
+
+def settle(folder, files, update):
+    """Compares files with golden/FOLDER's, or writes them there. Gives how many differ."""
+    golden = os.path.join(root, "golden", folder)
+    if update:
+        os.makedirs(golden, exist_ok=True)
+        for name in set(os.listdir(golden)) - files.keys():
+            os.remove(os.path.join(golden, name))
+        for name, text in files.items():
+            with open(os.path.join(golden, name), "w") as file:
+                file.write(text)
+    held = set(os.listdir(golden)) if os.path.isdir(golden) else set()
+    bad = 0
+    for name in sorted(files.keys() | held):
+        if name not in files or name not in held or open(os.path.join(golden, name)).read() != files[name]:
+            print(f"  golden/{folder}/{name} differs; if intended, --update-golden")
+            bad += 1
+    return bad
+
+
 def split(text):
     """Each kernel's name and dump, from what main printed."""
     return {part.split(" ", 2)[1]: part for part in re.split(r"(?m)^(?=kernel )", text) if part}
 
 
 def main():
-    arguments = [a for a in sys.argv[1:] if a != "--update-golden"]
-    update = len(arguments) + 1 < len(sys.argv)
+    arguments = [a for a in sys.argv[1:] if not a.startswith("--")]
+    options = set(sys.argv[1:]) - set(arguments)
+    if options - {"--update-golden", "--full"}:
+        sys.exit(__doc__)
+    update = "--update-golden" in options
     regen = os.path.abspath(arguments[0]) if arguments else os.path.join(root, "out", "regen")
     out = os.path.join(regen, "kernels")
-    golden = os.path.join(root, "golden", "kernels")
     os.makedirs(out, exist_ok=True)
 
     library = [f"{c}={home}/lib/{c}.rti" for c in LIBRARIES]
@@ -160,7 +233,8 @@ def main():
             "--library-crates", ",".join(LIBRARIES), *library, "panics=panics.rs,core,std", cwd=here)
         names = re.findall(r"(?m)^pub fn (\w+)", open(os.path.join(here, "panics.rs")).read())
         jobs += [pool.submit(panics, name, mir, out) for name in names]
-        bad += sum(job.result() for job in jobs)
+        filter_files, wrong = filtered(pool, regen, library, "--full" in options)
+        bad += wrong + sum(job.result() for job in jobs)
 
     mir = make_mir("refused", "refused.rs", regen)
     for reason, name in re.findall(r"// refused: (.*)\npub fn (\w+)", open(os.path.join(here, "refused.rs")).read()):
@@ -169,22 +243,16 @@ def main():
         print(f"  {name}: " + ("refused" if right else f"NOT REFUSED for '{reason}': {done.stdout}{done.stderr}"))
         bad += not right
 
-    names = {f"{name}.{kind}" for name in cpu for kind in ("ptx", "dump")}
-    if update and not bad:
-        os.makedirs(golden, exist_ok=True)
-        for file in set(os.listdir(golden)) - names:
-            os.remove(os.path.join(golden, file))
-        for file in names:
-            with open(f"{out}/{file}") as new, open(f"{golden}/{file}", "w") as old:
-                old.write(new.read())
-    held = set(os.listdir(golden)) if os.path.isdir(golden) else set()
-    for file in sorted(names ^ held):
-        print(f"  golden/kernels/{file}: only on one side; if intended, --update-golden")
-        bad += 1
-    for file in sorted(names & held):
-        if open(f"{out}/{file}").read() != open(f"{golden}/{file}").read():
-            print(f"  golden/kernels/{file} differs; if intended, --update-golden")
-            bad += 1
+    # A kernel that has to fail on a GPU, for the launcher.
+    failing = "index_out_of_bounds"
+    panic_files = {
+        f"{failing}.ptx": open(f"{out}/{failing}.panics.ptx").read(),
+        f"{failing}.dump": f"kernel {failing} 8 u32\ncontext 10000 4\n05000000\npanics\n",
+    }
+    kernel_files = {f"{name}.{kind}": open(f"{out}/{name}.{kind}").read() for name in cpu for kind in ("ptx", "dump")}
+    update = update and not bad
+    for folder, files in (("kernels", kernel_files), ("filter", filter_files), ("panics", panic_files)):
+        bad += settle(folder, files, update)
     print(f"kernels: {len(cpu)}, " + ("all equal" if bad == 0 else f"{bad} problems"))
     sys.exit(1 if bad or not cpu else 0)
 
