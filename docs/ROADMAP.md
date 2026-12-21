@@ -46,8 +46,8 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
 - Turn upstream programs (`tests/first_programs`, `tests/programs`, `tests/language`) into map kernels, and
   compare the simulator's results, and the GPU's where one is available, with the CPU's or with
   `rattle interpret`.
-- Implement what they need: bulk copies, witness method calls with known witnesses, f32, saturating arithmetic,
-  rotates, bit operations.
+- Implement what they need: bulk copies, float `min`, `max` and rounding, 128-bit division, statics that point to
+  statics. Done so far (E13): panics, traits with known types, f32, saturating arithmetic, rotates, bit operations.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 

@@ -1,19 +1,15 @@
 // Kernels that rattle-ptx has to refuse, since it can't yet compile them correctly. tests/kernels/run.py
 // checks that each one is refused, for the reason in the comment above it.
 
-// refused: an unaligned place is outside v0
-pub fn unaligned_load(c: &[u8; 64], i: u32) -> u64 {
-    unsafe { ((c as *const [u8; 64] as *const u8).add(i as usize) as *const u64).read_unaligned() }
+// refused: this 128-bit operation is outside v0
+pub fn wide_division(c: &u128, i: u32) -> u64 {
+    (*c / (i as u128 + 1)) as u64
 }
 
-// refused: an unaligned place is outside v0
-pub fn unaligned_store(c: &u64, i: u32) -> u8 {
-    let mut bytes = [0u8; 16];
-    unsafe {
-        let start = &mut bytes as *mut [u8; 16] as *mut u8;
-        (start.add((i % 8) as usize) as *mut u64).write_unaligned(*c);
-        *start.add(8)
-    }
+// refused: method calls through a table are outside v0
+pub fn dynamic_call(c: &u32, i: u32) -> u32 {
+    let f: &dyn Fn(u32) -> u32 = &|x| x ^ 7;
+    f(c.wrapping_add(i))
 }
 
 fn main() {}

@@ -75,6 +75,291 @@ pub fn small_integers(c: &Pairs, i: u32) -> [i32; 14] {
     ]
 }
 
+/// Every operation that stops at the ends of the range, for the types named.
+macro_rules! saturating {
+    ($name:ident, $first:ident, $second:ident, $third:ident, $fourth:ident) => {
+        pub fn $name(c: &Pairs, i: u32) -> [i64; 12] {
+            let (a, b) = (a_of(c, i), a_of(c, i ^ b_of(c, i) % 64));
+            [
+                (a as $first).saturating_add(b as $first) as i64,
+                (a as $first).saturating_sub(b as $first) as i64,
+                (a as $first).saturating_mul(b as $first) as i64,
+                (a as $second).saturating_add(b as $second) as i64,
+                (a as $second).saturating_sub(b as $second) as i64,
+                (a as $second).saturating_mul(b as $second) as i64,
+                (a as $third).saturating_add(b as $third) as i64,
+                (a as $third).saturating_sub(b as $third) as i64,
+                (a as $third).saturating_mul(b as $third) as i64,
+                (a as $fourth).saturating_add(b as $fourth) as i64,
+                (a as $fourth).saturating_sub(b as $fourth) as i64,
+                (a as $fourth).saturating_mul(b as $fourth) as i64,
+            ]
+        }
+    };
+}
+saturating!(saturating_unsigned, u8, u16, u32, u64);
+saturating!(saturating_signed, i8, i16, i32, i64);
+
+/// The same, but giving the wrapped result and whether it wrapped.
+macro_rules! overflowing {
+    ($name:ident, $($T:ident)*) => {
+        pub fn $name(c: &Pairs, i: u32) -> [(u64, u64); 12] {
+            let (a, b) = (a_of(c, i), a_of(c, i ^ b_of(c, i) % 64));
+            [$(
+                { let (x, over) = (a as $T).overflowing_add(b as $T); (x as u64, over as u64) },
+                { let (x, over) = (a as $T).overflowing_sub(b as $T); (x as u64, over as u64) },
+                { let (x, over) = (a as $T).overflowing_mul(b as $T); (x as u64, over as u64) },
+            )*]
+        }
+    };
+}
+overflowing!(overflowing_unsigned, u8 u16 u32 u64);
+overflowing!(overflowing_signed, i8 i16 i32 i64);
+
+macro_rules! bits {
+    ($name:ident, $($T:ident)*) => {
+        pub fn $name(c: &Pairs, i: u32) -> [u64; 28] {
+            let (a, n) = (a_of(c, i), b_of(c, i));
+            [$(
+                (a as $T).rotate_left(n) as u64,
+                (a as $T).rotate_right(n) as u64,
+                (a as $T).trailing_zeros() as u64,
+                (a as $T).leading_zeros() as u64,
+                (a as $T).count_ones() as u64,
+                (a as $T).swap_bytes() as u64,
+                (a as $T).reverse_bits() as u64,
+            )*]
+        }
+    };
+}
+bits!(bits_unsigned, u8 u16 u32 u64);
+bits!(bits_signed, i8 i16 i32 i64);
+
+/// Bit counts of zero, and `abs` of the least integers.
+pub fn edges(c: &Pairs, i: u32) -> [i64; 16] {
+    let zero = a_of(c, i) & 0;
+    let top = zero | 1 << 63 | 1 << 31 | 1 << 15 | 1 << 7;
+    let low = (zero | 1 << 31) as i32;
+    [
+        (zero as u8).trailing_zeros() as i64,
+        (zero as u16).trailing_zeros() as i64,
+        (zero as u32).trailing_zeros() as i64,
+        zero.trailing_zeros() as i64,
+        (zero as u8).leading_zeros() as i64,
+        (zero as u32).leading_zeros() as i64,
+        zero.leading_zeros() as i64,
+        (top as i8).wrapping_abs() as i64,
+        (top as i8).saturating_abs() as i64,
+        low.wrapping_abs() as i64,
+        low.saturating_abs() as i64,
+        (zero | 1 << 63) as i64 & low.unsigned_abs() as i64,
+        ((zero | 1 << 63) as i64).wrapping_abs(),
+        ((zero | 1 << 63) as i64).saturating_abs(),
+        low.wrapping_neg() as i64,
+        ((zero | 1 << 63) as i64).wrapping_neg(),
+    ]
+}
+
+/// Division of negative numbers. The PTX ISA leaves the remainder's sign to the machine.
+pub fn signed_division(c: &Pairs, i: u32) -> [i64; 8] {
+    let (a, b) = (a_of(c, i), b_of(c, i) % 7 + 1);
+    let b = if i % 2 == 0 { b as i64 } else { -(b as i64) };
+    [
+        ((a as i8) / 3) as i64,
+        ((a as i8) % 3) as i64,
+        ((a as i16) / (b as i16)) as i64,
+        ((a as i16) % (b as i16)) as i64,
+        ((a as i32) / (b as i32)) as i64,
+        ((a as i32) % (b as i32)) as i64,
+        (a as i64) / b,
+        (a as i64) % b,
+    ]
+}
+
+/// 128-bit integers: comparisons, products, sums that overflow, and negation.
+pub fn wide_integers(c: &Pairs, i: u32) -> [u64; 16] {
+    let (a, b) = (a_of(c, i), a_of(c, i ^ b_of(c, i) % 64));
+    let x = (a as u128).wrapping_shl(64) | b as u128;
+    let y = (a as u128).wrapping_shl(64) | b.wrapping_add(b_of(c, i) as u64) as u128;
+    let (s, t) = (x as i128, (y ^ 1 << 127) as i128);
+    let (sum, carried) = x.overflowing_add(y);
+    let (difference, borrowed) = x.overflowing_sub(y);
+    let (signed_sum, over) = s.overflowing_add(t);
+    let (signed_difference, under) = s.overflowing_sub(t);
+    let product = a as u128 * b as u128;
+    let order = (x < y) as u64 | ((x <= y) as u64) << 1 | ((x == y) as u64) << 2 | ((x != y) as u64) << 3
+        | ((s < t) as u64) << 4 | ((s >= t) as u64) << 5 | ((s > t) as u64) << 6;
+    [
+        order,
+        sum as u64,
+        (sum >> 64) as u64,
+        carried as u64,
+        difference as u64,
+        (difference >> 64) as u64,
+        borrowed as u64,
+        signed_sum as u64,
+        over as u64,
+        (signed_difference >> 64) as u64,
+        under as u64,
+        product as u64,
+        (product >> 64) as u64,
+        !x as u64,
+        s.wrapping_neg() as u64,
+        (s.wrapping_neg() >> 64) as u64,
+    ]
+}
+
+/// Ordinary checked code: loops, indexing, a swap and a match on an ordering.
+pub fn checked_code(c: &Pairs, i: u32) -> [u64; 4] {
+    let mut sorted = [0u64; 8];
+    for at in 0..8 {
+        sorted[at] = c.a[(i as usize * 7 + at * 13) % 64] ^ c.b[at] as u64;
+    }
+    let mut end = 8;
+    while end > 1 {
+        for at in 1..end {
+            if sorted[at - 1] > sorted[at] {
+                sorted.swap(at - 1, at);
+            }
+        }
+        end -= 1;
+    }
+    let mut sum = 0u64;
+    for x in sorted.iter() {
+        sum = sum.wrapping_mul(31).wrapping_add(*x);
+    }
+    let order = match sorted[0].cmp(&(i as u64 + 0xefcd)) {
+        std::cmp::Ordering::Less => 1,
+        std::cmp::Ordering::Equal => 2,
+        std::cmp::Ordering::Greater => 3,
+    };
+    [sorted[0], sorted[7], sum, order]
+}
+
+/// What is left: choosing without a branch, pointers' distance, products in two halves, exact
+/// conversions to doubles, and types' sizes.
+pub fn assorted(c: &Pairs, i: u32) -> ([u64; 9], [f64; 6]) {
+    let (a, b) = (a_of(c, i), b_of(c, i));
+    let (x, y) = ([a, 1, 2], [3, a, 4]);
+    let chosen = std::hint::select_unpredictable(a % 3 == 0, x, y);
+    let start = &c.b as *const [u32; 64] as *const u32;
+    let end = start.wrapping_add(i as usize);
+    let (low, high) = a.carrying_mul(a ^ b as u64, b as u64);
+    (
+        [
+            chosen[0],
+            chosen[1],
+            std::hint::select_unpredictable(b > 31, a, 9),
+            std::hint::select_unpredictable(b > 31, b as u8, 9) as u64,
+            unsafe { start.offset_from(end) } as u64,
+            low,
+            high,
+            std::mem::size_of::<Pairs>() as u64,
+            std::mem::align_of::<(u8, u16)>() as u64,
+        ],
+        [a as f64, a as i64 as f64, a as u32 as f64, a as i32 as f64, a as i8 as f64, b as f64],
+    )
+}
+
+trait Shape {
+    const SIDES: u32;
+    fn area(&self) -> u64;
+    fn scaled(&self, by: u64) -> u64 {
+        self.area().wrapping_mul(by).wrapping_add(Self::SIDES as u64)
+    }
+}
+
+struct Square(u64);
+struct Triangle(u64, u64);
+
+impl Shape for Square {
+    const SIDES: u32 = 4;
+    fn area(&self) -> u64 {
+        self.0.wrapping_mul(self.0)
+    }
+}
+
+impl Shape for Triangle {
+    const SIDES: u32 = 3;
+    fn area(&self) -> u64 {
+        self.0.wrapping_mul(self.1) / 2
+    }
+}
+
+fn twice<S: Shape>(shape: &S) -> u64 {
+    shape.scaled(2)
+}
+
+/// Traits with known types: methods, defaults, constants, closures and iterators.
+pub fn traits(c: &Pairs, i: u32) -> [u64; 5] {
+    let (a, b) = (a_of(c, i), b_of(c, i) as u64);
+    let first = &c.b[..(i % 5) as usize + 3];
+    [
+        twice(&Square(a)),
+        twice(&Triangle(a, b)),
+        first.iter().map(|x| *x as u64 * 3).sum::<u64>(),
+        first.iter().zip(c.a.iter()).filter(|(x, _)| **x % 2 == 1).fold(b, |sum, (_, y)| sum ^ *y),
+        *first.iter().max().unwrap_or(&7) as u64,
+    ]
+}
+
+/// Loads and stores at any address.
+pub fn unaligned(c: &Pairs, i: u32) -> [u64; 3] {
+    let mut bytes = [0u8; 24];
+    unsafe {
+        let from = &c.a as *const [u64; 64] as *const u8;
+        let loaded = (from.add(i as usize) as *const u64).read_unaligned();
+        let to = &mut bytes as *mut [u8; 24] as *mut u8;
+        (to.add((i % 13) as usize) as *mut u64).write_unaligned(loaded);
+    }
+    let mut sum = 0u64;
+    for at in 0..24 {
+        sum = sum.wrapping_mul(257).wrapping_add(bytes[at] as u64);
+    }
+    let pair: [u32; 2] = unsafe { std::mem::transmute(a_of(c, i)) };
+    [sum, pair[0] as u64, pair[1] as u64]
+}
+
+pub struct Singles {
+    x: [f32; 32],
+}
+
+/// Single precision, rounded once: arithmetic.
+pub fn single_arithmetic(c: &Singles, i: u32) -> [f32; 8] {
+    let x = c.x[i as usize % 32];
+    let y = c.x[(i / 32) as usize % 32];
+    let z = c.x[(i as usize * 5 + 3) % 32];
+    [x + y, x - y, x * y, x / y, x.sqrt(), x.mul_add(y, z), -x, x.abs()]
+}
+
+/// Single precision: conversions, from and to integers and doubles.
+pub fn single_conversions(c: &Singles, i: u32) -> ([f32; 6], [i32; 4], [i64; 2], f64) {
+    let x = c.x[i as usize % 32];
+    let n = 0x0123_4567_89ab_cdefu64.rotate_left(i) >> (i % 40);
+    (
+        [n as f32, n as i64 as f32, n as u32 as f32, n as i32 as f32, n as u8 as f32, (n as f64 * 1.0e-30) as f32],
+        [x as u8 as i32, x as i16 as i32, x as i32, x as u32 as i32],
+        [x as i64, x as u64 as i64],
+        x as f64,
+    )
+}
+
+/// Single precision: comparisons, and the bits of a negated number.
+pub fn single_comparisons(c: &Singles, i: u32) -> [u32; 8] {
+    let x = c.x[i as usize % 32];
+    let y = c.x[(i / 32) as usize % 32];
+    [
+        (x == y) as u32,
+        (x != y) as u32,
+        (x < y) as u32,
+        (x <= y) as u32,
+        (x > y) as u32,
+        x.is_nan() as u32,
+        (-x).to_bits(),
+        x.abs().to_bits(),
+    ]
+}
+
 pub struct Floats {
     x: [f64; 16],
 }
@@ -182,22 +467,26 @@ pub fn long_offsets(c: &Pairs, i: u32) -> u64 {
     unsafe { (*far).x }
 }
 
-fn hex<T>(value: &T) {
+fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
+    let digits = b"0123456789abcdef";
     for byte in bytes {
-        print!("{:02x}", *byte);
+        out.push(digits[(*byte >> 4) as usize]);
+        out.push(digits[(*byte & 15) as usize]);
     }
 }
 
 fn dump<C, T>(name: &str, scalars: &str, count: u32, context: &C, kernel: fn(&C, u32) -> T) {
     println!("kernel {} {} {}", name, count, scalars);
     println!("context 10000 {}", std::mem::size_of::<C>());
-    hex(context);
-    print!("\nresults ");
+    let mut line = Vec::new();
+    hex(&mut line, context);
+    println!("{}", str::from_utf8(&line).unwrap());
+    line.clear();
     for i in 0..count {
-        hex(&kernel(context, i));
+        hex(&mut line, &kernel(context, i));
     }
-    println!("");
+    println!("results {}", str::from_utf8(&line).unwrap());
 }
 
 fn main() {
@@ -228,6 +517,16 @@ fn main() {
             18446744073709549568.0,
         ],
     };
+    let mut singles = Singles { x: [0.0; 32] };
+    let bits: [u32; 32] = [
+        0x7fc00000, 0xffa00123, 0x7f800000, 0xff800000, 0x00000000, 0x80000000, 0x00000001, 0x807fffff,
+        0x00800000, 0x7f7fffff, 0x3f800000, 0xbf800001, 0x3f7fffff, 0x33800000, 0x4b800001, 0xcb000001,
+        0x3eaaaaab, 0x40490fdb, 0x437f8000, 0xc3008000, 0x4f000000, 0xcf000001, 0x5f000000, 0xdf000001,
+        0x20000001, 0x1fffffff, 0x9f800003, 0x5e8ba2e9, 0x42f60000, 0xc7ffff80, 0x34000001, 0x3f000001,
+    ];
+    for i in 0..32 {
+        singles.x[i] = f32::from_bits(bits[i]);
+    }
     dump("wrapping_shifts", "u64*24", 64, &pairs, wrapping_shifts);
     dump("small_integers", "s32*14", 64, &pairs, small_integers);
     dump("saturating_casts", "s64*8", 16, &floats, saturating_casts);
@@ -237,4 +536,20 @@ fn main() {
     dump("negative_tags", "s32*2", 4, &pairs, negative_tags);
     dump("negative_offsets", "u64", 56, &pairs, negative_offsets);
     dump("long_offsets", "u64", 64, &pairs, long_offsets);
+    dump("saturating_unsigned", "s64*12", 64, &pairs, saturating_unsigned);
+    dump("saturating_signed", "s64*12", 64, &pairs, saturating_signed);
+    dump("overflowing_unsigned", "u64*24", 64, &pairs, overflowing_unsigned);
+    dump("overflowing_signed", "u64*24", 64, &pairs, overflowing_signed);
+    dump("bits_unsigned", "u64*28", 64, &pairs, bits_unsigned);
+    dump("bits_signed", "u64*28", 64, &pairs, bits_signed);
+    dump("edges", "s64*16", 1, &pairs, edges);
+    dump("signed_division", "s64*8", 64, &pairs, signed_division);
+    dump("wide_integers", "u64*16", 64, &pairs, wide_integers);
+    dump("checked_code", "u64*4", 32, &pairs, checked_code);
+    dump("assorted", "u64*9,f64*6", 64, &pairs, assorted);
+    dump("traits", "u64*5", 64, &pairs, traits);
+    dump("unaligned", "u64*3", 64, &pairs, unaligned);
+    dump("single_arithmetic", "f32*8", 1024, &singles, single_arithmetic);
+    dump("single_conversions", "f32*6,s32*4,s64*2,f64", 128, &singles, single_conversions);
+    dump("single_comparisons", "u32*8", 1024, &singles, single_comparisons);
 }

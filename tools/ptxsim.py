@@ -3,7 +3,7 @@
 
 It runs one thread at a time, as the PTX ISA defines each instruction. Floats are IEEE-754 doubles
 with round-to-nearest-even, which is what Python's float arithmetic, math.sqrt and math.fma give and
-what PTX's `.rn` instructions specify. It is a model: agreement with it shows that rattle-ptx
+what PTX's `.rn` instructions specify; singles are doubles rounded once more, with care. It is a model: agreement with it shows that rattle-ptx
 lowered MIR correctly, not that a GPU or ptxas behave as the model does.
 
 Memory is one flat, byte-addressed space. Host memory (a dump of the scene) sits at its real
@@ -76,6 +76,42 @@ def fma(a, b, c):
         return math.nan
     except OverflowError:
         return math.inf if Fraction(a) * Fraction(b) + Fraction(c) > 0 else -math.inf
+
+
+def f32(bits):
+    return struct.unpack('<f', struct.pack('<I', bits & M32))[0]
+
+
+def bits32(value):
+    """A double, rounded to the nearest single, ties to even."""
+    try:
+        return struct.unpack('<I', struct.pack('<f', value))[0]
+    except OverflowError:
+        return 0x7f800000 if value > 0 else 0xff800000
+
+
+def odd(exact):
+    """A double between the same two singles as a nonzero fraction, on the same side of their middle.
+
+    Rounding the nearest double again could go wrong at a tie. So this rounds an inexact value toward
+    zero and sets its last bit, which bits32 then rounds as it would the fraction itself.
+    """
+    try:
+        near = float(exact)
+    except OverflowError:
+        return math.inf if exact > 0 else -math.inf
+    if Fraction(near) == exact:
+        return near
+    if abs(Fraction(near)) > abs(exact):
+        near = math.nextafter(near, 0.0)
+    return f64(bits64(near) | 1)
+
+
+def fma32(a, b, c):
+    if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(c)):
+        return bits32(fma(a, b, c))
+    exact = Fraction(a) * Fraction(b) + Fraction(c)
+    return bits32(odd(exact)) if exact else bits32(a * b + c)  # for the zero's sign
 
 
 def reg_width(name):
@@ -180,6 +216,8 @@ class Machine:
                 return regs[token]
             return regs[token]
         if token.startswith('0d'):
+            return int(token[2:], 16)
+        if token.startswith('0f'):
             return int(token[2:], 16)
         if token.startswith('0x'):
             return int(token, 16) & ((1 << width) - 1)
@@ -292,42 +330,39 @@ class Machine:
                 regs[d] = V(1) & ((1 << w) - 1)
             elif base == 'cvta':
                 regs[d] = V(1)
-            elif base in ('add', 'sub', 'mul', 'div', 'rem', 'mad', 'fma', 'neg', 'abs', 'sqrt',
-                          'min', 'max') and ty == 'f64':
-                a = f64(V(1)) if len(ops) > 1 else None
-                if base == 'neg':
-                    a = V(1)
-                    # A NaN may come out as any NaN.
-                    regs[d] = a ^ (1 << 63) if f64(a) == f64(a) else bits64(math.nan)
-                    continue
-                if base == 'abs':
-                    a = V(1)
-                    regs[d] = a & ~(1 << 63) & M64 if f64(a) == f64(a) else a  # a NaN passes through
-                    continue
+            elif ty in ('f32', 'f64') and base in ('add', 'sub', 'mul', 'div', 'fma', 'sqrt'):
+                if parts[1:-1] != ['rn']:
+                    raise Trap('not IEEE rounding: ' + op)
+                read, write = (f32, bits32) if ty == 'f32' else (f64, bits64)
+                a = read(V(1))
+                # A single's sum, product, quotient or root, rounded to a double and then to a single,
+                # is the same as rounded once: a double has more than twice a single's digits.
                 if base == 'sqrt':
-                    regs[d] = bits64(math.sqrt(a)) if a >= 0 else bits64(math.nan) if a == a else V(1)
-                    continue
-                b = f64(V(2))
-                if base == 'add':
-                    r = a + b
-                elif base == 'sub':
-                    r = a - b
-                elif base == 'mul':
-                    r = a * b
-                elif base == 'div':
-                    if b == 0.0:
+                    r = math.sqrt(a) if a >= 0 else math.nan
+                elif base == 'fma':
+                    b, c = read(V(2)), read(V(3))
+                    if ty == 'f32':
+                        regs[d] = fma32(a, b, c)
+                        continue
+                    r = fma(a, b, c)
+                else:
+                    b = read(V(2))
+                    if base == 'add':
+                        r = a + b
+                    elif base == 'sub':
+                        r = a - b
+                    elif base == 'mul':
+                        r = a * b
+                    elif b == 0.0:
                         r = math.nan if (a == 0.0 or a != a) else math.copysign(math.inf, a) * math.copysign(1.0, b)
                     else:
                         r = a / b
-                elif base == 'fma':
-                    r = fma(a, b, f64(V(3)))
-                else:
-                    raise Trap('float op ' + op)
-                regs[d] = bits64(r)
+                regs[d] = write(r)
             elif base == 'setp':
                 cmp_, t = parts[1], parts[2]
-                if t == 'f64':
-                    a, b = f64(V(1)), f64(V(2))
+                if t in ('f32', 'f64'):
+                    read = f32 if t == 'f32' else f64
+                    a, b = read(V(1)), read(V(2))
                     nan = a != a or b != b
                     r = {'eq': a == b, 'ne': a != b and not nan, 'lt': a < b, 'le': a <= b,
                          'gt': a > b, 'ge': a >= b, 'neu': nan or a != b, 'nan': nan}[cmp_]
@@ -352,11 +387,15 @@ class Machine:
                     carry = r >> 64
                 elif base == 'addc':
                     r = a + V(2) + carry
+                    if parts[1:2] == ['cc']:
+                        carry = r >> 64
                 elif base == 'sub' and parts[1:2] == ['cc']:
                     r = a - V(2)
                     carry = 1 if r < 0 else 0
                 elif base == 'subc':
                     r = a - V(2) - carry
+                    if parts[1:2] == ['cc']:
+                        carry = 1 if r < 0 else 0
                 elif base == 'add':
                     r = a + V(2)
                 elif base == 'sub':
@@ -402,6 +441,8 @@ class Machine:
                     r = max(x, y)
                 elif base == 'popc':
                     r = bin(a & mask).count('1')
+                elif base == 'brev':
+                    r = int(f'{a & mask:0{width}b}'[::-1], 2)
                 elif base == 'clz':
                     r = width - (a & mask).bit_length()
                 else:
@@ -417,13 +458,17 @@ class Machine:
         if sat:
             parts = parts[1:]
         to, frm = parts
-        if frm == 'f64':
-            x = f64(v)
+        if frm == 'f32' and to == 'f64':
+            return bits64(f32(v))
+        if frm == 'f64' and to == 'f32':
+            return bits32(f64(v))
+        if frm in ('f32', 'f64'):
+            x = f32(v) if frm == 'f32' else f64(v)
             width = SIZE[to] * 8
             lo, hi = (-(1 << (width - 1)), (1 << (width - 1)) - 1) if to[0] == 's' else (0, (1 << width) - 1)
             if x != x:
                 # The PTX ISA gives 0 only if the source isn't .f64 and the result isn't 64 bits.
-                n = 1 << (width - 1)
+                n = 0 if frm == 'f32' and width < 64 else 1 << (width - 1)
             elif x == math.inf:
                 n = hi
             elif x == -math.inf:
@@ -435,6 +480,9 @@ class Machine:
             width = SIZE[frm] * 8
             n = signed(v, width) if frm[0] == 's' else v & ((1 << width) - 1)
             return bits64(float(n))
+        if to == 'f32':
+            n = signed(v, SIZE[frm] * 8) if frm[0] == 's' else v & ((1 << (SIZE[frm] * 8)) - 1)
+            return bits32(odd(Fraction(n))) if n else 0
         width_from = SIZE[frm] * 8
         n = signed(v, width_from) if frm[0] == 's' else v & ((1 << width_from) - 1)
         return n & ((1 << (SIZE[to] * 8)) - 1)

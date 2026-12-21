@@ -160,11 +160,8 @@ context's bytes, and the result for every index. `run.py` gets those results fro
 and from Rattle's interpreter, compiles each kernel with rattle-ptx, assembles it for sm_75 and sm_89, simulates
 every index, and compares all three. It also checks that `refused.rs`'s kernels are refused.
 
-```
-wrapping_shifts 64 indices, small_integers 64, saturating_casts 16, sign_bits 16, float_arithmetic 16,
-float_comparisons 16, negative_tags 4, negative_offsets 56, long_offsets 64: all equal
-unaligned_load, unaligned_store: refused
-```
+The first nine kernels came with the audit (E11), and the others with E13. All 25 are equal, and `refused.rs`'s two
+are refused.
 
 Any NaN counts as equal to any other. The rule is needed: for infinity minus infinity, the CPU gives a NaN with
 the sign bit set, and the simulator one without.
@@ -186,7 +183,7 @@ After E9, every pattern in `emit.rs` that ignored part of an MIR construct was c
 |---|---|---|---|
 | A NaN in a saturating cast | gives 0 | relied on `cvt.rzi.sat`, which gives 0 only if the source isn't `.f64` and the result isn't 64 bits, and otherwise the result type's top bit alone: 128 for a `u8` (PTX ISA, `cvt`, "Integer Notes") | picks 0 itself |
 | A NaN in `neg` and `abs` of a `float` | changes the sign bit only | used PTX's `neg.f64`, which gives an unspecified NaN, and `abs.f64`, which passes a NaN through with its sign | works on the bits |
-| `unaligned` on a place | any address | a load or store that needs alignment | refused |
+| `unaligned` on a place | any address | a load or store that needs alignment | refused at first, and since E13 done a byte at a time |
 
 The ray tracer's kernel uses both of the first two operations, but none of the tested pixels was wrong. Also:
 
@@ -221,9 +218,26 @@ integer, extended-precision, `f64`, comparison, selection, logic and shift instr
 | `add.rn` and the like | "treated conservatively by the code optimizer", which fuses only instructions without a rounding modifier | what E3 saw in machine code |
 | `div`, `rem` by 0 | an unspecified value | the simulator traps. MIR's `strict` operators never divide by 0 |
 | **`rem` of negative numbers** | **machine-dependent** | **assumed to follow a `div` that rounds toward zero** |
-| **`abs`, `neg` of the least integer** | **not said** | **assumed to wrap** |
+| `abs`, `neg` of the least integer | not said | neither is emitted for it: `abs` is shifts and a subtraction, and MIR rules a strict `neg` out |
+| `add.rn.f32` and the like | IEEE, with subnormals, and an unspecified NaN | modeled so, rounded once |
 
-The last two are open until a GPU runs them. The pixel kernel uses neither: its `rem` is unsigned.
-`small_integers` runs `abs.s32` on 32-bit values in the simulator.
+The `rem` case is open until a GPU runs `golden/kernels/signed_division.ptx`. The pixel kernel's `rem` is unsigned.
 
-This was a reading by the same author as the simulator, not a test. `f32` isn't modeled yet.
+This was a reading by the same author as the simulator, not a test.
+
+## E13. Panics, ordinary Rust and `f32`
+
+Before this, 7 of 12 small kernels written as ordinary Rust were refused, mostly for the code behind overflow and
+bounds checks. `tests/kernels` now covers:
+
+- **Panics** (`panics.rs`): overflow, shifts, division by zero, indexing, slicing, `unwrap`, `expect`, assertions,
+  `unreachable!` and a formatted `panic!`. Each of the 13 kernels runs at 8 indices. The simulated PTX traps at exactly
+  those where the CPU panics, and gives the same result at the others. Every kernel does both.
+- **Integers:** saturating and overflowing arithmetic, rotations, bit counts, and byte and bit reversal at every width
+  up to 64 bits, signed division, and 128-bit comparisons, products and overflow.
+- **Ordinary code:** loops over arrays, a sort, traits with defaults and constants, closures and iterator chains,
+  unaligned access, `transmute`.
+- **`f32`:** arithmetic over 1,024 pairs of 32 chosen values (NaNs, infinities, zeros, subnormals and numbers near a
+  tie), comparisons, and conversions, which round from 64-bit integers and doubles.
+
+Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)

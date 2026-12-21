@@ -63,8 +63,8 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 ### 4.1 Compilation
 
 - **Monomorphization.** Starting from the kernel, every call `Function(id, args)` with fully known generic
-  arguments becomes one PTX `.func` instance. A table-driven generic argument, a witness method call or an
-  indirect call is refused.
+  arguments becomes one PTX `.func` instance. So does a trait's method, once upstream's `Types::method` has found
+  the impl's function. A table-driven (`dyn`) argument or call, or an indirect call, is refused.
 - **Entry.** `rattle-ptx --kernel PATH --entry NAME` writes `.visible .entry NAME(p_context, p_out, p_n)`, which
   computes `i = ctaid.x * ntid.x + tid.x`, returns if `i >= n`, calls the kernel and stores the result's bytes at
   `out + i * size`.
@@ -104,11 +104,21 @@ Every argument and the result travel through `.param` variables, and an aggregat
   type `float`, and PTX's own `neg` and `abs` may give any NaN.
 - **Comparisons:** `setp` then `selp` into a 0/1 register. Float `!=` is `neu`, because NaN compares unequal.
 - **Casts:** float to integer uses `cvt.rzi` (MIR's casts take whole numbers that fit), and the saturating cast
-  uses `cvt.rzi.sat`, then picks 0 for a NaN itself, because what `cvt` gives depends on the types. Integer to float uses `cvt.rn`. Integer to integer widens by signedness, narrows with
-  `cvt`, then normalizes.
+  uses `cvt.rzi.sat`, then picks 0 for a NaN itself, because what `cvt` gives depends on the types. Integer to
+  float uses `cvt.rn`. Integer to integer widens by signedness, narrows with `cvt`, then normalizes.
 - **Modes:** each operator matches the modes that its MIR allows by name, and refuses any other. Don't write
   `_` for a mode: that is how the wrapping shifts went wrong (E9).
-- **Unaligned places** are refused, because a PTX load or store has to be aligned to its size.
+- **Unaligned places** are read and written a byte at a time, because a PTX load or store has to be aligned to its
+  size.
+- **Overflow:** a type below 64 bits computes the exact result in a wider one and compares. 64 bits use the signs, or
+  a product's high half, and 128 bits the carry. Saturating arithmetic picks the end of the range by the operands'
+  signs.
+- **Bits:** rotations are two shifts. Trailing zeros are the ones of `~a & (a - 1)`. An integer `abs` is
+  `(a ^ s) - s`, because the PTX ISA doesn't say what its own gives for the least integer.
+- **Panics** become `trap;`, which ends the whole launch: no message, and no results for any index. If every way
+  through a body ends in a panic (`always_fails()`), the trap takes the place of the whole body, since nobody can see
+  what it would compute first. That drops the code that formats the message, which needs a heap and locks. One
+  difference is allowed: a body that would loop forever before it panics traps instead.
 - **Shifts:** PTX clamps an amount at or above the width, and MIR's `wrapping` shifts take it modulo the width, so
   those mask the amount first. `strict` amounts are always below the width.
 - **128-bit integers:** add, sub and mul inline on pairs of `u64`, using `add.cc/addc` and `mul.lo/hi`.

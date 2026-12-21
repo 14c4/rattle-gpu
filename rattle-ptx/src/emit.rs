@@ -19,9 +19,9 @@ use crate::program::Program;
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{
-    AbortKind, Arm, BinaryOp, Body, Constant, Entry, Format, FunctionRef, GenericArg, Generics,
-    IntTy, Intrinsic, List, Local, Mode, Operand, Place, Projection, Rvalue, Statement, Ty,
-    UnaryOp,
+    AbortKind, Arm, BinaryOp, Body, Constant, Declaration, Entry, Format, FunctionRef, GenericArg,
+    Generics, ImplConstant, IntTy, Intrinsic, List, Local, Mode, Operand, Place, Projection, Rvalue, Statement, Ty,
+    UnaryOp, WideOp,
 };
 use std::collections::HashMap;
 
@@ -328,11 +328,71 @@ fn chunk(align: u64, size: u64, at: u64) -> u64 {
     width
 }
 
+/// The bits of an integer type's greatest value.
+fn greatest(scalar: Scalar) -> u128 {
+    let w = width(scalar);
+    if is_signed(scalar) { (1u128 << (w - 1)) - 1 } else { !0u128 >> (128 - w) }
+}
+
+/// The bits of an integer type's least value.
+fn least(scalar: Scalar) -> u128 {
+    if is_signed(scalar) { 1u128 << (width(scalar) - 1) } else { 0 }
+}
+
 fn is_comparison(operator: BinaryOp) -> bool {
     matches!(
         operator,
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
     )
+}
+
+/// The library's functions that print a message and abort.
+fn is_panic(name: &str) -> bool {
+    matches!(
+        name,
+        "core::panicking::abort"
+            | "core::panicking::abort_at"
+            | "core::panicking::failed_operator"
+            | "core::panicking::failed_operator_at"
+            | "std::rt::panic"
+            | "std::rt::end_in_panic"
+            | "std::rt::comparison_failed"
+            | "std::rt::panic_with"
+            | "std::rt::panic_with_note"
+            | "std::rt::assertion_failed"
+            | "std::rt::plain_comparison_failed"
+    )
+}
+
+/// Whether a statement can jump out of the body it is in, so that the ones after it may not run. The
+/// jumps to one of the `inside` Blocks and Loops around it stay there.
+fn can_leave(statement: &Statement<'_>, inside: u32) -> bool {
+    match statement {
+        Statement::Return(_) => true,
+        Statement::Exit(depth) => *depth >= inside,
+        Statement::Block(body) | Statement::Loop(body) => any_leaves(body, inside + 1),
+        Statement::WithStorage(_, _, body) => any_leaves(body, inside),
+        Statement::WithWitness(_, _, _, _, body) => any_leaves(body, inside),
+        Statement::Cond(_, on_true, on_false) => any_leaves(on_true, inside) || any_leaves(on_false, inside),
+        Statement::Switch(_, arms, otherwise) => {
+            for arm in arms.clone() {
+                if any_leaves(&arm.body, inside) {
+                    return true;
+                }
+            }
+            any_leaves(otherwise, inside)
+        }
+        _ => false,
+    }
+}
+
+fn any_leaves(body: &Body<'_>, inside: u32) -> bool {
+    for statement in body.clone() {
+        if can_leave(&statement, inside) {
+            return true;
+        }
+    }
+    false
 }
 
 impl<'p> Compiler<'p> {
@@ -990,8 +1050,9 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    /// A place's address: a base register and a constant offset, and its type.
-    fn place(&mut self, place: &Place<'_>) -> Lower<(String, u64, Concrete)> {
+    /// A place's address: a base register and a constant offset, its type, and whether it may be at any
+    /// address. A PTX load or store has to be aligned to its size.
+    fn place(&mut self, place: &Place<'_>) -> Lower<(String, u64, Concrete, bool)> {
         let mut base = self.value(place.pointer)?;
         let mut copied = false;
         let mut ty = self.resolve(place.ty)?;
@@ -1020,17 +1081,13 @@ impl<'p> Compiler<'p> {
                 Projection::Unaligned => unaligned = true,
             }
         }
-        if unaligned && self.info(ty)?.align > 1 {
-            // A PTX load or store has to be aligned to its size.
-            return no("an unaligned place is outside v0");
-        }
         if (offset as i64) < -MOST_OFFSET || (offset as i64) > MOST_OFFSET {
             let next = self.temp(Kind::B64);
             self.line(format!("add.u64 {}, {}, {};", next, base, hex64(offset)).as_str());
             base = next;
             offset = 0;
         }
-        Ok((base, offset, ty))
+        Ok((base, offset, ty, unaligned))
     }
 
     fn scaled(&mut self, count: Operand, size: u64, base: &mut String, copied: &mut bool, offset: &mut u64) -> Lower<()> {
@@ -1152,7 +1209,42 @@ impl<'p> Compiler<'p> {
 
     // ---------------------------------------------------------------- statements
 
+    /// Whether every way through a body ends in a panic or an abort. The launch then fails, so nobody
+    /// sees what the body computes first, and it can trap at once. That leaves out the code that
+    /// formats and prints a panic's message, which a GPU has no use for.
+    fn always_fails(&self, body: Body<'_>) -> bool {
+        for statement in body {
+            match &statement {
+                Statement::Abort(_) => return true,
+                Statement::Call(_, FunctionRef::Function(id, _), _) => {
+                    if is_panic(self.program.function_name(*id).as_str()) {
+                        return true;
+                    }
+                }
+                Statement::WithStorage(_, _, inner) | Statement::Block(inner) => {
+                    if self.always_fails(inner.clone()) {
+                        return true;
+                    }
+                }
+                Statement::Cond(_, on_true, on_false) => {
+                    if self.always_fails(on_true.clone()) && self.always_fails(on_false.clone()) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            if can_leave(&statement, 0) {
+                return false;
+            }
+        }
+        false
+    }
+
     fn body(&mut self, body: Body<'_>) {
+        if self.always_fails(body.clone()) {
+            self.line("trap;");
+            return;
+        }
         for statement in body {
             self.guarded(&statement);
         }
@@ -1177,8 +1269,15 @@ impl<'p> Compiler<'p> {
         match statement {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {
-                let (base, offset, ty) = self.place(place)?;
-                self.store_operand(*source, ty, base.as_str(), offset)
+                let (base, offset, ty, unaligned) = self.place(place)?;
+                if !unaligned {
+                    return self.store_operand(*source, ty, base.as_str(), offset);
+                }
+                let info = self.info(ty)?;
+                let at = self.frame_alloc(info.size, info.align)?;
+                self.store_operand(*source, ty, "%rd0", at)?;
+                self.copy_bytes("", "%rd0", at, "", base.as_str(), offset, info.size, 1);
+                Ok(())
             }
             Statement::Call(target, callee, operands) => self.call(*target, callee, operands),
             Statement::WithStorage(target, ty, body) => {
@@ -1266,7 +1365,11 @@ impl<'p> Compiler<'p> {
             }
             Statement::Vector(_, _) => no("vector operations are outside v0"),
             Statement::Bulk(_, _, _) => no("bulk operations are outside v0"),
-            Statement::ReadConstant(_, _, _, _) => no("reading a witness's constant is outside v0"),
+            Statement::ReadConstant(target, GenericArg::Known(witness), trait_id, index) => {
+                let witness = self.lookup(*witness)?;
+                self.read_constant(*target, witness, *trait_id, *index)
+            }
+            Statement::ReadConstant(_, _, _, _) => no("reading a table's constant is outside v0"),
             Statement::WithWitness(_, _, _, _, _) => no("opening a table is outside v0"),
             Statement::Label(_) => no("coroutines are outside v0"),
         }
@@ -1343,14 +1446,56 @@ impl<'p> Compiler<'p> {
         Ok(found)
     }
 
+    /// Loads a trait's constant from the static that holds it.
+    fn read_constant(&mut self, target: Local, witness: Concrete, trait_id: ItemId, index: u32) -> Lower<()> {
+        let id = match self.types.view(witness) {
+            View::Witness(id) => id,
+            _ => return no("a trait's constant isn't found"),
+        };
+        let mut place = None;
+        match self.types.declaration(id) {
+            Some(Declaration::Impl(found)) if found.trait_id == trait_id => {
+                let mut position = 0;
+                for constant in found.constants.clone() {
+                    if position == index {
+                        place = Some(constant);
+                    }
+                    position += 1;
+                }
+            }
+            _ => {}
+        }
+        let holder = match place {
+            Some(ImplConstant::InStatic(holder)) => holder,
+            Some(_) => return no("a trait's constant from a parameter is outside v0"),
+            None => return no("a trait's constant isn't found"),
+        };
+        let name = self.static_name(holder)?;
+        let from = self.temp(Kind::B64);
+        self.line(format!("mov.u64 {}, {};", from, name).as_str());
+        self.line(format!("cvta.global.u64 {}, {};", from, from).as_str());
+        let ty = self.slot(target)?.ty;
+        self.load_into(target, ty, from.as_str(), 0)
+    }
+
     fn call(&mut self, target: Local, callee: &FunctionRef<'_>, operands: &List<'_, Operand>) -> Lower<()> {
-        let (id, generic) = match callee {
-            FunctionRef::Function(id, generic) => (*id, generic),
-            FunctionRef::Method(_, _, _, _) => return no("method calls through a witness are outside v0"),
+        let (id, args) = match callee {
+            FunctionRef::Function(id, generic) => (*id, self.known_all(generic)?),
+            FunctionRef::Method(GenericArg::Known(witness), trait_id, index, generic) => {
+                let witness = self.lookup(*witness)?;
+                let (id, mut args) = match self.types.method(witness, *trait_id, *index) {
+                    Ok(found) => found,
+                    Err(_) => return no("a trait's method isn't found"),
+                };
+                for more in self.known_all(generic)? {
+                    args.push(more);
+                }
+                (id, args)
+            }
+            FunctionRef::Method(_, _, _, _) => return no("method calls through a table are outside v0"),
             FunctionRef::Indirect(_) => return no("calls through a pointer are outside v0"),
             FunctionRef::IndirectC(_) => return no("foreign functions can't run on the GPU"),
         };
-        let args = self.known_all(generic)?;
         let index = self.instance(id, args)?;
         let params = self.insts[index].params.clone();
         let result = self.insts[index].result;
@@ -1467,12 +1612,15 @@ impl<'p> Compiler<'p> {
             },
             Rvalue::Unary(operator, ty, source) => {
                 let scalar = self.scalar_of_ty(*ty)?;
+                if is_wide(scalar) {
+                    return self.wide_unary(*operator, *source, slot);
+                }
                 let reg = self.unary(*operator, scalar, *source)?;
                 self.set(target, reg.as_str())
             }
             Rvalue::Binary(operator, ty, left, right) => {
                 let scalar = self.scalar_of_ty(*ty)?;
-                if is_wide(scalar) && !is_comparison(*operator) {
+                if is_wide(scalar) && !is_comparison(*operator) && *operator != BinaryOp::ThreeWay {
                     return self.wide_binary(*operator, scalar, *left, *right, slot);
                 }
                 let reg = self.binary(*operator, scalar, *left, *right)?;
@@ -1583,17 +1731,26 @@ impl<'p> Compiler<'p> {
                 self.set(target, reg.as_str())
             }
             Rvalue::Load(place) => {
-                let (base, offset, ty) = self.place(place)?;
-                self.load_into(target, ty, base.as_str(), offset)
+                let (base, offset, ty, unaligned) = self.place(place)?;
+                if !unaligned {
+                    return self.load_into(target, ty, base.as_str(), offset);
+                }
+                let info = self.info(ty)?;
+                let at = self.frame_alloc(info.size, info.align)?;
+                self.copy_bytes("", base.as_str(), offset, "", "%rd0", at, info.size, 1);
+                self.load_into(target, ty, "%rd0", at)
             }
             Rvalue::AddressOf(place) => {
-                let (base, offset, _) = self.place(place)?;
+                let (base, offset, _, _) = self.place(place)?;
                 let out = self.temp(Kind::B64);
                 self.line(format!("add.u64 {}, {}, {};", out, base, offset as i64).as_str());
                 self.set(target, out.as_str())
             }
             Rvalue::VariantAt(place) => {
-                let (base, offset, ty) = self.place(place)?;
+                let (base, offset, ty, unaligned) = self.place(place)?;
+                if unaligned {
+                    return no("an unaligned enum's variant is outside v0");
+                }
                 let reg = self.variant_at(base.as_str(), offset, ty)?;
                 self.set(target, reg.as_str())
             }
@@ -1704,9 +1861,66 @@ impl<'p> Compiler<'p> {
                         self.line(format!("neg.{} {}, {};", s, out, reg).as_str());
                     }
                     UnaryOp::Not => self.line(format!("not.{} {}, {};", b, out, reg).as_str()),
-                    UnaryOp::Abs(Mode::Strict | Mode::Wrapping) => {
-                        let s = if kind == Kind::B64 { "s64" } else { "s32" };
-                        self.line(format!("abs.{} {}, {};", s, out, reg).as_str());
+                    UnaryOp::Abs(mode @ (Mode::Strict | Mode::Wrapping | Mode::Saturating)) => {
+                        // (a ^ s) - s, where s is all ones if a is negative. The PTX ISA doesn't say
+                        // what abs gives for the least integer.
+                        let (s, last) = if kind == Kind::B64 { ("s64", 63) } else { ("s32", 31) };
+                        let sign = self.temp(kind);
+                        self.line(format!("shr.{} {}, {}, {};", s, sign, reg, last).as_str());
+                        self.line(format!("xor.{} {}, {}, {};", b, out, reg, sign).as_str());
+                        self.line(format!("sub.{} {}, {}, {};", s, out, out, sign).as_str());
+                        self.normalize(out.as_str(), scalar);
+                        if mode == Mode::Saturating {
+                            // Only the least integer's comes out negative.
+                            let p = self.pred();
+                            self.line(format!("setp.lt.{} {}, {}, 0;", s, p, out).as_str());
+                            let most = self.constant(scalar, greatest(scalar))?;
+                            self.line(format!("selp.{} {}, {}, {}, {};", b, out, most, out, p).as_str());
+                        }
+                        return Ok(out);
+                    }
+                    UnaryOp::TrailingZeros => {
+                        // The ones of ~a & (a - 1). A bit just past a narrow type's stops the count.
+                        let (from, below) = (self.temp(kind), self.temp(kind));
+                        let guard = if width(scalar) < 32 { 1u64 << width(scalar) } else { 0 };
+                        self.line(format!("or.{} {}, {}, {};", b, from, reg, guard).as_str());
+                        self.line(format!("sub.{} {}, {}, 1;", if kind == Kind::B64 { "u64" } else { "u32" }, below, from).as_str());
+                        self.line(format!("not.{} {}, {};", b, from, from).as_str());
+                        self.line(format!("and.{} {}, {}, {};", b, from, from, below).as_str());
+                        if kind == Kind::B64 {
+                            let narrow = self.temp(Kind::B32);
+                            self.line(format!("popc.b64 {}, {};", narrow, from).as_str());
+                            self.line(format!("cvt.u64.u32 {}, {};", out, narrow).as_str());
+                        } else {
+                            self.line(format!("popc.b32 {}, {};", out, from).as_str());
+                        }
+                        return Ok(out);
+                    }
+                    UnaryOp::ReverseBits => {
+                        self.line(format!("brev.{} {}, {};", b, out, reg).as_str());
+                        if width(scalar) < 32 {
+                            self.line(format!("shr.u32 {}, {}, {};", out, out, 32 - width(scalar)).as_str());
+                        }
+                    }
+                    UnaryOp::SwapBytes => {
+                        // Swaps halves, then the halves of those, down to bytes.
+                        self.line(format!("mov.{} {}, {};", b, out, reg).as_str());
+                        let mut step = width(scalar) / 2;
+                        while step >= 8 {
+                            let mask: u64 = match step {
+                                32 => 0x0000_0000_ffff_ffff,
+                                16 => 0x0000_ffff_0000_ffff,
+                                _ => 0x00ff_00ff_00ff_00ff,
+                            };
+                            let mask = if kind == Kind::B64 { hex64(mask) } else { hex32(mask) };
+                            let (low, high) = (self.temp(kind), self.temp(kind));
+                            self.line(format!("and.{} {}, {}, {};", b, low, out, mask).as_str());
+                            self.line(format!("shl.{} {}, {}, {};", b, low, low, step).as_str());
+                            self.line(format!("shr.{} {}, {}, {};", b, high, out, step).as_str());
+                            self.line(format!("and.{} {}, {}, {};", b, high, high, mask).as_str());
+                            self.line(format!("or.{} {}, {}, {};", b, out, low, high).as_str());
+                            step /= 2;
+                        }
                     }
                     UnaryOp::CountOnes => {
                         if kind == Kind::B64 {
@@ -1768,8 +1982,23 @@ impl<'p> Compiler<'p> {
     }
 
     fn binary(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand) -> Lower<String> {
-        let a = self.value(left)?;
         let kind = kind_of(scalar);
+        if is_wide(scalar) {
+            return self.wide_comparison(operator, scalar, left, right);
+        }
+        let a = self.value(left)?;
+        if operator == BinaryOp::ThreeWay {
+            // -1, 0 or 1, as an i8.
+            let b = self.value(right)?;
+            let ty = if scalar == Scalar::Pointer { "u64" } else { int_suffix(scalar) };
+            let (less, more) = (self.pred(), self.pred());
+            let out = self.temp(Kind::B32);
+            self.line(format!("setp.lt.{} {}, {}, {};", ty, less, a, b).as_str());
+            self.line(format!("setp.gt.{} {}, {}, {};", ty, more, a, b).as_str());
+            self.line(format!("selp.b32 {}, 1, 0, {};", out, more).as_str());
+            self.line(format!("selp.b32 {}, 0xffffffff, {}, {};", out, out, less).as_str());
+            return Ok(out);
+        }
         if is_comparison(operator) {
             let b = self.value(right)?;
             let p = self.pred();
@@ -1829,6 +2058,55 @@ impl<'p> Compiler<'p> {
                 let s = int_suffix(scalar);
                 let bits = if kind == Kind::B64 { "b64" } else { "b32" };
                 match operator {
+                    BinaryOp::Add(Mode::Saturating) | BinaryOp::Sub(Mode::Saturating) | BinaryOp::Mul(Mode::Saturating) => {
+                        let op = match operator {
+                            BinaryOp::Add(_) => WideOp::OverflowingAdd,
+                            BinaryOp::Sub(_) => WideOp::OverflowingSub,
+                            _ => WideOp::OverflowingMul,
+                        };
+                        let (wrapped, over) = self.overflowing(op, scalar, a.as_str(), b.as_str())?;
+                        let bound = if is_signed(scalar) {
+                            // The exact result has the sign of a, or for a product of a ^ b.
+                            let (most, low) = (self.constant(scalar, greatest(scalar))?, self.constant(scalar, least(scalar))?);
+                            let (sign, p, bound) = (self.temp(kind), self.pred(), self.temp(kind));
+                            if op == WideOp::OverflowingMul {
+                                self.line(format!("xor.{} {}, {}, {};", bits, sign, a, b).as_str());
+                            } else {
+                                self.line(format!("mov.{} {}, {};", bits, sign, a).as_str());
+                            }
+                            self.line(format!("setp.lt.{} {}, {}, 0;", s, p, sign).as_str());
+                            self.line(format!("selp.{} {}, {}, {}, {};", bits, bound, low, most, p).as_str());
+                            bound
+                        } else if op == WideOp::OverflowingSub {
+                            self.constant(scalar, 0)?
+                        } else {
+                            self.constant(scalar, greatest(scalar))?
+                        };
+                        self.line(format!("selp.{} {}, {}, {}, {};", bits, out, bound, wrapped, over).as_str());
+                        return Ok(out);
+                    }
+                    BinaryOp::RotateLeft | BinaryOp::RotateRight => {
+                        // Two shifts of the bits, by n and by -n modulo the width.
+                        let w = width(scalar);
+                        let n = self.shift_amount(right, b.as_str(), Mode::Wrapping, w)?;
+                        let (back, low, high) = (self.temp(Kind::B32), self.temp(kind), self.temp(kind));
+                        self.line(format!("sub.u32 {}, 0, {};", back, n).as_str());
+                        self.line(format!("and.b32 {}, {}, {};", back, back, w - 1).as_str());
+                        let from = self.temp(kind);
+                        if w < 32 {
+                            self.line(format!("and.b32 {}, {}, {};", from, a, hex32((1u64 << w) - 1)).as_str());
+                        } else {
+                            self.line(format!("mov.{} {}, {};", bits, from, a).as_str());
+                        }
+                        let (left_by, right_by) = if operator == BinaryOp::RotateLeft { (&n, &back) } else { (&back, &n) };
+                        self.line(format!("shl.{} {}, {}, {};", bits, high, from, left_by).as_str());
+                        self.line(format!("shr.{} {}, {}, {};", bits, low, from, right_by).as_str());
+                        self.line(format!("or.{} {}, {}, {};", bits, out, high, low).as_str());
+                    }
+                    BinaryOp::BitNand => {
+                        self.line(format!("and.{} {}, {}, {};", bits, out, a, b).as_str());
+                        self.line(format!("not.{} {}, {};", bits, out, out).as_str());
+                    }
                     BinaryOp::Add(Mode::Strict) | BinaryOp::Add(Mode::Wrapping) => {
                         self.line(format!("add.{} {}, {}, {};", s, out, a, b).as_str());
                     }
@@ -1867,6 +2145,161 @@ impl<'p> Compiler<'p> {
             }
             _ => no("arithmetic on a pointer"),
         }
+    }
+
+    /// A sum, difference or product that wraps, and a predicate that says whether it did.
+    fn overflowing(&mut self, op: WideOp, scalar: Scalar, a: &str, b: &str) -> Lower<(String, String)> {
+        let kind = kind_of(scalar);
+        let name = match op {
+            WideOp::OverflowingAdd => "add",
+            WideOp::OverflowingSub => "sub",
+            WideOp::OverflowingMul => "mul.lo",
+            _ => return no("not an operation that overflows"),
+        };
+        let signed = is_signed(scalar);
+        let s = int_suffix(scalar);
+        let over = self.pred();
+        let out = self.temp(kind);
+        if width(scalar) < 32 {
+            // The exact result fits 32 bits, so it wrapped if normalizing changes it.
+            let exact = self.temp(kind);
+            self.line(format!("{}.{} {}, {}, {};", name, s, exact, a, b).as_str());
+            self.line(format!("mov.b32 {}, {};", out, exact).as_str());
+            self.normalize(out.as_str(), scalar);
+            self.line(format!("setp.ne.b32 {}, {}, {};", over, out, exact).as_str());
+            return Ok((out, over));
+        }
+        if width(scalar) == 32 {
+            // The same in 64 bits.
+            let (widen, s) = if signed { ("cvt.s64.s32", "s64") } else { ("cvt.u64.u32", "u64") };
+            let (x, y) = (self.temp(Kind::B64), self.temp(Kind::B64));
+            let (exact, back) = (self.temp(Kind::B64), self.temp(Kind::B64));
+            self.line(format!("{} {}, {};", widen, x, a).as_str());
+            self.line(format!("{} {}, {};", widen, y, b).as_str());
+            self.line(format!("{}.{} {}, {}, {};", name, s, exact, x, y).as_str());
+            self.line(format!("cvt.u32.u64 {}, {};", out, exact).as_str());
+            self.line(format!("{} {}, {};", widen, back, out).as_str());
+            self.line(format!("setp.ne.b64 {}, {}, {};", over, back, exact).as_str());
+            return Ok((out, over));
+        }
+        self.line(format!("{}.{} {}, {}, {};", name, s, out, a, b).as_str());
+        match (op, signed) {
+            (WideOp::OverflowingAdd, false) => {
+                self.line(format!("setp.lt.u64 {}, {}, {};", over, out, a).as_str());
+            }
+            (WideOp::OverflowingSub, false) => {
+                self.line(format!("setp.lt.u64 {}, {}, {};", over, a, b).as_str());
+            }
+            (WideOp::OverflowingAdd, true) | (WideOp::OverflowingSub, true) => {
+                self.sign_overflow(op, a, b, out.as_str(), over.as_str());
+            }
+            _ => {
+                // The high half is all copies of the low half's sign, or zero.
+                let high = self.temp(Kind::B64);
+                self.line(format!("mul.hi.{} {}, {}, {};", s, high, a, b).as_str());
+                if signed {
+                    let sign = self.temp(Kind::B64);
+                    self.line(format!("shr.s64 {}, {}, 63;", sign, out).as_str());
+                    self.line(format!("setp.ne.b64 {}, {}, {};", over, high, sign).as_str());
+                } else {
+                    self.line(format!("setp.ne.b64 {}, {}, 0;", over, high).as_str());
+                }
+            }
+        }
+        Ok((out, over))
+    }
+
+    /// Whether a signed sum or difference overflowed, from the .b64 registers with the signs: a sum if
+    /// the result's sign is neither operand's, a difference if a and b differ and the result isn't a's.
+    fn sign_overflow(&mut self, op: WideOp, a: &str, b: &str, result: &str, over: &str) {
+        let (x, y) = (self.temp(Kind::B64), self.temp(Kind::B64));
+        self.line(format!("xor.b64 {}, {}, {};", x, a, result).as_str());
+        let other = if op == WideOp::OverflowingAdd { result } else { a };
+        self.line(format!("xor.b64 {}, {}, {};", y, b, other).as_str());
+        self.line(format!("and.b64 {}, {}, {};", x, x, y).as_str());
+        self.line(format!("setp.lt.s64 {}, {}, 0;", over, x).as_str());
+    }
+
+    /// Arithmetic with two results, into the two fields of a struct.
+    fn two_results(&mut self, op: WideOp, pair: Ty, sources: &Vec<Operand>, slot: Slot) -> Lower<()> {
+        let concrete = self.resolve(pair)?;
+        if slot.kind != Kind::Mem {
+            return no("two results for a scalar");
+        }
+        let scalar = self.operand_scalar(sources[0])?;
+        let (first, first_ty) = self.field(concrete, 0, 0)?;
+        let (second, second_ty) = self.field(concrete, 0, 1)?;
+        let (first, second) = (slot.frame + first, slot.frame + second);
+        let (first_scalar, second_scalar) = (self.scalar(first_ty)?, self.scalar(second_ty)?);
+        if op == WideOp::WideningMul {
+            let (low, high) = self.widening_mul(scalar, sources)?;
+            self.store_scalar(low.as_str(), first_scalar, "%rd0", first)?;
+            return self.store_scalar(high.as_str(), second_scalar, "%rd0", second);
+        }
+        if sources.len() != 2 {
+            return no("a sum or difference with a carry is outside v0");
+        }
+        let flag = self.temp(Kind::B32);
+        if is_wide(scalar) {
+            let name = match op {
+                WideOp::OverflowingAdd => "add",
+                WideOp::OverflowingSub => "sub",
+                _ => return no("this 128-bit operation is outside v0"),
+            };
+            let (alo, ahi) = self.halves(sources[0])?;
+            let (blo, bhi) = self.halves(sources[1])?;
+            let (lo, hi) = (self.temp(Kind::B64), self.temp(Kind::B64));
+            self.line(format!("{}.cc.u64 {}, {}, {};", name, lo, alo, blo).as_str());
+            if is_signed(scalar) {
+                self.line(format!("{}c.u64 {}, {}, {};", name, hi, ahi, bhi).as_str());
+                let over = self.pred();
+                self.sign_overflow(op, ahi.as_str(), bhi.as_str(), hi.as_str(), over.as_str());
+                self.line(format!("selp.b32 {}, 1, 0, {};", flag, over).as_str());
+            } else {
+                // A sum's last carry is 1, and a difference's last borrow makes 0 - 0 all ones.
+                self.line(format!("{}c.cc.u64 {}, {}, {};", name, hi, ahi, bhi).as_str());
+                let carry = self.temp(Kind::B64);
+                self.line(format!("{}c.u64 {}, 0, 0;", name, carry).as_str());
+                self.line(format!("cvt.u32.u64 {}, {};", flag, carry).as_str());
+                self.line(format!("and.b32 {}, {}, 1;", flag, flag).as_str());
+            }
+            self.line(format!("st.u64 {}, {};", ref_text("%rd0", first), lo).as_str());
+            self.line(format!("st.u64 {}, {};", ref_text("%rd0", first + 8), hi).as_str());
+        } else {
+            let (a, b) = (self.value(sources[0])?, self.value(sources[1])?);
+            let (out, over) = self.overflowing(op, scalar, a.as_str(), b.as_str())?;
+            self.store_scalar(out.as_str(), first_scalar, "%rd0", first)?;
+            self.line(format!("selp.b32 {}, 1, 0, {};", flag, over).as_str());
+        }
+        self.store_scalar(flag.as_str(), second_scalar, "%rd0", second)
+    }
+
+    /// Both halves of a product, to which a `u64`'s may add two more numbers.
+    fn widening_mul(&mut self, scalar: Scalar, sources: &Vec<Operand>) -> Lower<(String, String)> {
+        let kind = kind_of(scalar);
+        if is_wide(scalar) {
+            return no("a 128-bit widening product is outside v0");
+        }
+        if sources.len() != 2 && (sources.len() != 4 || scalar != Scalar::Int(IntTy::U64)) {
+            return no("a widening product with more to add is outside v0");
+        }
+        let (a, b) = (self.value(sources[0])?, self.value(sources[1])?);
+        let s = int_suffix(scalar);
+        let (low, high) = (self.temp(kind), self.temp(kind));
+        self.line(format!("mul.lo.{} {}, {}, {};", s, low, a, b).as_str());
+        if width(scalar) < 32 {
+            self.line(format!("shr.{} {}, {}, {};", s, high, low, width(scalar)).as_str());
+            return Ok((low, high));
+        }
+        self.line(format!("mul.hi.{} {}, {}, {};", s, high, a, b).as_str());
+        let mut index = 2;
+        while index < sources.len() {
+            let more = self.value(sources[index])?;
+            self.line(format!("add.cc.u64 {}, {}, {};", low, low, more).as_str());
+            self.line(format!("addc.u64 {}, {}, 0;", high, high).as_str());
+            index += 1;
+        }
+        Ok((low, high))
     }
 
     /// A shift amount as a u32 register. MIR's strict shifts have amounts below the width, and its
@@ -1983,6 +2416,65 @@ impl<'p> Compiler<'p> {
         self.line(format!("st.u64 [%rd0+{}], {};", slot.frame, lo).as_str());
         self.line(format!("st.u64 [%rd0+{}], {};", slot.frame + 8, hi).as_str());
         Ok(())
+    }
+
+    fn wide_unary(&mut self, operator: UnaryOp, source: Operand, slot: Slot) -> Lower<()> {
+        let (alo, ahi) = self.halves(source)?;
+        let (lo, hi) = (self.temp(Kind::B64), self.temp(Kind::B64));
+        match operator {
+            UnaryOp::Not => {
+                self.line(format!("not.b64 {}, {};", lo, alo).as_str());
+                self.line(format!("not.b64 {}, {};", hi, ahi).as_str());
+            }
+            UnaryOp::Neg => {
+                self.line(format!("sub.cc.u64 {}, 0, {};", lo, alo).as_str());
+                self.line(format!("subc.u64 {}, 0, {};", hi, ahi).as_str());
+            }
+            _ => return no("this 128-bit operation is outside v0"),
+        }
+        self.store_halves(slot, lo.as_str(), hi.as_str())
+    }
+
+    /// A comparison of 128-bit integers, as a 0/1 register, or -1, 0 or 1 for a three-way one.
+    fn wide_comparison(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand) -> Lower<String> {
+        let (alo, ahi) = self.halves(left)?;
+        let (blo, bhi) = self.halves(right)?;
+        let out = self.temp(Kind::B32);
+        if operator == BinaryOp::Eq || operator == BinaryOp::Ne {
+            let (x, y, p) = (self.temp(Kind::B64), self.temp(Kind::B64), self.pred());
+            self.line(format!("xor.b64 {}, {}, {};", x, alo, blo).as_str());
+            self.line(format!("xor.b64 {}, {}, {};", y, ahi, bhi).as_str());
+            self.line(format!("or.b64 {}, {}, {};", x, x, y).as_str());
+            let cmp = if operator == BinaryOp::Eq { "eq" } else { "ne" };
+            self.line(format!("setp.{}.b64 {}, {}, 0;", cmp, p, x).as_str());
+            self.line(format!("selp.b32 {}, 1, 0, {};", out, p).as_str());
+            return Ok(out);
+        }
+        // -1, 0 or 1: from the low halves, unless the high ones differ.
+        let high = if is_signed(scalar) { "s64" } else { "u64" };
+        for (cmp, ty, a, b, gives) in [
+            ("ne", "u64", &alo, &blo, "1"),
+            ("lt", "u64", &alo, &blo, "0xffffffff"),
+            ("gt", high, &ahi, &bhi, "1"),
+            ("lt", high, &ahi, &bhi, "0xffffffff"),
+        ] {
+            let p = self.pred();
+            self.line(format!("setp.{}.{} {}, {}, {};", cmp, ty, p, a, b).as_str());
+            let otherwise = if cmp == "ne" { String::from("0") } else { out.clone() };
+            self.line(format!("selp.b32 {}, {}, {}, {};", out, gives, otherwise, p).as_str());
+        }
+        let cmp = match operator {
+            BinaryOp::ThreeWay => return Ok(out),
+            BinaryOp::Lt => "lt",
+            BinaryOp::Le => "le",
+            BinaryOp::Gt => "gt",
+            BinaryOp::Ge => "ge",
+            _ => return no("not a comparison"),
+        };
+        let p = self.pred();
+        self.line(format!("setp.{}.s32 {}, {}, 0;", cmp, p, out).as_str());
+        self.line(format!("selp.b32 {}, 1, 0, {};", out, p).as_str());
+        Ok(out)
     }
 
     fn wide_binary(&mut self, operator: BinaryOp, scalar: Scalar, left: Operand, right: Operand, slot: Slot) -> Lower<()> {
@@ -2153,6 +2645,59 @@ impl<'p> Compiler<'p> {
             Intrinsic::WithExposedProvenance => {
                 let reg = self.value(sources[0])?;
                 self.set(target, reg.as_str())
+            }
+            Intrinsic::Wide(op, pair) => {
+                let slot = self.slot(target)?;
+                self.two_results(*op, *pair, &sources, slot)
+            }
+            Intrinsic::Offset => {
+                let (pointer, bytes) = (self.value(sources[0])?, self.value(sources[1])?);
+                let out = self.temp(Kind::B64);
+                self.line(format!("add.u64 {}, {}, {};", out, pointer, bytes).as_str());
+                self.set(target, out.as_str())
+            }
+            Intrinsic::Distance => {
+                let (to, from) = (self.value(sources[0])?, self.value(sources[1])?);
+                let out = self.temp(Kind::B64);
+                self.line(format!("sub.s64 {}, {}, {};", out, to, from).as_str());
+                self.set(target, out.as_str())
+            }
+            Intrinsic::Select(ty) => {
+                let concrete = self.resolve(*ty)?;
+                let info = self.info(concrete)?;
+                let slot = self.slot(target)?;
+                let test = self.value(sources[0])?;
+                let p = self.pred();
+                self.line(format!("setp.ne.u32 {}, {}, 0;", p, test).as_str());
+                match info.kind {
+                    Kind::Zero => Ok(()),
+                    Kind::Mem => {
+                        // Chooses an address, then copies from it.
+                        let (a, a_at) = self.address(sources[1])?;
+                        let (b, b_at) = self.address(sources[2])?;
+                        let (x, y, from) = (self.temp(Kind::B64), self.temp(Kind::B64), self.temp(Kind::B64));
+                        self.line(format!("add.u64 {}, {}, {};", x, a, a_at).as_str());
+                        self.line(format!("add.u64 {}, {}, {};", y, b, b_at).as_str());
+                        self.line(format!("selp.b64 {}, {}, {}, {};", from, x, y, p).as_str());
+                        self.copy_bytes("", from.as_str(), 0, "", "%rd0", slot.frame, info.size, info.align);
+                        Ok(())
+                    }
+                    kind => {
+                        let (a, b) = (self.value(sources[1])?, self.value(sources[2])?);
+                        let out = self.temp(kind);
+                        self.line(format!("selp.{} {}, {}, {}, {};", bits_type(kind), out, a, b, p).as_str());
+                        self.set(target, out.as_str())
+                    }
+                }
+            }
+            Intrinsic::Transmute(from, to) => {
+                // Stored as one type and loaded as the other.
+                let (old, new) = (self.resolve(*from)?, self.resolve(*to)?);
+                let (old_info, new_info) = (self.info(old)?, self.info(new)?);
+                let align = if old_info.align > new_info.align { old_info.align } else { new_info.align };
+                let at = self.frame_alloc(old_info.size, align)?;
+                self.store_operand(sources[0], old, "%rd0", at)?;
+                self.load_into(target, new, "%rd0", at)
             }
             Intrinsic::Repeat(ty) => {
                 let array = self.resolve(*ty)?;

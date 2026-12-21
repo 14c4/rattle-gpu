@@ -1,0 +1,542 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_kernels__file_path_0_0[256] = {
+    7, 109, 97, 105, 110, 46, 114, 115, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .align 8 .b8 retval[64]) f_kernels__signed_division_0(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_kernels__a_of_1(.param .b64 p0, .param .b32 p1);
+.func (.param .b32 retval) f_kernels__b_of_2(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_3(.param .b64 p0, .param .b64 p1);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_4(.param .b64 p0, .param .b64 p1);
+
+// kernels::signed_division
+.func (.param .align 8 .b8 retval[64]) f_kernels__signed_division_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[80];
+    .reg .b32 %r<127>;
+    .reg .b64 %rd<53>;
+    .reg .pred %p<38>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd28, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd28, %rd28;
+    mov.b64 %rd2, %rd28;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b64 r;
+    call (r), f_kernels__a_of_1, (a0, a1);
+    ld.param.b64 %rd5, [r];
+    }
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b32 r;
+    call (r), f_kernels__b_of_2, (a0, a1);
+    ld.param.b32 %r4, [r];
+    }
+    mov.b32 %r61, 0x00000007;
+    rem.u32 %r62, %r4, %r61;
+    mov.b32 %r3, %r62;
+    mov.b32 %r63, 0x00000001;
+    not.b32 %r64, %r63;
+    mov.b32 %r5, %r64;
+    setp.gt.u32 %p0, %r3, %r5;
+    selp.b32 %r65, 1, 0, %p0;
+    mov.b32 %r6, %r65;
+    setp.ne.u32 %p1, %r6, 0;
+    @!%p1 bra $L1;
+    trap;
+    bra $L2;
+$L1:
+$L2:
+    mov.b32 %r66, 0x00000001;
+    add.u32 %r67, %r3, %r66;
+    mov.b32 %r2, %r67;
+    st.u64 [%rd0+64], %rd5;
+    st.u32 [%rd0+72], %r2;
+    ld.u64 %rd3, [%rd0+64];
+    ld.u32 %r1, [%rd0+72];
+    mov.b32 %r68, 0x00000002;
+    rem.u32 %r69, %r0, %r68;
+    mov.b32 %r8, %r69;
+    mov.b32 %r70, 0x00000000;
+    setp.eq.u32 %p2, %r8, %r70;
+    selp.b32 %r71, 1, 0, %p2;
+    mov.b32 %r7, %r71;
+    setp.ne.u32 %p3, %r7, 0;
+    @!%p3 bra $L3;
+    cvt.u64.u32 %rd4, %r1;
+    bra $L4;
+$L3:
+    cvt.u64.u32 %rd6, %r1;
+    mov.b64 %rd29, 0x0000000000000000;
+    sub.s64 %rd30, %rd29, %rd6;
+    mov.b64 %rd7, %rd30;
+    mov.b64 %rd31, 0x0000000000000000;
+    setp.gt.s64 %p4, %rd7, %rd31;
+    selp.b32 %r72, 1, 0, %p4;
+    mov.b32 %r9, %r72;
+    mov.b64 %rd32, 0x0000000000000000;
+    setp.lt.s64 %p5, %rd6, %rd32;
+    selp.b32 %r73, 1, 0, %p5;
+    mov.b32 %r10, %r73;
+    setp.ne.u32 %p6, %r9, %r10;
+    selp.b32 %r74, 1, 0, %p6;
+    mov.b32 %r11, %r74;
+    setp.ne.u32 %p7, %r11, 0;
+    @!%p7 bra $L5;
+    trap;
+    bra $L6;
+$L5:
+$L6:
+    mov.b64 %rd4, %rd7;
+$L4:
+    cvt.u32.u64 %r13, %rd3;
+    shl.b32 %r13, %r13, 24;
+    shr.s32 %r13, %r13, 24;
+    mov.b32 %r75, 0x00000003;
+    div.s32 %r76, %r13, %r75;
+    shl.b32 %r76, %r76, 24;
+    shr.s32 %r76, %r76, 24;
+    mov.b32 %r12, %r76;
+    cvt.s64.s32 %rd8, %r12;
+    cvt.u32.u64 %r15, %rd3;
+    shl.b32 %r15, %r15, 24;
+    shr.s32 %r15, %r15, 24;
+    mov.b32 %r77, 0x00000003;
+    rem.s32 %r78, %r15, %r77;
+    shl.b32 %r78, %r78, 24;
+    shr.s32 %r78, %r78, 24;
+    mov.b32 %r14, %r78;
+    cvt.s64.s32 %rd9, %r14;
+    cvt.u32.u64 %r17, %rd3;
+    shl.b32 %r17, %r17, 16;
+    shr.s32 %r17, %r17, 16;
+    cvt.u32.u64 %r18, %rd4;
+    shl.b32 %r18, %r18, 16;
+    shr.s32 %r18, %r18, 16;
+    mov.b32 %r79, 0x00000000;
+    setp.eq.s32 %p8, %r18, %r79;
+    selp.b32 %r80, 1, 0, %p8;
+    mov.b32 %r28, %r80;
+    setp.ne.u32 %p9, %r28, 0;
+    @!%p9 bra $L7;
+    trap;
+    bra $L8;
+$L7:
+$L8:
+    not.b32 %r81, %r18;
+    shl.b32 %r81, %r81, 16;
+    shr.s32 %r81, %r81, 16;
+    mov.b32 %r29, %r81;
+    mov.b32 %r82, 0x00000000;
+    setp.eq.s32 %p10, %r29, %r82;
+    selp.b32 %r83, 1, 0, %p10;
+    mov.b32 %r30, %r83;
+    mov.b32 %r84, 0x00000001;
+    sub.s32 %r85, %r17, %r84;
+    shl.b32 %r85, %r85, 16;
+    shr.s32 %r85, %r85, 16;
+    mov.b32 %r31, %r85;
+    setp.gt.s32 %p11, %r31, %r17;
+    selp.b32 %r86, 1, 0, %p11;
+    mov.b32 %r32, %r86;
+    and.b32 %r87, %r30, %r32;
+    mov.b32 %r33, %r87;
+    setp.ne.u32 %p12, %r33, 0;
+    @!%p12 bra $L9;
+    trap;
+    bra $L10;
+$L9:
+$L10:
+    div.s32 %r88, %r17, %r18;
+    shl.b32 %r88, %r88, 16;
+    shr.s32 %r88, %r88, 16;
+    mov.b32 %r16, %r88;
+    cvt.s64.s32 %rd10, %r16;
+    cvt.u32.u64 %r20, %rd3;
+    shl.b32 %r20, %r20, 16;
+    shr.s32 %r20, %r20, 16;
+    cvt.u32.u64 %r21, %rd4;
+    shl.b32 %r21, %r21, 16;
+    shr.s32 %r21, %r21, 16;
+    mov.b32 %r89, 0x00000000;
+    setp.eq.s32 %p13, %r21, %r89;
+    selp.b32 %r90, 1, 0, %p13;
+    mov.b32 %r34, %r90;
+    setp.ne.u32 %p14, %r34, 0;
+    @!%p14 bra $L11;
+    trap;
+    bra $L12;
+$L11:
+$L12:
+    not.b32 %r91, %r21;
+    shl.b32 %r91, %r91, 16;
+    shr.s32 %r91, %r91, 16;
+    mov.b32 %r35, %r91;
+    mov.b32 %r92, 0x00000000;
+    setp.eq.s32 %p15, %r35, %r92;
+    selp.b32 %r93, 1, 0, %p15;
+    mov.b32 %r36, %r93;
+    mov.b32 %r94, 0x00000001;
+    sub.s32 %r95, %r20, %r94;
+    shl.b32 %r95, %r95, 16;
+    shr.s32 %r95, %r95, 16;
+    mov.b32 %r37, %r95;
+    setp.gt.s32 %p16, %r37, %r20;
+    selp.b32 %r96, 1, 0, %p16;
+    mov.b32 %r38, %r96;
+    and.b32 %r97, %r36, %r38;
+    mov.b32 %r39, %r97;
+    setp.ne.u32 %p17, %r39, 0;
+    @!%p17 bra $L13;
+    trap;
+    bra $L14;
+$L13:
+$L14:
+    rem.s32 %r98, %r20, %r21;
+    shl.b32 %r98, %r98, 16;
+    shr.s32 %r98, %r98, 16;
+    mov.b32 %r19, %r98;
+    cvt.s64.s32 %rd11, %r19;
+    cvt.u32.u64 %r23, %rd3;
+    cvt.u32.u64 %r24, %rd4;
+    mov.b32 %r99, 0x00000000;
+    setp.eq.s32 %p18, %r24, %r99;
+    selp.b32 %r100, 1, 0, %p18;
+    mov.b32 %r40, %r100;
+    setp.ne.u32 %p19, %r40, 0;
+    @!%p19 bra $L15;
+    trap;
+    bra $L16;
+$L15:
+$L16:
+    not.b32 %r101, %r24;
+    mov.b32 %r41, %r101;
+    mov.b32 %r102, 0x00000000;
+    setp.eq.s32 %p20, %r41, %r102;
+    selp.b32 %r103, 1, 0, %p20;
+    mov.b32 %r42, %r103;
+    mov.b32 %r104, 0x00000001;
+    sub.s32 %r105, %r23, %r104;
+    mov.b32 %r43, %r105;
+    setp.gt.s32 %p21, %r43, %r23;
+    selp.b32 %r106, 1, 0, %p21;
+    mov.b32 %r44, %r106;
+    and.b32 %r107, %r42, %r44;
+    mov.b32 %r45, %r107;
+    setp.ne.u32 %p22, %r45, 0;
+    @!%p22 bra $L17;
+    trap;
+    bra $L18;
+$L17:
+$L18:
+    div.s32 %r108, %r23, %r24;
+    mov.b32 %r22, %r108;
+    cvt.s64.s32 %rd12, %r22;
+    cvt.u32.u64 %r26, %rd3;
+    cvt.u32.u64 %r27, %rd4;
+    mov.b32 %r109, 0x00000000;
+    setp.eq.s32 %p23, %r27, %r109;
+    selp.b32 %r110, 1, 0, %p23;
+    mov.b32 %r46, %r110;
+    setp.ne.u32 %p24, %r46, 0;
+    @!%p24 bra $L19;
+    trap;
+    bra $L20;
+$L19:
+$L20:
+    not.b32 %r111, %r27;
+    mov.b32 %r47, %r111;
+    mov.b32 %r112, 0x00000000;
+    setp.eq.s32 %p25, %r47, %r112;
+    selp.b32 %r113, 1, 0, %p25;
+    mov.b32 %r48, %r113;
+    mov.b32 %r114, 0x00000001;
+    sub.s32 %r115, %r26, %r114;
+    mov.b32 %r49, %r115;
+    setp.gt.s32 %p26, %r49, %r26;
+    selp.b32 %r116, 1, 0, %p26;
+    mov.b32 %r50, %r116;
+    and.b32 %r117, %r48, %r50;
+    mov.b32 %r51, %r117;
+    setp.ne.u32 %p27, %r51, 0;
+    @!%p27 bra $L21;
+    trap;
+    bra $L22;
+$L21:
+$L22:
+    rem.s32 %r118, %r26, %r27;
+    mov.b32 %r25, %r118;
+    cvt.s64.s32 %rd13, %r25;
+    mov.b64 %rd15, %rd3;
+    mov.b64 %rd33, 0x0000000000000000;
+    setp.eq.s64 %p28, %rd4, %rd33;
+    selp.b32 %r119, 1, 0, %p28;
+    mov.b32 %r52, %r119;
+    setp.ne.u32 %p29, %r52, 0;
+    @!%p29 bra $L23;
+    trap;
+    bra $L24;
+$L23:
+$L24:
+    not.b64 %rd34, %rd4;
+    mov.b64 %rd18, %rd34;
+    mov.b64 %rd35, 0x0000000000000000;
+    setp.eq.s64 %p30, %rd18, %rd35;
+    selp.b32 %r120, 1, 0, %p30;
+    mov.b32 %r53, %r120;
+    mov.b64 %rd36, 0x0000000000000001;
+    sub.s64 %rd37, %rd15, %rd36;
+    mov.b64 %rd19, %rd37;
+    setp.gt.s64 %p31, %rd19, %rd15;
+    selp.b32 %r121, 1, 0, %p31;
+    mov.b32 %r54, %r121;
+    and.b32 %r122, %r53, %r54;
+    mov.b32 %r55, %r122;
+    setp.ne.u32 %p32, %r55, 0;
+    @!%p32 bra $L25;
+    trap;
+    bra $L26;
+$L25:
+$L26:
+    div.s64 %rd38, %rd15, %rd4;
+    mov.b64 %rd14, %rd38;
+    mov.b64 %rd17, %rd3;
+    mov.b64 %rd39, 0x0000000000000000;
+    setp.eq.s64 %p33, %rd4, %rd39;
+    selp.b32 %r123, 1, 0, %p33;
+    mov.b32 %r56, %r123;
+    setp.ne.u32 %p34, %r56, 0;
+    @!%p34 bra $L27;
+    trap;
+    bra $L28;
+$L27:
+$L28:
+    not.b64 %rd40, %rd4;
+    mov.b64 %rd20, %rd40;
+    mov.b64 %rd41, 0x0000000000000000;
+    setp.eq.s64 %p35, %rd20, %rd41;
+    selp.b32 %r124, 1, 0, %p35;
+    mov.b32 %r57, %r124;
+    mov.b64 %rd42, 0x0000000000000001;
+    sub.s64 %rd43, %rd17, %rd42;
+    mov.b64 %rd21, %rd43;
+    setp.gt.s64 %p36, %rd21, %rd17;
+    selp.b32 %r125, 1, 0, %p36;
+    mov.b32 %r58, %r125;
+    and.b32 %r126, %r57, %r58;
+    mov.b32 %r59, %r126;
+    setp.ne.u32 %p37, %r59, 0;
+    @!%p37 bra $L29;
+    trap;
+    bra $L30;
+$L29:
+$L30:
+    rem.s64 %rd44, %rd17, %rd4;
+    mov.b64 %rd16, %rd44;
+    st.u64 [%rd0], %rd8;
+    st.u64 [%rd0+8], %rd9;
+    st.u64 [%rd0+16], %rd10;
+    st.u64 [%rd0+24], %rd11;
+    st.u64 [%rd0+32], %rd12;
+    st.u64 [%rd0+40], %rd13;
+    st.u64 [%rd0+48], %rd14;
+    st.u64 [%rd0+56], %rd16;
+    ld.u64 %rd45, [%rd0];
+    st.param.u64 [retval], %rd45;
+    ld.u64 %rd46, [%rd0+8];
+    st.param.u64 [retval+8], %rd46;
+    ld.u64 %rd47, [%rd0+16];
+    st.param.u64 [retval+16], %rd47;
+    ld.u64 %rd48, [%rd0+24];
+    st.param.u64 [retval+24], %rd48;
+    ld.u64 %rd49, [%rd0+32];
+    st.param.u64 [retval+32], %rd49;
+    ld.u64 %rd50, [%rd0+40];
+    st.param.u64 [retval+40], %rd50;
+    ld.u64 %rd51, [%rd0+48];
+    st.param.u64 [retval+48], %rd51;
+    ld.u64 %rd52, [%rd0+56];
+    st.param.u64 [retval+56], %rd52;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::a_of
+.func (.param .b64 retval) f_kernels__a_of_1(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<16>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd14, %rd1, 0;
+    mov.b64 %rd6, %rd14;
+    add.u64 %rd15, %rd6, 0;
+    mov.b64 %rd5, %rd15;
+    mov.b64 %rd4, %rd5;
+    cvt.u64.u32 %rd7, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd4;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd7;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_3, (a0, a1);
+    ld.param.b64 %rd3, [r];
+    }
+    ld.u64 %rd2, [%rd3];
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::b_of
+.func (.param .b32 retval) f_kernels__b_of_2(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<15>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd13, %rd1, 512;
+    mov.b64 %rd5, %rd13;
+    add.u64 %rd14, %rd5, 0;
+    mov.b64 %rd4, %rd14;
+    mov.b64 %rd3, %rd4;
+    cvt.u64.u32 %rd6, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd3;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd6;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_4, (a0, a1);
+    ld.param.b64 %rd2, [r];
+    }
+    ld.u32 %r1, [%rd2];
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_3(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000008;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_4(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000004;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry signed_division(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 64, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 8 .b8 ret[64];
+    call (ret), f_kernels__signed_division_0, (a0, a1);
+    ld.param.u64 %rd5, [ret+0];
+    st.global.u64 [%rd4+0], %rd5;
+    ld.param.u64 %rd5, [ret+8];
+    st.global.u64 [%rd4+8], %rd5;
+    ld.param.u64 %rd5, [ret+16];
+    st.global.u64 [%rd4+16], %rd5;
+    ld.param.u64 %rd5, [ret+24];
+    st.global.u64 [%rd4+24], %rd5;
+    ld.param.u64 %rd5, [ret+32];
+    st.global.u64 [%rd4+32], %rd5;
+    ld.param.u64 %rd5, [ret+40];
+    st.global.u64 [%rd4+40], %rd5;
+    ld.param.u64 %rd5, [ret+48];
+    st.global.u64 [%rd4+48], %rd5;
+    ld.param.u64 %rd5, [ret+56];
+    st.global.u64 [%rd4+56], %rd5;
+    }
+$DONE:
+    ret;
+}
