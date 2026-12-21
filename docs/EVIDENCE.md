@@ -67,13 +67,20 @@ and finally `verdict --image image --axiom app::launch_double`. The verdict is c
 one axiom (`app.verdict.axioms`), and the executable exits 42 as `main` intends. It is a dynamically linked PIE
 using glibc, which is how `libcuda.so` would be linked.
 
-A variant whose import takes `&Scene` (a struct that isn't `repr(C)` and owns a `Vec`) passes the same steps,
-and a clause reading `scene.now.width` and `length scene.now.things` proves. Changing a `+ 3` in that clause to
-`+ 4` makes the theorem step fail with `goal launch_scene-requires ... (length out.old ≡ length scene.now.things + 4)`,
-and the context lists the launch axiom as a known fact.
+The real launch has to hand over a scene, a struct that isn't `repr(C)` and owns a `Vec`:
 
-Rerun: the steps are those of `rattle-run --proved`, plus `--image` and `--axiom` on the verdict (see
-`compiler/backend/abi/ffi/README.md` upstream). Scripting this is a roadmap item.
+| The import takes | Theorem | Verdict |
+|---|---|---|
+| `&Scene` (`experiments/scene_by_reference`), with clauses that read `scene.now.width` and `length scene.now.things` | holds | **refused**: "its header reaches a tuple or a type with no `repr`, whose layout C doesn't know" |
+| the same, with a `+ 3` in the import's clause changed to `+ 4` | fails: `goal launch_scene-requires ... length out.old ≡ length scene.now.things + 4` | |
+| the same as the first, with `#[repr(C)]` on `Scene` | holds | **refused**: "a type in its header has an invariant, a `Model`, an `Owns` or another claim that its text doesn't show" |
+| the width and a slice (`experiments/scene_by_slices`), under a caller whose contract still speaks of the `&Scene` | holds | passes, and the executable exits 42 |
+
+This entry used to say that the first of these passes every step. It passes only the theorem step. The rule is
+upstream's (`compiler/backend/abi/ffi/README.md`, "What is proved").
+
+Rerun: `experiments/axioms.sh` (about 10 seconds). It runs the steps of `rattle-run --proved`, plus `--image` and
+`--axiom` on the verdict, and checks how each of the five crates ends.
 
 ## E5. rattle-ptx on the pixel kernel
 
@@ -160,8 +167,8 @@ context's bytes, and the result for every index. `run.py` gets those results fro
 and from Rattle's interpreter, compiles each kernel with rattle-ptx, assembles it for sm_75 and sm_89, simulates
 every index, and compares all three. It also checks that `refused.rs`'s kernels are refused.
 
-The first nine kernels came with the audit (E11), and the others with E13. All 25 are equal, and `refused.rs`'s two
-are refused.
+The first nine kernels came with the audit (E11), sixteen with E13, and the last three with E15. All 28 are equal,
+and `refused.rs`'s eight are refused.
 
 Any NaN counts as equal to any other. The rule is needed: for infinity minus infinity, the CPU gives a NaN with
 the sign bit set, and the simulator one without.
@@ -217,11 +224,13 @@ integer, extended-precision, `f64`, comparison, selection, logic and shift instr
 | `shl`, `shr` | the amount is an unsigned 32-bit number, clamped to the width | modeled so |
 | `add.rn` and the like | "treated conservatively by the code optimizer", which fuses only instructions without a rounding modifier | what E3 saw in machine code |
 | `div`, `rem` by 0 | an unspecified value | the simulator traps. MIR's `strict` operators never divide by 0 |
-| **`rem` of negative numbers** | **machine-dependent** | **assumed to follow a `div` that rounds toward zero** |
+| **`div` of negative numbers** | **only `d = a / b`; no direction is given for rounding** | **assumed to round toward zero** |
+| **`rem` of negative numbers** | **machine-dependent, as `div` rounds** | **assumed to follow that `div`** |
 | `abs`, `neg` of the least integer | not said | neither is emitted for it: `abs` is shifts and a subtraction, and MIR rules a strict `neg` out |
 | `add.rn.f32` and the like | IEEE, with subnormals, and an unspecified NaN | modeled so, rounded once |
 
-The `rem` case is open until a GPU runs `golden/kernels/signed_division.ptx`. The pixel kernel's `rem` is unsigned.
+Both of these cases are open until a GPU runs `golden/kernels/signed_division.ptx`. The pixel kernel divides no
+signed integers.
 
 This was a reading by the same author as the simulator, not a test.
 
@@ -239,5 +248,25 @@ bounds checks. `tests/kernels` now covers:
   unaligned access, `transmute`.
 - **`f32`:** arithmetic over 1,024 pairs of 32 chosen values (NaNs, infinities, zeros, subnormals and numbers near a
   tie), comparisons, and conversions, which round from 64-bit integers and doubles.
+
+Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)
+
+## E15. An independent review of rattle-ptx
+
+A reviewer that had no part in writing rattle-ptx, an AI agent given only the sources, the PTX ISA and Rattle's
+semantics, looked for wrong code that is emitted in silence. It wrote down what each instruction should do before it
+read the simulator, but after it had read `emit.rs`. Each finding was then reproduced with separately written kernels.
+
+| Input | What rattle-ptx did | Now |
+|---|---|---|
+| `AtomicU32::store`, and any other intrinsic that gives `()` | dropped it: the kernel gave the value from before the store | refused. What may be dropped is listed by name |
+| The address of a value with no size, in a function with no other use of its frame | read `%rd0`, which was never set. In sm_75 and sm_89 machine code it was 0, so `Some(&unit_struct)` could be `None` | the function gets a frame |
+| A kernel whose index is a `u8`, `i8`, `u16`, `i16`, `i32` or `bool`, or whose context is a `u64` | accepted it, and gave a `u8` the value 300 | refused by type, not by register |
+| A static that can be written, as through an `UnsafeCell` | shared it between all threads, so results depended on their order | refused |
+
+The kernels `no_size_option`, `no_size_trait` and `no_size_address` cover the second, and `refused.rs` the others. The
+simulator now names a register that is read before it is written, where it used to crash.
+
+None of this changed `golden/pixel.ptx` or an earlier kernel in `golden/kernels`.
 
 Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)

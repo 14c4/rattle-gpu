@@ -35,6 +35,10 @@ A **map kernel** is a Rattle function `fn(context: &C, index: u32) -> T`. A laun
   report), memory mapping or heap allocation.
 - No two threads touch the same memory. Each thread needs only sequential semantics, so a launch means the same
   as a CPU loop over `i`, and the kernel's existing MIR proof applies unchanged.
+- rattle-ptx checks part of this. It refuses an index that isn't a `u32`, a context that isn't a pointer, atomics, and
+  statics that can be written. It doesn't see a write through `context`, as to a `Cell` in it, or by `unsafe` code. Nor
+  can it tell a `char` index from a `u32`, or `&mut C` from `&C`, because MIR has one type for both. Those are up to
+  the kernel's author.
 - The memory model matters only at the launch boundary: host writes happen before the launch, and host reads
   after synchronization.
 - This covers ray tracing, image filters, per-element math, fractals, and step functions of simulations.
@@ -81,7 +85,7 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 | 64-bit integers, `usize`, `isize`, pointers | one `.b64` register |
 | `f32`, `f64` (also `MaybeNan`) | one `.f32` / `.f64` register |
 | structs, enums, arrays, `u128`/`i128` | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
-| zero-sized types | nothing |
+| zero-sized types | nothing. Their address, when taken, is one in the frame, so it isn't null. An assignment to one is dropped only if `assign()` lists it as having no effect |
 
 Every load and store is a generic `ld`/`st`, so one code path serves the frame, GPU memory and, under HMM, host
 memory. Struct fields, enum tags (niches included) and element strides come from upstream's `layout` crate,
@@ -126,7 +130,8 @@ Every argument and the result travel through `.param` variables, and an aggregat
 - **Control flow:** `Block` gets an end label, and `Loop` a top label with a branch back. `Exit(k)` branches to
   the k-th enclosing Block's end or Loop's top. `Cond` becomes `setp` and `@!p bra`, and `Switch` a chain of
   compares.
-- **Statics:** initialized `.global .b8` arrays; `StaticPointer` is `mov` plus `cvta.global`.
+- **Statics:** initialized `.global .b8` arrays, and only those that no thread can write;
+  `StaticPointer` is `mov` plus `cvta.global`.
 - **`Abort` and `Unreachable`** become `trap;`. MIR defines an abort, and the launch then fails on the host.
 
 ### 4.5 Adding an MIR construct
@@ -153,14 +158,18 @@ Every argument and the result travel through `.param` variables, and an aggregat
 A Rattle host crate declares the launch as an `extern "C"` import whose contract states the kernel's
 postcondition for every index:
 
-> after `launch_pixel(scene, out)`, every `out[at]` satisfies `pixel`'s `ensures` for that `at`.
+> after `launch_pixel(.., out)`, every `out[at]` satisfies `pixel`'s `ensures` for that `at`.
 
 The verdict prints that contract as an axiom, and `render_gpu`'s `ensures` (`result ∈ picture ε lines scene.now`)
 is proven from it, as `plain::render` is proven from its loop. The resulting claim: the pixels are a picture the
 spec allows, and the spec converges to the rendering equation. It holds given the kernel's MIR proof and one
 axiom that reads "rattle-ptx, ptxas, the driver and the GPU ran `pixel`'s MIR correctly". The mechanism works
-in a proved build (`experiments/axiom_test`, EVIDENCE.md E4). The real version needs `optics`'s and `plain`'s
+in a proved build (`experiments/axioms.sh`, EVIDENCE.md E4). The real version needs `optics`'s and `plain`'s
 specs in the host crate's scope.
+
+The import can't take `&Scene`: a verdict refuses a header that reaches a type with no `repr`, or one that owns a
+`Vec`. It accepts numbers and slices of numbers, and a caller's contract about a `&Scene` can be proven from such an
+import. How the real scene is passed that way, and what the kernel then takes as its context, is open.
 
 ## 7. Testing strategy
 

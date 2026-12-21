@@ -60,7 +60,7 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 | `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
 | `tests/` | `trig/` (128-bit paths of `sin_cos`), `kernels/` (small kernels, one for each part of rattle-ptx), `launcher/` (`gpu_run` on a fake driver), `scene_dump/` (writes scene dumps) |
 | `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, the CPU image, MIR listings |
-| `experiments/` | `toy_kernel` (hand-written PTX), `axiom_test` (the launch axiom in a proved build) |
+| `experiments/` | `toy_kernel` (hand-written PTX), `axioms.sh` with `axiom_test` and `scene_by_*` (the launch axiom in a proved build) |
 | `docs/` | [DESIGN](docs/DESIGN.md), [ROADMAP](docs/ROADMAP.md), [CLAIMS](docs/CLAIMS.md), [EVIDENCE](docs/EVIDENCE.md) |
 
 ## Working with AI agents

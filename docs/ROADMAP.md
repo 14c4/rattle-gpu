@@ -46,14 +46,15 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
 - Turn upstream programs (`tests/first_programs`, `tests/programs`, `tests/language`) into map kernels, and
   compare the simulator's results, and the GPU's where one is available, with the CPU's or with
   `rattle interpret`.
-- Implement what they need: bulk copies, float `min`, `max` and rounding, 128-bit division, statics that point to
+- Implement what they need: bulk copies, float rounding to whole numbers, 128-bit division, statics that point to
   statics. Done so far (E13): panics, traits with known types, f32, saturating arithmetic, rotates, bit operations.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 
 ### M5. The proven GPU ray tracer (Level 0, end to end)
 - A Rattle host crate, `gpu`, that calls libcuda; the launch import whose contract is `pixel`'s `ensures` for
-  every index; and `render_gpu` with `plain::render`'s `ensures`, proven.
+  every index; and `render_gpu` with `plain::render`'s `ensures`, proven. The import has to take the scene as numbers
+  and slices, since a verdict refuses `&Scene` (CLAIMS.md, P2).
 - **Done when** a verdict prints exactly the GPU axioms (and `libcuda`'s), the program renders on the GPU, and
   the image is byte-identical to the CPU's. CLAIMS P4 is then shown.
 

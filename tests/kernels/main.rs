@@ -467,6 +467,52 @@ pub fn long_offsets(c: &Pairs, i: u32) -> u64 {
     unsafe { (*far).x }
 }
 
+// ---- values with no size: they still have an address, and it isn't null
+
+struct Marker;
+
+trait Scale {
+    fn scale(&self, x: u32) -> u32;
+}
+
+impl Scale for Marker {
+    fn scale(&self, x: u32) -> u32 {
+        x.wrapping_mul(3)
+    }
+}
+
+#[inline(never)]
+fn picked(marker: &Marker, i: u32) -> u32 {
+    let found: Option<&Marker> = if i % 3 == 0 { None } else { Some(marker) };
+    match found {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+#[inline(never)]
+fn scaled<S: Scale>(by: &S, x: u32) -> u32 {
+    by.scale(x)
+}
+
+/// None of these three needs any other memory in its own frame.
+pub fn no_size_option(_: &Pairs, i: u32) -> u32 {
+    let marker = Marker;
+    picked(&marker, i)
+}
+
+pub fn no_size_trait(_: &Pairs, i: u32) -> u32 {
+    let marker = Marker;
+    scaled(&marker, i)
+}
+
+pub fn no_size_address(_: &Pairs, _: u32) -> u32 {
+    let unit = ();
+    let aligned: [u64; 0] = [];
+    let (a, b) = (&unit as *const () as usize, &aligned as *const [u64; 0] as usize);
+    (a != 0) as u32 + 2 * (b != 0) as u32 + 4 * (b % 8 == 0) as u32
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -552,4 +598,7 @@ fn main() {
     dump("single_arithmetic", "f32*8", 1024, &singles, single_arithmetic);
     dump("single_conversions", "f32*6,s32*4,s64*2,f64", 128, &singles, single_conversions);
     dump("single_comparisons", "u32*8", 1024, &singles, single_comparisons);
+    dump("no_size_option", "u32", 12, &pairs, no_size_option);
+    dump("no_size_trait", "u32", 12, &pairs, no_size_trait);
+    dump("no_size_address", "u32", 2, &pairs, no_size_address);
 }

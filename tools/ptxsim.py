@@ -212,8 +212,8 @@ class Machine:
     def value(self, regs, token, width):
         token = token.strip()
         if token.startswith('%'):
-            if token in ('%ctaid.x', '%ntid.x', '%tid.x'):
-                return regs[token]
+            if token not in regs:
+                raise Trap(f'{token} is read before it is written')
             return regs[token]
         if token.startswith('0d'):
             return int(token[2:], 16)
