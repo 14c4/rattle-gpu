@@ -468,11 +468,36 @@ impl<'p> Compiler<'p> {
         Ok(out)
     }
 
+    /// The type of each parameter of a function that isn't generic, or None if it isn't a scalar.
+    fn parameter_scalars(&mut self, id: ItemId) -> Lower<Vec<Option<Scalar>>> {
+        let function = match self.program.function(id) {
+            Some(function) => function,
+            None => return no("no body"),
+        };
+        let env = match self.types.instantiate(&function.generics, &[]) {
+            Ok(env) => env,
+            Err(_) => return no("the kernel is generic"),
+        };
+        let mut scalars: Vec<Option<Scalar>> = Vec::new();
+        for parameter in function.parameters.clone() {
+            let concrete = match env.resolve(parameter) {
+                Ok(found) => found,
+                Err(_) => return no("a parameter has no type"),
+            };
+            scalars.push(match self.types.view(concrete) {
+                View::Scalar(ty) => scalar_of(ty),
+                _ => None,
+            });
+        }
+        Ok(scalars)
+    }
+
     /// The kernel's entry: out[i] = kernel(context, i) for every i below n.
     fn entry(&mut self, root: usize, name: &str) -> Lower<String> {
-        let params = self.insts[root].params.clone();
+        let scalars = self.parameter_scalars(self.insts[root].id)?;
         let result = self.insts[root].result;
-        if params.len() != 2 || params[0].kind != Kind::B64 || params[1].kind != Kind::B32 {
+        // Not their kinds: a `u8` and an `i32` are in the same registers as a `u32`, and a `u64` as a pointer.
+        if scalars.len() != 2 || scalars[0] != Some(Scalar::Pointer) || scalars[1] != Some(Scalar::Int(IntTy::U32)) {
             return no("the kernel isn't fn(&Context, u32) -> T");
         }
         if result.kind == Kind::Zero {
@@ -1285,6 +1310,10 @@ impl<'p> Compiler<'p> {
                 let info = self.info(concrete)?;
                 let saved = self.f.frame_top;
                 let at = self.frame_alloc(info.size, info.align)?;
+                // A value with no size still has an address, and it isn't null, so there has to be a frame.
+                if self.f.frame_max == 0 {
+                    self.f.frame_max = 1;
+                }
                 let reg = self.local_reg(*target)?;
                 self.line(format!("add.u64 {}, %rd0, {};", reg, at).as_str());
                 self.body(body.clone());
@@ -1585,12 +1614,25 @@ impl<'p> Compiler<'p> {
     fn assign(&mut self, target: Local, rvalue: &Rvalue<'_>) -> Lower<()> {
         let slot = self.slot(target)?;
         if slot.kind == Kind::Zero {
+            // There is no value to compute, but there may be an effect. So what is dropped is listed, and all
+            // else is refused: an atomic store gives `()` too.
             return match rvalue {
                 Rvalue::Load(place) => {
                     self.place(place)?;
                     Ok(())
                 }
-                _ => Ok(()),
+                Rvalue::Operand(_) | Rvalue::Construct(_, _, _) | Rvalue::Extract(_, _, _) => Ok(()),
+                Rvalue::Intrinsic(intrinsic, _) => match intrinsic {
+                    Intrinsic::Select(_)
+                    | Intrinsic::Repeat(_)
+                    | Intrinsic::BlackBox(_)
+                    | Intrinsic::Transmute(_, _)
+                    | Intrinsic::Prefetch
+                    | Intrinsic::SpinLoop
+                    | Intrinsic::Fence => Ok(()),
+                    _ => no("this intrinsic is outside v0"),
+                },
+                _ => no("this rvalue, of a type with no size, is outside v0"),
             };
         }
         match rvalue {
@@ -2806,7 +2848,6 @@ impl<'p> Compiler<'p> {
                     }
                 }
             }
-            Intrinsic::Prefetch | Intrinsic::SpinLoop | Intrinsic::Fence => Ok(()),
             _ => no("this intrinsic is outside v0"),
         }
     }
@@ -2822,6 +2863,10 @@ impl<'p> Compiler<'p> {
             Some(found) => found,
             None => return Err(format!("no static {}", self.program.item_name(id))),
         };
+        // Every thread would share it.
+        if found.writable {
+            return no("a static that a thread can write is outside v0");
+        }
         let generics = Generics {
             parameter_count: 0,
             terms: found.terms.clone(),

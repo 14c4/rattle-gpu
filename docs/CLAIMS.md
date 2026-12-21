@@ -18,14 +18,14 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
-| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, and in CI on every push | E8 |
-| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | read against PTX ISA 9.5, with one case left **assumed**: `rem` of negative numbers. Not tested on hardware | E12 |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines, and in CI on every push | E8 |
+| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | read against PTX ISA 9.5, with two cases left **assumed**: signed `div` and `rem` of negative numbers, taken to round toward zero. Not tested on hardware | E12 |
 | C9 | **An NVIDIA GPU produces the CPU's bytes** | **open** | run `scripts/gpu_test.sh` |
 | C10 | The MIR compiled is the MIR the ray tracer's proof covers | **open**: `golden/pixel.ptx` comes from `rattle mir` on an unproved copy of `plain` | use `rattle verdict --mir` |
-| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, coroutines, 128-bit division, float remainders. Each program outside E10, E13 and E14 is untested |
+| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Not refused: writes through the context, as to a `Cell` in it (DESIGN.md, 2). Each program outside E10 and E13 to E15 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified) | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
-| C14 | On the 27 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
+| C14 | On the 30 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
 | C15 | rattle-ptx handles or refuses every mode and marker of the operators, casts and places it accepts | shown by review against upstream's `Operators.antt`, not proven | E11 |
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown | E13, `scripts/check.sh` |
@@ -35,10 +35,10 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
-| P1 | An `extern "C"` launch contract becomes a printed axiom, and a caller's contract is proven from it in a proved build | shown | E4 |
-| P2 | An import can take `&Scene` (not `repr(C)`, owns `Vec`s), and its clause can read `scene.now`'s fields; a false clause is refused | shown | E4 |
-| P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4 |
-| P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open** | — |
+| P1 | An `extern "C"` launch contract becomes a printed axiom, and a caller's contract is proven from it in a proved build | shown | E4, `experiments/axioms.sh` |
+| P2 | A caller's contract about a `&Scene` (not `repr(C)`, owns a `Vec`) is proven from an import that takes the scene as numbers and slices, and the program gets a verdict. An import that takes `&Scene` itself passes the theorem step, and the verdict refuses it, with `repr(C)` too | shown | E4, `experiments/axioms.sh` |
+| P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4, `experiments/axioms.sh` |
+| P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open**. The import can't take `&Scene` (P2) | — |
 
 ## Facts about the target
 

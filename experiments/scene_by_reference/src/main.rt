@@ -1,0 +1,36 @@
+//! An import that takes `&Scene`, a struct that isn't `repr(C)` and owns a `Vec`. Its theorem holds, but a
+//! verdict refuses it. See scene_by_slices for one that a verdict accepts.
+
+#![targets("x86_64-linux")]
+
+#[derive(Drop)]
+pub struct Scene {
+    pub width: u32,
+    pub things: Vec<u32>,
+}
+
+unsafe extern "C" {
+    /// Every slot of `out` gets the scene's width.
+    safe fn launch_scene(scene: &Scene, out: &mut [u64])
+        requires { length out.old ≡ length scene.now.things + 3 }
+        ensures { out.new ≡ specs.filled scene.now.width out.old };
+}
+
+pub fn run_on_gpu(scene: &Scene, out: &mut [u64])
+    requires { length out.old ≡ length scene.now.things + 3 }
+    ensures { out.new ≡ specs.filled scene.now.width out.old }
+{
+    launch_scene(scene, out)
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut things = Vec::new();
+    things.push(5u32);
+    let scene = Scene { width: 42, things };
+    let mut out = [0u64; 4];
+    if scene.things.len() == 1 {
+        run_on_gpu(&scene, &mut out);
+    }
+    if out[3] == 42 { 42 } else { 1 }
+}

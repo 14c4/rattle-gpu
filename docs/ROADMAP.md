@@ -53,7 +53,8 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
 
 ### M5. The proven GPU ray tracer (Level 0, end to end)
 - A Rattle host crate, `gpu`, that calls libcuda; the launch import whose contract is `pixel`'s `ensures` for
-  every index; and `render_gpu` with `plain::render`'s `ensures`, proven.
+  every index; and `render_gpu` with `plain::render`'s `ensures`, proven. The import has to take the scene as numbers
+  and slices, since a verdict refuses `&Scene` (CLAIMS.md, P2).
 - **Done when** a verdict prints exactly the GPU axioms (and `libcuda`'s), the program renders on the GPU, and
   the image is byte-identical to the CPU's. CLAIMS P4 is then shown.
 
