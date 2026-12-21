@@ -133,6 +133,7 @@ Rerun: `python3.13 tests/trig/sim_trig.py golden/pixel.ptx` (seconds; part of `s
 ## E8. Reproducibility
 
 On two independent machines, a fresh Ubuntu 24.04 setup (`scripts/setup.sh`, then a rebuild of rattle-ptx and
-the kernel) produced PTX byte-identical to `golden/pixel.ptx`.
+the kernel) produced PTX byte-identical to `golden/pixel.ptx`. GitHub Actions (`.github/workflows/check.yml`)
+does the same from a clean runner on every push; its first run was GREEN.
 
 Rerun: `scripts/check.sh`

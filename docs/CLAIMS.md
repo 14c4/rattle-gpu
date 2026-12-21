@@ -18,7 +18,7 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
-| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines | E8 |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, and in CI on every push | E8 |
 | C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | **assumed** (same author as rattle-ptx) | — |
 | C9 | **An NVIDIA GPU produces the CPU's bytes** | **open** | run `launcher/gpu_run` |
 | C10 | The MIR compiled is the MIR the ray tracer's proof covers | **open**: `golden/pixel.ptx` comes from `rattle mir` on an unproved copy of `plain` | use `rattle verdict --mir` |
