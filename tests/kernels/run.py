@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compiles the kernels of main.rs with rattle-ptx and compares four answers for every index:
 the CPU's (Rattle's x86 backend), Rattle's interpreter's, the simulated PTX's, and, by way of
-golden/kernels, a GPU's (launcher/gpu_run). Checks too that refused.rs is refused.
+golden/kernels, a GPU's (launcher/gpu_run). Checks too that panics.rs traps where the CPU panics, and that
+refused.rs is refused.
 
 usage: run.py [OUT_DIR] [--update-golden]     (default: out/regen, after scripts/make_kernel.sh)
 
@@ -94,6 +95,39 @@ def one(name, dump, expected, interpreted, mir, out):
     return bad
 
 
+def panics(name, mir, out):
+    """Compares where a kernel of panics.rs traps with where the CPU panics. Gives how many were wrong."""
+    ptx = f"{out}/{name}.panics.ptx"
+    done = compile_kernel("panics", name, mir, ptx)
+    if done.returncode:
+        print(f"  {name}: rattle-ptx: {done.stdout}{done.stderr}")
+        return 1
+    problem = assemble(name, ptx, out)
+    if problem:
+        print(f"  {name}: {problem}")
+        return 1
+    functions, statics = ptxsim.parse(ptx)
+    dump = ptxsim.read_dump(f"kernel {name} 8 u32\ncontext 10000 4\n05000000\nresults {'00' * 32}\n")
+    said = []
+    for index in range(8):
+        cpu = subprocess.run([f"{out}/panics", name, str(index)], capture_output=True, text=True)
+        want = "panic" if cpu.returncode and "panicked" in cpu.stderr else cpu.stdout.strip()
+        machine = ptxsim.Machine(functions, statics)
+        machine.memory.write(*dump.regions[0])
+        try:
+            got = str(int.from_bytes(ptxsim.run_entry(machine, dump, [index]), "little"))
+        except ptxsim.Trap as trap:
+            got = "panic" if str(trap).startswith("trap in ") else str(trap)
+        said.append((want, got))
+    bad = sum(want != got for want, got in said)
+    if len({want == "panic" for want, _ in said}) != 2:
+        print(f"  {name}: the CPU has to panic for some of 8 indices and not for others")
+        bad += 1
+    count = sum(want == "panic" for want, _ in said)
+    print(f"  {name}: panics for {count} of 8 indices, " + (f"WRONG: (cpu, simulated) {said}" if bad else "as the CPU does"))
+    return bad
+
+
 def split(text):
     """Each kernel's name and dump, from what main printed."""
     return {part.split(" ", 2)[1]: part for part in re.split(r"(?m)^(?=kernel )", text) if part}
@@ -121,6 +155,11 @@ def main():
     with concurrent.futures.ProcessPoolExecutor(os.cpu_count()) as pool:
         jobs = [pool.submit(one, name, dump, ptxsim.read_dump(dump), ptxsim.read_dump(interpreted[name]), mir, out)
                 for name, dump in cpu.items()]
+        mir = make_mir("panics", "panics.rs", regen)
+        run(rattle, "build", "--unproved", "--crate-name", "panics", "--output", f"{out}/panics",
+            "--library-crates", ",".join(LIBRARIES), *library, "panics=panics.rs,core,std", cwd=here)
+        names = re.findall(r"(?m)^pub fn (\w+)", open(os.path.join(here, "panics.rs")).read())
+        jobs += [pool.submit(panics, name, mir, out) for name in names]
         bad += sum(job.result() for job in jobs)
 
     mir = make_mir("refused", "refused.rs", regen)

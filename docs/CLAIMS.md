@@ -19,15 +19,16 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, and in CI on every push | E8 |
-| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | read against PTX ISA 9.5, with two cases left **assumed**: `rem` of negative numbers, and `abs` and `neg` of the least integer. Not tested on hardware | E12 |
+| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | read against PTX ISA 9.5, with one case left **assumed**: `rem` of negative numbers. Not tested on hardware | E12 |
 | C9 | **An NVIDIA GPU produces the CPU's bytes** | **open** | run `launcher/gpu_run` |
 | C10 | The MIR compiled is the MIR the ray tracer's proof covers | **open**: `golden/pixel.ptx` comes from `rattle mir` on an unproved copy of `plain` | use `rattle verdict --mir` |
-| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: anything that can panic (overflow and bounds checks), `dyn` and witness method calls, indirect calls, bulk copies, SIMD, atomics, coroutines; saturating integer arithmetic, rotates, trailing zeros; untested: f32 |
+| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, coroutines, 128-bit division, float remainders, `min`, `max` and rounding to whole numbers. Each program outside E10 and E13 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified) | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
-| C14 | On the 9 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
+| C14 | On the 25 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
 | C15 | rattle-ptx handles or refuses every mode and marker of the operators, casts and places it accepts | shown by review against upstream's `Operators.antt`, not proven | E11 |
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
+| C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown | E13, `scripts/check.sh` |
 
 ## The proof side
 

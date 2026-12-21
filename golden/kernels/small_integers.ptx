@@ -426,10 +426,12 @@
 // core::num::signed::signs::impl-i8::wrapping_abs
 .func (.param .b32 retval) f_core__num__signed__signs__impl_i8__wrapping_abs_9(.param .b32 p0)
 {
-    .reg .b32 %r<4>;
+    .reg .b32 %r<5>;
     .reg .b64 %rd<7>;
     ld.param.b32 %r0, [p0];
-    abs.s32 %r3, %r0;
+    shr.s32 %r4, %r0, 31;
+    xor.b32 %r3, %r0, %r4;
+    sub.s32 %r3, %r3, %r4;
     shl.b32 %r3, %r3, 24;
     shr.s32 %r3, %r3, 24;
     mov.b32 %r1, %r3;
@@ -442,10 +444,12 @@
 // core::num::signed::signs::impl-i32::wrapping_abs
 .func (.param .b32 retval) f_core__num__signed__signs__impl_i32__wrapping_abs_10(.param .b32 p0)
 {
-    .reg .b32 %r<4>;
+    .reg .b32 %r<5>;
     .reg .b64 %rd<7>;
     ld.param.b32 %r0, [p0];
-    abs.s32 %r3, %r0;
+    shr.s32 %r4, %r0, 31;
+    xor.b32 %r3, %r0, %r4;
+    sub.s32 %r3, %r3, %r4;
     mov.b32 %r1, %r3;
     st.param.b32 [retval], %r1;
     ret;
