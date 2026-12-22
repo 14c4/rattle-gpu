@@ -1,13 +1,9 @@
--- The theorem isn't true for lack of calls: here is one that meets all that it assumes. The function `outer` only calls
--- `line` of kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21. Then it adds the second number
--- of a table, 100. Its MIR is defined and gives 143, and so does the PTX.
+-- The theorem isn't true for lack of calls: here is one that meets all that it assumes. The function `outer` keeps its index, 21, in memory of its own, in
+-- its frame, and calls `line`. That loads two fields of a struct, a slope of 2 and a start of 1, and keeps their product with the index in its own
+-- frame, which is above that of `outer`. Then `outer` adds the second number of a table, 100, and the index that it kept. Its MIR is defined and
+-- gives 164, and so does the PTX, and the call of `line` finds room.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
-from RattleDenotation.Context use Context
-from RattleDenotation.Denotation use
-    Flow, aborting, and_then, check_result, context_of, finish_with, goes_on, or_fault,
-    returned_value, run_body, run_function
-from RattleDenotation.Expressions use Locals, update
 from RattleDenotation.Operations use Invocation, Room, call, on_memory, reserve
 from RattleFunction.Agreement use Encodes, IsWellFormed, is_real
 from RattleFunction.Frames use call_frame
@@ -18,45 +14,46 @@ from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use State
 from RattleInstances.Program use enter
 from RattleIntegers.Integer use pos
-from RattleLanguage.Bytes use Bytes, from_offset, overwrite, range, read_digits
-from RattleLanguage.MemoryOp use find_static, load
-from RattleLanguage.Options use bind
+from RattleLanguage.Bytes use range
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, load
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    StaticId, TypeDefinition, TypeId, assign, cast, copy, deref, field_of, generic, non_null,
-    return, skip, strict, u128, u32, u64, ◌⨾◌
+    TypeDefinition, TypeId, assign, cast, copy, deref, field_of, generic, non_null, return, skip,
+    store, strict, u128, u32, u64, with_storage, ◌⨾◌
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use Declarations, instance_of, no_args, scalar
-from RattleLanguage.Value use Pointer, Value, byte, from_bits, int, no_provenance, ptr, uninit
+from RattleLanguage.Types use Declarations, scalar
+from RattleLanguage.Value use Pointer, Value, byte, int, no_provenance, ptr
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use
-    Block, Memory, has_address, holds_static, load_bytes, new_block, pages, perform_memory,
+    Block, Memory, MemoryChoice, has_address, holds_static, new_block, pages, perform_memory,
     pointer_into, static
 from RattleMemory.Result use done
 from RattlePtx.Abi use Cells, Represents, a_pointer, an_integer, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
 from RattlePtx.Machine use
-    Globals, Registers, Unknown, Window, execute, generic_address, given_back, passes_nothing, ptx
+    FindsRoom, Globals, Registers, Unknown, Window, bottom, execute, generic_address, given_back,
+    passes_nothing, ptx
 from RattlePtx.Sound use part_found
 from RattlePtx.Statement use Contains, Part, Table, callee_of, file_of
 use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
-    Function, Instruction, add, address_of_global, answer, argument, arithmetic, b32, b64,
-    begin_call, binary, convert, declare_answer, declare_argument, digits, end_call,
-    global_to_generic, integer, ld, ld_param, mad_lo_u64, mov, mov_constant, mul_lo, parameter, ret,
-    retval, st_param, sub, trap, whole, word
+    Function, Instruction, add, address_of_frame, address_of_global, answer, argument, arithmetic,
+    b32, b64, begin_call, binary, binary_constant, convert, decimal, declare_answer,
+    declare_argument, digits, end_call, global_to_generic, integer, ld, ld_param, local_to_generic,
+    mad_lo_u64, mov, mov_constant, mul_lo, parameter, ret, retval, st, st_param, sub, trap, whole,
+    word
 use RattleTrees.Node
 from RattleTrees.Node use op
-from RattleTrees.Proofs.Tree use node-bind, pure-bind
+from RattleTrees.Proofs.Tree use node-bind, node-root, pure-bind, root-node
 from RattleTrees.Tree use node, pure, ◌>>=◌
 from native.Bool use eqb
-from native.List use get_elem?, get_or
+from native.List use get_or
 from std.Bool use cond, false, false≢true, true
-from std.List use List, [], ◌∷◌
+from std.List use List, []
 from std.Logic use inl, inr
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use refl, subst, subst⁻¹, sym, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
 
 -- struct Line { slope: u32, start: u32 }
 abbrev declared : TypeId → Option TypeDefinition
@@ -76,15 +73,19 @@ mir = record {
   parameters = [ non_null, Syntax.int u32 ];
   result = Syntax.int u64;
   variables = [ Syntax.int u64, Syntax.int u64, Syntax.int u64, Syntax.int u64, Syntax.int u64,
-      Syntax.int u32, Syntax.int u32 ];
+      Syntax.int u32, Syntax.int u32, Syntax.raw_pointer, Syntax.int u64 ];
   body =
       assign 7 (line_field 0)
       ⨾ assign 4 (cast (Syntax.int u32) (Syntax.int u64) (copy 7))
       ⨾ assign 5 (cast (Syntax.int u32) (Syntax.int u64) (copy 1))
       ⨾ assign 3 (Syntax.binary (Syntax.mul strict) (Syntax.int u64) (copy 4) (copy 5))
+      ⨾ with_storage 9 (Syntax.int u64) (
+          store (deref (copy 9) (Syntax.int u64)) (copy 3)
+          ⨾ assign 10 (Syntax.load (deref (copy 9) (Syntax.int u64)))
+          ⨾ skip)
       ⨾ assign 8 (line_field 1)
       ⨾ assign 6 (cast (Syntax.int u32) (Syntax.int u64) (copy 8))
-      ⨾ assign 2 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 3) (copy 6))
+      ⨾ assign 2 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 10) (copy 6))
       ⨾ return (copy 2)
       ⨾ skip;
 }
@@ -94,75 +95,78 @@ code = record {
   name = "line";
   result = word b64;
   parameters = [ word b64, word b32 ];
-  frame = 0;
+  frame = 16;
   p_count = 0;
   rs_count = 0;
   r_count = 4;
-  rd_count = 15;
+  rd_count = 18;
   fd_count = 0;
-  body = [ ld_param (integer u64) 1 (parameter 0) whole,
-      ld_param (integer u32) 0 (parameter 1) whole, ld (integer u32) 1 1 0, convert u64 u32 4 1,
-      convert u64 u32 5 0, binary (arithmetic mul_lo u64) 13 4 5, mov b64 3 13,
-      ld (integer u32) 2 1 4, convert u64 u32 6 2, binary (arithmetic add u64) 14 3 6, mov b64 2 14,
-      st_param (integer u64) 2 retval whole, ret ];
+  body = [ address_of_frame 15, local_to_generic 15 15,
+      ld_param (integer u64) 1 (parameter 0) whole, ld_param (integer u32) 0 (parameter 1) whole,
+      ld (integer u32) 1 1 0, convert u64 u32 4 1, convert u64 u32 5 0,
+      binary (arithmetic mul_lo u64) 13 4 5, mov b64 3 13,
+      binary_constant (arithmetic add u64) 16 15 (decimal 8), st (integer u64) 3 16 0,
+      ld (integer u64) 17 16 0, ld (integer u32) 2 1 4, convert u64 u32 6 2,
+      binary (arithmetic add u64) 14 17 6, mov b64 2 14, st_param (integer u64) 2 retval whole,
+      ret ];
 }
 
+-- The last is the frame's address, which is no local of MIR.
 abbrev places : Places
 places = [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2),
     single (an_integer u64, 3), single (an_integer u64, 4), single (an_integer u64, 5),
-    single (an_integer u64, 6), single (an_integer u32, 1), single (an_integer u32, 2) ]
+    single (an_integer u64, 6), single (an_integer u32, 1), single (an_integer u32, 2),
+    single (a_pointer, 16), single (an_integer u64, 17), single (a_pointer, 15) ]
 
 -- const TABLE: &[u64; 2] = &[7, 100], whose static has the number 9.
-abbrev after_found : Syntax.Body
-after_found =
-    assign 5
-      (Syntax.load (Syntax.element_of (deref (copy 3) (Syntax.array (Syntax.int u64) 2)) (copy 4)))
-    ⨾ assign 6 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 2) (copy 5))
-    ⨾ return (copy 6)
-    ⨾ skip
-
-abbrev after_line : Syntax.Body
-after_line =
-    assign 4 (
-      Syntax.binary (Syntax.sub strict) (Syntax.int u64) (copy 2)
-        (Syntax.constant (Syntax.int u64) 42))
-    ⨾ assign 3 (Syntax.static_pointer 9)
-    ⨾ after_found
-
--- It calls `line`, and then does the rest.
-abbrev calling : (rest : Syntax.Body) → Syntax.Function
-calling rest = record {
+abbrev outer_mir : Syntax.Function
+outer_mir = record {
   generics = record { parameter_count = 0; terms = [] };
   parameters = [ non_null, Syntax.int u32 ];
   result = Syntax.int u64;
-  variables =
-      [ Syntax.int u64, Syntax.raw_pointer, Syntax.int u64, Syntax.int u64, Syntax.int u64 ];
-  body = Syntax.call 2 (Syntax.function 7 []) [ copy 0, copy 1 ] ⨾ rest;
+  variables = [ Syntax.int u64, Syntax.raw_pointer, Syntax.int u64, Syntax.int u64, Syntax.int u64,
+      Syntax.raw_pointer, Syntax.int u32, Syntax.int u64, Syntax.int u64 ];
+  body =
+      with_storage 7 (Syntax.int u32) (
+        store (deref (copy 7) (Syntax.int u32)) (copy 1)
+        ⨾ Syntax.call 2 (Syntax.function 7 []) [ copy 0, copy 1 ]
+        ⨾ assign 8 (Syntax.load (deref (copy 7) (Syntax.int u32)))
+        ⨾ skip)
+      ⨾ assign 9 (cast (Syntax.int u32) (Syntax.int u64) (copy 8))
+      ⨾ assign 4 (
+          Syntax.binary (Syntax.sub strict) (Syntax.int u64) (copy 2)
+            (Syntax.constant (Syntax.int u64) 42))
+      ⨾ assign 3 (Syntax.static_pointer 9)
+      ⨾ assign 5 (
+          Syntax.load
+            (Syntax.element_of (deref (copy 3) (Syntax.array (Syntax.int u64) 2)) (copy 4)))
+      ⨾ assign 6 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 2) (copy 5))
+      ⨾ assign 10 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 6) (copy 9))
+      ⨾ return (copy 10)
+      ⨾ skip;
 }
-
-abbrev outer_mir : Syntax.Function
-outer_mir = calling after_line
 
 abbrev outer_code : Function
 outer_code = record {
   name = "outer";
   result = word b64;
   parameters = [ word b64, word b32 ];
-  frame = 0;
+  frame = 16;
   p_count = 0;
   rs_count = 0;
-  r_count = 1;
-  rd_count = 9;
+  r_count = 2;
+  rd_count = 13;
   fd_count = 0;
-  body = [ ld_param (integer u64) 1 (parameter 0) whole,
-      ld_param (integer u32) 0 (parameter 1) whole, begin_call, declare_argument 0 (word b64),
-      st_param (integer u64) 1 (argument 0) whole, declare_argument 1 (word b32),
-      st_param (integer u32) 0 (argument 1) whole, declare_answer (word b64),
-      Instruction.call "line" 2, ld_param (integer u64) 2 answer whole, end_call,
-      mov_constant b64 8 (digits 42), binary (arithmetic sub u64) 4 2 8,
-      address_of_global 3 "table", global_to_generic 3 3, mad_lo_u64 6 4 8 3,
-      ld (integer u64) 5 6 0, binary (arithmetic add u64) 7 2 5,
-      st_param (integer u64) 7 retval whole, ret ];
+  body = [ address_of_frame 9, local_to_generic 9 9, ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u32) 0 (parameter 1) whole,
+      binary_constant (arithmetic add u64) 10 9 (decimal 4), st (integer u32) 0 10 0, begin_call,
+      declare_argument 0 (word b64), st_param (integer u64) 1 (argument 0) whole,
+      declare_argument 1 (word b32), st_param (integer u32) 0 (argument 1) whole,
+      declare_answer (word b64), Instruction.call "line" 2, ld_param (integer u64) 2 answer whole,
+      end_call, ld (integer u32) 1 10 0, convert u64 u32 11 1, mov_constant b64 8 (digits 42),
+      binary (arithmetic sub u64) 4 2 8, address_of_global 3 "table", global_to_generic 3 3,
+      mad_lo_u64 6 4 8 3, ld (integer u64) 5 6 0, binary (arithmetic add u64) 7 2 5,
+      binary (arithmetic add u64) 12 7 11, st_param (integer u64) 12 retval whole, ret ];
 }
 
 abbrev parts : List Part
@@ -174,7 +178,8 @@ parts = [
 abbrev hints : List Places
 hints = [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2),
       single (a_pointer, 3), single (an_integer u64, 4), single (an_integer u64, 5),
-      single (an_integer u64, 7) ],
+      single (an_integer u64, 7), single (a_pointer, 10), single (an_integer u32, 1),
+      single (an_integer u64, 11), single (an_integer u64, 12), single (a_pointer, 9) ],
     places ]
 
 abbrev tables : List Table
@@ -327,7 +332,7 @@ start = record {
   steps = 0;
   cpu = record {
     registers = record {
-      now = record caller { pc = 0; parameters = given; frame = range 2048 0 };
+      now = record caller { pc = 0; parameters = given; frame = range 2048 16 };
       callers = [ caller ];
     };
     bytes = byte_at;
@@ -353,8 +358,7 @@ is_an_entry = record {
     passes = (outer_code, [ scalar non_null, scalar (Syntax.int u32) ], refl, refl, refl,
         ((integer u64, refl, refl, (8192, refl, omega, (context, refl, refl, (refl, refl)))),
           ((integer u32, refl, refl, (21, refl, omega, (pos 21, refl, refl, refl))), tt)),
-        (caller, [], refl), refl,
-        (omega, omega, refl, refl, λ address never. absurd (grind only never)),
+        (caller, [], refl), refl, (omega, omega, refl, refl, λ address inside. grind only inside),
         λ address on_stack _. grind only on_stack);
     stack_is_free = elim [
       | zero ↦ λ own never. absurd (none-ne-some own never)
@@ -422,187 +426,59 @@ applies = all_implement declared tables parts hints refl setting contains site s
 
 -- ## Both sides, by running them
 
--- What MIR returns, if it does no more than load, look for a table and call.
-data Gives (memory : Memory) : Computation → Value → Type 0 where
-  returns : {value : Value} → Gives memory (pure value) value
-  reserves : {room : Room} {next : Computation} {value : Value}
-      → Gives memory next value
-      → Gives memory (node (op (inl (reserve room)) λ _. next)) value
-  loads :
-      {pointer : Pointer} {size align : ℕ} {next : Bytes → Computation} {loaded : Bytes}
-      {value : Value}
-      → load_bytes memory pointer size align ≡ done loaded
-      → Gives memory (next loaded) value
-      → Gives memory (node (op (inl (on_memory (load pointer size align))) next)) value
-  finds : {id : StaticId} {next : Pointer → Computation} {pointer : Pointer} {value : Value}
-      → perform_memory x86_64 (find_static id) tt memory ≡ done (pointer, memory)
-      → Gives memory (next pointer) value
-      → Gives memory (node (op (inl (on_memory (find_static id))) next)) value
-  calls : {invocation : Invocation} {next : Value → Computation} {answer value : Value}
-      → Gives memory (enter (program_in setting) invocation) answer
-      → Gives memory (next answer) value
-      → Gives memory (node (op (inr invocation) next)) value
+-- MIR returns this value, if it does no more than use memory and call. A new block goes where the proof says.
+data Gives (value : Value) : Memory → Computation → Type 0 where
+  returns : {memory : Memory} → Gives value memory (pure value)
+  reserves : {memory : Memory} {room : Room} {next : Unit {0} → Computation}
+      → Gives value memory (next tt)
+      → Gives value memory (node (op (inl (reserve room)) next))
+  performs :
+      {memory after : Memory} {o : MemoryOp} {next : MemoryAnswer o → Computation}
+      {reply : MemoryAnswer o} (choice : MemoryChoice o)
+      → perform_memory x86_64 o choice memory ≡ done (reply, after)
+      → Gives value after (next reply)
+      → Gives value memory (node (op (inl (on_memory o)) next))
+  calls : {memory : Memory} {invocation : Invocation} {next : Value → Computation}
+      → Gives value memory (enter (program_in setting) invocation >>= next)
+      → Gives value memory (node (op (inr invocation) next))
 
-abbrev context_here : Context
-context_here = record {
-  declarations = setting.program.declarations;
-  environment = [ some (instance_of 5 no_args) ];
-}
-
-abbrev finish : Flow → Computation
-finish flow = or_fault (returned_value context_here mir.result flow)
-
--- MIR once a load into this local has answered.
-abbrev continues : (to : Syntax.Local) (rest : Syntax.Body) → Locals → Bytes → Computation
-continues to rest locals loaded =
-    or_fault (bind (read_digits 4 loaded) λ n. some (int u32 (from_bits u32 n)))
-    >>= finish_with context_here (Syntax.local_types mir) locals to
-    >>= and_then (run_body context_here (Syntax.local_types mir) rest)
-    >>= finish
-
-abbrev after_second : Syntax.Body
-after_second =
-    assign 6 (cast (Syntax.int u32) (Syntax.int u64) (copy 8))
-    ⨾ assign 2 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 3) (copy 6))
-    ⨾ return (copy 2)
-    ⨾ skip
-
-abbrev after_first : Syntax.Body
-after_first =
-    assign 4 (cast (Syntax.int u32) (Syntax.int u64) (copy 7))
-    ⨾ assign 5 (cast (Syntax.int u32) (Syntax.int u64) (copy 1))
-    ⨾ assign 3 (Syntax.binary (Syntax.mul strict) (Syntax.int u64) (copy 4) (copy 5))
-    ⨾ assign 8 (line_field 1)
-    ⨾ after_second
-
-abbrev at_first : Locals
-at_first = get_elem? site.arguments
-
-abbrev at_second : Locals
-at_second =
-    update
-      (update (update (update at_first 7 (int u32 (pos 2))) 4 (int u64 (pos 2))) 5
-        (int u64 (pos 21)))
-      3 (int u64 (pos 42))
-
-abbrev loaded_at : (address : ℕ) → Bytes
-loaded_at address = overwrite (range 0 4) (from_offset address block.contents) λ _. uninit
-
--- `line` once its frame is reserved.
-abbrev entered : Computation
-entered = do
-  own ← or_fault (context_of setting.program.declarations mir [])
-  cond (goes_on own mir site.arguments site.result_type)
-      (or_fault (check_result own mir site.result_type) >>= λ _.
-        run_function own mir site.arguments)
-      (aborting Syntax.type_overflow)
-
-loads_slope :
-    entered ≡ node (op (inl (on_memory (load context 4 4))) (continues 7 after_first at_first))
-loads_slope = simp (pure-bind, node-bind) refl
-
-loads_start :
-    continues 7 after_first at_first (loaded_at 8192)
-    ≡ node
-        (op (inl (on_memory (load (pointer_into 0 8196) 4 4))) (continues 8 after_second at_second))
-loads_start = simp (pure-bind, node-bind) refl
-
-gives_sum : continues 8 after_second at_second (loaded_at 8196) ≡ pure (int u64 (pos 43))
-gives_sum = simp pure-bind refl
-
-abbrev line_call : Invocation
-line_call = call (record { id = 7; generic_args = [] }) site.arguments site.result_type
-
-line_gives_43 : Gives memory (enter (program_in setting) line_call) (int u64 (pos 43))
-line_gives_43 =
-    let Is_43 : Computation → Type 0 = λ tree. Gives memory tree (int u64 (pos 43)) in
-    reserves (reserves (
-      subst⁻¹ Is_43 loads_slope (
-        loads {loaded = loaded_at 8192} refl (
-          subst⁻¹ Is_43 loads_start
-            (loads {loaded = loaded_at 8196} refl (subst⁻¹ Is_43 gives_sum returns))))))
-
--- `outer` once its frame is reserved, and once `line` has answered.
-abbrev outer_entered : (rest : Syntax.Body) → Computation
-outer_entered rest = do
-  own ← or_fault (context_of setting.program.declarations (calling rest) [])
-  cond (goes_on own (calling rest) site.arguments site.result_type)
-      (or_fault (check_result own (calling rest) site.result_type) >>= λ _.
-        run_function own (calling rest) site.arguments)
-      (aborting Syntax.type_overflow)
-
-abbrev outer_context : Context
-outer_context = record { declarations = setting.program.declarations; environment = [] }
-
-abbrev outer_finish : Flow → Computation
-outer_finish flow = or_fault (returned_value outer_context outer_mir.result flow)
-
-abbrev outer_then : (to : Syntax.Local) (rest : Syntax.Body) → Locals → Value → Computation
-outer_then to rest locals value =
-    finish_with outer_context (Syntax.local_types outer_mir) locals to value
-    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) rest)
-    >>= outer_finish
-
-abbrev after_answer : Locals
-after_answer = update (update at_first 2 (int u64 (pos 43))) 4 (int u64 (pos 1))
-
-abbrev at_load : Locals
-at_load = update after_answer 3 (ptr (pointer_into 1 16384))
-
-abbrev last : Syntax.Body
-last =
-    assign 6 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 2) (copy 5))
-    ⨾ return (copy 6)
-    ⨾ skip
-
--- `outer` once the table is found, and once its number is loaded.
-abbrev found : Pointer → Computation
-found pointer = outer_then 3 after_found after_answer (ptr pointer)
-
-abbrev loaded_number : Bytes → Computation
-loaded_number loaded =
-    or_fault (bind (read_digits 8 loaded) λ n. some (int u64 (from_bits u64 n)))
-    >>= finish_with outer_context (Syntax.local_types outer_mir) at_load 5
-    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) last)
-    >>= outer_finish
-
-abbrev table_at : (address : ℕ) → Bytes
-table_at address = overwrite (range 0 8) (from_offset address table.contents) λ _. uninit
-
-calls_line : (rest : Syntax.Body)
-    → outer_entered rest ≡ node (op (inr line_call) (outer_then 2 rest at_first))
-calls_line rest = simp (pure-bind, node-bind) refl
-
-finds_table :
-    outer_then 2 after_line at_first (int u64 (pos 43))
-    ≡ node (op (inl (on_memory (find_static 9))) found)
-finds_table = simp (pure-bind, node-bind) refl
-
-loads_table :
-    found (pointer_into 1 16384)
-    ≡ node (op (inl (on_memory (load (pointer_into 1 16392) 8 8))) loaded_number)
-loads_table = simp (pure-bind, node-bind) refl
-
-adds_100 : loaded_number (table_at 16392) ≡ pure (int u64 (pos 143))
-adds_100 = simp pure-bind refl
-
-mir_gives_143 :
-    Gives memory
+-- `outer` has its block at 67588, and `line` has its own at 67608.
+mir_gives_164 :
+    Gives
+      (int u64 (pos 164))
+      memory
       (enter (program_in setting) (call site.callee site.arguments site.result_type))
-      (int u64 (pos 143))
-mir_gives_143 =
-    let Is_143 : Computation → Type 0 = λ tree. Gives memory tree (int u64 (pos 143)) in
-    reserves (
-      subst⁻¹ Is_143 (calls_line after_line) (
-        calls line_gives_43 (
-          subst⁻¹ Is_143 finds_table (
-            finds {pointer = pointer_into 1 16384} refl (
-              subst⁻¹ Is_143 loads_table
-                (loads {loaded = table_at 16392} refl (subst⁻¹ Is_143 adds_100 returns)))))))
+mir_gives_164 = reserves (
+    simp (node-bind, pure-bind, root-node, node-root)
+      (performs 67588 refl (
+        simp (node-bind, pure-bind, root-node, node-root)
+          (performs tt refl (
+            calls (
+              simp (node-bind, pure-bind, root-node, node-root)
+                (reserves (reserves (
+                    performs tt refl (
+                      simp (node-bind, pure-bind, root-node, node-root)
+                        (performs 67608 refl (
+                          simp (node-bind, pure-bind, root-node, node-root)
+                            (performs tt refl (
+                              performs tt refl (
+                                simp (node-bind, pure-bind, root-node, node-root)
+                                  (performs tt refl (
+                                    performs tt refl (
+                                      simp (node-bind, pure-bind, root-node, node-root)
+                                        (performs tt refl (
+                                          simp (node-bind, pure-bind, root-node, node-root)
+                                            (performs tt refl (
+                                              performs tt refl (
+                                                simp (node-bind, pure-bind, root-node, node-root)
+                                                  (performs tt refl (
+                                                    simp
+                                                      (node-bind, pure-bind, root-node, node-root)
+                                                      returns)))))))))))))))))))))))))
 
--- Nothing here depends on what the model leaves open.
+-- Nothing here depends on what the model leaves open, but for where the frame of `line` is.
 abbrev unknown : Unknown
-unknown = record { window = caller; nan = 0 }
+unknown = record { window = record caller { frame = range 2064 16 }; nan = 0 }
 
 abbrev after : (count : ℕ) → Cpu Registers → Cpu Registers
 after zero cpu = cpu
@@ -611,11 +487,24 @@ after (suc count) cpu =
     after count
       (execute globals (file_of parts) unknown (get_or own.body cpu.registers.now.pc trap) cpu)
 
--- The 20 instructions of `outer` and the 13 of `line`.
-ptx_gives_143 :
-    (after 33 start.cpu).registers
-    ≡ record { now = given_back caller (stored (integer u64) 0 143 nothing); callers = [] }
-ptx_gives_143 = refl
+-- The 13th instruction is the call. The frame of `line` starts where that of `outer` ends.
+finds_room :
+    FindsRoom globals (file_of parts) (Instruction.call "line" 2) (after 13 start.cpu).registers
+finds_room = (code, refl, (omega, omega, refl, refl, λ address inside. grind only inside))
+
+is_above :
+    bottom globals start.cpu.registers.now + 16 ≡ bottom globals (after 13 start.cpu).registers.now
+is_above = refl
+
+-- The 27 instructions of `outer` and the 18 of `line`.
+ptx_gives_164 :
+    (after 45 start.cpu).registers
+    ≡ record { now = given_back caller (stored (integer u64) 0 164 nothing); callers = [] }
+ptx_gives_164 = refl
+
+-- What each function kept is still in its part of the stack: the index, and the product.
+keeps_both : ((after 45 start.cpu).bytes 67588 ≡ 21) × ((after 45 start.cpu).bytes 67608 ≡ 42)
+keeps_both = (refl, refl)
 
 -- How a `u128` crosses a call: 3 * 2 ^ 64 + 5 has 5 in its first eight bytes, and 3 in the next.
 pub a_wide_value : (encoding : Encoding) (declarations : Declarations)
