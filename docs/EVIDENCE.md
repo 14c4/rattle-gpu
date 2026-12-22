@@ -657,8 +657,10 @@ ALL 39 PASS
   instruction of the proof's model but `trap` is in the code that runs. This tests the function as a whole, after the
   driver has compiled it, and not each instruction by itself. So it is one point of agreement between the model and
   hardware, and doesn't validate the model.
-- **Time:** the ray tracer at 320x240 took 80.5 s, against 55.7 s in E18. `golden/pixel.ptx`, the dump, the launcher and the
-  driver's version are the same in both, so the cause is outside of this repository's files. It is unknown.
+- **Time:** the ray tracer at 320x240 took 80.5 s, against 55.7 s in E18, from the same `golden/pixel.ptx`, dump, launcher and
+  driver version. Other applications were open during that run. A rerun five minutes later, at the same commit, passed all
+  39 again and took 60.4 s, and 3.5 s at 64x48, as in E18. So the slowdown came from the machine, and the other
+  applications are the likely cause. Times from this script are only good to compare on an idle GPU.
 
 HMM and other GPUs are still open.
 
