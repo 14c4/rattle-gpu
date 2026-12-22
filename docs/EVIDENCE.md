@@ -1144,11 +1144,48 @@ changed bytes in `blend` are accepted, since they mean the same. `tests/refineme
 
 About 0.4 s of each is AnTT starting.
 
-**For the next run on a GPU.** `golden/kernels` has three new kernels, which test C25 with each operation by itself. They read 32 values from memory: NaNs of five patterns, infinities, zeros, subnormals, the largest and
+**For a run on a GPU.** `golden/kernels` has three new kernels, which test C25 with each operation by itself. They read 32 values from memory: NaNs of five patterns, infinities, zeros, subnormals, the largest and
 least normal numbers, and others whose results have to be rounded. `float_edges` has `+`, `-`, `*`, `/` of all 1,024 pairs, and roots. `fused_edges` has `mul_add` of all 4,096 triples of the first 16. In
 these two any NaN equals any other. `float_bits` gives bits, as `u64`, so a NaN's have to be kept: by a load, by calls that pass a float or a struct of two, by the way to bits and back, by
-negation and by `abs`. The CPU, the interpreter and the simulator agree on all of them. **They haven't run on a GPU yet,** and neither have `blend` and `slope`.
+negation and by `abs`. The CPU, the interpreter and the simulator agree on all of them. They have since run on a GPU, and so have `blend` and `slope` (E33).
 
 **Not covered:** `f32`, comparisons and conversions of floats, branches, loops, frames, stores and the `.entry`. `golden/pixel.ptx` hasn't changed.
 
 Rerun: `scripts/check.sh`, whose last lines have these results, or `tests/refinement/survey.py` for the 88 functions alone
+
+## E33. The eighth run on a GPU: all 54 tests pass, with each float operation by itself
+
+`scripts/gpu_test.sh` at commit `f38cc89`, on the machine of E16. The project's owner ran it. All 54 tests passed: the 49 of E31, and the five that
+E32 added. No other PTX in `golden/` has changed since E31. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T07:24Z
+commit  f38cc89
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  float_bits                   PASS  0.000 s
+  float_edges                  PASS  0.000 s
+  fused_edges                  PASS  0.000 s
+  blend, proved                PASS  0.000 s
+  slope, proved                PASS  0.000 s
+  ray tracer 64x48             PASS  2.477 s
+  ray tracer 320x240           PASS  15.446 s
+  ray tracer 64x48, managed    PASS  2.512 s
+
+ALL 54 PASS
+```
+
+- **The float operations do what the PTX model says, on these inputs.** `+`, `-`, `*` and `/` of 1,024 pairs, 32 roots and `mul_add` of 4,096 triples gave the CPU's
+  bits wherever the result is a number, among them subnormals, signed zeros and values that had to be rounded. Where it is a NaN, the GPU gave a NaN too. Which one
+  isn't compared, and the proofs assume nothing of it.
+- **A NaN's bits are kept,** for the five patterns of `float_bits`, signaling ones too: by a load, by calls, by the way to bits and back, and by negation and `abs`, which change
+  only the sign. The driver compiles the PTX and may drop a call or a move, so this is about each kernel as a whole.
+- **What it doesn't show.** It is a test on chosen values and one GPU, so C25 is still assumed for all others. No test here looks at the bits of a NaN that is written to memory as a float, by
+  `st.f64`. The PTX model has no such instruction yet, so no proof rests on it.
+- `blend` and `slope` gave the CPU's bytes for one context and 1,024 indices each. The proved functions of the pixel kernel ran only as parts of the ray tracer, whose bytes are all right.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
