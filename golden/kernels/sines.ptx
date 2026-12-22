@@ -238,10 +238,10 @@
 // kernels::sines
 .func (.param .align 8 .b8 retval[16]) f_kernels__sines_0(.param .b64 p0, .param .b32 p1)
 {
-    .local .align 16 .b8 __frame[48];
+    .local .align 16 .b8 __frame[32];
     .reg .b32 %r<2>;
-    .reg .b64 %rd<21>;
-    .reg .f64 %fd<3>;
+    .reg .b64 %rd<19>;
+    .reg .f64 %fd<5>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
@@ -250,9 +250,9 @@
     cvta.global.u64 %rd10, %rd10;
     mov.b64 %rd2, %rd10;
     cvt.u64.u32 %rd3, %r0;
-    st.u64 [%rd0+32], %rd2;
+    st.u64 [%rd0+16], %rd2;
     mov.b64 %rd11, 0x0000021700000019;
-    st.u64 [%rd0+40], %rd11;
+    st.u64 [%rd0+24], %rd11;
     mov.b64 %rd12, 0x0000000000000010;
     {
     .param .b64 a0;
@@ -260,34 +260,32 @@
     .param .b64 a1;
     st.param.b64 [a1], %rd12;
     .param .align 8 .b8 a2[16];
-    ld.u64 %rd13, [%rd0+32];
+    ld.u64 %rd13, [%rd0+16];
     st.param.u64 [a2], %rd13;
-    ld.u64 %rd14, [%rd0+40];
+    ld.u64 %rd14, [%rd0+24];
     st.param.u64 [a2+8], %rd14;
     call f_core__slice__check_bound_1, (a0, a1, a2);
     }
     mad.lo.u64 %rd15, %rd3, 8, %rd1;
     add.u64 %rd16, %rd15, 0;
     mov.b64 %rd8, %rd16;
-    ld.f64 %fd2, [%rd8];
+    ld.f64 %fd4, [%rd8];
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd4;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__trig__impl_f64__sin_cos_2, (a0);
-    ld.param.u64 %rd17, [r];
-    st.u64 [%rd0+16], %rd17;
-    ld.param.u64 %rd18, [r+8];
-    st.u64 [%rd0+24], %rd18;
+    ld.param.f64 %fd2, [r];
+    ld.param.f64 %fd3, [r+8];
     }
-    ld.f64 %fd0, [%rd0+16];
-    ld.f64 %fd1, [%rd0+24];
+    mov.f64 %fd0, %fd2;
+    mov.f64 %fd1, %fd3;
     st.f64 [%rd0], %fd0;
     st.f64 [%rd0+8], %fd1;
-    ld.u64 %rd19, [%rd0];
-    st.param.u64 [retval], %rd19;
-    ld.u64 %rd20, [%rd0+8];
-    st.param.u64 [retval+8], %rd20;
+    ld.u64 %rd17, [%rd0];
+    st.param.u64 [retval], %rd17;
+    ld.u64 %rd18, [%rd0+8];
+    st.param.u64 [retval+8], %rd18;
     ret;
     trap;
     ret;
@@ -333,106 +331,86 @@ $L2:
 // core::num::elementary::trig::impl-f64::sin_cos
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__trig__impl_f64__sin_cos_2(.param .f64 p0)
 {
-    .local .align 16 .b8 __frame[80];
     .reg .b32 %r<5>;
-    .reg .b64 %rd<26>;
-    .reg .f64 %fd<14>;
+    .reg .b64 %rd<8>;
+    .reg .f64 %fd<22>;
     .reg .pred %p<4>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
     ld.param.f64 %fd0, [p0];
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_f64__abs_4, (a0);
-    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd3, [r];
     }
-    mov.f64 %fd11, 0d3fd0000000000000;
-    setp.ge.f64 %p0, %fd1, %fd11;
+    mov.f64 %fd19, 0d3fd0000000000000;
+    setp.ge.f64 %p0, %fd3, %fd19;
     selp.b32 %r3, 1, 0, %p0;
     mov.b32 %r0, %r3;
     setp.ne.u32 %p1, %r0, 0;
     @!%p1 bra $L1;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd3;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__trig__split_5, (a0);
-    ld.param.u64 %rd7, [r];
-    st.u64 [%rd0+16], %rd7;
-    ld.param.u64 %rd8, [r+8];
-    st.u64 [%rd0+24], %rd8;
-    ld.param.u64 %rd9, [r+16];
-    st.u64 [%rd0+32], %rd9;
+    ld.param.u64 %rd1, [r+16];
+    ld.param.f64 %fd4, [r];
+    ld.param.f64 %fd5, [r+8];
     }
     {
     .param .align 8 .b8 a0[24];
-    ld.u64 %rd10, [%rd0+16];
-    st.param.u64 [a0], %rd10;
-    ld.u64 %rd11, [%rd0+24];
-    st.param.u64 [a0+8], %rd11;
-    ld.u64 %rd12, [%rd0+32];
-    st.param.u64 [a0+16], %rd12;
+    st.param.u64 [a0+16], %rd1;
+    st.param.f64 [a0], %fd4;
+    st.param.f64 [a0+8], %fd5;
     .param .f64 a1;
     st.param.f64 [a1], %fd0;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__trig__signed_sine_6, (a0, a1);
-    ld.param.u64 %rd13, [r];
-    st.u64 [%rd0+40], %rd13;
-    ld.param.u64 %rd14, [r+8];
-    st.u64 [%rd0+48], %rd14;
+    ld.param.f64 %fd8, [r];
+    ld.param.f64 %fd9, [r+8];
     }
     {
     .param .align 8 .b8 a0[16];
-    ld.u64 %rd15, [%rd0+40];
-    st.param.u64 [a0], %rd15;
-    ld.u64 %rd16, [%rd0+48];
-    st.param.u64 [a0+8], %rd16;
+    st.param.f64 [a0], %fd8;
+    st.param.f64 [a0+8], %fd9;
     .param .f64 r;
     call (r), f_core__num__elementary__common__rounded_7, (a0);
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd7, [r];
     }
-    mov.f64 %fd2, %fd3;
+    mov.f64 %fd6, %fd7;
     {
     .param .align 8 .b8 a0[24];
-    ld.u64 %rd17, [%rd0+16];
-    st.param.u64 [a0], %rd17;
-    ld.u64 %rd18, [%rd0+24];
-    st.param.u64 [a0+8], %rd18;
-    ld.u64 %rd19, [%rd0+32];
-    st.param.u64 [a0+16], %rd19;
+    st.param.u64 [a0+16], %rd1;
+    st.param.f64 [a0], %fd4;
+    st.param.f64 [a0+8], %fd5;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__trig__cosine_8, (a0);
-    ld.param.u64 %rd20, [r];
-    st.u64 [%rd0+56], %rd20;
-    ld.param.u64 %rd21, [r+8];
-    st.u64 [%rd0+64], %rd21;
+    ld.param.f64 %fd12, [r];
+    ld.param.f64 %fd13, [r+8];
     }
     {
     .param .align 8 .b8 a0[16];
-    ld.u64 %rd22, [%rd0+56];
-    st.param.u64 [a0], %rd22;
-    ld.u64 %rd23, [%rd0+64];
-    st.param.u64 [a0+8], %rd23;
+    st.param.f64 [a0], %fd12;
+    st.param.f64 [a0+8], %fd13;
     .param .f64 r;
     call (r), f_core__num__elementary__common__rounded_7, (a0);
-    ld.param.f64 %fd5, [r];
+    ld.param.f64 %fd11, [r];
     }
-    mov.f64 %fd4, %fd5;
-    st.f64 [%rd0], %fd2;
-    st.f64 [%rd0+8], %fd4;
+    mov.f64 %fd10, %fd11;
+    mov.f64 %fd1, %fd6;
+    mov.f64 %fd2, %fd10;
     bra $L2;
 $L1:
-    mov.f64 %fd12, 0d3e30000000000000;
-    setp.lt.f64 %p2, %fd1, %fd12;
+    mov.f64 %fd20, 0d3e30000000000000;
+    setp.lt.f64 %p2, %fd3, %fd20;
     selp.b32 %r4, 1, 0, %p2;
     mov.b32 %r1, %r4;
     setp.ne.u32 %p3, %r1, 0;
     @!%p3 bra $L3;
-    st.f64 [%rd0], %fd0;
-    mov.f64 %fd13, 0d3ff0000000000000;
-    st.f64 [%rd0+8], %fd13;
+    mov.f64 %fd1, %fd0;
+    mov.f64 %fd21, 0d3ff0000000000000;
+    mov.f64 %fd2, %fd21;
     bra $L4;
 $L3:
     {
@@ -440,32 +418,30 @@ $L3:
     st.param.f64 [a0], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
-    ld.param.f64 %fd6, [r];
+    ld.param.f64 %fd14, [r];
     }
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd6;
+    st.param.f64 [a0], %fd14;
     .param .f64 r;
     call (r), f_core__num__elementary__trig__small_sin_10, (a0);
-    ld.param.f64 %fd8, [r];
+    ld.param.f64 %fd16, [r];
     }
-    mov.f64 %fd7, %fd8;
+    mov.f64 %fd15, %fd16;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd6;
+    st.param.f64 [a0], %fd14;
     .param .f64 r;
     call (r), f_core__num__elementary__trig__small_cos_11, (a0);
-    ld.param.f64 %fd10, [r];
+    ld.param.f64 %fd18, [r];
     }
-    mov.f64 %fd9, %fd10;
-    st.f64 [%rd0], %fd7;
-    st.f64 [%rd0+8], %fd9;
+    mov.f64 %fd17, %fd18;
+    mov.f64 %fd1, %fd15;
+    mov.f64 %fd2, %fd17;
 $L4:
 $L2:
-    ld.u64 %rd24, [%rd0];
-    st.param.u64 [retval], %rd24;
-    ld.u64 %rd25, [%rd0+8];
-    st.param.u64 [retval+8], %rd25;
+    st.param.f64 [retval], %fd1;
+    st.param.f64 [retval+8], %fd2;
     ret;
     trap;
     ret;
@@ -474,9 +450,9 @@ $L2:
 // core::slice::out_of_bounds
 .func f_core__slice__out_of_bounds_3(.param .align 8 .b8 p0[16])
 {
-    .local .align 16 .b8 __frame[48];
+    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<10>;
+    .reg .b64 %rd<14>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.u64 %rd1, [p0];
@@ -508,57 +484,51 @@ $L2:
 // core::num::elementary::trig::split
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__trig__split_5(.param .f64 p0)
 {
-    .local .align 16 .b8 __frame[144];
+    .local .align 16 .b8 __frame[32];
     .reg .b32 %r<7>;
-    .reg .b64 %rd<43>;
-    .reg .f64 %fd<7>;
+    .reg .b64 %rd<22>;
+    .reg .f64 %fd<17>;
     .reg .pred %p<6>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.f64 %fd0, [p0];
-    mov.f64 %fd5, 0d4197d78400000000;
-    setp.lt.f64 %p0, %fd0, %fd5;
+    mov.f64 %fd15, 0d4197d78400000000;
+    setp.lt.f64 %p0, %fd0, %fd15;
     selp.b32 %r4, 1, 0, %p0;
     mov.b32 %r0, %r4;
     setp.ne.u32 %p1, %r0, 0;
     @!%p1 bra $L1;
-    add.u64 %rd2, %rd0, 112;
+    add.u64 %rd3, %rd0, 0;
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
-    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd5, [r];
     }
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd5;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__trig__nearest_mark_12, (a0);
-    ld.param.u64 %rd12, [r];
-    st.u64 [%rd0+40], %rd12;
-    ld.param.u64 %rd13, [r+8];
-    st.u64 [%rd0+48], %rd13;
-    ld.param.u64 %rd14, [r+16];
-    st.u64 [%rd0+56], %rd14;
+    ld.param.u64 %rd4, [r+16];
+    ld.param.f64 %fd6, [r];
+    ld.param.f64 %fd7, [r+8];
     }
-    ld.u64 %rd15, [%rd0+40];
-    st.u64 [%rd2], %rd15;
-    ld.u64 %rd16, [%rd0+48];
-    st.u64 [%rd2+8], %rd16;
-    ld.u64 %rd17, [%rd0+56];
-    st.u64 [%rd2+16], %rd17;
-    ld.f64 %fd4, [%rd2];
-    mov.b64 %rd18, %fd4;
-    and.b64 %rd18, %rd18, 0x7fffffffffffffff;
-    mov.b64 %fd6, %rd18;
-    mov.f64 %fd2, %fd6;
+    st.u64 [%rd3+16], %rd4;
+    st.f64 [%rd3], %fd6;
+    st.f64 [%rd3+8], %fd7;
+    ld.f64 %fd10, [%rd3];
+    mov.b64 %rd16, %fd10;
+    and.b64 %rd16, %rd16, 0x7fffffffffffffff;
+    mov.b64 %fd16, %rd16;
+    mov.f64 %fd8, %fd16;
     {
     .param .f64 r;
     call (r), f_core__num__elementary__trig__CLOSE_13, ();
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd9, [r];
     }
-    setp.ge.f64 %p2, %fd2, %fd3;
+    setp.ge.f64 %p2, %fd8, %fd9;
     selp.b32 %r5, 1, 0, %p2;
     mov.b32 %r1, %r5;
     setp.ne.u32 %p3, %r1, 0;
@@ -569,12 +539,12 @@ $L7:
 $L8:
     bra $L5;
 $L6:
-    ld.u64 %rd4, [%rd2+16];
-    mov.b64 %rd19, 0x0000000000000020;
-    rem.u64 %rd20, %rd4, %rd19;
-    mov.b64 %rd3, %rd20;
-    mov.b64 %rd21, 0x0000000000000000;
-    setp.ne.u64 %p4, %rd3, %rd21;
+    ld.u64 %rd6, [%rd3+16];
+    mov.b64 %rd17, 0x0000000000000020;
+    rem.u64 %rd18, %rd6, %rd17;
+    mov.b64 %rd5, %rd18;
+    mov.b64 %rd19, 0x0000000000000000;
+    setp.ne.u64 %p4, %rd5, %rd19;
     selp.b32 %r6, 1, 0, %p4;
     mov.b32 %r2, %r6;
     setp.ne.u32 %p5, %r2, 0;
@@ -584,18 +554,12 @@ $L9:
     bra $L4;
 $L10:
 $L5:
-    ld.u64 %rd22, [%rd2];
-    st.u64 [%rd0+64], %rd22;
-    ld.u64 %rd23, [%rd2+8];
-    st.u64 [%rd0+72], %rd23;
-    ld.u64 %rd24, [%rd2+16];
-    st.u64 [%rd0+80], %rd24;
-    ld.u64 %rd25, [%rd0+64];
-    st.param.u64 [retval], %rd25;
-    ld.u64 %rd26, [%rd0+72];
-    st.param.u64 [retval+8], %rd26;
-    ld.u64 %rd27, [%rd0+80];
-    st.param.u64 [retval+16], %rd27;
+    ld.u64 %rd7, [%rd3+16];
+    ld.f64 %fd11, [%rd3];
+    ld.f64 %fd12, [%rd3+8];
+    st.param.u64 [retval+16], %rd7;
+    st.param.f64 [retval], %fd11;
+    st.param.f64 [retval+8], %fd12;
     ret;
 $L4:
 $L3:
@@ -607,44 +571,31 @@ $L2:
     st.param.f64 [a0], %fd0;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__quarter_turns__reduce_14, (a0);
-    ld.param.u64 %rd28, [r];
-    st.u64 [%rd0+88], %rd28;
-    ld.param.u64 %rd29, [r+8];
-    st.u64 [%rd0+96], %rd29;
-    ld.param.u64 %rd30, [r+16];
-    st.u64 [%rd0+104], %rd30;
+    ld.param.u64 %rd8, [r];
+    ld.param.f64 %fd13, [r+8];
+    ld.param.f64 %fd14, [r+16];
     }
-    ld.u64 %rd1, [%rd0+88];
-    ld.u64 %rd31, [%rd0+96];
-    st.u64 [%rd0+24], %rd31;
-    ld.u64 %rd32, [%rd0+104];
-    st.u64 [%rd0+32], %rd32;
-    mov.b64 %rd33, 0x0000000000000020;
-    mul.lo.u64 %rd34, %rd1, %rd33;
-    mov.b64 %rd5, %rd34;
+    mov.b64 %rd2, %rd8;
+    mov.f64 %fd3, %fd13;
+    mov.f64 %fd4, %fd14;
+    mov.b64 %rd20, 0x0000000000000020;
+    mul.lo.u64 %rd21, %rd2, %rd20;
+    mov.b64 %rd9, %rd21;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd5;
+    st.param.b64 [a0], %rd9;
     .param .align 8 .b8 a1[16];
-    ld.u64 %rd35, [%rd0+24];
-    st.param.u64 [a1], %rd35;
-    ld.u64 %rd36, [%rd0+32];
-    st.param.u64 [a1+8], %rd36;
+    st.param.f64 [a1], %fd3;
+    st.param.f64 [a1+8], %fd4;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__trig__split_further_15, (a0, a1);
-    ld.param.u64 %rd37, [r];
-    st.u64 [%rd0], %rd37;
-    ld.param.u64 %rd38, [r+8];
-    st.u64 [%rd0+8], %rd38;
-    ld.param.u64 %rd39, [r+16];
-    st.u64 [%rd0+16], %rd39;
+    ld.param.u64 %rd1, [r+16];
+    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd2, [r+8];
     }
-    ld.u64 %rd40, [%rd0];
-    st.param.u64 [retval], %rd40;
-    ld.u64 %rd41, [%rd0+8];
-    st.param.u64 [retval+8], %rd41;
-    ld.u64 %rd42, [%rd0+16];
-    st.param.u64 [retval+16], %rd42;
+    st.param.u64 [retval+16], %rd1;
+    st.param.f64 [retval], %fd1;
+    st.param.f64 [retval+8], %fd2;
     ret;
     trap;
     ret;
@@ -653,63 +604,46 @@ $L2:
 // core::num::elementary::trig::signed_sine
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__trig__signed_sine_6(.param .align 8 .b8 p0[24], .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[80];
     .reg .b32 %r<2>;
-    .reg .b64 %rd<30>;
-    .reg .f64 %fd<1>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
-    ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
-    ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.param.u64 %rd3, [p0+16];
-    st.u64 [%rd0+16], %rd3;
-    ld.param.f64 %fd0, [p1];
-    ld.u64 %rd5, [%rd0+16];
+    .reg .b64 %rd<18>;
+    .reg .f64 %fd<9>;
+    ld.param.u64 %rd1, [p0+16];
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p0+8];
+    ld.param.f64 %fd2, [p1];
+    mov.b64 %rd4, %rd1;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd0;
+    st.param.f64 [a0], %fd2;
     .param .b64 r;
     call (r), f_core__num__impl_f64__to_bits_16, (a0);
-    ld.param.b64 %rd8, [r];
+    ld.param.b64 %rd7, [r];
     }
     mov.b32 %r1, 0x0000003f;
-    shr.u64 %rd15, %rd8, %r1;
-    mov.b64 %rd7, %rd15;
-    mov.b64 %rd16, 0x0000000000000040;
-    mul.lo.u64 %rd17, %rd7, %rd16;
-    mov.b64 %rd6, %rd17;
-    add.u64 %rd18, %rd5, %rd6;
-    mov.b64 %rd4, %rd18;
-    ld.u64 %rd19, [%rd0];
-    st.u64 [%rd0+64], %rd19;
-    ld.u64 %rd20, [%rd0+8];
-    st.u64 [%rd0+72], %rd20;
-    st.u64 [%rd0+56], %rd4;
-    ld.u64 %rd21, [%rd0+64];
-    st.u64 [%rd0+40], %rd21;
-    ld.u64 %rd22, [%rd0+72];
-    st.u64 [%rd0+48], %rd22;
+    shr.u64 %rd14, %rd7, %r1;
+    mov.b64 %rd6, %rd14;
+    mov.b64 %rd15, 0x0000000000000040;
+    mul.lo.u64 %rd16, %rd6, %rd15;
+    mov.b64 %rd5, %rd16;
+    add.u64 %rd17, %rd4, %rd5;
+    mov.b64 %rd3, %rd17;
+    mov.f64 %fd7, %fd0;
+    mov.f64 %fd8, %fd1;
+    mov.b64 %rd2, %rd3;
+    mov.f64 %fd5, %fd7;
+    mov.f64 %fd6, %fd8;
     {
     .param .align 8 .b8 a0[24];
-    ld.u64 %rd23, [%rd0+40];
-    st.param.u64 [a0], %rd23;
-    ld.u64 %rd24, [%rd0+48];
-    st.param.u64 [a0+8], %rd24;
-    ld.u64 %rd25, [%rd0+56];
-    st.param.u64 [a0+16], %rd25;
+    st.param.u64 [a0+16], %rd2;
+    st.param.f64 [a0], %fd5;
+    st.param.f64 [a0+8], %fd6;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__trig__sine_17, (a0);
-    ld.param.u64 %rd26, [r];
-    st.u64 [%rd0+24], %rd26;
-    ld.param.u64 %rd27, [r+8];
-    st.u64 [%rd0+32], %rd27;
+    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd4, [r+8];
     }
-    ld.u64 %rd28, [%rd0+24];
-    st.param.u64 [retval], %rd28;
-    ld.u64 %rd29, [%rd0+32];
-    st.param.u64 [retval+8], %rd29;
+    st.param.f64 [retval], %fd3;
+    st.param.f64 [retval+8], %fd4;
     ret;
     trap;
     ret;
@@ -718,21 +652,16 @@ $L2:
 // core::num::elementary::common::rounded
 .func (.param .f64 retval) f_core__num__elementary__common__rounded_7(.param .align 8 .b8 p0[16])
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<9>;
-    .reg .f64 %fd<4>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
-    ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
-    ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.f64 %fd1, [%rd0];
-    ld.f64 %fd2, [%rd0+8];
-    add.rn.f64 %fd3, %fd1, %fd2;
-    mov.f64 %fd0, %fd3;
-    st.param.f64 [retval], %fd0;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<6>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p0+8];
+    mov.f64 %fd3, %fd0;
+    mov.f64 %fd4, %fd1;
+    add.rn.f64 %fd5, %fd3, %fd4;
+    mov.f64 %fd2, %fd5;
+    st.param.f64 [retval], %fd2;
     ret;
     trap;
     ret;
@@ -741,49 +670,33 @@ $L2:
 // core::num::elementary::trig::cosine
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__trig__cosine_8(.param .align 8 .b8 p0[24])
 {
-    .local .align 16 .b8 __frame[80];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<25>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
-    ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
-    ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.param.u64 %rd3, [p0+16];
-    st.u64 [%rd0+16], %rd3;
-    ld.u64 %rd5, [%rd0+16];
-    mov.b64 %rd12, 0x0000000000000020;
-    add.u64 %rd13, %rd5, %rd12;
-    mov.b64 %rd4, %rd13;
-    ld.u64 %rd14, [%rd0];
-    st.u64 [%rd0+64], %rd14;
-    ld.u64 %rd15, [%rd0+8];
-    st.u64 [%rd0+72], %rd15;
-    st.u64 [%rd0+56], %rd4;
-    ld.u64 %rd16, [%rd0+64];
-    st.u64 [%rd0+40], %rd16;
-    ld.u64 %rd17, [%rd0+72];
-    st.u64 [%rd0+48], %rd17;
+    .reg .b64 %rd<13>;
+    .reg .f64 %fd<8>;
+    ld.param.u64 %rd1, [p0+16];
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p0+8];
+    mov.b64 %rd4, %rd1;
+    mov.b64 %rd11, 0x0000000000000020;
+    add.u64 %rd12, %rd4, %rd11;
+    mov.b64 %rd3, %rd12;
+    mov.f64 %fd6, %fd0;
+    mov.f64 %fd7, %fd1;
+    mov.b64 %rd2, %rd3;
+    mov.f64 %fd4, %fd6;
+    mov.f64 %fd5, %fd7;
     {
     .param .align 8 .b8 a0[24];
-    ld.u64 %rd18, [%rd0+40];
-    st.param.u64 [a0], %rd18;
-    ld.u64 %rd19, [%rd0+48];
-    st.param.u64 [a0+8], %rd19;
-    ld.u64 %rd20, [%rd0+56];
-    st.param.u64 [a0+16], %rd20;
+    st.param.u64 [a0+16], %rd2;
+    st.param.f64 [a0], %fd4;
+    st.param.f64 [a0+8], %fd5;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__trig__sine_17, (a0);
-    ld.param.u64 %rd21, [r];
-    st.u64 [%rd0+24], %rd21;
-    ld.param.u64 %rd22, [r+8];
-    st.u64 [%rd0+32], %rd22;
+    ld.param.f64 %fd2, [r];
+    ld.param.f64 %fd3, [r+8];
     }
-    ld.u64 %rd23, [%rd0+24];
-    st.param.u64 [retval], %rd23;
-    ld.u64 %rd24, [%rd0+32];
-    st.param.u64 [retval+8], %rd24;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -963,82 +876,72 @@ $L2:
 // core::num::elementary::trig::nearest_mark
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__trig__nearest_mark_12(.param .f64 p0)
 {
-    .local .align 16 .b8 __frame[48];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<15>;
-    .reg .f64 %fd<12>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<9>;
+    .reg .f64 %fd<16>;
     ld.param.f64 %fd0, [p0];
     {
     .param .f64 r;
     call (r), f_core__num__elementary__common__WHOLE_19, ();
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd5, [r];
     }
-    mov.f64 %fd7, 0d40345f306dc9c883;
+    mov.f64 %fd11, 0d40345f306dc9c883;
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd0;
     .param .f64 a1;
-    st.param.f64 [a1], %fd7;
+    st.param.f64 [a1], %fd11;
     .param .f64 a2;
-    st.param.f64 [a2], %fd3;
+    st.param.f64 [a2], %fd5;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd3, [r];
     }
     {
     .param .f64 r;
     call (r), f_core__num__elementary__common__WHOLE_19, ();
-    ld.param.f64 %fd4, [r];
+    ld.param.f64 %fd6, [r];
     }
-    sub.rn.f64 %fd8, %fd4, %fd1;
-    mov.f64 %fd2, %fd8;
+    sub.rn.f64 %fd12, %fd6, %fd3;
+    mov.f64 %fd4, %fd12;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd3;
     .param .b64 r;
     call (r), f_core__num__elementary__double__bits_of_number_20, (a0);
-    ld.param.b64 %rd1, [r];
+    ld.param.b64 %rd2, [r];
     }
-    mov.f64 %fd9, 0d3fa921fb54442d18;
+    mov.f64 %fd13, 0d3fa921fb54442d18;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd4;
     .param .f64 a1;
-    st.param.f64 [a1], %fd9;
+    st.param.f64 [a1], %fd13;
     .param .f64 a2;
     st.param.f64 [a2], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd5, [r];
+    ld.param.f64 %fd9, [r];
     }
-    mov.f64 %fd10, 0d3c41a62633145c07;
-    mul.rn.f64 %fd11, %fd2, %fd10;
-    mov.f64 %fd6, %fd11;
+    mov.f64 %fd14, 0d3c41a62633145c07;
+    mul.rn.f64 %fd15, %fd4, %fd14;
+    mov.f64 %fd10, %fd15;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd5;
+    st.param.f64 [a0], %fd9;
     .param .f64 a1;
-    st.param.f64 [a1], %fd6;
+    st.param.f64 [a1], %fd10;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd8, [r];
-    st.u64 [%rd0+24], %rd8;
-    ld.param.u64 %rd9, [r+8];
-    st.u64 [%rd0+32], %rd9;
+    ld.param.f64 %fd7, [r];
+    ld.param.f64 %fd8, [r+8];
     }
-    st.u64 [%rd0+16], %rd1;
-    ld.u64 %rd10, [%rd0+24];
-    st.u64 [%rd0], %rd10;
-    ld.u64 %rd11, [%rd0+32];
-    st.u64 [%rd0+8], %rd11;
-    ld.u64 %rd12, [%rd0];
-    st.param.u64 [retval], %rd12;
-    ld.u64 %rd13, [%rd0+8];
-    st.param.u64 [retval+8], %rd13;
-    ld.u64 %rd14, [%rd0+16];
-    st.param.u64 [retval+16], %rd14;
+    mov.b64 %rd1, %rd2;
+    mov.f64 %fd1, %fd7;
+    mov.f64 %fd2, %fd8;
+    st.param.u64 [retval+16], %rd1;
+    st.param.f64 [retval], %fd1;
+    st.param.f64 [retval+8], %fd2;
     ret;
     trap;
     ret;
@@ -1060,16 +963,13 @@ $L2:
 // core::num::elementary::quarter_turns::reduce
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__quarter_turns__reduce_14(.param .f64 p0)
 {
-    .local .align 16 .b8 __frame[48];
     .reg .b32 %r<5>;
-    .reg .b64 %rd<20>;
-    .reg .f64 %fd<4>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<8>;
     .reg .pred %p<4>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
     ld.param.f64 %fd0, [p0];
-    mov.f64 %fd2, 0d41cdcd6500000000;
-    setp.ge.f64 %p0, %fd0, %fd2;
+    mov.f64 %fd6, 0d41cdcd6500000000;
+    setp.ge.f64 %p0, %fd0, %fd6;
     selp.b32 %r3, 1, 0, %p0;
     mov.b32 %r0, %r3;
     setp.ne.u32 %p1, %r0, 0;
@@ -1078,8 +978,8 @@ $L2:
 $L3:
     bra $L2;
 $L4:
-    mov.f64 %fd3, 0d7fefffffffffffff;
-    setp.le.f64 %p2, %fd0, %fd3;
+    mov.f64 %fd7, 0d7fefffffffffffff;
+    setp.le.f64 %p2, %fd0, %fd7;
     selp.b32 %r4, 1, 0, %p2;
     mov.b32 %r1, %r4;
     setp.ne.u32 %p3, %r1, 0;
@@ -1093,26 +993,20 @@ $L6:
     st.param.f64 [a0], %fd0;
     .param .b64 r;
     call (r), f_core__num__impl_f64__to_bits_16, (a0);
-    ld.param.b64 %rd1, [r];
+    ld.param.b64 %rd3, [r];
     }
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd1;
+    st.param.b64 [a0], %rd3;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__quarter_turns__reduce_large_22, (a0);
-    ld.param.u64 %rd8, [r];
-    st.u64 [%rd0+24], %rd8;
-    ld.param.u64 %rd9, [r+8];
-    st.u64 [%rd0+32], %rd9;
-    ld.param.u64 %rd10, [r+16];
-    st.u64 [%rd0+40], %rd10;
+    ld.param.u64 %rd2, [r];
+    ld.param.f64 %fd3, [r+8];
+    ld.param.f64 %fd4, [r+16];
     }
-    ld.u64 %rd11, [%rd0+24];
-    st.param.u64 [retval], %rd11;
-    ld.u64 %rd12, [%rd0+32];
-    st.param.u64 [retval+8], %rd12;
-    ld.u64 %rd13, [%rd0+40];
-    st.param.u64 [retval+16], %rd13;
+    st.param.u64 [retval], %rd2;
+    st.param.f64 [retval+8], %fd3;
+    st.param.f64 [retval+16], %fd4;
     ret;
 $L2:
 $L1:
@@ -1121,26 +1015,20 @@ $L1:
     st.param.f64 [a0], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
-    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd5, [r];
     }
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd5;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__quarter_turns__reduce_small_23, (a0);
-    ld.param.u64 %rd14, [r];
-    st.u64 [%rd0], %rd14;
-    ld.param.u64 %rd15, [r+8];
-    st.u64 [%rd0+8], %rd15;
-    ld.param.u64 %rd16, [r+16];
-    st.u64 [%rd0+16], %rd16;
+    ld.param.u64 %rd1, [r];
+    ld.param.f64 %fd1, [r+8];
+    ld.param.f64 %fd2, [r+16];
     }
-    ld.u64 %rd17, [%rd0];
-    st.param.u64 [retval], %rd17;
-    ld.u64 %rd18, [%rd0+8];
-    st.param.u64 [retval+8], %rd18;
-    ld.u64 %rd19, [%rd0+16];
-    st.param.u64 [retval+16], %rd19;
+    st.param.u64 [retval], %rd1;
+    st.param.f64 [retval+8], %fd1;
+    st.param.f64 [retval+16], %fd2;
     ret;
     trap;
     ret;
@@ -1149,92 +1037,75 @@ $L1:
 // core::num::elementary::trig::split_further
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__trig__split_further_15(.param .b64 p0, .param .align 8 .b8 p1[16])
 {
-    .local .align 16 .b8 __frame[112];
+    .local .align 16 .b8 __frame[32];
     .reg .b32 %r<3>;
-    .reg .b64 %rd<30>;
-    .reg .f64 %fd<10>;
+    .reg .b64 %rd<15>;
+    .reg .f64 %fd<18>;
     .reg .pred %p<2>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
-    ld.param.u64 %rd2, [p1];
-    st.u64 [%rd0], %rd2;
-    ld.param.u64 %rd3, [p1+8];
-    st.u64 [%rd0+8], %rd3;
-    ld.f64 %fd2, [%rd0];
-    mov.b64 %rd13, %fd2;
+    ld.param.f64 %fd0, [p1];
+    ld.param.f64 %fd1, [p1+8];
+    mov.f64 %fd6, %fd0;
+    mov.b64 %rd13, %fd6;
     and.b64 %rd13, %rd13, 0x7fffffffffffffff;
-    mov.b64 %fd8, %rd13;
-    mov.f64 %fd0, %fd8;
+    mov.b64 %fd16, %rd13;
+    mov.f64 %fd4, %fd16;
     {
     .param .f64 r;
     call (r), f_core__num__elementary__trig__CLOSE_13, ();
-    ld.param.f64 %fd1, [r];
+    ld.param.f64 %fd5, [r];
     }
-    setp.ge.f64 %p0, %fd0, %fd1;
+    setp.ge.f64 %p0, %fd4, %fd5;
     selp.b32 %r2, 1, 0, %p0;
     mov.b32 %r0, %r2;
     setp.ne.u32 %p1, %r0, 0;
     @!%p1 bra $L1;
-    add.u64 %rd4, %rd0, 80;
-    ld.f64 %fd3, [%rd0];
+    add.u64 %rd3, %rd0, 0;
+    mov.f64 %fd7, %fd0;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd3;
+    st.param.f64 [a0], %fd7;
     .param .align 8 .b8 r[24];
     call (r), f_core__num__elementary__trig__nearest_mark_12, (a0);
-    ld.param.u64 %rd14, [r];
-    st.u64 [%rd0+40], %rd14;
-    ld.param.u64 %rd15, [r+8];
-    st.u64 [%rd0+48], %rd15;
-    ld.param.u64 %rd16, [r+16];
-    st.u64 [%rd0+56], %rd16;
+    ld.param.u64 %rd4, [r+16];
+    ld.param.f64 %fd8, [r];
+    ld.param.f64 %fd9, [r+8];
     }
-    ld.u64 %rd17, [%rd0+40];
-    st.u64 [%rd4], %rd17;
-    ld.u64 %rd18, [%rd0+48];
-    st.u64 [%rd4+8], %rd18;
-    ld.u64 %rd19, [%rd0+56];
-    st.u64 [%rd4+16], %rd19;
-    ld.u64 %rd6, [%rd4+16];
-    add.u64 %rd20, %rd1, %rd6;
-    mov.b64 %rd5, %rd20;
-    ld.f64 %fd4, [%rd4];
-    ld.f64 %fd6, [%rd4+8];
-    ld.f64 %fd7, [%rd0+8];
-    add.rn.f64 %fd9, %fd6, %fd7;
-    mov.f64 %fd5, %fd9;
+    st.u64 [%rd3+16], %rd4;
+    st.f64 [%rd3], %fd8;
+    st.f64 [%rd3+8], %fd9;
+    ld.u64 %rd6, [%rd3+16];
+    add.u64 %rd14, %rd1, %rd6;
+    mov.b64 %rd5, %rd14;
+    ld.f64 %fd12, [%rd3];
+    ld.f64 %fd14, [%rd3+8];
+    mov.f64 %fd15, %fd1;
+    add.rn.f64 %fd17, %fd14, %fd15;
+    mov.f64 %fd13, %fd17;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd4;
+    st.param.f64 [a0], %fd12;
     .param .f64 a1;
-    st.param.f64 [a1], %fd5;
+    st.param.f64 [a1], %fd13;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd21, [r];
-    st.u64 [%rd0+64], %rd21;
-    ld.param.u64 %rd22, [r+8];
-    st.u64 [%rd0+72], %rd22;
+    ld.param.f64 %fd10, [r];
+    ld.param.f64 %fd11, [r+8];
     }
-    st.u64 [%rd0+32], %rd5;
-    ld.u64 %rd23, [%rd0+64];
-    st.u64 [%rd0+16], %rd23;
-    ld.u64 %rd24, [%rd0+72];
-    st.u64 [%rd0+24], %rd24;
+    mov.b64 %rd2, %rd5;
+    mov.f64 %fd2, %fd10;
+    mov.f64 %fd3, %fd11;
     bra $L2;
 $L1:
-    st.u64 [%rd0+32], %rd1;
-    ld.u64 %rd25, [%rd0];
-    st.u64 [%rd0+16], %rd25;
-    ld.u64 %rd26, [%rd0+8];
-    st.u64 [%rd0+24], %rd26;
+    mov.b64 %rd2, %rd1;
+    mov.f64 %fd2, %fd0;
+    mov.f64 %fd3, %fd1;
 $L2:
-    ld.u64 %rd27, [%rd0+16];
-    st.param.u64 [retval], %rd27;
-    ld.u64 %rd28, [%rd0+24];
-    st.param.u64 [retval+8], %rd28;
-    ld.u64 %rd29, [%rd0+32];
-    st.param.u64 [retval+16], %rd29;
+    st.param.u64 [retval+16], %rd2;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -1257,244 +1128,213 @@ $L2:
 // core::num::elementary::trig::sine
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__trig__sine_17(.param .align 8 .b8 p0[24])
 {
-    .local .align 16 .b8 __frame[272];
+    .local .align 16 .b8 __frame[48];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<40>;
-    .reg .f64 %fd<50>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<76>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
-    ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
-    ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.param.u64 %rd3, [p0+16];
-    st.u64 [%rd0+16], %rd3;
-    add.u64 %rd4, %rd0, 216;
-    ld.u64 %rd5, [%rd0+16];
+    ld.param.u64 %rd1, [p0+16];
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p0+8];
+    add.u64 %rd2, %rd0, 0;
+    mov.b64 %rd3, %rd1;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd5;
+    st.param.b64 [a0], %rd3;
     .param .align 8 .b8 r[32];
     call (r), f_core__num__elementary__tables__sine__mark_24, (a0);
-    ld.param.u64 %rd12, [r];
-    st.u64 [%rd0+88], %rd12;
-    ld.param.u64 %rd13, [r+8];
-    st.u64 [%rd0+96], %rd13;
-    ld.param.u64 %rd14, [r+16];
-    st.u64 [%rd0+104], %rd14;
-    ld.param.u64 %rd15, [r+24];
-    st.u64 [%rd0+112], %rd15;
+    ld.param.f64 %fd20, [r];
+    ld.param.f64 %fd21, [r+8];
+    ld.param.f64 %fd22, [r+16];
+    ld.param.f64 %fd23, [r+24];
     }
-    ld.u64 %rd16, [%rd0];
-    st.u64 [%rd0+120], %rd16;
-    ld.u64 %rd17, [%rd0+8];
-    st.u64 [%rd0+128], %rd17;
-    ld.u64 %rd18, [%rd0+88];
-    st.u64 [%rd0+136], %rd18;
-    ld.u64 %rd19, [%rd0+96];
-    st.u64 [%rd0+144], %rd19;
-    ld.u64 %rd20, [%rd0+104];
-    st.u64 [%rd0+152], %rd20;
-    ld.u64 %rd21, [%rd0+112];
-    st.u64 [%rd0+160], %rd21;
-    ld.u64 %rd22, [%rd0+120];
-    st.u64 [%rd0+168], %rd22;
-    ld.u64 %rd23, [%rd0+128];
-    st.u64 [%rd0+176], %rd23;
-    ld.u64 %rd24, [%rd0+136];
-    st.u64 [%rd4], %rd24;
-    ld.u64 %rd25, [%rd0+144];
-    st.u64 [%rd4+8], %rd25;
-    ld.u64 %rd26, [%rd0+152];
-    st.u64 [%rd4+16], %rd26;
-    ld.u64 %rd27, [%rd0+160];
-    st.u64 [%rd4+24], %rd27;
-    ld.u64 %rd28, [%rd0+168];
-    st.u64 [%rd4+32], %rd28;
-    ld.u64 %rd29, [%rd0+176];
-    st.u64 [%rd4+40], %rd29;
-    ld.u64 %rd30, [%rd4];
-    st.u64 [%rd0+40], %rd30;
-    ld.u64 %rd31, [%rd4+8];
-    st.u64 [%rd0+48], %rd31;
-    ld.u64 %rd32, [%rd4+16];
-    st.u64 [%rd0+56], %rd32;
-    ld.u64 %rd33, [%rd4+24];
-    st.u64 [%rd0+64], %rd33;
-    ld.u64 %rd34, [%rd4+32];
-    st.u64 [%rd0+72], %rd34;
-    ld.u64 %rd35, [%rd4+40];
-    st.u64 [%rd0+80], %rd35;
-    ld.f64 %fd10, [%rd0+72];
-    ld.f64 %fd11, [%rd0+80];
-    add.rn.f64 %fd37, %fd10, %fd11;
-    mov.f64 %fd0, %fd37;
-    ld.f64 %fd13, [%rd0+72];
-    ld.f64 %fd15, [%rd0+72];
-    mul.rn.f64 %fd38, %fd13, %fd15;
-    mov.f64 %fd12, %fd38;
-    mul.rn.f64 %fd39, %fd0, %fd0;
-    mov.f64 %fd14, %fd39;
-    st.f64 [%rd0+184], %fd12;
-    st.f64 [%rd0+192], %fd14;
-    ld.f64 %fd1, [%rd0+184];
-    ld.f64 %fd2, [%rd0+192];
-    mov.f64 %fd40, 0dbf56c14c1f452b48;
-    mov.f64 %fd41, 0d3fa55555553d9e91;
+    mov.f64 %fd24, %fd0;
+    mov.f64 %fd25, %fd1;
+    mov.f64 %fd26, %fd20;
+    mov.f64 %fd27, %fd21;
+    mov.f64 %fd28, %fd22;
+    mov.f64 %fd29, %fd23;
+    mov.f64 %fd30, %fd24;
+    mov.f64 %fd31, %fd25;
+    st.f64 [%rd2], %fd26;
+    st.f64 [%rd2+8], %fd27;
+    st.f64 [%rd2+16], %fd28;
+    st.f64 [%rd2+24], %fd29;
+    st.f64 [%rd2+32], %fd30;
+    st.f64 [%rd2+40], %fd31;
+    ld.f64 %fd4, [%rd2];
+    ld.f64 %fd5, [%rd2+8];
+    ld.f64 %fd6, [%rd2+16];
+    ld.f64 %fd7, [%rd2+24];
+    ld.f64 %fd8, [%rd2+32];
+    ld.f64 %fd9, [%rd2+40];
+    mov.f64 %fd32, %fd8;
+    mov.f64 %fd33, %fd9;
+    add.rn.f64 %fd63, %fd32, %fd33;
+    mov.f64 %fd10, %fd63;
+    mov.f64 %fd37, %fd8;
+    mov.f64 %fd39, %fd8;
+    mul.rn.f64 %fd64, %fd37, %fd39;
+    mov.f64 %fd36, %fd64;
+    mul.rn.f64 %fd65, %fd10, %fd10;
+    mov.f64 %fd38, %fd65;
+    mov.f64 %fd34, %fd36;
+    mov.f64 %fd35, %fd38;
+    mov.f64 %fd11, %fd34;
+    mov.f64 %fd12, %fd35;
+    mov.f64 %fd66, 0dbf56c14c1f452b48;
+    mov.f64 %fd67, 0d3fa55555553d9e91;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd11;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd66;
+    .param .f64 a2;
+    st.param.f64 [a2], %fd67;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
+    ld.param.f64 %fd40, [r];
+    }
+    mov.f64 %fd68, 0dbfdfffffffffffec;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd12;
     .param .f64 a1;
     st.param.f64 [a1], %fd40;
     .param .f64 a2;
-    st.param.f64 [a2], %fd41;
+    st.param.f64 [a2], %fd68;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd16, [r];
+    ld.param.f64 %fd13, [r];
     }
-    mov.f64 %fd42, 0dbfdfffffffffffec;
+    mov.f64 %fd69, 0dbf2a0183d1173fef;
+    mov.f64 %fd70, 0d3f8111111106a6d4;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd11;
     .param .f64 a1;
-    st.param.f64 [a1], %fd16;
+    st.param.f64 [a1], %fd69;
     .param .f64 a2;
-    st.param.f64 [a2], %fd42;
+    st.param.f64 [a2], %fd70;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd41, [r];
     }
-    mov.f64 %fd43, 0dbf2a0183d1173fef;
-    mov.f64 %fd44, 0d3f8111111106a6d4;
+    mov.f64 %fd71, 0dbfc5555555555551;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd1;
+    st.param.f64 [a0], %fd12;
     .param .f64 a1;
-    st.param.f64 [a1], %fd43;
+    st.param.f64 [a1], %fd41;
     .param .f64 a2;
-    st.param.f64 [a2], %fd44;
+    st.param.f64 [a2], %fd71;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
+    ld.param.f64 %fd14, [r];
+    }
+    mul.rn.f64 %fd72, %fd12, %fd13;
+    mov.f64 %fd44, %fd72;
+    mul.rn.f64 %fd73, %fd12, %fd10;
+    mov.f64 %fd46, %fd73;
+    mov.f64 %fd47, %fd9;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd46;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd14;
+    .param .f64 a2;
+    st.param.f64 [a2], %fd47;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
+    ld.param.f64 %fd45, [r];
+    }
+    mov.f64 %fd42, %fd44;
+    mov.f64 %fd43, %fd45;
+    mov.f64 %fd15, %fd42;
+    mov.f64 %fd16, %fd43;
+    mov.f64 %fd48, %fd6;
+    mov.f64 %fd49, %fd8;
+    mov.f64 %fd50, %fd4;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd48;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd49;
+    .param .f64 a2;
+    st.param.f64 [a2], %fd50;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
     ld.param.f64 %fd17, [r];
     }
-    mov.f64 %fd45, 0dbfc5555555555551;
+    mov.f64 %fd51, %fd6;
+    mov.f64 %fd52, %fd8;
+    mov.f64 %fd54, %fd4;
+    sub.rn.f64 %fd74, %fd54, %fd17;
+    mov.f64 %fd53, %fd74;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd51;
     .param .f64 a1;
-    st.param.f64 [a1], %fd17;
+    st.param.f64 [a1], %fd52;
     .param .f64 a2;
-    st.param.f64 [a2], %fd45;
+    st.param.f64 [a2], %fd53;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd4, [r];
+    ld.param.f64 %fd18, [r];
     }
-    mul.rn.f64 %fd46, %fd2, %fd3;
-    mov.f64 %fd18, %fd46;
-    mul.rn.f64 %fd47, %fd2, %fd0;
-    mov.f64 %fd20, %fd47;
-    ld.f64 %fd21, [%rd0+80];
+    mov.f64 %fd55, %fd7;
+    mov.f64 %fd56, %fd8;
+    mov.f64 %fd57, %fd5;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd20;
+    st.param.f64 [a0], %fd55;
     .param .f64 a1;
-    st.param.f64 [a1], %fd4;
+    st.param.f64 [a1], %fd56;
     .param .f64 a2;
-    st.param.f64 [a2], %fd21;
+    st.param.f64 [a2], %fd57;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
     ld.param.f64 %fd19, [r];
     }
-    st.f64 [%rd0+200], %fd18;
-    st.f64 [%rd0+208], %fd19;
-    ld.f64 %fd5, [%rd0+200];
-    ld.f64 %fd6, [%rd0+208];
-    ld.f64 %fd22, [%rd0+56];
-    ld.f64 %fd23, [%rd0+72];
-    ld.f64 %fd24, [%rd0+40];
+    mov.f64 %fd60, %fd6;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd22;
+    st.param.f64 [a0], %fd60;
     .param .f64 a1;
-    st.param.f64 [a1], %fd23;
+    st.param.f64 [a1], %fd16;
     .param .f64 a2;
-    st.param.f64 [a2], %fd24;
+    st.param.f64 [a2], %fd18;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd7, [r];
+    ld.param.f64 %fd59, [r];
     }
-    ld.f64 %fd25, [%rd0+56];
-    ld.f64 %fd26, [%rd0+72];
-    ld.f64 %fd28, [%rd0+40];
-    sub.rn.f64 %fd48, %fd28, %fd7;
-    mov.f64 %fd27, %fd48;
+    mov.f64 %fd62, %fd4;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd25;
+    st.param.f64 [a0], %fd62;
     .param .f64 a1;
-    st.param.f64 [a1], %fd26;
+    st.param.f64 [a1], %fd15;
     .param .f64 a2;
-    st.param.f64 [a2], %fd27;
+    st.param.f64 [a2], %fd19;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd8, [r];
+    ld.param.f64 %fd61, [r];
     }
-    ld.f64 %fd29, [%rd0+64];
-    ld.f64 %fd30, [%rd0+72];
-    ld.f64 %fd31, [%rd0+48];
+    add.rn.f64 %fd75, %fd59, %fd61;
+    mov.f64 %fd58, %fd75;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd29;
+    st.param.f64 [a0], %fd17;
     .param .f64 a1;
-    st.param.f64 [a1], %fd30;
-    .param .f64 a2;
-    st.param.f64 [a2], %fd31;
-    .param .f64 r;
-    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd9, [r];
-    }
-    ld.f64 %fd34, [%rd0+56];
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd34;
-    .param .f64 a1;
-    st.param.f64 [a1], %fd6;
-    .param .f64 a2;
-    st.param.f64 [a2], %fd8;
-    .param .f64 r;
-    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd33, [r];
-    }
-    ld.f64 %fd36, [%rd0+40];
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd36;
-    .param .f64 a1;
-    st.param.f64 [a1], %fd5;
-    .param .f64 a2;
-    st.param.f64 [a2], %fd9;
-    .param .f64 r;
-    call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd35, [r];
-    }
-    add.rn.f64 %fd49, %fd33, %fd35;
-    mov.f64 %fd32, %fd49;
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd7;
-    .param .f64 a1;
-    st.param.f64 [a1], %fd32;
+    st.param.f64 [a1], %fd58;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd36, [r];
-    st.u64 [%rd0+24], %rd36;
-    ld.param.u64 %rd37, [r+8];
-    st.u64 [%rd0+32], %rd37;
+    ld.param.f64 %fd2, [r];
+    ld.param.f64 %fd3, [r+8];
     }
-    ld.u64 %rd38, [%rd0+24];
-    st.param.u64 [retval], %rd38;
-    ld.u64 %rd39, [%rd0+32];
-    st.param.u64 [retval+8], %rd39;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -1553,20 +1393,15 @@ $L2:
 // core::num::elementary::double::impl-Double::new
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__double__impl_Double__new_21(.param .f64 p0, .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<9>;
-    .reg .f64 %fd<2>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<4>;
     ld.param.f64 %fd0, [p0];
     ld.param.f64 %fd1, [p1];
-    st.f64 [%rd0], %fd0;
-    st.f64 [%rd0+8], %fd1;
-    ld.u64 %rd7, [%rd0];
-    st.param.u64 [retval], %rd7;
-    ld.u64 %rd8, [%rd0+8];
-    st.param.u64 [retval+8], %rd8;
+    mov.f64 %fd2, %fd0;
+    mov.f64 %fd3, %fd1;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -1575,216 +1410,170 @@ $L2:
 // core::num::elementary::quarter_turns::reduce_large
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__quarter_turns__reduce_large_22(.param .b64 p0)
 {
-    .local .align 16 .b8 __frame[240];
     .reg .b32 %r<19>;
-    .reg .b64 %rd<88>;
-    .reg .f64 %fd<16>;
+    .reg .b64 %rd<64>;
+    .reg .f64 %fd<26>;
     .reg .pred %p<1>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
     {
     .param .b64 a0;
     st.param.b64 [a0], %rd1;
     .param .align 16 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__turns_of_26, (a0);
-    ld.param.u64 %rd10, [r];
-    st.u64 [%rd0+32], %rd10;
-    ld.param.u64 %rd11, [r+8];
-    st.u64 [%rd0+40], %rd11;
+    ld.param.u64 %rd3, [r];
+    ld.param.u64 %rd4, [r+8];
     }
-    mov.b64 %rd12, 0x0000000000000001;
-    mov.b64 %rd13, 0;
+    mov.b64 %rd29, 0x0000000000000001;
+    mov.b64 %rd30, 0;
     mov.b32 %r1, 0x0000007d;
     sub.u32 %r2, 64, %r1;
     sub.u32 %r3, %r1, 64;
-    shl.b64 %rd14, %rd12, %r1;
-    shl.b64 %rd16, %rd13, %r1;
-    shr.u64 %rd17, %rd12, %r2;
-    shl.b64 %rd18, %rd12, %r3;
-    or.b64 %rd15, %rd16, %rd17;
-    or.b64 %rd15, %rd15, %rd18;
-    st.u64 [%rd0+96], %rd14;
-    st.u64 [%rd0+104], %rd15;
-    ld.u64 %rd19, [%rd0+32];
-    ld.u64 %rd20, [%rd0+40];
-    ld.u64 %rd23, [%rd0+96];
-    ld.u64 %rd24, [%rd0+104];
-    add.cc.u64 %rd21, %rd19, %rd23;
-    addc.u64 %rd22, %rd20, %rd24;
-    st.u64 [%rd0+80], %rd21;
-    st.u64 [%rd0+88], %rd22;
-    ld.u64 %rd25, [%rd0+80];
-    ld.u64 %rd26, [%rd0+88];
+    shl.b64 %rd31, %rd29, %r1;
+    shl.b64 %rd33, %rd30, %r1;
+    shr.u64 %rd34, %rd29, %r2;
+    shl.b64 %rd35, %rd29, %r3;
+    or.b64 %rd32, %rd33, %rd34;
+    or.b64 %rd32, %rd32, %rd35;
+    mov.b64 %rd12, %rd31;
+    mov.b64 %rd13, %rd32;
+    add.cc.u64 %rd36, %rd3, %rd12;
+    addc.u64 %rd37, %rd4, %rd13;
+    mov.b64 %rd10, %rd36;
+    mov.b64 %rd11, %rd37;
     mov.b32 %r4, 0x0000007e;
     sub.u32 %r5, 64, %r4;
     sub.u32 %r6, %r4, 64;
-    shr.u64 %rd28, %rd26, %r4;
-    shr.u64 %rd29, %rd25, %r4;
-    shl.b64 %rd30, %rd26, %r5;
-    shr.u64 %rd31, %rd26, %r6;
-    or.b64 %rd27, %rd29, %rd30;
-    or.b64 %rd27, %rd27, %rd31;
-    st.u64 [%rd0+48], %rd27;
-    st.u64 [%rd0+56], %rd28;
-    ld.u64 %rd32, [%rd0+32];
-    ld.u64 %rd33, [%rd0+40];
+    shr.u64 %rd39, %rd11, %r4;
+    shr.u64 %rd40, %rd10, %r4;
+    shl.b64 %rd41, %rd11, %r5;
+    shr.u64 %rd42, %rd11, %r6;
+    or.b64 %rd38, %rd40, %rd41;
+    or.b64 %rd38, %rd38, %rd42;
+    mov.b64 %rd5, %rd38;
+    mov.b64 %rd6, %rd39;
     mov.b32 %r7, 0x00000002;
     sub.u32 %r8, 64, %r7;
     sub.u32 %r9, %r7, 64;
-    shl.b64 %rd34, %rd32, %r7;
-    shl.b64 %rd36, %rd33, %r7;
-    shr.u64 %rd37, %rd32, %r8;
-    shl.b64 %rd38, %rd32, %r9;
-    or.b64 %rd35, %rd36, %rd37;
-    or.b64 %rd35, %rd35, %rd38;
-    st.u64 [%rd0+64], %rd34;
-    st.u64 [%rd0+72], %rd35;
-    ld.u64 %rd39, [%rd0+64];
-    ld.u64 %rd40, [%rd0+72];
-    st.u64 [%rd0+128], %rd39;
-    st.u64 [%rd0+136], %rd40;
-    ld.u64 %rd41, [%rd0+128];
-    ld.u64 %rd42, [%rd0+136];
+    shl.b64 %rd43, %rd3, %r7;
+    shl.b64 %rd45, %rd4, %r7;
+    shr.u64 %rd46, %rd3, %r8;
+    shl.b64 %rd47, %rd3, %r9;
+    or.b64 %rd44, %rd45, %rd46;
+    or.b64 %rd44, %rd44, %rd47;
+    mov.b64 %rd7, %rd43;
+    mov.b64 %rd8, %rd44;
+    mov.b64 %rd16, %rd7;
+    mov.b64 %rd17, %rd8;
     mov.b32 %r10, 0x00000056;
     sub.u32 %r11, 64, %r10;
     sub.u32 %r12, %r10, 64;
-    shr.s64 %rd44, %rd42, %r10;
-    shr.u64 %rd45, %rd41, %r10;
-    shl.b64 %rd46, %rd42, %r11;
-    or.b64 %rd47, %rd45, %rd46;
-    shr.s64 %rd48, %rd42, %r12;
+    shr.s64 %rd49, %rd17, %r10;
+    shr.u64 %rd50, %rd16, %r10;
+    shl.b64 %rd51, %rd17, %r11;
+    or.b64 %rd52, %rd50, %rd51;
+    shr.s64 %rd53, %rd17, %r12;
     setp.lt.u32 %p0, %r10, 64;
-    selp.b64 %rd43, %rd47, %rd48, %p0;
-    st.u64 [%rd0+112], %rd43;
-    st.u64 [%rd0+120], %rd44;
-    ld.u64 %rd49, [%rd0+112];
-    ld.u64 %rd50, [%rd0+120];
-    mov.b64 %rd2, %rd49;
-    cvt.rn.f64.s64 %fd5, %rd2;
-    mov.f64 %fd9, 0d3d50000000000000;
-    mul.rn.f64 %fd10, %fd5, %fd9;
-    mov.f64 %fd0, %fd10;
-    ld.u64 %rd51, [%rd0+64];
-    ld.u64 %rd52, [%rd0+72];
+    selp.b64 %rd48, %rd52, %rd53, %p0;
+    mov.b64 %rd14, %rd48;
+    mov.b64 %rd15, %rd49;
+    mov.b64 %rd9, %rd14;
+    cvt.rn.f64.s64 %fd7, %rd9;
+    mov.f64 %fd19, 0d3d50000000000000;
+    mul.rn.f64 %fd20, %fd7, %fd19;
+    mov.f64 %fd2, %fd20;
     mov.b32 %r13, 0x0000002c;
     sub.u32 %r14, 64, %r13;
     sub.u32 %r15, %r13, 64;
-    shr.u64 %rd54, %rd52, %r13;
-    shr.u64 %rd55, %rd51, %r13;
-    shl.b64 %rd56, %rd52, %r14;
-    shr.u64 %rd57, %rd52, %r15;
-    or.b64 %rd53, %rd55, %rd56;
-    or.b64 %rd53, %rd53, %rd57;
-    st.u64 [%rd0+144], %rd53;
-    st.u64 [%rd0+152], %rd54;
+    shr.u64 %rd55, %rd8, %r13;
+    shr.u64 %rd56, %rd7, %r13;
+    shl.b64 %rd57, %rd8, %r14;
+    shr.u64 %rd58, %rd8, %r15;
+    or.b64 %rd54, %rd56, %rd57;
+    or.b64 %rd54, %rd54, %rd58;
+    mov.b64 %rd18, %rd54;
+    mov.b64 %rd19, %rd55;
     {
     .param .align 16 .b8 a0[16];
-    ld.u64 %rd58, [%rd0+144];
-    st.param.u64 [a0], %rd58;
-    ld.u64 %rd59, [%rd0+152];
-    st.param.u64 [a0+8], %rd59;
+    st.param.u64 [a0], %rd18;
+    st.param.u64 [a0+8], %rd19;
     .param .f64 r;
     call (r), f_core__num__elementary__quarter_turns__part_27, (a0);
-    ld.param.f64 %fd6, [r];
+    ld.param.f64 %fd8, [r];
     }
-    mov.f64 %fd11, 0d3ab0000000000000;
-    mul.rn.f64 %fd12, %fd6, %fd11;
-    mov.f64 %fd1, %fd12;
-    ld.u64 %rd60, [%rd0+64];
-    ld.u64 %rd61, [%rd0+72];
+    mov.f64 %fd21, 0d3ab0000000000000;
+    mul.rn.f64 %fd22, %fd8, %fd21;
+    mov.f64 %fd3, %fd22;
     mov.b32 %r16, 0x00000002;
     sub.u32 %r17, 64, %r16;
     sub.u32 %r18, %r16, 64;
-    shr.u64 %rd63, %rd61, %r16;
-    shr.u64 %rd64, %rd60, %r16;
-    shl.b64 %rd65, %rd61, %r17;
-    shr.u64 %rd66, %rd61, %r18;
-    or.b64 %rd62, %rd64, %rd65;
-    or.b64 %rd62, %rd62, %rd66;
-    st.u64 [%rd0+160], %rd62;
-    st.u64 [%rd0+168], %rd63;
+    shr.u64 %rd60, %rd8, %r16;
+    shr.u64 %rd61, %rd7, %r16;
+    shl.b64 %rd62, %rd8, %r17;
+    shr.u64 %rd63, %rd8, %r18;
+    or.b64 %rd59, %rd61, %rd62;
+    or.b64 %rd59, %rd59, %rd63;
+    mov.b64 %rd20, %rd59;
+    mov.b64 %rd21, %rd60;
     {
     .param .align 16 .b8 a0[16];
-    ld.u64 %rd67, [%rd0+160];
-    st.param.u64 [a0], %rd67;
-    ld.u64 %rd68, [%rd0+168];
-    st.param.u64 [a0+8], %rd68;
+    st.param.u64 [a0], %rd20;
+    st.param.u64 [a0+8], %rd21;
     .param .f64 r;
     call (r), f_core__num__elementary__quarter_turns__part_27, (a0);
-    ld.param.f64 %fd7, [r];
+    ld.param.f64 %fd9, [r];
     }
-    mov.f64 %fd13, 0d3810000000000000;
-    mul.rn.f64 %fd14, %fd7, %fd13;
-    mov.f64 %fd2, %fd14;
+    mov.f64 %fd23, 0d3810000000000000;
+    mul.rn.f64 %fd24, %fd9, %fd23;
+    mov.f64 %fd4, %fd24;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd0;
+    st.param.f64 [a0], %fd2;
     .param .f64 a1;
-    st.param.f64 [a1], %fd1;
+    st.param.f64 [a1], %fd3;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__exact__sum_28, (a0, a1);
-    ld.param.u64 %rd69, [r];
-    st.u64 [%rd0+176], %rd69;
-    ld.param.u64 %rd70, [r+8];
-    st.u64 [%rd0+184], %rd70;
+    ld.param.f64 %fd10, [r];
+    ld.param.f64 %fd11, [r+8];
     }
-    ld.f64 %fd3, [%rd0+176];
-    ld.f64 %fd4, [%rd0+184];
-    ld.u64 %rd71, [%rd0+48];
-    ld.u64 %rd72, [%rd0+56];
-    mov.b64 %rd3, %rd71;
-    add.rn.f64 %fd15, %fd4, %fd2;
-    mov.f64 %fd8, %fd15;
+    mov.f64 %fd5, %fd10;
+    mov.f64 %fd6, %fd11;
+    mov.b64 %rd22, %rd5;
+    add.rn.f64 %fd25, %fd6, %fd4;
+    mov.f64 %fd16, %fd25;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd3;
+    st.param.f64 [a0], %fd5;
     .param .f64 a1;
-    st.param.f64 [a1], %fd8;
+    st.param.f64 [a1], %fd16;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__sum_29, (a0, a1);
-    ld.param.u64 %rd73, [r];
-    st.u64 [%rd0+208], %rd73;
-    ld.param.u64 %rd74, [r+8];
-    st.u64 [%rd0+216], %rd74;
+    ld.param.f64 %fd14, [r];
+    ld.param.f64 %fd15, [r+8];
     }
     {
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__quarter_turn_30, ();
-    ld.param.u64 %rd75, [r];
-    st.u64 [%rd0+224], %rd75;
-    ld.param.u64 %rd76, [r+8];
-    st.u64 [%rd0+232], %rd76;
+    ld.param.f64 %fd17, [r];
+    ld.param.f64 %fd18, [r+8];
     }
     {
     .param .align 8 .b8 a0[16];
-    ld.u64 %rd77, [%rd0+208];
-    st.param.u64 [a0], %rd77;
-    ld.u64 %rd78, [%rd0+216];
-    st.param.u64 [a0+8], %rd78;
+    st.param.f64 [a0], %fd14;
+    st.param.f64 [a0+8], %fd15;
     .param .align 8 .b8 a1[16];
-    ld.u64 %rd79, [%rd0+224];
-    st.param.u64 [a1], %rd79;
-    ld.u64 %rd80, [%rd0+232];
-    st.param.u64 [a1+8], %rd80;
+    st.param.f64 [a1], %fd17;
+    st.param.f64 [a1+8], %fd18;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__mul_31, (a0, a1);
-    ld.param.u64 %rd81, [r];
-    st.u64 [%rd0+192], %rd81;
-    ld.param.u64 %rd82, [r+8];
-    st.u64 [%rd0+200], %rd82;
+    ld.param.f64 %fd12, [r];
+    ld.param.f64 %fd13, [r+8];
     }
-    st.u64 [%rd0], %rd3;
-    ld.u64 %rd83, [%rd0+192];
-    st.u64 [%rd0+8], %rd83;
-    ld.u64 %rd84, [%rd0+200];
-    st.u64 [%rd0+16], %rd84;
-    ld.u64 %rd85, [%rd0];
-    st.param.u64 [retval], %rd85;
-    ld.u64 %rd86, [%rd0+8];
-    st.param.u64 [retval+8], %rd86;
-    ld.u64 %rd87, [%rd0+16];
-    st.param.u64 [retval+16], %rd87;
+    mov.b64 %rd2, %rd22;
+    mov.f64 %fd0, %fd12;
+    mov.f64 %fd1, %fd13;
+    st.param.u64 [retval], %rd2;
+    st.param.f64 [retval+8], %fd0;
+    st.param.f64 [retval+16], %fd1;
     ret;
     trap;
     ret;
@@ -1793,135 +1582,117 @@ $L2:
 // core::num::elementary::quarter_turns::reduce_small
 .func (.param .align 8 .b8 retval[24]) f_core__num__elementary__quarter_turns__reduce_small_23(.param .f64 p0)
 {
-    .local .align 16 .b8 __frame[112];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<28>;
-    .reg .f64 %fd<28>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<14>;
+    .reg .f64 %fd<40>;
     ld.param.f64 %fd0, [p0];
-    mov.f64 %fd18, 0d3fe45f306dc9c883;
-    mul.rn.f64 %fd19, %fd0, %fd18;
-    mov.f64 %fd8, %fd19;
+    mov.f64 %fd30, 0d3fe45f306dc9c883;
+    mul.rn.f64 %fd31, %fd0, %fd30;
+    mov.f64 %fd10, %fd31;
     {
     .param .f64 r;
     call (r), f_core__num__elementary__common__WHOLE_19, ();
-    ld.param.f64 %fd9, [r];
+    ld.param.f64 %fd11, [r];
     }
-    add.rn.f64 %fd20, %fd8, %fd9;
-    mov.f64 %fd1, %fd20;
+    add.rn.f64 %fd32, %fd10, %fd11;
+    mov.f64 %fd3, %fd32;
     {
     .param .f64 r;
     call (r), f_core__num__elementary__common__WHOLE_19, ();
-    ld.param.f64 %fd10, [r];
+    ld.param.f64 %fd12, [r];
     }
-    sub.rn.f64 %fd21, %fd1, %fd10;
-    mov.f64 %fd2, %fd21;
+    sub.rn.f64 %fd33, %fd3, %fd12;
+    mov.f64 %fd4, %fd33;
     {
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__quarter_turn_30, ();
-    ld.param.u64 %rd9, [r];
-    st.u64 [%rd0+24], %rd9;
-    ld.param.u64 %rd10, [r+8];
-    st.u64 [%rd0+32], %rd10;
+    ld.param.f64 %fd14, [r];
+    ld.param.f64 %fd15, [r+8];
     }
-    ld.f64 %fd12, [%rd0+24];
-    mov.b64 %rd11, %fd12;
-    xor.b64 %rd11, %rd11, 0x8000000000000000;
-    mov.b64 %fd22, %rd11;
-    mov.f64 %fd11, %fd22;
+    mov.f64 %fd16, %fd14;
+    mov.b64 %rd10, %fd16;
+    xor.b64 %rd10, %rd10, 0x8000000000000000;
+    mov.b64 %fd34, %rd10;
+    mov.f64 %fd13, %fd34;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd4;
     .param .f64 a1;
-    st.param.f64 [a1], %fd11;
+    st.param.f64 [a1], %fd13;
     .param .f64 a2;
     st.param.f64 [a2], %fd0;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd5, [r];
     }
     {
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__quarter_turn_30, ();
-    ld.param.u64 %rd12, [r];
-    st.u64 [%rd0+56], %rd12;
-    ld.param.u64 %rd13, [r+8];
-    st.u64 [%rd0+64], %rd13;
+    ld.param.f64 %fd20, [r];
+    ld.param.f64 %fd21, [r+8];
     }
-    ld.f64 %fd14, [%rd0+64];
-    mov.b64 %rd14, %fd14;
-    xor.b64 %rd14, %rd14, 0x8000000000000000;
-    mov.b64 %fd23, %rd14;
-    mov.f64 %fd13, %fd23;
+    mov.f64 %fd22, %fd21;
+    mov.b64 %rd11, %fd22;
+    xor.b64 %rd11, %rd11, 0x8000000000000000;
+    mov.b64 %fd35, %rd11;
+    mov.f64 %fd19, %fd35;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd4;
     .param .f64 a1;
-    st.param.f64 [a1], %fd13;
+    st.param.f64 [a1], %fd19;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__exact__product_32, (a0, a1);
-    ld.param.u64 %rd15, [r];
-    st.u64 [%rd0+40], %rd15;
-    ld.param.u64 %rd16, [r+8];
-    st.u64 [%rd0+48], %rd16;
+    ld.param.f64 %fd17, [r];
+    ld.param.f64 %fd18, [r+8];
     }
-    ld.f64 %fd4, [%rd0+40];
-    ld.f64 %fd5, [%rd0+48];
+    mov.f64 %fd6, %fd17;
+    mov.f64 %fd7, %fd18;
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd5;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd6;
+    .param .align 8 .b8 r[16];
+    call (r), f_core__num__elementary__exact__sum_28, (a0, a1);
+    ld.param.f64 %fd23, [r];
+    ld.param.f64 %fd24, [r+8];
+    }
+    mov.f64 %fd8, %fd23;
+    mov.f64 %fd9, %fd24;
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd3;
-    .param .f64 a1;
-    st.param.f64 [a1], %fd4;
-    .param .align 8 .b8 r[16];
-    call (r), f_core__num__elementary__exact__sum_28, (a0, a1);
-    ld.param.u64 %rd17, [r];
-    st.u64 [%rd0+72], %rd17;
-    ld.param.u64 %rd18, [r+8];
-    st.u64 [%rd0+80], %rd18;
-    }
-    ld.f64 %fd6, [%rd0+72];
-    ld.f64 %fd7, [%rd0+80];
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd1;
     .param .b64 r;
     call (r), f_core__num__elementary__double__to_bits_33, (a0);
-    ld.param.b64 %rd2, [r];
+    ld.param.b64 %rd3, [r];
     }
-    mov.b64 %rd19, 0x0000000000000004;
-    rem.u64 %rd20, %rd2, %rd19;
-    mov.b64 %rd1, %rd20;
-    mov.f64 %fd24, 0d391f1976b7ed8fbc;
-    mul.rn.f64 %fd25, %fd2, %fd24;
-    mov.f64 %fd17, %fd25;
-    add.rn.f64 %fd26, %fd5, %fd17;
-    mov.f64 %fd16, %fd26;
-    add.rn.f64 %fd27, %fd7, %fd16;
-    mov.f64 %fd15, %fd27;
+    mov.b64 %rd12, 0x0000000000000004;
+    rem.u64 %rd13, %rd3, %rd12;
+    mov.b64 %rd2, %rd13;
+    mov.f64 %fd36, 0d391f1976b7ed8fbc;
+    mul.rn.f64 %fd37, %fd4, %fd36;
+    mov.f64 %fd29, %fd37;
+    add.rn.f64 %fd38, %fd7, %fd29;
+    mov.f64 %fd28, %fd38;
+    add.rn.f64 %fd39, %fd9, %fd28;
+    mov.f64 %fd27, %fd39;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd6;
+    st.param.f64 [a0], %fd8;
     .param .f64 a1;
-    st.param.f64 [a1], %fd15;
+    st.param.f64 [a1], %fd27;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd21, [r];
-    st.u64 [%rd0+88], %rd21;
-    ld.param.u64 %rd22, [r+8];
-    st.u64 [%rd0+96], %rd22;
+    ld.param.f64 %fd25, [r];
+    ld.param.f64 %fd26, [r+8];
     }
-    st.u64 [%rd0], %rd1;
-    ld.u64 %rd23, [%rd0+88];
-    st.u64 [%rd0+8], %rd23;
-    ld.u64 %rd24, [%rd0+96];
-    st.u64 [%rd0+16], %rd24;
-    ld.u64 %rd25, [%rd0];
-    st.param.u64 [retval], %rd25;
-    ld.u64 %rd26, [%rd0+8];
-    st.param.u64 [retval+8], %rd26;
-    ld.u64 %rd27, [%rd0+16];
-    st.param.u64 [retval+16], %rd27;
+    mov.b64 %rd1, %rd2;
+    mov.f64 %fd1, %fd25;
+    mov.f64 %fd2, %fd26;
+    st.param.u64 [retval], %rd1;
+    st.param.f64 [retval+8], %fd1;
+    st.param.f64 [retval+16], %fd2;
     ret;
     trap;
     ret;
@@ -1930,11 +1701,9 @@ $L2:
 // core::num::elementary::tables::sine::mark
 .func (.param .align 8 .b8 retval[32]) f_core__num__elementary__tables__sine__mark_24(.param .b64 p0)
 {
-    .local .align 16 .b8 __frame[64];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<26>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<14>;
+    .reg .f64 %fd<8>;
     ld.param.b64 %rd1, [p0];
     mov.b64 %rd10, 0x0000000000000080;
     rem.u64 %rd11, %rd1, %rd10;
@@ -1944,40 +1713,28 @@ $L2:
     st.param.b64 [a0], %rd2;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__tables__sine__row_34, (a0);
-    ld.param.u64 %rd12, [r];
-    st.u64 [%rd0+32], %rd12;
-    ld.param.u64 %rd13, [r+8];
-    st.u64 [%rd0+40], %rd13;
+    ld.param.f64 %fd4, [r];
+    ld.param.f64 %fd5, [r+8];
     }
-    mov.b64 %rd14, 0x0000000000000020;
-    add.u64 %rd15, %rd2, %rd14;
-    mov.b64 %rd3, %rd15;
+    mov.b64 %rd12, 0x0000000000000020;
+    add.u64 %rd13, %rd2, %rd12;
+    mov.b64 %rd3, %rd13;
     {
     .param .b64 a0;
     st.param.b64 [a0], %rd3;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__tables__sine__row_34, (a0);
-    ld.param.u64 %rd16, [r];
-    st.u64 [%rd0+48], %rd16;
-    ld.param.u64 %rd17, [r+8];
-    st.u64 [%rd0+56], %rd17;
+    ld.param.f64 %fd6, [r];
+    ld.param.f64 %fd7, [r+8];
     }
-    ld.u64 %rd18, [%rd0+32];
-    st.u64 [%rd0], %rd18;
-    ld.u64 %rd19, [%rd0+40];
-    st.u64 [%rd0+8], %rd19;
-    ld.u64 %rd20, [%rd0+48];
-    st.u64 [%rd0+16], %rd20;
-    ld.u64 %rd21, [%rd0+56];
-    st.u64 [%rd0+24], %rd21;
-    ld.u64 %rd22, [%rd0];
-    st.param.u64 [retval], %rd22;
-    ld.u64 %rd23, [%rd0+8];
-    st.param.u64 [retval+8], %rd23;
-    ld.u64 %rd24, [%rd0+16];
-    st.param.u64 [retval+16], %rd24;
-    ld.u64 %rd25, [%rd0+24];
-    st.param.u64 [retval+24], %rd25;
+    mov.f64 %fd0, %fd4;
+    mov.f64 %fd1, %fd5;
+    mov.f64 %fd2, %fd6;
+    mov.f64 %fd3, %fd7;
+    st.param.f64 [retval], %fd0;
+    st.param.f64 [retval+8], %fd1;
+    st.param.f64 [retval+16], %fd2;
+    st.param.f64 [retval+24], %fd3;
     ret;
     trap;
     ret;
@@ -2001,158 +1758,123 @@ $L2:
 // core::num::elementary::quarter_turns::turns_of
 .func (.param .align 16 .b8 retval[16]) f_core__num__elementary__quarter_turns__turns_of_26(.param .b64 p0)
 {
-    .local .align 16 .b8 __frame[176];
     .reg .b32 %r<12>;
-    .reg .b64 %rd<85>;
+    .reg .b64 %rd<75>;
     .reg .pred %p<2>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
-    mov.b64 %rd16, 0x000fffffffffffff;
-    and.b64 %rd17, %rd1, %rd16;
-    mov.b64 %rd4, %rd17;
-    mov.b64 %rd18, 0x0000000000000001;
+    mov.b64 %rd38, 0x000fffffffffffff;
+    and.b64 %rd39, %rd1, %rd38;
+    mov.b64 %rd12, %rd39;
+    mov.b64 %rd40, 0x0000000000000001;
     mov.b32 %r2, 0x00000034;
-    shl.b64 %rd19, %rd18, %r2;
-    mov.b64 %rd5, %rd19;
-    or.b64 %rd20, %rd4, %rd5;
-    mov.b64 %rd3, %rd20;
-    mov.b64 %rd21, %rd3;
-    mov.b64 %rd22, 0;
-    st.u64 [%rd0+16], %rd21;
-    st.u64 [%rd0+24], %rd22;
+    shl.b64 %rd41, %rd40, %r2;
+    mov.b64 %rd13, %rd41;
+    or.b64 %rd42, %rd12, %rd13;
+    mov.b64 %rd11, %rd42;
+    mov.b64 %rd43, %rd11;
+    mov.b64 %rd44, 0;
+    mov.b64 %rd4, %rd43;
+    mov.b64 %rd5, %rd44;
     mov.b32 %r3, 0x00000034;
-    shr.u64 %rd23, %rd1, %r3;
-    mov.b64 %rd6, %rd23;
-    mov.b64 %rd24, 0x00000000000003f5;
-    setp.gt.u64 %p0, %rd6, %rd24;
+    shr.u64 %rd45, %rd1, %r3;
+    mov.b64 %rd14, %rd45;
+    mov.b64 %rd46, 0x00000000000003f5;
+    setp.gt.u64 %p0, %rd14, %rd46;
     selp.b32 %r4, 1, 0, %p0;
     mov.b32 %r0, %r4;
     setp.ne.u32 %p1, %r0, 0;
     @!%p1 bra $L1;
     mov.b32 %r5, 0x00000034;
-    shr.u64 %rd25, %rd1, %r5;
-    mov.b64 %rd7, %rd25;
-    mov.b64 %rd26, 0x00000000000003f5;
-    sub.u64 %rd27, %rd7, %rd26;
-    mov.b64 %rd2, %rd27;
+    shr.u64 %rd47, %rd1, %r5;
+    mov.b64 %rd15, %rd47;
+    mov.b64 %rd48, 0x00000000000003f5;
+    sub.u64 %rd49, %rd15, %rd48;
+    mov.b64 %rd6, %rd49;
     bra $L2;
 $L1:
-    mov.b64 %rd28, 0x0000000000000000;
-    mov.b64 %rd2, %rd28;
+    mov.b64 %rd50, 0x0000000000000000;
+    mov.b64 %rd6, %rd50;
 $L2:
-    mov.b64 %rd29, 0x0000000000000080;
-    add.u64 %rd30, %rd2, %rd29;
-    mov.b64 %rd8, %rd30;
+    mov.b64 %rd51, 0x0000000000000080;
+    add.u64 %rd52, %rd6, %rd51;
+    mov.b64 %rd18, %rd52;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd8;
+    st.param.b64 [a0], %rd18;
     .param .align 16 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__digits_35, (a0);
-    ld.param.u64 %rd31, [r];
-    st.u64 [%rd0+64], %rd31;
-    ld.param.u64 %rd32, [r+8];
-    st.u64 [%rd0+72], %rd32;
+    ld.param.u64 %rd16, [r];
+    ld.param.u64 %rd17, [r+8];
     }
-    ld.u64 %rd33, [%rd0+16];
-    ld.u64 %rd34, [%rd0+24];
-    ld.u64 %rd37, [%rd0+64];
-    ld.u64 %rd38, [%rd0+72];
-    mul.lo.u64 %rd35, %rd33, %rd37;
-    mul.hi.u64 %rd36, %rd33, %rd37;
-    mad.lo.u64 %rd36, %rd33, %rd38, %rd36;
-    mad.lo.u64 %rd36, %rd34, %rd37, %rd36;
-    st.u64 [%rd0+32], %rd35;
-    st.u64 [%rd0+40], %rd36;
-    mov.b64 %rd39, 0x0000000000000040;
-    add.u64 %rd40, %rd2, %rd39;
-    mov.b64 %rd9, %rd40;
+    mul.lo.u64 %rd53, %rd4, %rd16;
+    mul.hi.u64 %rd54, %rd4, %rd16;
+    mad.lo.u64 %rd54, %rd4, %rd17, %rd54;
+    mad.lo.u64 %rd54, %rd5, %rd16, %rd54;
+    mov.b64 %rd7, %rd53;
+    mov.b64 %rd8, %rd54;
+    mov.b64 %rd55, 0x0000000000000040;
+    add.u64 %rd56, %rd6, %rd55;
+    mov.b64 %rd23, %rd56;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd9;
+    st.param.b64 [a0], %rd23;
     .param .align 16 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__digits_35, (a0);
-    ld.param.u64 %rd41, [r];
-    st.u64 [%rd0+96], %rd41;
-    ld.param.u64 %rd42, [r+8];
-    st.u64 [%rd0+104], %rd42;
+    ld.param.u64 %rd21, [r];
+    ld.param.u64 %rd22, [r+8];
     }
-    ld.u64 %rd43, [%rd0+16];
-    ld.u64 %rd44, [%rd0+24];
-    ld.u64 %rd47, [%rd0+96];
-    ld.u64 %rd48, [%rd0+104];
-    mul.lo.u64 %rd45, %rd43, %rd47;
-    mul.hi.u64 %rd46, %rd43, %rd47;
-    mad.lo.u64 %rd46, %rd43, %rd48, %rd46;
-    mad.lo.u64 %rd46, %rd44, %rd47, %rd46;
-    st.u64 [%rd0+80], %rd45;
-    st.u64 [%rd0+88], %rd46;
-    ld.u64 %rd49, [%rd0+32];
-    ld.u64 %rd50, [%rd0+40];
+    mul.lo.u64 %rd57, %rd4, %rd21;
+    mul.hi.u64 %rd58, %rd4, %rd21;
+    mad.lo.u64 %rd58, %rd4, %rd22, %rd58;
+    mad.lo.u64 %rd58, %rd5, %rd21, %rd58;
+    mov.b64 %rd19, %rd57;
+    mov.b64 %rd20, %rd58;
     mov.b32 %r6, 0x00000040;
     sub.u32 %r7, 64, %r6;
     sub.u32 %r8, %r6, 64;
-    shr.u64 %rd52, %rd50, %r6;
-    shr.u64 %rd53, %rd49, %r6;
-    shl.b64 %rd54, %rd50, %r7;
-    shr.u64 %rd55, %rd50, %r8;
-    or.b64 %rd51, %rd53, %rd54;
-    or.b64 %rd51, %rd51, %rd55;
-    st.u64 [%rd0+112], %rd51;
-    st.u64 [%rd0+120], %rd52;
-    ld.u64 %rd56, [%rd0+80];
-    ld.u64 %rd57, [%rd0+88];
-    ld.u64 %rd60, [%rd0+112];
-    ld.u64 %rd61, [%rd0+120];
-    add.cc.u64 %rd58, %rd56, %rd60;
-    addc.u64 %rd59, %rd57, %rd61;
-    st.u64 [%rd0+48], %rd58;
-    st.u64 [%rd0+56], %rd59;
+    shr.u64 %rd60, %rd8, %r6;
+    shr.u64 %rd61, %rd7, %r6;
+    shl.b64 %rd62, %rd8, %r7;
+    shr.u64 %rd63, %rd8, %r8;
+    or.b64 %rd59, %rd61, %rd62;
+    or.b64 %rd59, %rd59, %rd63;
+    mov.b64 %rd24, %rd59;
+    mov.b64 %rd25, %rd60;
+    add.cc.u64 %rd64, %rd19, %rd24;
+    addc.u64 %rd65, %rd20, %rd25;
+    mov.b64 %rd9, %rd64;
+    mov.b64 %rd10, %rd65;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd2;
+    st.param.b64 [a0], %rd6;
     .param .align 16 .b8 r[16];
     call (r), f_core__num__elementary__quarter_turns__digits_35, (a0);
-    ld.param.u64 %rd62, [r];
-    st.u64 [%rd0+160], %rd62;
-    ld.param.u64 %rd63, [r+8];
-    st.u64 [%rd0+168], %rd63;
+    ld.param.u64 %rd30, [r];
+    ld.param.u64 %rd31, [r+8];
     }
-    ld.u64 %rd64, [%rd0+16];
-    ld.u64 %rd65, [%rd0+24];
-    ld.u64 %rd68, [%rd0+160];
-    ld.u64 %rd69, [%rd0+168];
-    mul.lo.u64 %rd66, %rd64, %rd68;
-    mul.hi.u64 %rd67, %rd64, %rd68;
-    mad.lo.u64 %rd67, %rd64, %rd69, %rd67;
-    mad.lo.u64 %rd67, %rd65, %rd68, %rd67;
-    st.u64 [%rd0+144], %rd66;
-    st.u64 [%rd0+152], %rd67;
-    ld.u64 %rd70, [%rd0+144];
-    ld.u64 %rd71, [%rd0+152];
+    mul.lo.u64 %rd66, %rd4, %rd30;
+    mul.hi.u64 %rd67, %rd4, %rd30;
+    mad.lo.u64 %rd67, %rd4, %rd31, %rd67;
+    mad.lo.u64 %rd67, %rd5, %rd30, %rd67;
+    mov.b64 %rd28, %rd66;
+    mov.b64 %rd29, %rd67;
     mov.b32 %r9, 0x00000040;
     sub.u32 %r10, 64, %r9;
     sub.u32 %r11, %r9, 64;
-    shl.b64 %rd72, %rd70, %r9;
-    shl.b64 %rd74, %rd71, %r9;
-    shr.u64 %rd75, %rd70, %r10;
-    shl.b64 %rd76, %rd70, %r11;
-    or.b64 %rd73, %rd74, %rd75;
-    or.b64 %rd73, %rd73, %rd76;
-    st.u64 [%rd0+128], %rd72;
-    st.u64 [%rd0+136], %rd73;
-    ld.u64 %rd77, [%rd0+128];
-    ld.u64 %rd78, [%rd0+136];
-    ld.u64 %rd81, [%rd0+48];
-    ld.u64 %rd82, [%rd0+56];
-    add.cc.u64 %rd79, %rd77, %rd81;
-    addc.u64 %rd80, %rd78, %rd82;
-    st.u64 [%rd0+0], %rd79;
-    st.u64 [%rd0+8], %rd80;
-    ld.u64 %rd83, [%rd0];
-    st.param.u64 [retval], %rd83;
-    ld.u64 %rd84, [%rd0+8];
-    st.param.u64 [retval+8], %rd84;
+    shl.b64 %rd68, %rd28, %r9;
+    shl.b64 %rd70, %rd29, %r9;
+    shr.u64 %rd71, %rd28, %r10;
+    shl.b64 %rd72, %rd28, %r11;
+    or.b64 %rd69, %rd70, %rd71;
+    or.b64 %rd69, %rd69, %rd72;
+    mov.b64 %rd26, %rd68;
+    mov.b64 %rd27, %rd69;
+    add.cc.u64 %rd73, %rd26, %rd9;
+    addc.u64 %rd74, %rd27, %rd10;
+    mov.b64 %rd2, %rd73;
+    mov.b64 %rd3, %rd74;
+    st.param.u64 [retval], %rd2;
+    st.param.u64 [retval+8], %rd3;
     ret;
     trap;
     ret;
@@ -2161,25 +1883,18 @@ $L2:
 // core::num::elementary::quarter_turns::part
 .func (.param .f64 retval) f_core__num__elementary__quarter_turns__part_27(.param .align 16 .b8 p0[16])
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<2>;
-    .reg .b64 %rd<17>;
+    .reg .b64 %rd<15>;
     .reg .f64 %fd<1>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
     ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
     ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.u64 %rd12, [%rd0];
-    ld.u64 %rd13, [%rd0+8];
-    mov.b64 %rd4, %rd12;
-    mov.b64 %rd14, 0x0000000000000001;
+    mov.b64 %rd4, %rd1;
+    mov.b64 %rd12, 0x0000000000000001;
     mov.b32 %r1, 0x0000002a;
-    shl.b64 %rd15, %rd14, %r1;
-    mov.b64 %rd5, %rd15;
-    rem.u64 %rd16, %rd4, %rd5;
-    mov.b64 %rd3, %rd16;
+    shl.b64 %rd13, %rd12, %r1;
+    mov.b64 %rd5, %rd13;
+    rem.u64 %rd14, %rd4, %rd5;
+    mov.b64 %rd3, %rd14;
     cvt.rn.f64.u64 %fd0, %rd3;
     st.param.f64 [retval], %fd0;
     ret;
@@ -2190,26 +1905,21 @@ $L2:
 // core::num::elementary::exact::sum
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__exact__sum_28(.param .f64 p0, .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<9>;
-    .reg .f64 %fd<8>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<10>;
     ld.param.f64 %fd0, [p0];
     ld.param.f64 %fd1, [p1];
-    add.rn.f64 %fd5, %fd0, %fd1;
-    mov.f64 %fd2, %fd5;
-    sub.rn.f64 %fd6, %fd0, %fd2;
-    mov.f64 %fd4, %fd6;
-    add.rn.f64 %fd7, %fd4, %fd1;
-    mov.f64 %fd3, %fd7;
-    st.f64 [%rd0], %fd2;
-    st.f64 [%rd0+8], %fd3;
-    ld.u64 %rd7, [%rd0];
-    st.param.u64 [retval], %rd7;
-    ld.u64 %rd8, [%rd0+8];
-    st.param.u64 [retval+8], %rd8;
+    add.rn.f64 %fd7, %fd0, %fd1;
+    mov.f64 %fd4, %fd7;
+    sub.rn.f64 %fd8, %fd0, %fd4;
+    mov.f64 %fd6, %fd8;
+    add.rn.f64 %fd9, %fd6, %fd1;
+    mov.f64 %fd5, %fd9;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd3, %fd5;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -2218,32 +1928,27 @@ $L2:
 // core::num::elementary::double::impl-Double::sum
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__double__impl_Double__sum_29(.param .f64 p0, .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<9>;
-    .reg .f64 %fd<14>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<16>;
     ld.param.f64 %fd0, [p0];
     ld.param.f64 %fd1, [p1];
-    add.rn.f64 %fd8, %fd0, %fd1;
-    mov.f64 %fd2, %fd8;
-    sub.rn.f64 %fd9, %fd2, %fd0;
-    mov.f64 %fd3, %fd9;
-    sub.rn.f64 %fd10, %fd2, %fd3;
-    mov.f64 %fd6, %fd10;
-    sub.rn.f64 %fd11, %fd0, %fd6;
+    add.rn.f64 %fd10, %fd0, %fd1;
+    mov.f64 %fd4, %fd10;
+    sub.rn.f64 %fd11, %fd4, %fd0;
     mov.f64 %fd5, %fd11;
-    sub.rn.f64 %fd12, %fd1, %fd3;
-    mov.f64 %fd7, %fd12;
-    add.rn.f64 %fd13, %fd5, %fd7;
-    mov.f64 %fd4, %fd13;
-    st.f64 [%rd0], %fd2;
-    st.f64 [%rd0+8], %fd4;
-    ld.u64 %rd7, [%rd0];
-    st.param.u64 [retval], %rd7;
-    ld.u64 %rd8, [%rd0+8];
-    st.param.u64 [retval+8], %rd8;
+    sub.rn.f64 %fd12, %fd4, %fd5;
+    mov.f64 %fd8, %fd12;
+    sub.rn.f64 %fd13, %fd0, %fd8;
+    mov.f64 %fd7, %fd13;
+    sub.rn.f64 %fd14, %fd1, %fd5;
+    mov.f64 %fd9, %fd14;
+    add.rn.f64 %fd15, %fd7, %fd9;
+    mov.f64 %fd6, %fd15;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd3, %fd6;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -2252,30 +1957,23 @@ $L2:
 // core::num::elementary::quarter_turns::quarter_turn
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__quarter_turns__quarter_turn_30()
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<11>;
-    .reg .f64 %fd<2>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
-    mov.f64 %fd0, 0d3ff921fb54442d18;
-    mov.f64 %fd1, 0d3c91a62633145c07;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<4>;
+    mov.f64 %fd2, 0d3ff921fb54442d18;
+    mov.f64 %fd3, 0d3c91a62633145c07;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd0;
+    st.param.f64 [a0], %fd2;
     .param .f64 a1;
-    st.param.f64 [a1], %fd1;
+    st.param.f64 [a1], %fd3;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd7, [r];
-    st.u64 [%rd0], %rd7;
-    ld.param.u64 %rd8, [r+8];
-    st.u64 [%rd0+8], %rd8;
+    ld.param.f64 %fd0, [r];
+    ld.param.f64 %fd1, [r+8];
     }
-    ld.u64 %rd9, [%rd0];
-    st.param.u64 [retval], %rd9;
-    ld.u64 %rd10, [%rd0+8];
-    st.param.u64 [retval+8], %rd10;
+    st.param.f64 [retval], %fd0;
+    st.param.f64 [retval+8], %fd1;
     ret;
     trap;
     ret;
@@ -2284,64 +1982,51 @@ $L2:
 // core::num::elementary::double::impl-Double::mul
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__double__impl_Double__mul_31(.param .align 8 .b8 p0[16], .param .align 8 .b8 p1[16])
 {
-    .local .align 16 .b8 __frame[64];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<17>;
-    .reg .f64 %fd<16>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
-    ld.param.u64 %rd1, [p0];
-    st.u64 [%rd0], %rd1;
-    ld.param.u64 %rd2, [p0+8];
-    st.u64 [%rd0+8], %rd2;
-    ld.param.u64 %rd3, [p1];
-    st.u64 [%rd0+16], %rd3;
-    ld.param.u64 %rd4, [p1+8];
-    st.u64 [%rd0+24], %rd4;
-    ld.f64 %fd2, [%rd0];
-    ld.f64 %fd3, [%rd0+16];
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<24>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p0+8];
+    ld.param.f64 %fd2, [p1];
+    ld.param.f64 %fd3, [p1+8];
+    mov.f64 %fd10, %fd0;
+    mov.f64 %fd11, %fd2;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd2;
+    st.param.f64 [a0], %fd10;
     .param .f64 a1;
-    st.param.f64 [a1], %fd3;
+    st.param.f64 [a1], %fd11;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__exact__product_32, (a0, a1);
-    ld.param.u64 %rd11, [r];
-    st.u64 [%rd0+48], %rd11;
-    ld.param.u64 %rd12, [r+8];
-    st.u64 [%rd0+56], %rd12;
+    ld.param.f64 %fd8, [r];
+    ld.param.f64 %fd9, [r+8];
     }
-    ld.f64 %fd0, [%rd0+48];
-    ld.f64 %fd1, [%rd0+56];
-    ld.f64 %fd7, [%rd0];
-    ld.f64 %fd10, [%rd0+24];
-    mul.rn.f64 %fd12, %fd7, %fd10;
-    mov.f64 %fd6, %fd12;
-    ld.f64 %fd9, [%rd0+8];
-    ld.f64 %fd11, [%rd0+16];
-    mul.rn.f64 %fd13, %fd9, %fd11;
-    mov.f64 %fd8, %fd13;
-    add.rn.f64 %fd14, %fd6, %fd8;
-    mov.f64 %fd5, %fd14;
-    add.rn.f64 %fd15, %fd5, %fd1;
-    mov.f64 %fd4, %fd15;
+    mov.f64 %fd6, %fd8;
+    mov.f64 %fd7, %fd9;
+    mov.f64 %fd15, %fd0;
+    mov.f64 %fd18, %fd3;
+    mul.rn.f64 %fd20, %fd15, %fd18;
+    mov.f64 %fd14, %fd20;
+    mov.f64 %fd17, %fd1;
+    mov.f64 %fd19, %fd2;
+    mul.rn.f64 %fd21, %fd17, %fd19;
+    mov.f64 %fd16, %fd21;
+    add.rn.f64 %fd22, %fd14, %fd16;
+    mov.f64 %fd13, %fd22;
+    add.rn.f64 %fd23, %fd13, %fd7;
+    mov.f64 %fd12, %fd23;
     {
     .param .f64 a0;
-    st.param.f64 [a0], %fd0;
+    st.param.f64 [a0], %fd6;
     .param .f64 a1;
-    st.param.f64 [a1], %fd4;
+    st.param.f64 [a1], %fd12;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__normalized_36, (a0, a1);
-    ld.param.u64 %rd13, [r];
-    st.u64 [%rd0+32], %rd13;
-    ld.param.u64 %rd14, [r+8];
-    st.u64 [%rd0+40], %rd14;
+    ld.param.f64 %fd4, [r];
+    ld.param.f64 %fd5, [r+8];
     }
-    ld.u64 %rd15, [%rd0+32];
-    st.param.u64 [retval], %rd15;
-    ld.u64 %rd16, [%rd0+40];
-    st.param.u64 [retval+8], %rd16;
+    st.param.f64 [retval], %fd4;
+    st.param.f64 [retval+8], %fd5;
     ret;
     trap;
     ret;
@@ -2350,37 +2035,32 @@ $L2:
 // core::num::elementary::exact::product
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__exact__product_32(.param .f64 p0, .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<10>;
-    .reg .f64 %fd<7>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<8>;
+    .reg .f64 %fd<9>;
     ld.param.f64 %fd0, [p0];
     ld.param.f64 %fd1, [p1];
-    mul.rn.f64 %fd5, %fd0, %fd1;
-    mov.f64 %fd2, %fd5;
-    mov.b64 %rd7, %fd2;
+    mul.rn.f64 %fd7, %fd0, %fd1;
+    mov.f64 %fd4, %fd7;
+    mov.b64 %rd7, %fd4;
     xor.b64 %rd7, %rd7, 0x8000000000000000;
-    mov.b64 %fd6, %rd7;
-    mov.f64 %fd4, %fd6;
+    mov.b64 %fd8, %rd7;
+    mov.f64 %fd6, %fd8;
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd0;
     .param .f64 a1;
     st.param.f64 [a1], %fd1;
     .param .f64 a2;
-    st.param.f64 [a2], %fd4;
+    st.param.f64 [a2], %fd6;
     .param .f64 r;
     call (r), f_core__num__impl_MaybeNan_f64__mul_add_18, (a0, a1, a2);
-    ld.param.f64 %fd3, [r];
+    ld.param.f64 %fd5, [r];
     }
-    st.f64 [%rd0], %fd2;
-    st.f64 [%rd0+8], %fd3;
-    ld.u64 %rd8, [%rd0];
-    st.param.u64 [retval], %rd8;
-    ld.u64 %rd9, [%rd0+8];
-    st.param.u64 [retval+8], %rd9;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd3, %fd5;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;
@@ -2422,12 +2102,9 @@ $L2:
 // core::num::elementary::tables::sine::row
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__tables__sine__row_34(.param .b64 p0)
 {
-    .local .align 16 .b8 __frame[16];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<30>;
-    .reg .f64 %fd<4>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<26>;
+    .reg .f64 %fd<6>;
     ld.param.b64 %rd1, [p0];
     {
     .param .b64 r;
@@ -2447,7 +2124,7 @@ $L2:
     mad.lo.u64 %rd19, %rd6, 8, %rd12;
     add.u64 %rd20, %rd19, 0;
     mov.b64 %rd13, %rd20;
-    ld.f64 %fd0, [%rd13];
+    ld.f64 %fd2, [%rd13];
     mov.b64 %rd21, 0x0000000000000001;
     mov.b64 %rd7, %rd21;
     mad.lo.u64 %rd22, %rd3, 16, %rd2;
@@ -2456,37 +2133,33 @@ $L2:
     mad.lo.u64 %rd24, %rd7, 8, %rd12;
     add.u64 %rd25, %rd24, 0;
     mov.b64 %rd13, %rd25;
-    ld.f64 %fd1, [%rd13];
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd0;
-    .param .f64 r;
-    call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
-    ld.param.f64 %fd2, [r];
-    }
-    {
-    .param .f64 a0;
-    st.param.f64 [a0], %fd1;
-    .param .f64 r;
-    call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
-    ld.param.f64 %fd3, [r];
-    }
+    ld.f64 %fd3, [%rd13];
     {
     .param .f64 a0;
     st.param.f64 [a0], %fd2;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
+    ld.param.f64 %fd4, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd3;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__new_9, (a0);
+    ld.param.f64 %fd5, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd4;
     .param .f64 a1;
-    st.param.f64 [a1], %fd3;
+    st.param.f64 [a1], %fd5;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__double__impl_Double__new_21, (a0, a1);
-    ld.param.u64 %rd26, [r];
-    st.u64 [%rd0], %rd26;
-    ld.param.u64 %rd27, [r+8];
-    st.u64 [%rd0+8], %rd27;
+    ld.param.f64 %fd0, [r];
+    ld.param.f64 %fd1, [r+8];
     }
-    ld.u64 %rd28, [%rd0];
-    st.param.u64 [retval], %rd28;
-    ld.u64 %rd29, [%rd0+8];
-    st.param.u64 [retval+8], %rd29;
+    st.param.f64 [retval], %fd0;
+    st.param.f64 [retval+8], %fd1;
     ret;
     trap;
     ret;
@@ -2495,62 +2168,57 @@ $L2:
 // core::num::elementary::quarter_turns::digits
 .func (.param .align 16 .b8 retval[16]) f_core__num__elementary__quarter_turns__digits_35(.param .b64 p0)
 {
-    .local .align 16 .b8 __frame[32];
     .reg .b32 %r<4>;
-    .reg .b64 %rd<37>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<39>;
     ld.param.b64 %rd1, [p0];
-    mov.b64 %rd21, 0x0000000000000040;
-    div.u64 %rd22, %rd1, %rd21;
-    mov.b64 %rd5, %rd22;
-    mov.b64 %rd4, %rd5;
-    mov.b64 %rd23, 0x0000000000000040;
-    rem.u64 %rd24, %rd1, %rd23;
-    mov.b64 %rd6, %rd24;
-    st.u64 [%rd0+16], %rd4;
-    st.u64 [%rd0+24], %rd6;
-    ld.u64 %rd2, [%rd0+16];
-    ld.u64 %rd3, [%rd0+24];
+    mov.b64 %rd25, 0x0000000000000040;
+    div.u64 %rd26, %rd1, %rd25;
+    mov.b64 %rd9, %rd26;
+    mov.b64 %rd8, %rd9;
+    mov.b64 %rd27, 0x0000000000000040;
+    rem.u64 %rd28, %rd1, %rd27;
+    mov.b64 %rd10, %rd28;
+    mov.b64 %rd6, %rd8;
+    mov.b64 %rd7, %rd10;
+    mov.b64 %rd4, %rd6;
+    mov.b64 %rd5, %rd7;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd2;
+    st.param.b64 [a0], %rd4;
     .param .b64 r;
     call (r), f_core__num__elementary__quarter_turns__word_38, (a0);
-    ld.param.b64 %rd9, [r];
+    ld.param.b64 %rd13, [r];
     }
-    cvt.u32.u64 %r1, %rd3;
-    shl.b64 %rd25, %rd9, %r1;
-    mov.b64 %rd8, %rd25;
-    mov.b64 %rd26, 0x0000000000000001;
-    add.u64 %rd27, %rd2, %rd26;
-    mov.b64 %rd13, %rd27;
+    cvt.u32.u64 %r1, %rd5;
+    shl.b64 %rd29, %rd13, %r1;
+    mov.b64 %rd12, %rd29;
+    mov.b64 %rd30, 0x0000000000000001;
+    add.u64 %rd31, %rd4, %rd30;
+    mov.b64 %rd17, %rd31;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd13;
+    st.param.b64 [a0], %rd17;
     .param .b64 r;
     call (r), f_core__num__elementary__quarter_turns__word_38, (a0);
-    ld.param.b64 %rd12, [r];
+    ld.param.b64 %rd16, [r];
     }
     mov.b32 %r2, 0x00000001;
-    shr.u64 %rd28, %rd12, %r2;
-    mov.b64 %rd11, %rd28;
-    mov.b64 %rd29, 0x000000000000003f;
-    sub.u64 %rd30, %rd29, %rd3;
-    mov.b64 %rd14, %rd30;
-    cvt.u32.u64 %r3, %rd14;
-    shr.u64 %rd31, %rd11, %r3;
-    mov.b64 %rd10, %rd31;
-    or.b64 %rd32, %rd8, %rd10;
-    mov.b64 %rd7, %rd32;
-    mov.b64 %rd33, %rd7;
-    mov.b64 %rd34, 0;
-    st.u64 [%rd0+0], %rd33;
-    st.u64 [%rd0+8], %rd34;
-    ld.u64 %rd35, [%rd0];
-    st.param.u64 [retval], %rd35;
-    ld.u64 %rd36, [%rd0+8];
-    st.param.u64 [retval+8], %rd36;
+    shr.u64 %rd32, %rd16, %r2;
+    mov.b64 %rd15, %rd32;
+    mov.b64 %rd33, 0x000000000000003f;
+    sub.u64 %rd34, %rd33, %rd5;
+    mov.b64 %rd18, %rd34;
+    cvt.u32.u64 %r3, %rd18;
+    shr.u64 %rd35, %rd15, %r3;
+    mov.b64 %rd14, %rd35;
+    or.b64 %rd36, %rd12, %rd14;
+    mov.b64 %rd11, %rd36;
+    mov.b64 %rd37, %rd11;
+    mov.b64 %rd38, 0;
+    mov.b64 %rd2, %rd37;
+    mov.b64 %rd3, %rd38;
+    st.param.u64 [retval], %rd2;
+    st.param.u64 [retval+8], %rd3;
     ret;
     trap;
     ret;
@@ -2559,12 +2227,9 @@ $L2:
 // core::num::elementary::double::impl-Double::normalized
 .func (.param .align 8 .b8 retval[16]) f_core__num__elementary__double__impl_Double__normalized_36(.param .f64 p0, .param .f64 p1)
 {
-    .local .align 16 .b8 __frame[32];
     .reg .b32 %r<1>;
-    .reg .b64 %rd<11>;
-    .reg .f64 %fd<4>;
-    mov.u64 %rd0, __frame;
-    cvta.local.u64 %rd0, %rd0;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<8>;
     ld.param.f64 %fd0, [p0];
     ld.param.f64 %fd1, [p1];
     {
@@ -2574,19 +2239,15 @@ $L2:
     st.param.f64 [a1], %fd1;
     .param .align 8 .b8 r[16];
     call (r), f_core__num__elementary__exact__sum_28, (a0, a1);
-    ld.param.u64 %rd7, [r];
-    st.u64 [%rd0+16], %rd7;
-    ld.param.u64 %rd8, [r+8];
-    st.u64 [%rd0+24], %rd8;
+    ld.param.f64 %fd6, [r];
+    ld.param.f64 %fd7, [r+8];
     }
-    ld.f64 %fd2, [%rd0+16];
-    ld.f64 %fd3, [%rd0+24];
-    st.f64 [%rd0], %fd2;
-    st.f64 [%rd0+8], %fd3;
-    ld.u64 %rd9, [%rd0];
-    st.param.u64 [retval], %rd9;
-    ld.u64 %rd10, [%rd0+8];
-    st.param.u64 [retval+8], %rd10;
+    mov.f64 %fd4, %fd6;
+    mov.f64 %fd5, %fd7;
+    mov.f64 %fd2, %fd4;
+    mov.f64 %fd3, %fd5;
+    st.param.f64 [retval], %fd2;
+    st.param.f64 [retval+8], %fd3;
     ret;
     trap;
     ret;

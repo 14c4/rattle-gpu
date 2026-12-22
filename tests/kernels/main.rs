@@ -537,6 +537,209 @@ pub fn sines(c: &Angles, i: u32) -> [f64; 2] {
     [sine, cosine]
 }
 
+// ---- structs that are kept in registers (rattle-ptx/src/parts.rs), and ones that are just too large
+
+/// Every kind of register, signed fields narrower than theirs, and padding.
+#[derive(Clone, Copy)]
+struct Mixed {
+    small: i8,
+    wide: u64,
+    flag: bool,
+    single: f32,
+    double: f64,
+    half: i16,
+    byte: u8,
+}
+
+/// One scalar more than a local in registers may have.
+#[derive(Clone, Copy)]
+struct Nine {
+    first: Mixed,
+    x: u16,
+    y: i32,
+}
+
+#[derive(Clone, Copy)]
+struct Two {
+    left: Inner,
+    right: Inner,
+}
+
+#[derive(Clone, Copy)]
+struct Inner {
+    by: i8,
+    sum: u128,
+}
+
+/// An enum with one variant, which nothing in its bytes says.
+#[derive(Clone, Copy)]
+enum Only {
+    One(u32, i8),
+}
+
+#[inline(never)]
+fn mixed(a: u64, b: u32) -> Mixed {
+    Mixed {
+        small: a as i8,
+        wide: a.rotate_left(b),
+        flag: a % 3 == 0,
+        single: b as f32,
+        double: a as f64,
+        half: (a >> 5) as i16,
+        byte: (a >> 3) as u8,
+    }
+}
+
+#[inline(never)]
+fn folded(m: Mixed, more: u64) -> u64 {
+    let mut sum = more;
+    let parts = [
+        m.small as i64 as u64,
+        m.wide,
+        m.flag as u64,
+        m.single.to_bits() as u64,
+        m.double.to_bits(),
+        m.half as i64 as u64,
+        m.byte as u64,
+    ];
+    for part in parts.iter() {
+        sum = sum.wrapping_mul(0x100_0000_01b3) ^ *part;
+    }
+    sum
+}
+
+#[inline(never)]
+fn nine(first: Mixed, b: u32) -> Nine {
+    Nine { first, x: b as u16, y: b as i32 }
+}
+
+#[inline(never)]
+fn folded_nine(n: Nine) -> u64 {
+    folded(n.first, n.x as u64) ^ n.y as i64 as u64
+}
+
+#[inline(never)]
+fn exchanged(two: Two) -> Two {
+    Two { left: two.right, right: two.left }
+}
+
+/// Structs that are arguments, results, fields, elements and choices, and are read and written through pointers.
+pub fn small_structs(c: &Pairs, i: u32) -> [u64; 14] {
+    let (a, b) = (a_of(c, i), b_of(c, i));
+    let (one, other) = (mixed(a, b), mixed(a ^ 0xff5a, b ^ 9));
+    let chosen = std::hint::select_unpredictable(b % 2 == 0, one, other);
+    let mut array = [one, other, chosen];
+    array[(i % 3) as usize].half = -2;
+    let from_array = array[((i + 1) % 3) as usize];
+    let pointer = &mut array[0] as *mut Mixed;
+    unsafe { *pointer = Mixed { byte: 77, ..*pointer } };
+    let large = nine(other, b);
+    let picked = std::hint::select_unpredictable(b % 2 == 1, large, nine(one, b ^ 77));
+    let wide = std::hint::select_unpredictable(b % 3 == 0, a as u128 * a as u128, 1 << 100);
+    let only = std::hint::select_unpredictable(b % 5 == 0, Only::One(b, a as i8), Only::One(3, -4));
+    let same = std::mem::discriminant(&only) == std::mem::discriminant(&Only::One(1, 1));
+    let (x, y) = match only {
+        Only::One(3, y) => (same as u32 + 10, y),
+        Only::One(x, y) => (x, y),
+    };
+    let maybe = if b % 4 == 1 { None } else { Some(from_array) };
+    [
+        folded(one, 1),
+        folded(chosen, 2),
+        folded(from_array, 3),
+        folded(array[0], 4),
+        folded(array[(i % 3) as usize], 5),
+        folded_nine(large),
+        folded(large.first, 6),
+        match maybe {
+            None => 7,
+            Some(m) => folded(m, 8),
+        },
+        folded(std::hint::black_box(other), 9),
+        std::hint::black_box(large).y as i64 as u64,
+        folded_nine(picked),
+        wide as u64 ^ (wide >> 64) as u64,
+        x as u64,
+        y as i64 as u64,
+    ]
+}
+
+/// Structs that change places in a loop, so that each one's registers are read before they are written.
+pub fn struct_loops(c: &Pairs, i: u32) -> [u64; 6] {
+    let (a, b) = (a_of(c, i), b_of(c, i));
+    let mut two = Two {
+        left: Inner { by: a as i8, sum: a as u128 * b as u128 },
+        right: Inner { by: b as i8, sum: 5 },
+    };
+    let mut step = 0;
+    while step < i % 7 {
+        two = exchanged(two);
+        let (l, r) = (two.left, two.right);
+        two.left = Inner { by: r.by, sum: l.sum.wrapping_add(r.sum) };
+        two.right = l;
+        if step % 3 == 2 {
+            two = Two { left: two.right, right: Inner { by: -3, sum: u128::MAX } };
+        }
+        step += 1;
+    }
+    [
+        two.left.by as i64 as u64,
+        two.left.sum as u64,
+        (two.left.sum >> 64) as u64,
+        two.right.by as i64 as u64,
+        two.right.sum as u64,
+        (two.right.sum >> 64) as u64,
+    ]
+}
+
+#[inline(never)]
+fn passed(any: std::mem::MaybeUninit<(u64, u32)>) -> std::mem::MaybeUninit<(u64, u32)> {
+    let copy = any;
+    copy
+}
+
+/// Structs whose bytes are taken as something else, or are at any address, or may be nothing yet.
+pub fn struct_bytes(c: &Pairs, i: u32) -> [u64; 10] {
+    let (a, b) = (a_of(c, i), b_of(c, i));
+    let halves: (i32, u32) = unsafe { std::mem::transmute(a) };
+    let joined: u64 = unsafe { std::mem::transmute((b, halves.1)) };
+    let quarters: [i16; 4] = unsafe { std::mem::transmute(halves) };
+    let wide: (u64, u64) = unsafe { std::mem::transmute(a as u128 * joined as u128) };
+    let mut bytes = [0u8; 32];
+    let read;
+    unsafe {
+        let from = &c.a as *const [u64; 64] as *const u8;
+        read = (from.add(i as usize) as *const (u32, i16, u16)).read_unaligned();
+        let to = &mut bytes as *mut [u8; 32] as *mut u8;
+        (to.add((i % 15) as usize) as *mut (u64, i32, i32)).write_unaligned((a, -5, b as i32));
+    }
+    let mut sum = 0u64;
+    for at in 0..32 {
+        sum = sum.wrapping_mul(257).wrapping_add(bytes[at] as u64);
+    }
+    let mut later = std::mem::MaybeUninit::<(u64, f64)>::uninit();
+    later.write((a, b as f64));
+    let copy = later;
+    let written = unsafe { copy.assume_init() };
+    // Bytes that would be padding in the tuple are kept, since it may be anything.
+    let any: std::mem::MaybeUninit<(u64, u32)> = unsafe { std::mem::transmute([a, joined]) };
+    let other: std::mem::MaybeUninit<(u64, u32)> = unsafe { std::mem::transmute([!a, !joined]) };
+    let kept: [u64; 2] = unsafe { std::mem::transmute(passed(any)) };
+    let kept_too: [u64; 2] = unsafe { std::mem::transmute(passed(other)) };
+    [
+        halves.0 as i64 as u64,
+        joined,
+        quarters[(i % 4) as usize] as i64 as u64,
+        wide.0 ^ wide.1.rotate_left(7),
+        read.0 as u64 ^ (read.1 as i64 as u64).wrapping_mul(3) ^ (read.2 as u64) << 40,
+        sum,
+        written.0,
+        written.1.to_bits(),
+        kept[0],
+        kept[1] ^ kept_too[1].rotate_left(9),
+    ]
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -634,4 +837,7 @@ fn main() {
     dump("no_size_option", "u32", 12, &pairs, no_size_option);
     dump("no_size_trait", "u32", 12, &pairs, no_size_trait);
     dump("no_size_address", "u32", 2, &pairs, no_size_address);
+    dump("small_structs", "u64*14", 64, &pairs, small_structs);
+    dump("struct_loops", "u64*6", 64, &pairs, struct_loops);
+    dump("struct_bytes", "u64*10", 64, &pairs, struct_bytes);
 }

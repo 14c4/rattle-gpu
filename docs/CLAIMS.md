@@ -19,13 +19,13 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines, and in CI on every push | E8 |
-| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading PTX ISA 9.5, not proven. The two cases that it leaves open, `div` and `rem` of negative numbers, round toward zero on an RTX 4080 SUPER for the inputs of `signed_division` | E12, E16 |
-| C9 | **An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and the 31 small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the six kernels whose PTX is proved (C20), for 1,024 indices and one context each | shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory. | E16, E18, E22, E24, `scripts/gpu_test.sh` |
-| C10 | The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel | shown, with rattleup's unofficial build of the compiler. That the file holds the verdict's MIR is trusted, as upstream says | E19, `scripts/check.sh` |
+| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading PTX ISA 9.5, not proven. The two cases that it leaves open, `div` and `rem` of negative numbers, round toward zero on an RTX 4080 SUPER for the inputs of `signed_division`. It runs one thread at a time, so it can't show what goes wrong between threads, and that has happened (E27) | E12, E16, E27 |
+| C9 | **An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and the 34 small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the six kernels whose PTX is proved (C20), for 1,024 indices and one context each | shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory. The last run covers the PTX in `golden/` as it is now (E28). The one before it failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27) | E16, E18, E22, E24, E27, E28, `scripts/gpu_test.sh` |
+| C10 | The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel | shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28), with rattleup's unofficial build of the compiler. That the file holds the verdict's MIR is trusted, as upstream says | E19, `scripts/check.sh` |
 | C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Each program outside E10, E13 to E15 and E17 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). Six functions of its output are proved, C20 | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
-| C14 | On the 31 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, `scripts/check.sh` |
+| C14 | On the 34 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, E26, `scripts/check.sh` |
 | C15 | rattle-ptx handles or refuses every mode and marker of the operators, casts and places it accepts | shown by review against upstream's `Operators.antt`, not proven | E11 |
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
@@ -34,6 +34,7 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C20 | **The PTX of six small kernels does what their MIR says**: `kernels/double` and the five of `kernels/integers`. Each `.func` implements the MIR in its verdict's file, by upstream's `Implements`, for all arguments and memory. rattle-ptx wrote each proof, and doesn't have to be trusted for it | **proven** in AnTT with no axioms, under the PTX semantics of `refinement/src/Machine.antt`, which is assumed of ptxas, the driver and the GPU. It agrees with the simulator (C21). On hardware each kernel has been tested as a whole, for one context (E24), and not each instruction. The `.entry` around the function isn't covered. AnTT is rattleup's unofficial build | E20, E23, `scripts/check.sh` |
 | C21 | The PTX semantics that C20 assumes does what `tools/ptxsim.py` does, for each of its instructions, on 200 random functions, and 19 broken versions of it don't | shown. Both are this project's models, so a misreading that they share would pass. No GPU has been compared with it instruction by instruction | E21, E23, `scripts/check.sh` |
 | C22 | Any PTX that the checker of `refinement/` accepts implements its MIR | **proven** in AnTT with no axioms, under the same assumptions as C20. It accepts only integers, loads and a return: no calls, branches, stores, frames or floats. What it refuses may still be right | E23, `scripts/check.sh` |
+| C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proof side
 
@@ -50,12 +51,12 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 |---|---|---|---|
 | T1 | Under the PTX ABI, a function with several results disables the ABI, and recursion then fails; 8/16-bit and predicate results are refused | shown (ptxas 12.9) | E2 |
 | T2 | `mul.rn.f64` then `add.rn.f64` stay separate (`DMUL`, `DADD`) in sm_89 machine code | shown (ptxas 12.9, nvdisasm 13.5) | E3 |
-| T3 | `radiance`'s frame is 1,320 bytes, so a thread needs about 10 KB of stack | shown for rattle-ptx v0's frame layout | E5 |
+| T3 | `radiance`'s frame is 536 bytes, from 1,320 before small structs were kept in registers, so a thread needs about 5 KB of stack | the frame is shown, as ptxas 12.9 reports it for sm_89. The stack is a sum of such figures, not measured | E26 |
 | T4 | `cvt.rzi.sat` from `f64` saturates on real hardware. What it gives for a NaN no longer matters (E11) | shown on an RTX 4080 SUPER, for the inputs of `saturating_casts` | E16 |
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
 
 ## Not claimed
 
-- That it is fast. The only timings are E16's and E18's, with no baseline to compare them with.
+- That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 - Novelty as research. A MIR-to-PTX backend under a trusted compiler is engineering. See ROADMAP.md, "Research
   directions", for what would be new.

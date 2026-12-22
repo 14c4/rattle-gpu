@@ -68,7 +68,7 @@ Until a Rattle host crate exists, `launcher/gpu_run.c` plays the host: it loads 
 
 ## 4. rattle-ptx
 
-`rattle-ptx/src/main.rs` reads `.rtm` files; `emit.rs` does everything else; `program.rs` (from rattle-wasm)
+`rattle-ptx/src/main.rs` reads `.rtm` files; `emit.rs` does nearly everything else; `parts.rs` keeps small structs in registers; `program.rs` (from rattle-wasm)
 stores functions and declarations. It is written in Rattle's Rust dialect and built by Rattle's compiler against
 the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_header`
 (`scripts/build_rattle_ptx.sh`).
@@ -93,8 +93,19 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 | `bool`, 8/16/32-bit integers | one `.b32` register, **canonical**: zero-extended if unsigned, sign-extended if signed, `bool` is 0 or 1. `normalize()` restores canonical form after wrapping operations |
 | 64-bit integers, `usize`, `isize`, pointers | one `.b64` register |
 | `f32`, `f64` (also `MaybeNan`) | one `.f32` / `.f64` register |
-| structs, enums, arrays, `u128`/`i128` | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
+| structs of up to 8 scalars and 64 bytes, `u128`/`i128` | one register for each scalar, as above, and no slot in the frame. A `u128` is two `.b64` registers |
+| enums, arrays, larger structs | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
 | zero-sized types | nothing. Their address, when taken, is one in the frame, so it isn't null. An assignment to one is dropped only if `assign()` lists it as having no effect |
+
+**Structs in registers** (`parts.rs`). A MIR local has no address, so nothing else can tell where it is. What moves is its
+scalars, and padding is dropped: in upstream's semantics it is uninitialized (`logic/semantics/language/src/Layout/Shapes.antt`).
+A `MaybeUninit` may hold any bytes, so one whose contents have padding stays in the frame. The type alone decides, so a
+caller and its callee agree on the pieces in which a struct crosses a call. A struct whose address is taken is in a
+`WithStorage` slot, which is always in the frame. A local in registers has no offset in the frame, and code that asks for one is
+refused, so a case that `emit.rs` forgot shows up as a refusal and not as wrong PTX.
+
+A statement may take more of the frame for itself, as for a constant struct or an unaligned load. The next
+statement uses the same bytes again.
 
 Every load and store is a generic `ld`/`st`, so one code path serves the frame, GPU memory and, under HMM, host
 memory. Struct fields, enum tags (niches included) and element strides come from upstream's `layout` crate,
@@ -146,6 +157,10 @@ Every argument and the result travel through `.param` variables, and an aggregat
 - **Control flow:** `Block` gets an end label, and `Loop` a top label with a branch back. `Exit(k)` branches to
   the k-th enclosing Block's end or Loop's top. `Cond` becomes `setp` and `@!p bra`, and `Switch` a chain of
   compares.
+- **Loops with calls:** ptxas may keep a value that it takes to be the same in all 32 threads of a warp in one register for all of
+  them. A loop's counter there goes wrong if threads come back from a call at different times (E27). So in a loop with a call,
+  `keep_per_thread()` adds a zero to each integer that the loop assigns, made from the thread's number in a way that ptxas doesn't see
+  through. `tools/uniform.py` checks the machine code.
 - **Statics:** initialized `.global .b8` arrays, and only those that no thread can write;
   `StaticPointer` is `mov` plus `cvta.global`.
 - **`Abort` and `Unreachable`** become `trap;`. MIR defines an abort, and the launch then fails on the host.
@@ -196,6 +211,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | Each part of rattle-ptx, one small kernel at a time | the CPU and Rattle's interpreter, through the simulator | `tests/kernels`, in `scripts/check.sh` |
 | The launcher reads, runs and compares correctly | a fake driver | `tests/launcher`, in `scripts/check.sh` |
 | The model is right | the GPU, through `launcher/gpu_run` | `scripts/gpu_test.sh`, by hand on an NVIDIA GPU |
+| ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
 | The PTX of six small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
@@ -204,6 +220,8 @@ import. How the real scene is passed that way, and what the kernel then takes as
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,
 and x86's differs from NVIDIA's. Each dump names its results' scalars so that both checkers can tell.
+
+The simulator runs one thread at a time, so it can't see a fault between threads.
 
 The simulator and rattle-ptx share an author, so a misreading of the PTX ISA can sit in both. The GPU run is
 the arbiter.

@@ -20,11 +20,11 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
   arithmetic, enums, statics), and ptxas accepts it for sm_75 (Turing) and sm_89 (Ada).
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
 - **It compiles the proved code.** Rattle proves the pixel kernel with no axioms, and the MIR from that proof gives the
-  same PTX, byte for byte, as the GPU ran. rattle-ptx itself isn't proved.
+  same PTX, byte for byte, as `golden/pixel.ptx`. rattle-ptx itself isn't proved.
 - **Six small functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
   integers, loads and a return, and the ray tracer isn't among them ([refinement/](refinement/README.md)).
-- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 31 small kernels give the CPU's
+- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 34 small kernels give the CPU's
   bytes. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
@@ -61,14 +61,14 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 
 | Path | What |
 |---|---|
-| `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `proof.rs` writes the proof of a simple kernel, `program.rs` stores items |
+| `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `parts.rs` keeps small structs in registers, `proof.rs` writes the proof of a simple kernel, `program.rs` stores items |
 | `launcher/gpu_run.c` | Runs a map kernel on the GPU and checks every byte |
 | `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate, and a program for its verdict |
 | `kernels/double/`, `kernels/integers/` | Six small kernels with contracts, whose PTX is proved |
 | `kernels/filter/` | An image filter in ordinary Rust, the second kernel |
 | `refinement/` | The theorem in AnTT behind the proofs that rattle-ptx writes, and the PTX semantics that it assumes |
 | `scripts/` | `setup.sh`, `check.sh` (the gate), `gpu_test.sh` (everything on a GPU), `build_rattle_ptx.sh`, `make_kernel.sh`, `prove.py` (a verdict's MIR) |
-| `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
+| `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `uniform.py` (loop counters that threads share), `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
 | `tests/` | `trig/` (128-bit paths of `sin_cos`), `kernels/` (small kernels, one for each part of rattle-ptx), `launcher/` (`gpu_run` on a fake driver), `proved/` (kernels from a verdict's MIR), `refinement/` (checks those proofs, that they fail for changed files, and the PTX semantics that they assume), `scene_dump/` (writes scene dumps) |
 | `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, small kernels, the CPU image, MIR listings |
 | `experiments/` | `toy_kernel` (hand-written PTX), `axioms.sh` with `axiom_test` and `scene_by_*` (the launch axiom in a proved build) |

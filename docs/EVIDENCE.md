@@ -773,3 +773,184 @@ ALL 44 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E25. Scratch slots are freed at the end of each statement (M3, first step)
+
+A statement may need bytes in the frame beside the locals' own, as for a constant struct, a transmute or an unaligned
+load. They used to stay taken until the function's end. Now the next statement uses the same bytes. Nothing reads them after
+their statement: a local has its own slot, and no pointer to scratch bytes is ever given out.
+
+**It makes no frame smaller in anything tested.** `golden/pixel.ptx` is unchanged, byte for byte, because the pixel kernel has
+no scratch slots at all. So `radiance` still takes 1,320 bytes. The 31 small kernels are unchanged too. In
+`golden/filter/filter.ptx`, 12 instructions of one function (`core::array::steps::step_through`) have lower offsets, its frame
+rounds to the same size, and the simulated pixels still equal the CPU's.
+
+**What fills the frames is the locals.** Of `radiance`'s 1,056 bytes in the PTX, 967 are its struct and enum locals, 80 are a
+`WithStorage` slot, whose address is taken, and the rest is alignment. ptxas adds 264 bytes of its own, of
+which it reports 100 as spilled registers. Of the 967, 865 are structs of 8 scalars or fewer, such as `Vec3`.
+
+Checked with `scripts/check.sh`, and with its longer parts by themselves: all nine pixels of E6, and 512 of the filter's. The
+changed `filter.ptx` hasn't run on a GPU.
+
+Rerun: `scripts/check.sh --full`
+
+## E26. Small structs in registers (M3, second step)
+
+A struct of up to 8 scalars and 64 bytes, and a 128-bit integer, are now one register for each scalar
+(`rattle-ptx/src/parts.rs`, DESIGN.md 4.2). Enums, arrays, larger structs and whatever has its address taken are in the frame as
+before. From `golden/pixel.ptx` and `golden/ptxas.log`, for sm_89:
+
+| Function | Frame in the PTX | ptxas's stack frame | of it, spilled |
+|---|---|---|---|
+| `radiance` | 1,056 → 192 | **1,320 → 536** | 100 → 180 |
+| `first_hit` | 1,040 → 752 | 1,272 → 1,016 | 100 → 132 |
+| `hit_block` | 752 → 112 | 840 → 264 | 68 → 132 |
+| `hit_ball` | 624 → 240 | 712 → 376 | 64 → 108 |
+| `sunlight` | 368 → 80 | 584 → 296 | 72 → 80 |
+
+- **15 of the 88 functions have a frame**, where 60 had one. 14 of the 15 also make calls, and 12 have branches.
+- **Stack:** the entry's cumulative size went from 864 to 320 bytes. By E5's sum, 320 + 5 × 536 + 1,016 bytes and small frames, a
+  thread needs about 5 KB in place of 9 to 10. This is a sum of ptxas's figures, not a measurement. `gpu_run` still sets 16 KB.
+- **ptxas uses more registers**: 98 for the entry, from 56. Part of what left the frame comes back as registers saved around calls, so
+  `radiance` keeps 344 bytes beyond its own 192.
+- The PTX is about 1,500 lines shorter, and the simulated pixels take 13% fewer instructions. Whether a GPU is faster is open.
+
+**What tests it.** All that ran before still gives the CPU's bytes: nine pixels, the angles, the 31 kernels and the filter. Three new
+kernels are for this alone: `small_structs` (every kind of register, narrow signed fields, padding, one scalar too many, structs in
+arrays and options), `struct_loops` (structs that change places, with 128-bit fields) and `struct_bytes` (transmutes, unaligned
+loads and stores, `MaybeUninit`).
+
+**Broken on purpose**, one build of rattle-ptx each, on all the small kernels:
+
+| Change | Kernels that notice |
+|---|---|
+| signed fields loaded as unsigned | 3 |
+| the wrong half of a 128-bit constant | 1 |
+| a struct's field taken from the wrong offset | 3 |
+| one register left out of a copy | 8 |
+| one register left out of a store | 11 |
+| the low half of a 128-bit integer read as its high half | 6 |
+| the high half of a 128-bit sum wrong | 1 |
+| a `MaybeUninit` with padding kept in registers | 1 |
+
+Allowing 9 scalars, or none, changes no result, as it should: where a struct is kept doesn't matter.
+
+**Refused now:** a choice without a branch (MIR's `Select`) between two such structs. Only upstream's library can write one, and it does so
+for numbers and pointers. So is a proof (`--proof`) for a function with such a struct, since the checker knows one
+register for each local. The six proved kernels have none, and their PTX and proofs are unchanged.
+
+**What this doesn't show.** Nothing here had run on a GPU: E24 ran the PTX from before. When it did, the ray tracer failed (E27), and with a fix it passed (E28). And rattle-ptx is still trusted. That a struct is
+its fields' values, and that a local has no address, is read from upstream's semantics and not proved of this code.
+
+Rerun: `scripts/check.sh --full`
+
+## E27. The fifth run on a GPU: the ray tracer failed, and why
+
+`scripts/gpu_test.sh` at commit `52b2002` (E26), on the machine of E16. The project's owner ran it. 44 tests passed: the 34 small
+kernels, the six proved ones, the two that have to trap, and the filter at both sizes. **All three runs of the ray tracer failed:**
+
+```
+date    2026-12-22T04:08Z
+commit  52b2002
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  ray tracer 64x48             FAIL
+  ray tracer 320x240           FAIL
+  ray tracer 64x48, managed    FAIL
+
+== ray tracer 64x48 (exit 1)
+run 1: 24 blocks of 128 threads, 0.755 s
+  index 0, scalar 0 (u8): GPU 0x4f, CPU 0xcb
+  index 0, scalar 1 (u8): GPU 0x22, CPU 0x92
+  index 0, scalar 2 (u8): GPU 0xe, CPU 0x56
+FAIL: 6919 of 9216 values differ from the CPU's
+
+== ray tracer 320x240 (exit 1)
+run 1: 600 blocks of 128 threads, 4.687 s
+FAIL: 174607 of 230400 values differ from the CPU's
+
+== ray tracer 64x48, managed (exit 1)
+run 1: 24 blocks of 128 threads, 0.791 s
+FAIL: 6764 of 9216 values differ from the CPU's
+```
+
+The simulator gives the CPU's bytes for the same PTX (E26). So this is what M1 calls a difference between the PTX model and the hardware.
+
+**What went wrong:** ptxas kept the counter of the loop over a pixel's 289 samples in a *uniform register*, which is one for all 32 threads
+of a warp:
+
+```
+UIADD3 UR46, UR46, 0x1, URZ
+UISETP.GE.U32.AND UP0, UPT, UR46, 0x121, UPT
+```
+
+That is right while the threads go around the loop together. They follow different paths, though, and if some come back from `sample`
+before others, each group adds to the same counter. The loop then ends early, and the sum is still divided by 289. Before E26 the
+counter was in the frame, which each thread has for itself. PTX gives each thread its own registers, so this looks like a fault
+of ptxas, and nothing in the PTX asked for it.
+
+**The evidence for it:**
+
+- The light that is left is the same share in each channel, once the tone curve is undone: 0.115, 0.115 and 0.114 for index 0 at
+  64×48, which is 33 samples of 289, and 0.133, 0.131 and 0.132 for index 2 at 320×240. So the samples that ran were right.
+- The runs were about 5 and 12 times faster than before, and two runs of the same kernel gave different results.
+- In the machine code, this is the only loop of the pixel kernel that changes a uniform register, and the PTX of E24, which passed, has none.
+- ptxas 12.9, 13.3, 13.4 and 13.5 all share the counter in this PTX, so the driver's own compiler probably does too.
+- Filling the frames and parameters with random bytes in the simulator changes nothing, so it isn't something read before it is written.
+
+`struct_bytes` had such a loop as well and passed. Its threads don't take paths of different lengths.
+
+That the threads come apart, and where, hasn't been observed. Smaller kernels with a recursive call in a loop didn't make ptxas
+do the same, so the ray tracer is the only test of it on a GPU.
+
+**The fix** (`keep_per_thread()` in `emit.rs`): in a loop with a call, each integer that the loop assigns gets a zero added that
+ptxas can't tell from a number of the thread's own: `(tid * tid + tid) & 1`. The machine code of `golden/pixel.ptx` now has no such loop, from any
+of those four versions, and its only uniform registers that last across calls hold one constant. The simulator runs 0.6% more instructions.
+`radiance`'s frame is still 536 bytes.
+
+**So that it can't come back unseen:** `tools/uniform.py` looks for such loops in the machine code of every kernel, and is part of
+`scripts/check.sh`. It finds the two instructions above in the PTX that failed, the loop in `struct_bytes`, and none in the PTX of E24. It reads what
+ptxas 12.9 writes and not what a driver does, so it is no proof about a GPU.
+
+The PTX with the fix has since passed on the same GPU (E28).
+
+Rerun: `python3.13 tools/uniform.py golden/pixel.ptx`, and on a machine with an NVIDIA GPU `scripts/gpu_test.sh`
+
+## E28. The sixth run on a GPU: all 47 tests pass, and the ray tracer is 3.4 times faster
+
+`scripts/gpu_test.sh` at commit `b657b72`, with the fix of E27, on the machine of E16. The project's owner ran it. All 47 tests passed:
+the 34 small kernels, the six proved ones, the two that have to trap, the filter and the ray tracer. From the report, where each
+kernel left out here says `PASS  0.000 s`:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T04:26Z
+commit  b657b72
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  a kernel that panics         PASS
+  a write to the context       PASS
+  filter 320x240               PASS  0.001 s
+  ray tracer 64x48             PASS  2.443 s
+  ray tracer 320x240           PASS  16.141 s
+  ray tracer 64x48, managed    PASS  2.418 s
+
+== ray tracer 320x240 (exit 0)
+run 1: 600 blocks of 128 threads, 15.151 s
+run 2: 600 blocks of 128 threads, 16.141 s
+PASS: all 230400 bytes equal the CPU's
+ALL 47 PASS
+```
+
+- **It bears out E27's cause.** Between the run that failed and this one, rattle-ptx changed only by the zeros that it adds in loops with calls.
+  The dumps, the launcher and the driver are the same. That threads come apart is still inferred and not observed.
+- **Time,** second runs: 16.1 s at 320×240, from 55.2 s in E24, so 3.4 times faster, and 2.4 s at 64×48, from 3.5 s. The simulated
+  pixels take only about 12% fewer instructions (E26, E27), so most of the gain is something that the simulator doesn't count.
+  Less traffic to the stack, which is in the GPU's memory, is the likely reason, and hasn't been measured. Two runs in this report differ by 1 s.
+- This compares rattle-ptx with itself, and says nothing about how fast a ray tracer written for a GPU would be.
+- The driver warns that it can't determine the stack size of `pixel`, because `radiance` recurses. `gpu_run` sets 16 KB.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
