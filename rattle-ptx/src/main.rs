@@ -18,7 +18,11 @@ use mir::{PackedDeclaration, PackedFunction};
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...";
+const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...
+       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx --verdict FILE
+
+MIR is what `rattle mir` writes for each crate, which nobody has proved. The --verdict FILE is what
+`rattle verdict --mir` writes: the MIR of a whole program, all of which the verdict covers.";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -46,11 +50,12 @@ fn run() -> Result<ExitCode, String> {
     let mut kernel = String::new();
     let mut entry = String::new();
     let mut output = String::new();
+    let mut verdict = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--kernel" || word == "--entry" || word == "--output" {
+        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
@@ -58,6 +63,8 @@ fn run() -> Result<ExitCode, String> {
                 kernel = words[at + 1].clone();
             } else if word == "--entry" {
                 entry = words[at + 1].clone();
+            } else if word == "--verdict" {
+                verdict = words[at + 1].clone();
             } else {
                 output = words[at + 1].clone();
             }
@@ -67,7 +74,7 @@ fn run() -> Result<ExitCode, String> {
             at += 1;
         }
     }
-    if kernel.is_empty() || entry.is_empty() || output.is_empty() || inputs.is_empty() {
+    if kernel.is_empty() || entry.is_empty() || output.is_empty() || inputs.is_empty() == verdict.is_empty() {
         return Err(String::from(USAGE));
     }
 
@@ -77,6 +84,9 @@ fn run() -> Result<ExitCode, String> {
         let (found, unit) = read_unit(path.as_str())?;
         limits = found;
         units.push(unit);
+    }
+    if !verdict.is_empty() {
+        (limits, units) = read_verdict(verdict.as_str())?;
     }
     let mut program = Program::new(limits);
     let mut kernel_id: Option<ItemId> = None;
@@ -136,6 +146,38 @@ fn read_unit(path: &str) -> Result<(CompilationConfig, Unit), String> {
         Some(unit) => Ok((limits, unit)),
         None => Err(damaged(path)),
     }
+}
+
+/// Upstream's `cli::mir_file::MirFile`: the limits and `main`, then the crates, and then hints for
+/// upstream's own optimizers, which this leaves alone. The checksum covers all of it.
+fn read_verdict(path: &str) -> Result<(CompilationConfig, Vec<Unit>), String> {
+    let Ok(file) = std::fs::read(path) else {
+        return Err(format!("error: can't read {}", path));
+    };
+    // What `rattle mir` writes, and an executable, are not proved MIR.
+    if Header::split(file.as_slice()).is_some() || file.as_slice().starts_with(b"\x7fELF") {
+        return Err(format!("error: {} is not what `rattle verdict --mir` writes", path));
+    }
+    let Ok(payload) = encoding::strip_checksum(file.as_slice()) else {
+        return Err(damaged(path));
+    };
+    match decode_verdict(&mut Decoder::new(payload)) {
+        Some(found) => Ok(found),
+        None => Err(damaged(path)),
+    }
+}
+
+fn decode_verdict(input: &mut Decoder<'_>) -> Option<(CompilationConfig, Vec<Unit>)> {
+    let limits = CompilationConfig::decode(input).ok()?;
+    ItemId::decode(input).ok()?;
+    let count = input.read_count().ok()?;
+    let mut units: Vec<Unit> = Vec::new();
+    let mut index = 0;
+    while index < count {
+        units.push(decode_unit(input)?);
+        index += 1;
+    }
+    Some((limits, units))
 }
 
 fn decode_unit(input: &mut Decoder<'_>) -> Option<Unit> {

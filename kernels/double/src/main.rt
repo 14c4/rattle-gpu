@@ -1,0 +1,13 @@
+//! A toy map kernel with a contract, in a program that a verdict covers.
+
+/// `context * index`, which is `2 * index` for a context of 2.
+#[total]
+pub fn double(context: &u32, index: u32) -> u64
+    ensures { result ≡ specs.scaled context.now index }
+{
+    *context as u64 * index as u64
+}
+
+fn main() -> u8 {
+    if double(&2, 21) == 42 { 0 } else { 1 }
+}

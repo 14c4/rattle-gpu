@@ -54,6 +54,15 @@ Reductions, shared memory, barriers and atomics come later ([ROADMAP.md](ROADMAP
  host program ── Rattle build ──────────────┘          libcuda: cuModuleLoadData, cuLaunchKernel
 ```
 
+rattle-ptx takes MIR from either of two places:
+
+- `rattle mir`, for each crate. No proof is needed, so this is for development and for kernels without contracts.
+- `rattle verdict --mir`, for a whole program (`--verdict FILE`). All of its MIR is proved. `scripts/prove.py` runs the
+  steps that lead there, and rattle-ptx refuses the first kind of file in place of this one. It can't tell who wrote
+  the file, so the claim rests on the steps having run.
+
+`tests/proved` checks that both give the same PTX for the pixel kernel.
+
 Until a Rattle host crate exists, `launcher/gpu_run.c` plays the host: it loads a scene dump
 (`tests/scene_dump`), launches the kernel once per pixel, and compares every byte with the CPU's.
 
@@ -188,6 +197,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | The launcher reads, runs and compares correctly | a fake driver | `tests/launcher`, in `scripts/check.sh` |
 | The model is right | the GPU, through `launcher/gpu_run` | `scripts/gpu_test.sh`, by hand on an NVIDIA GPU |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
+| The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,

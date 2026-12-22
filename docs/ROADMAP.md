@@ -31,7 +31,7 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
   simulator: if the simulator agrees with the CPU, the PTX model (C8) or the hardware differs; otherwise
   rattle-ptx has a bug.
 
-### M2. Compile from proven MIR
+### M2. Compile from proven MIR (done, E19)
 - Make a proved Rattle program that contains the kernel, have its verdict write the MIR it verified
   (`rattle verdict --mir`), and feed that MIR to rattle-ptx.
 - **Done when** `golden/pixel.ptx` is regenerated from verified MIR and CLAIMS C10 is shown.
@@ -103,7 +103,7 @@ re-proven error bounds), then AMD (the route to Level 3).
 |---|---|
 | The simulator and rattle-ptx share misreadings of the PTX ISA | M1 makes the GPU the arbiter; M8's semantics is validated on hardware |
 | Upstream is unmaintained, and its compiler crates are not a stable API | Pin `3237c1496`; keep the MIR reader small |
-| Building against rattleup's unofficial compiler | Bootstrap upstream from source before claiming results that matter |
+| Building and proving with rattleup's unofficial compiler | Bootstrap upstream from source before claiming results that matter |
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |
 | The stack overflows with recursion | `cuCtxSetLimit`, measured with `ptxas -v`; M3; removing recursion in M7 |
 | f64 is slow on consumer GPUs | M7 |
