@@ -229,7 +229,7 @@ integer, extended-precision, `f64`, comparison, selection, logic and shift instr
 | `abs`, `neg` of the least integer | not said | neither is emitted for it: `abs` is shifts and a subtraction, and MIR rules a strict `neg` out |
 | `add.rn.f32` and the like | IEEE, with subnormals, and an unspecified NaN | modeled so, rounded once |
 
-Both of these cases are open until a GPU runs `golden/kernels/signed_division.ptx`. The pixel kernel divides no
+Both of these cases were open until a GPU ran `golden/kernels/signed_division.ptx` (E16). The pixel kernel divides no
 signed integers.
 
 This was a reading by the same author as the simulator, not a test.
@@ -263,7 +263,7 @@ refused, and ptxas accepts it for sm_75 and sm_89.
 |---|---|
 | A made-up 16x12 image | Rattle's interpreter, all 192 pixels; simulated, 32 |
 | The ray tracer's picture at 64x48 | simulated, all 3,072 pixels, once by hand; 64 in `scripts/check.sh`, 512 with `--full` |
-| The same at 320x240 | nothing yet; it is for a GPU |
+| The same at 320x240 | a GPU, all 76,800 pixels (E16) |
 
 A pixel takes about 79,000 PTX instructions in the simulator.
 
@@ -292,3 +292,142 @@ simulator now names a register that is read before it is written, where it used 
 None of this changed `golden/pixel.ptx` or an earlier kernel in `golden/kernels`.
 
 Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)
+
+## E16. The first run on a GPU
+
+`scripts/gpu_test.sh` at commit `e7dac16`, on an RTX 4080 SUPER under WSL2. All 36 tests passed. The project's
+owner ran it, and this is the report as they gave it.
+
+What it settles:
+
+- **`div` and `rem` of negative numbers** round toward zero here, which E12 had to assume: `signed_division` divides
+  negative numbers at 8, 16, 32 and 64 bits.
+- **`cvt.rzi.sat` from `f64`** saturates as the PTX ISA says, at each width in `saturating_casts`.
+
+What it leaves open:
+
+- **HMM.** The device has none under WSL2, so every test used managed memory, and the last test repeats the fourth.
+- **The angle test (E7)** isn't in the script, so the functions that only it reaches have not run on a GPU.
+- **Which index traps.** The kernel that panics shows only that the launch fails.
+- **Other GPUs.** This is one card of one architecture.
+
+The larger filter reports two pointers rewritten, and its context has one. Its `Vec`'s capacity, `0x20000`, equals the
+address that the dump gives the buffer, so `gpu_run` took it for a pointer too. The result was still right. The
+launcher or the dump's addresses should change so that a number can't pass for a pointer.
+
+The ray tracer took 54 s for 76,800 pixels. Nothing here says how that compares with the CPU, or where the time goes.
+
+```
+rattle-gpu, GPU tests
+date    2026-12-21T23:43Z
+commit  e7dac16
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  assorted                     PASS  0.000 s
+  bits_signed                  PASS  0.000 s
+  bits_unsigned                PASS  0.000 s
+  checked_code                 PASS  0.000 s
+  edges                        PASS  0.000 s
+  float_arithmetic             PASS  0.000 s
+  float_comparisons            PASS  0.000 s
+  long_offsets                 PASS  0.000 s
+  negative_offsets             PASS  0.000 s
+  negative_tags                PASS  0.000 s
+  no_size_address              PASS  0.000 s
+  no_size_option               PASS  0.000 s
+  no_size_trait                PASS  0.000 s
+  overflowing_signed           PASS  0.000 s
+  overflowing_unsigned         PASS  0.000 s
+  saturating_casts             PASS  0.000 s
+  saturating_signed            PASS  0.000 s
+  saturating_unsigned          PASS  0.000 s
+  sign_bits                    PASS  0.000 s
+  signed_division              PASS  0.000 s
+  single_arithmetic            PASS  0.000 s
+  single_comparisons           PASS  0.000 s
+  single_conversions           PASS  0.000 s
+  small_integers               PASS  0.000 s
+  traits                       PASS  0.000 s
+  unaligned                    PASS  0.000 s
+  whole_doubles                PASS  0.000 s
+  whole_singles                PASS  0.000 s
+  wide_integers                PASS  0.000 s
+  wrapping_shifts              PASS  0.000 s
+  a kernel that panics         PASS
+  filter 64x48                 PASS  0.000 s
+  filter 320x240               PASS  0.003 s
+  ray tracer 64x48             PASS  3.025 s
+  ray tracer 320x240           PASS  54.527 s
+  ray tracer 64x48, managed    PASS  3.355 s
+
+== a kernel that panics (exit 0)
+kernel: 8 results of 4 bytes
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+PTX loaded and compiled by the driver in 0.10 s
+stack per thread: 16384 bytes
+PASS: the kernel panics, and the launch gave: unspecified launch failure (719)
+
+== filter 64x48 (exit 0)
+image: 64x48, 3072 pixels
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+regions: 2, pointers in the scene rewritten: 1
+PTX loaded and compiled by the driver in 0.28 s
+stack per thread: 16384 bytes
+run 1: 24 blocks of 128 threads, 0.035 s
+run 2: 24 blocks of 128 threads, 0.000 s
+PASS: all 9216 bytes equal the CPU's
+
+== filter 320x240 (exit 0)
+image: 320x240, 76800 pixels
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+regions: 2, pointers in the scene rewritten: 2
+PTX loaded and compiled by the driver in 0.00 s
+stack per thread: 16384 bytes
+run 1: 600 blocks of 128 threads, 0.038 s
+run 2: 600 blocks of 128 threads, 0.003 s
+wrote out/gpu/filter.ppm
+PASS: all 230400 bytes equal the CPU's
+
+== ray tracer 64x48 (exit 0)
+image: 64x48, 3072 pixels
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+regions: 3, pointers in the scene rewritten: 2
+JIT: ptxas warning : Stack size for entry function 'pixel' cannot be statically determined
+
+PTX loaded and compiled by the driver in 0.41 s
+stack per thread: 16384 bytes
+run 1: 24 blocks of 128 threads, 3.026 s
+run 2: 24 blocks of 128 threads, 3.025 s
+PASS: all 9216 bytes equal the CPU's
+
+== ray tracer 320x240 (exit 0)
+image: 320x240, 76800 pixels
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+regions: 3, pointers in the scene rewritten: 2
+PTX loaded and compiled by the driver in 0.00 s
+stack per thread: 16384 bytes
+run 1: 600 blocks of 128 threads, 53.695 s
+run 2: 600 blocks of 128 threads, 54.527 s
+wrote out/gpu/ray_tracer.ppm
+PASS: all 230400 bytes equal the CPU's
+
+== ray tracer 64x48, managed (exit 0)
+image: 64x48, 3072 pixels
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+regions: 3, pointers in the scene rewritten: 2
+PTX loaded and compiled by the driver in 0.00 s
+stack per thread: 16384 bytes
+run 1: 24 blocks of 128 threads, 3.327 s
+run 2: 24 blocks of 128 threads, 3.355 s
+PASS: all 9216 bytes equal the CPU's
+ALL 36 PASS
+```
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

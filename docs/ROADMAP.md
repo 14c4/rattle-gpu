@@ -19,13 +19,13 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, without the GPU run (CLAIMS.md, C9).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9).
 
 ## Milestones
 
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
 
-### M1. First light on the GPU
+### M1. First light on the GPU (done, E16)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
 - **Done when** all of them print `PASS` on an NVIDIA GPU, `report.txt` is in EVIDENCE.md, and CLAIMS C9 is shown. A mismatch is triaged with the
   simulator: if the simulator agrees with the CPU, the PTX model (C8) or the hardware differs; otherwise
