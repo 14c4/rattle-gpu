@@ -1,0 +1,158 @@
+-- The theorem isn't true for lack of calls: here is one that meets all that it assumes. `double(&2, 21)`
+-- is what the `main` of `kernels/double` runs. Its MIR is defined and gives 42, and so does the PTX.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Operations use call
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Frames use call_frame
+from RattleFunction.Function use CallSite, IsEntry, IsExit, Simulation
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Setting, program_in
+from RattleFunction.Simulation use State
+from RattleInstances.Program use enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, from_offset, overwrite, range, read_digits
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Pointer, byte, int, no_provenance, ptr, uninit
+from RattleMemory.Memory use Block, load_bytes, new_block, pages, pointer_into
+from RattleMemory.Result use done
+use RattlePtx.Double
+from RattlePtx.Machine use Window, ptx
+from RattlePtx.Product use after
+from RattlePtx.Refines use double_refines
+from RattlePtx.Statement use Contains
+from RattlePtx.Tree use answered, answers
+from RattleTrees.Node use op
+from RattleTrees.Tree use node, pure
+from native.Bool use eqb
+from native.List use get_or
+from std.Bool use cond
+from std.List use [], ◌∷◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use refl, subst, ◌≡◌
+
+-- A program with this one function, which is number 7.
+abbrev setting : Setting
+setting = record {
+  program = record {
+    declarations = record {
+      target = x86_64;
+      limits = record { max_type_depth = 0 };
+      types = λ _. none;
+      impls = λ _. none;
+      any_trait = 0;
+      thread_locals = λ _. none;
+    };
+    functions = λ _. some Double.mir;
+    statics = [];
+    system_calls = λ _. none;
+    foreign = λ _ _ _. node RattleTrees.Node.fault;
+  };
+  image = record {
+    bytes = λ _. none;
+    code = range 0 0;
+    entry = λ _. some 0;
+    static_address = λ _. 0;
+    thread_local_offset = λ _ _ _. none;
+    cache_words = range 0 0;
+    table_space = range 0 0;
+    instance = λ _. [];
+  };
+  stack = range 65536 4096;
+  thread_pointer = 0;
+}
+
+contains : Contains setting 7 Double.mir
+contains = record {
+  has_function = refl;
+  is_x86_64 = refl;
+  has_no_instances = λ _. refl;
+  is_placed = λ _ _ _. refl;
+}
+
+-- Memory holds the number 2 at address 8192.
+abbrev byte_at : (address : ℕ) → ℕ
+byte_at address = cond (eqb address 8192) 2 0
+
+abbrev block : Block
+block = new_block pages (range 8192 4) λ address. byte (byte_at address) no_provenance
+
+abbrev context : Pointer
+context = pointer_into 0 8192
+
+abbrev site : CallSite
+site = record {
+  callee = record { id = 7; generic_args = [] };
+  arguments = [ ptr context, int u32 (pos 21) ];
+  result_type = scalar (Syntax.int u64);
+  way = 0;
+  callers = [ pure ];
+}
+
+abbrev caller : Window
+caller = record { pc = 50; r = λ _. 0; rd = λ _. 0; parameters = λ _. 0; retval = 0 }
+
+abbrev start : State (ptx Double.ptx)
+start = record {
+  thread =
+      resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+        site.callers;
+  memory = [ block ];
+  frames = [ call_frame ];
+  touched = [];
+  steps = 0;
+  cpu = record {
+    registers = record {
+      now = record caller { pc = 0; parameters = λ i. get_or [ 8192, 21 ] i 0 };
+      callers = [ caller ];
+      returned = 0;
+    };
+    bytes = byte_at;
+  };
+  tables = tt;
+  instructions = 0;
+}
+
+pub is_an_entry : IsEntry (ptx Double.ptx) setting site start
+is_an_entry = record {
+  has_entered = refl;
+  is_call = record {
+    is_at = refl;
+    in_sync = elim [
+      | zero ↦ λ own address found _.
+          subst
+            (λ (it : Block). Encodes (λ _. Unit) [ block ] (it.contents address) (byte_at address))
+            (some-injective block own found) (refl, tt)
+      | suc _ ↦ λ own _ never _. absurd (none-ne-some own never)
+    ];
+    passes = (((refl, omega, (refl, refl)), ((refl, omega), tt)), (caller, [], refl));
+    stack_is_free = elim [
+      | zero ↦ λ own never. absurd (none-ne-some own never)
+      | suc _ ↦ λ own never. absurd (none-ne-some own never)
+    ];
+  };
+  has_frame = refl;
+}
+
+-- So the theorem applies to it.
+applies : Simulation (ptx Double.ptx) setting start (IsExit (ptx Double.ptx) setting site start)
+applies = double_refines contains site start refl is_an_entry
+
+abbrev bytes_loaded : Bytes
+bytes_loaded = overwrite (range 0 4) (from_offset 8192 block.contents) λ _. uninit
+
+-- MIR's side doesn't fault: its load is defined, and then it returns 42.
+mir_loads : load_bytes [ block ] context 4 4 ≡ done bytes_loaded
+mir_loads = refl
+
+mir_gives_42 :
+    answered setting.program.declarations context 21 (read_digits 4 bytes_loaded)
+    ≡ pure (int u64 (pos 42))
+mir_gives_42 = answers setting.program.declarations context 21 (some 2) omega
+
+-- And so does the PTX, by running it.
+ptx_gives_42 : (after 9 start.cpu).registers ≡ record { now = caller; callers = []; returned = 42 }
+ptx_gives_42 = refl

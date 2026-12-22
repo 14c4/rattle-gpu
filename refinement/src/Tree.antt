@@ -1,0 +1,250 @@
+-- What `double`'s MIR means, by upstream's `denotation`: it loads four bytes, and then returns the product.
+-- With arguments of other types, or bytes that are no number, it faults.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Context use Context, have_types
+from RattleDenotation.Denotation use
+    Flow, aborting, and_then, check_result, context_of, finish_with, goes_on, normally, or_fault,
+    returned_value, returning, run_action, run_body, run_function, run_rvalue, write
+from RattleDenotation.Expressions use Locals, evaluate, update
+from RattleDenotation.Operations use Call, Op, on_memory
+from RattleDenotation.Tables use late_method
+from RattleFunction.Proofs.Blocks use by_test
+from RattleIntegers.Integer use difference, pos, ℤ
+from RattleLanguage.Bytes use read_digits
+from RattleLanguage.MemoryOp use load
+from RattleLanguage.Options use bind, is_some, only_if
+from RattleLanguage.Syntax use
+    Body, Local, Rvalue, Ty, assign, cast, copy, local_types, skip, type_overflow, u32, u64, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, same_type, scalar
+from RattleLanguage.Value use Pointer, Value, fits, from_bits, ptr
+use RattlePtx.Double
+from RattlePtx.Double use
+    after_load, last, multiply, then_multiply, then_widen, widen_context, widen_index
+from RattleTrees.Node use fault, op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use fault-bind, node-bind, pure-bind
+from RattleTrees.Tree use Tree, node, pure, ◌>>=◌
+from native.List use get_elem?
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Two 32-bit numbers have a 64-bit product.
+pub below : (m n : ℕ) → m < 2 ^ 32 → n < 2 ^ 32 → m * n < 2 ^ 64
+below m n one two =
+    let first : m * n ≤ 2 ^ 32 * n = mul-le-mul_right n (omega one) in
+    let second : 2 ^ 32 * n < 2 ^ 64 = omega two in omega (first, second)
+
+mod _ (declarations : Declarations) where
+  abbrev pub context : Context
+  context = record { declarations = record declarations { target = x86_64 }; environment = [] }
+
+  abbrev go : Body → Locals → Tree (Op ⊕ Call) Flow
+  go = run_body context (local_types Double.mir)
+
+  casts : (locals : Locals) (from : Local) (n : ℕ)
+      → n < 2 ^ 32
+      → locals from ≡ some (Value.int u32 (pos n))
+      → evaluate context locals (cast (Ty.int u32) (Ty.int u64) (copy from))
+        ≡ some (ret (Value.int u64 (pos n)))
+  casts locals from n small same = rw same grind_qf
+
+  multiplies : (locals : Locals) (m n : ℕ)
+      → m < 2 ^ 32
+      → n < 2 ^ 32
+      → locals 3 ≡ some (Value.int u64 (pos m))
+      → locals 4 ≡ some (Value.int u64 (pos n))
+      → evaluate context locals multiply ≡ some (ret (Value.int u64 (pos (m * n))))
+  multiplies locals m n small small' one two =
+      rw (one, two) (grind_qf only (small, below m n small small'))
+
+  -- A pure statement sets its local.
+  assigns : (to : Local) (value : Rvalue) (rest : Body) (locals : Locals) (result : Value)
+      → is_some (late_method (assign to value)) ≡ false
+      → run_rvalue x86_64 value (evaluate context locals value) ≡ pure result
+      → write context (local_types Double.mir) locals to result ≡ some (update locals to result)
+      → go (assign to value ⨾ rest) locals ≡ go rest (update locals to result)
+  assigns to value rest locals result plain same fits = simp (plain, same, pure-bind, fits) refl
+
+  abbrev pub arguments : Pointer → (n : ℕ) → List Value
+  arguments pointer n = [ ptr pointer, Value.int u32 (pos n) ]
+
+  writes : (locals : Locals) (to : Local) (n : ℕ)
+      → n < 2 ^ 64
+      → get_elem? (local_types Double.mir) to ≡ some (Ty.int u64)
+      → write context (local_types Double.mir) locals to (Value.int u64 (pos n))
+        ≡ some (update locals to (Value.int u64 (pos n)))
+  writes locals to n small same = rw same (grind_qf only small)
+
+  computes : (pointer : Pointer) (m n : ℕ)
+      → m < 2 ^ 32
+      → n < 2 ^ 32
+      → go after_load (update (get_elem? (arguments pointer n)) 5 (Value.int u32 (pos m)))
+        ≡ pure (returning (Value.int u64 (pos (m * n))))
+  computes pointer m n one two =
+      let zero : Locals = update (get_elem? (arguments pointer n)) 5 (Value.int u32 (pos m)) in
+      let first : Locals = update zero 3 (Value.int u64 (pos m)) in
+      let second : Locals = update first 4 (Value.int u64 (pos n)) in
+      assigns 3 widen_context then_widen zero (Value.int u64 (pos m)) refl
+        (ap run_action (casts zero 5 m one refl)) (writes zero 3 m (omega one) refl)
+      ∙ assigns 4 widen_index then_multiply first (Value.int u64 (pos n)) refl
+          (ap run_action (casts first 1 n two refl)) (writes first 4 n (omega two) refl)
+      ∙ assigns 2 multiply last second (Value.int u64 (pos (m * n))) refl
+          (ap run_action (multiplies second m n one two refl refl))
+          (writes second 2 (m * n) (below m n one two) refl)
+      ∙ pure-bind (returning (Value.int u64 (pos (m * n)))) (and_then (go skip))
+
+  -- What the load gives, if its bytes are a number.
+  abbrev pub outcome : (n : ℕ) → Option ℕ → Tree (Op ⊕ Call) Value
+  outcome n (some bits) =
+      cond (fits u32 (from_bits u32 bits)) (pure (Value.int u64 (pos (bits % 2 ^ 32 * n))))
+        (node fault)
+  outcome _ none = node fault
+
+  is_low :
+      (bits : ℕ) → fits u32 (from_bits u32 bits) ≡ true → from_bits u32 bits ≡ pos (bits % 2 ^ 32)
+  is_low bits fit =
+      by_test (fits u32 (pos bits))
+        (λ is_small.
+          ap (λ test. cond test (pos bits) (difference bits (2 ^ 32))) is_small
+          ∙ ap pos (small is_small))
+        λ is_big. big is_big
+    where
+      small : fits u32 (pos bits) ≡ true → bits ≡ bits % 2 ^ 32
+      small is_small = grind only is_small
+
+      big : fits u32 (pos bits) ≡ false → from_bits u32 bits ≡ pos (bits % 2 ^ 32)
+      big is_big = rw is_big (grind only (is_big, fit))
+
+  abbrev finish : Flow → Tree (Op ⊕ Call) Value
+  finish flow = or_fault (returned_value context Double.mir.result flow)
+
+  abbrev from_locals : Locals → Tree (Op ⊕ Call) Value
+  from_locals locals = go Double.mir.body locals >>= finish
+
+  -- `double` once its load has answered.
+  abbrev pub answered : (pointer : Pointer) (n : ℕ) → Option ℕ → Tree (Op ⊕ Call) Value
+  answered pointer n number =
+      or_fault (bind number λ bits. some (Value.int u32 (from_bits u32 bits)))
+      >>= finish_with context (local_types Double.mir) (get_elem? (arguments pointer n)) 5
+      >>= and_then (go after_load)
+      >>= finish
+
+  -- A `u32` local takes only a number that fits.
+  stores_if : (locals : Locals) (z : ℤ)
+      → finish_with context (local_types Double.mir) locals 5 (Value.int u32 z)
+        ≡ cond (fits u32 z) (pure (normally (update locals 5 (Value.int u32 z)))) (node fault)
+  stores_if locals z = by_test (fits u32 z) (λ fit. rw fit refl) λ too_big. rw too_big refl
+
+  finishes : (k : ℕ)
+      → k < 2 ^ 64
+      → finish (returning (Value.int u64 (pos k))) ≡ pure (Value.int u64 (pos k))
+  finishes k small = grind_qf only small
+
+  pub answers : (pointer : Pointer) (n : ℕ) (number : Option ℕ)
+      → n < 2 ^ 32
+      → answered pointer n number ≡ outcome n number
+  answers pointer n none small = simp fault-bind refl
+  answers pointer n (some bits) small =
+      let z = from_bits u32 bits in
+      let locals : Locals = get_elem? (arguments pointer n) in
+      let goes_on : Tree (Op ⊕ Call) Flow → Tree (Op ⊕ Call) Value =
+        λ first. first >>= and_then (go after_load) >>= finish in
+      let stored : ℤ → Flow = λ own. normally (update locals 5 (Value.int u32 own)) in
+      let m = bits % 2 ^ 32 in
+      let is_low_word : m < 2 ^ 32 = omega in
+      ap goes_on (
+        pure-bind (Value.int u32 z) (finish_with context (local_types Double.mir) locals 5)
+        ∙ stores_if locals z)
+      ∙ by_test (fits u32 z)
+          (λ fit.
+            ap (λ test. goes_on (cond test (pure (stored z)) (node fault))) fit
+            ∙ ap (λ own. goes_on (pure (stored own))) (is_low bits fit)
+            ∙ ap (λ first. first >>= finish)
+                (pure-bind (stored (pos m)) (and_then (go after_load))
+                  ∙ computes pointer m n is_low_word small)
+            ∙ pure-bind (returning (Value.int u64 (pos (m * n)))) finish
+            ∙ finishes (m * n) (below m n is_low_word small)
+            ∙ ap (λ test. cond test (pure (Value.int u64 (pos (m * n)))) (node fault)) (sym fit))
+          λ too_big.
+            ap (λ test. goes_on (cond test (pure (stored z)) (node fault))) too_big
+            ∙ simp fault-bind refl
+            ∙ ap (λ test. cond test (pure (Value.int u64 (pos (m * n)))) (node fault)) (sym too_big)
+
+  begins : (pointer : Pointer) (n : ℕ)
+      → from_locals (get_elem? (arguments pointer n))
+        ≡ node (
+            op
+              (inl (on_memory (load pointer 4 4)))
+              λ loaded. answered pointer n (read_digits 4 loaded))
+  begins pointer n = simp (node-bind, pure-bind) refl
+
+  runs : (pointer : Pointer) (n : ℕ)
+      → have_types context (arguments pointer n) Double.mir.parameters ≡ true
+      → run_function context Double.mir (arguments pointer n)
+        ≡ from_locals (get_elem? (arguments pointer n))
+  runs pointer n typed =
+      ap (λ test. or_fault (only_if test (get_elem? (arguments pointer n))) >>= from_locals) typed
+      ∙ pure-bind (get_elem? (arguments pointer n)) from_locals
+
+  -- The body, once the frame is reserved.
+  abbrev pub inside :
+      (generic_args : List Concrete) → List Value → Concrete → Tree (Op ⊕ Call) Value
+  inside generic_args values result = do
+    context ←
+        or_fault (context_of (record declarations { target = x86_64 }) Double.mir generic_args)
+    cond (goes_on context Double.mir values result)
+        (or_fault (check_result context Double.mir result) >>= λ _.
+          run_function context Double.mir values)
+        (aborting type_overflow)
+
+  -- A call either is undefined, or runs the function on arguments of its types.
+  pub is_undefined_or_runs :
+      (generic_args : List Concrete) (values : List Value) (result : Concrete)
+      → (inside generic_args values result ≡ node fault)
+        ⊎ ((have_types context values Double.mir.parameters ≡ true)
+            × (inside generic_args values result ≡ run_function context Double.mir values))
+  is_undefined_or_runs (first ∷ others) values result =
+      let no_context : context_of (record declarations { target = x86_64 }) Double.mir
+            (first ∷ others)
+          ≡ none =
+        grind_qf in
+      let continue : Context → Tree (Op ⊕ Call) Value = λ own.
+        cond (goes_on own Double.mir values result)
+          (or_fault (check_result own Double.mir result) >>= λ _.
+            run_function own Double.mir values)
+          (aborting type_overflow) in
+      inl (ap (λ found. or_fault found >>= continue) no_context ∙ fault-bind continue)
+  is_undefined_or_runs [] values result =
+      let rest : Tree (Op ⊕ Call) Value = run_function context Double.mir values in
+      let begin : Bool → Tree (Op ⊕ Call) Value =
+        λ test. or_fault (only_if test tt) >>= λ _. rest in
+      let start = pure-bind context λ (own : Context).
+        cond (goes_on own Double.mir values result)
+          (or_fault (check_result own Double.mir result) >>= λ _.
+            run_function own Double.mir values)
+          (aborting type_overflow) in
+      by_test (same_type (scalar (Ty.int u64)) result)
+        (λ same.
+          by_test (have_types context values Double.mir.parameters)
+            (λ typed. inr (typed, start ∙ ap begin same ∙ pure-bind tt λ _. rest))
+            λ untyped. inl (
+              start
+              ∙ ap begin same
+              ∙ pure-bind tt (λ _. rest)
+              ∙ ap (λ test. or_fault (only_if test (get_elem? values)) >>= from_locals) untyped
+              ∙ fault-bind from_locals))
+        λ differs. inl (start ∙ ap begin differs ∙ fault-bind λ _. rest)
+
+  pub loads_first : (pointer : Pointer) (n : ℕ)
+      → have_types context (arguments pointer n) Double.mir.parameters ≡ true
+      → run_function context Double.mir (arguments pointer n)
+        ≡ node (
+            op
+              (inl (on_memory (load pointer 4 4)))
+              λ loaded. answered pointer n (read_digits 4 loaded))
+  loads_first pointer n typed = runs pointer n typed ∙ begins pointer n

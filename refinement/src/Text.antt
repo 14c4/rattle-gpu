@@ -1,0 +1,73 @@
+-- How a function is written in a .ptx file. This is what ties a term of `Syntax` to a file: the file's
+-- text has to be the text of that term. So read each line below as "this text means this instruction".
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
+from Prim.Native.String use String, ◌++◌
+from RattlePtx.Syntax use
+    Function, Instruction, Width, b32, b64, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret,
+    st_param_b64, trap
+from native.Bool use ltb
+from native.List use get_or
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub digit : ℕ → String
+digit n = get_or [ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" ] n "?"
+
+-- In decimal, with at most `size` digits.
+abbrev pub decimal : (size n : ℕ) → String
+decimal zero _ = "?"
+decimal (suc size) n = cond (ltb n 10) (digit n) (decimal size (n / 10) ++ digit (n % 10))
+
+abbrev pub number : ℕ → String
+number = decimal 20
+
+abbrev pub r : ℕ → String
+r n = "%r" ++ number n
+
+abbrev pub rd : ℕ → String
+rd n = "%rd" ++ number n
+
+abbrev pub width : Width → String
+width b32 = "b32"
+width b64 = "b64"
+
+abbrev pub instruction : Instruction → String
+instruction (ld_param b32 to parameter) =
+    "ld.param.b32 " ++ r to ++ ", [p" ++ number parameter ++ "]"
+instruction (ld_param b64 to parameter) =
+    "ld.param.b64 " ++ rd to ++ ", [p" ++ number parameter ++ "]"
+instruction (ld_u32 to address) = "ld.u32 " ++ r to ++ ", [" ++ rd address ++ "]"
+instruction (cvt_u64_u32 to from) = "cvt.u64.u32 " ++ rd to ++ ", " ++ r from
+instruction (mul_lo_u64 to left right) =
+    "mul.lo.u64 " ++ rd to ++ ", " ++ rd left ++ ", " ++ rd right
+instruction (mov_b64 to from) = "mov.b64 " ++ rd to ++ ", " ++ rd from
+instruction (st_param_b64 from) = "st.param.b64 [retval], " ++ rd from
+instruction ret = "ret"
+instruction trap = "trap"
+
+abbrev pub instructions : List Instruction → String
+instructions [] = ""
+instructions (first ∷ rest) = "    " ++ instruction first ++ ";\n" ++ instructions rest
+
+abbrev pub parameters : (first : ℕ) → List Width → String
+parameters _ [] = ""
+parameters n [ last ] = ".param ." ++ width last ++ " p" ++ number n
+parameters n (one ∷ another ∷ rest) =
+    ".param ." ++ width one ++ " p" ++ number n ++ ", " ++ parameters (n + 1) (another ∷ rest)
+
+abbrev pub function : Function → String
+function f =
+    ".func (.param ."
+    ++ width f.result
+    ++ " retval) "
+    ++ f.name
+    ++ "("
+    ++ parameters 0 f.parameters
+    ++ ")\n{\n    .reg .b32 %r<"
+    ++ number f.r_count
+    ++ ">;\n    .reg .b64 %rd<"
+    ++ number f.rd_count
+    ++ ">;\n"
+    ++ instructions f.body
+    ++ "}\n"

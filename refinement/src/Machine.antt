@@ -1,0 +1,204 @@
+-- What PTX does: one thread that runs one function, as a `Processor` of upstream's `Implements`.
+--
+-- Trusted. That a GPU does this, once ptxas and the driver have compiled the PTX, is an assumption
+-- about hardware. The PTX ISA's name for each instruction is beside its meaning.
+--
+-- Where PTX leaves something undefined, `MayRun` is empty. So a proof has to show that it doesn't happen.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleFunction.Cache use Cache
+from RattleFunction.Processor use
+    Access, Cpu, Encoding, Processor, Rights, atomic, plain, reads, updates, writes
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Value use Value, byte, int, ptr
+from RattlePtx.Syntax use
+    Function, Instruction, Width, b32, b64, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret,
+    st_param_b64, trap
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## State
+
+abbrev pub bits : Width → ℕ
+bits b32 = 32
+bits b64 = 64
+
+-- One call that is under way. Virtual registers and `.param` variables belong to a call, so a callee
+-- can't touch its caller's. What they hold before they are written is unknown, not zero.
+pub record Window : Type 0 where
+  pub pc : ℕ  -- the next instruction's position in the function's body
+  pub r : ℕ → ℕ
+  pub rd : ℕ → ℕ
+  pub parameters : ℕ → ℕ
+  pub retval : ℕ
+
+pub record Registers : Type 0 where
+  pub now : Window
+  pub callers : List Window
+  pub returned : ℕ  -- what the last call left for its caller
+
+abbrev pub set : (values : ℕ → ℕ) (at value : ℕ) → ℕ → ℕ
+set values at value other = cond (eqb other at) value (values other)
+
+-- A register keeps the low bits.
+abbrev pub put_r : (to value : ℕ) → Cpu Registers → Cpu Registers
+put_r to value cpu = record cpu { registers.now.r = set cpu.registers.now.r to (value % 2 ^ 32) }
+
+abbrev pub put_rd : (to value : ℕ) → Cpu Registers → Cpu Registers
+put_rd to value cpu = record cpu { registers.now.rd = set cpu.registers.now.rd to (value % 2 ^ 64) }
+
+-- ## Instructions
+
+-- Four bytes of memory, the least significant first.
+abbrev pub word_at : (bytes : ℕ → ℕ) (address : ℕ) → ℕ
+word_at bytes address =
+    bytes address
+    + 256 * bytes (address + 1)
+    + 65536 * bytes (address + 2)
+    + 16777216 * bytes (address + 3)
+
+-- `ret` goes back to the caller, whose window is as it was at the call.
+abbrev pub returned_to : List Window → (word : ℕ) → Registers → Registers
+returned_to (caller ∷ rest) word _ = record { now = caller; callers = rest; returned = word }
+returned_to [] _ registers = registers
+
+abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
+-- ld.param.b32, ld.param.b64
+effect (ld_param b32 to parameter) cpu = put_r to (cpu.registers.now.parameters parameter) cpu
+effect (ld_param b64 to parameter) cpu = put_rd to (cpu.registers.now.parameters parameter) cpu
+-- ld.u32: a load from a generic address
+effect (ld_u32 to address) cpu = put_r to (word_at cpu.bytes (cpu.registers.now.rd address)) cpu
+-- cvt.u64.u32: zero-extends
+effect (cvt_u64_u32 to from) cpu = put_rd to (cpu.registers.now.r from) cpu
+-- mul.lo.u64: the product's low 64 bits
+effect (mul_lo_u64 to left right) cpu =
+    put_rd to (cpu.registers.now.rd left * cpu.registers.now.rd right) cpu
+-- mov.b64
+effect (mov_b64 to from) cpu = put_rd to (cpu.registers.now.rd from) cpu
+-- st.param.b64, to the result
+effect (st_param_b64 from) cpu = record cpu {
+  registers.now.retval = cpu.registers.now.rd from % 2 ^ 64;
+}
+effect ret cpu = record cpu {
+  registers = returned_to cpu.registers.callers cpu.registers.now.retval cpu.registers;
+}
+effect trap cpu = cpu
+
+abbrev pub advance : Cpu Registers → Cpu Registers
+advance cpu = record cpu { registers.now.pc = suc cpu.registers.now.pc }
+
+abbrev pub execute : Instruction → Cpu Registers → Cpu Registers
+execute instruction cpu = effect instruction (advance cpu)
+
+abbrev pub access_of : Instruction → Cpu Registers → Option Access
+access_of (ld_u32 _ address) cpu = some (reads (range (cpu.registers.now.rd address) 4))
+access_of _ _ = none
+
+-- ## What has to hold for an instruction to be defined
+
+abbrev pub eqb_Width : Width → Width → Bool
+eqb_Width b32 b32 = true
+eqb_Width b64 b64 = true
+eqb_Width _ _ = false
+
+abbrev pub has_width : Option Width → Width → Bool
+has_width (some own) width = eqb_Width own width
+has_width none _ = false
+
+-- It names only what the function declares, at the declared width.
+abbrev pub is_declared : Function → Instruction → Bool
+is_declared f (ld_param b32 to parameter) =
+    ltb to f.r_count && has_width (get_elem? f.parameters parameter) b32
+is_declared f (ld_param b64 to parameter) =
+    ltb to f.rd_count && has_width (get_elem? f.parameters parameter) b64
+is_declared f (ld_u32 to address) = ltb to f.r_count && ltb address f.rd_count
+is_declared f (cvt_u64_u32 to from) = ltb to f.rd_count && ltb from f.r_count
+is_declared f (mul_lo_u64 to left right) =
+    ltb to f.rd_count && ltb left f.rd_count && ltb right f.rd_count
+is_declared f (mov_b64 to from) = ltb to f.rd_count && ltb from f.rd_count
+is_declared f (st_param_b64 from) = ltb from f.rd_count && eqb_Width f.result b64
+is_declared _ ret = true
+is_declared _ trap = true
+
+abbrev pub Permits : Rights → Option Access → Type 0
+Permits (plain _ _) none = Unit
+Permits (plain readable _) (some (reads part)) =
+    (i : ℕ) → i < part.size → readable (part.start + i) ≡ true
+Permits (plain _ writable) (some (writes part)) =
+    (i : ℕ) → i < part.size → writable (part.start + i) ≡ true
+Permits (plain _ _) (some (updates _)) = ⊥
+Permits (atomic expected) actual = actual ≡ some expected
+
+-- A load's address has to be a multiple of its size. `trap` ends the whole launch, so it never may run.
+-- Nor may a `ret` with nobody to return to, which no `.func` meets.
+abbrev pub IsSafe : Instruction → Cpu Registers → Type 0
+IsSafe (ld_u32 _ address) cpu = cpu.registers.now.rd address % 4 ≡ 0
+IsSafe ret cpu = (caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest)
+IsSafe trap _ = ⊥
+IsSafe _ _ = Unit
+
+pub record Runs (f : Function) (rights : Rights) (cpu : Cpu Registers) : Type 0 where
+  pub instruction : Instruction
+  pub is_next : get_elem? f.body cpu.registers.now.pc ≡ some instruction
+  pub is_declared : is_declared f instruction ≡ true
+  pub is_safe : IsSafe instruction cpu
+  pub is_permitted : Permits rights (access_of instruction cpu)
+
+-- ## Calls
+
+-- How a 32-bit or 64-bit `.param` holds a MIR value. These are the only kinds that this model knows, so
+-- the theorem says nothing of a function that takes or gives another.
+abbrev pub Represents : Encoding → Width → Value → (word : ℕ) → Type 0
+Represents _ b32 (int u32 (pos n)) word = (word ≡ n) × (word < 2 ^ 32)
+Represents _ b64 (int u64 (pos n)) word = (word ≡ n) × (word < 2 ^ 64)
+Represents encoding b64 (ptr pointer) word =
+    (word ≡ pointer.address) × (word < 2 ^ 64) × encoding (byte 0 pointer.provenance) 0
+Represents _ _ _ _ = ⊥
+
+abbrev pub AreRepresented : Encoding → List Width → List Value → (words : ℕ → ℕ) → Type 0
+AreRepresented _ [] [] _ = Unit
+AreRepresented encoding (width ∷ widths) (value ∷ values) words =
+    Represents encoding width value (words 0)
+    × AreRepresented encoding widths values λ i. words (suc i)
+AreRepresented _ _ _ _ = ⊥
+
+-- Generic code finds its witness tables in upstream's cache. rattle-ptx has none.
+-- Nothing is asked of a pointer to a function or a table, since rattle-ptx refuses to call one.
+abbrev pub no_cache : Cache (Unit {0})
+no_cache = record {
+  empty = tt;
+  bytes = λ _ _. 0;
+  Update = λ _ _ _. ⊥;
+  is_fixed = λ _ _. false;
+  Describes = λ _ _. Unit;
+  stays_fixed = λ _ _ _ _ never. absurd never;
+  stays_described = λ _ _ _ _ never. absurd never;
+}
+
+-- The machine that runs the function `f`, whose code is at address 0 on.
+abbrev pub ptx : Function → Processor
+ptx f = record {
+  Registers = Registers;
+  program_counter = λ registers. registers.now.pc;
+  MayRun = λ _ rights cpu. Runs f rights cpu;
+  Step = λ _ _ before after.
+      (instruction : Instruction) × (get_elem? f.body before.registers.now.pc ≡ some instruction)
+      × (execute instruction before ≡ after);
+  Tables = Unit;
+  cache = λ _ _. no_cache;
+  Passes = λ _ _ encoding _ _ arguments cpu.
+      AreRepresented encoding f.parameters arguments cpu.registers.now.parameters
+      × ((caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest));
+  Returns = λ _ encoding _ _ start result cpu.
+      (word : ℕ) × Represents encoding f.result result word
+      × (cpu.registers ≡ returned_to start.registers.callers word start.registers);
+  -- The callee may overwrite none of its caller's stack.
+  frame_top = λ setting _ _ _. setting.stack.start;
+  is_lent = λ _ _ _ _ _. false;
+}

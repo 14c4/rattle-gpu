@@ -544,3 +544,46 @@ not bootstrapped here. The verdict is about MIR on x86-64, and a map launch's me
 (section 2), not a theorem (M5, M6). The image filter and the small kernels have no contracts and no proofs.
 
 Rerun: `python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved` (about a minute; part of `scripts/check.sh`)
+
+## E20. A toy function proved from MIR to PTX
+
+The first step of M8. AnTT proves that the `.func` that rattle-ptx writes for `kernels/double` implements the MIR of its
+verdict. `refinement/README.md` says what the theorem means and what it leaves out.
+
+| Step | How | Result |
+|---|---|---|
+| The PTX file has these instructions | AnTT prints them, and the text equals the file's | proven, by running it |
+| The bytes in the verdict's file are this MIR | upstream's reference decoder, run in AnTT on `double`'s 80 bytes | proven, by running it |
+| The MIR loads 4 bytes and returns the product, or faults | from upstream's `denotation` | proven |
+| The PTX implements that MIR, for all arguments and memory | upstream's `Implements`, with PTX as its processor | proven |
+| The PTX by itself returns `context * index` and leaves memory alone | the same semantics of PTX | proven |
+| The theorem's assumptions can be met | the call `double(&2, 21)`: 42 on both sides | proven |
+
+All of it is 108 declarations over 333 modules of upstream's and AnTT's libraries, checked from nothing (`--no-cache`) in
+3 s on 4 cores, with no axioms and no holes.
+
+**Broken on purpose.** In the first three, one file changes and the proof doesn't. In the next four, the proof's own copy
+changes too, so that only the meaning is wrong:
+
+| Change | Result |
+|---|---|
+| the `.ptx` file reads `%r1` for `%r0`, so it squares the context | the text differs |
+| the `.ptx` file has `add.u64` for `mul.lo.u64` | the text differs |
+| one byte of the MIR makes `mul` an `add` | the decoded MIR differs |
+| PTX that squares the context, in both | the code runs to its `ret`, and the proof fails at the result |
+| PTX that loads the 64-bit parameter as 32 bits, in both | that instruction isn't defined |
+| PTX without its `st.param`, in both | the proof fails at the `ret` |
+| MIR that adds, in both | the lemma about the MIR's product fails |
+| the product in `%rd10` instead of `%rd11`, in both | **still proven**, since the meaning is the same |
+
+A proof that fails doesn't show that the changed code is wrong, only that this proof doesn't cover it.
+
+**What this doesn't show.** What each PTX instruction does, in `refinement/src/Machine.antt`, is an assumption about
+ptxas, the driver and the GPU. It was compared by reading with `tools/ptxsim.py`, which was reviewed against the PTX ISA
+(E12), and they agree on these instructions. Nothing has run the model against the simulator or a GPU. `double` itself has been assembled for sm_75 and sm_89 and simulated (E19), but not run on a GPU.
+The entry around the function isn't covered, nor is any other function, and the proof was written by hand: rattle-ptx
+is still trusted (C12). AnTT is rattleup's unofficial build.
+
+Rerun, after `scripts/check.sh` or `tests/proved/run.py`:
+`python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement` (20 s; part of
+`scripts/check.sh`)

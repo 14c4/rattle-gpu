@@ -1,0 +1,54 @@
+-- What it means that a .ptx file does what a file of MIR says, for one function.
+--
+-- Trusted, with `Syntax`, `Text` and `Machine`: read these four. The rest is proof, which AnTT checks.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Shapes
+from Rattle.mir.specs.Internal.Sound use loaded
+from Rattle.mir.specs.Items use function_of
+from RattleFunction.Function use Implements
+from RattleFunction.Processor use Setting, function
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Callee
+from RattlePtx.Machine use ptx
+from RattlePtx.Syntax use Function
+use RattlePtx.Text
+from std.List use List, []
+from std.Option use Option, map, some
+from std.Path use ◌≡◌
+
+-- What the theorem asks of the program that the function is in, and of where its code is.
+pub record Contains (setting : Setting) (id : FunctionId) (f : Syntax.Function) : Type 0 where
+  pub has_function : setting.program.functions id ≡ some f
+  -- The target that Rattle proved the program for. PTX has the same pointers and byte order.
+  pub is_x86_64 : setting.program.declarations.target ≡ x86_64
+  -- No specialized copy stands in for a function, since rattle-ptx makes none.
+  pub has_no_instances : (callee : Callee) → setting.image.instance callee ≡ []
+  -- Its code starts at the first instruction.
+  pub is_placed : (generic_args : List Concrete) (result : Concrete) (way : ℕ)
+      → setting.image.entry (function (record { id = id; generic_args = generic_args }) result way)
+        ≡ some 0
+
+-- Upstream's own reference for how a file of MIR holds a function.
+abbrev pub decode : List ℕ → Option Syntax.Function
+decode bytes = map function_of (loaded Shapes.function Grammar.function bytes)
+
+pub record Refines (ptx_file : String) (mir_bytes : List ℕ) : Type 1 where
+  -- The .ptx file has the text of this function.
+  pub code : Function
+  pub before : String
+  pub after : String
+  pub has_code : ptx_file ≡ before ++ Text.function code ++ after
+  -- The bytes are those of this MIR.
+  pub mir : Syntax.Function
+  pub has_mir : decode mir_bytes ≡ some mir
+  -- In any program that has the MIR, for all arguments and memory, each run of the code is one that the
+  -- MIR allows. `Implements` is upstream's, and is what its x86 backends prove of each function.
+  pub implements : (setting : Setting) (id : FunctionId)
+      → Contains setting id mir
+      → Implements (ptx code) setting id

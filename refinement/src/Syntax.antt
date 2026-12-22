@@ -1,0 +1,28 @@
+-- The PTX that rattle-ptx writes for `double`, and nothing more. Trusted, as `Machine` is.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from std.List use List
+
+-- A register or a parameter holds 32 or 64 bits.
+pub data Width : Type 0 where
+  b32 b64 : Width
+
+-- `%r3` and `%rd3` are two registers. Registers and parameters are given by their numbers, and the
+-- destination comes first, as in PTX.
+pub data Instruction : Type 0 where
+  ld_param : Width → (to parameter : ℕ) → Instruction  -- into `%r` or `%rd`, by the width
+  ld_u32 : (to address : ℕ) → Instruction  -- `%r` from the memory at `%rd`
+  cvt_u64_u32 : (to from : ℕ) → Instruction  -- `%rd` from `%r`
+  mul_lo_u64 : (to left right : ℕ) → Instruction  -- all `%rd`
+  mov_b64 : (to from : ℕ) → Instruction  -- both `%rd`
+  st_param_b64 : (from : ℕ) → Instruction  -- into `retval`, from `%rd`
+  ret trap : Instruction
+
+pub record Function : Type 0 where
+  pub name : String
+  pub result : Width
+  pub parameters : List Width
+  pub r_count : ℕ  -- how many `%r` it declares
+  pub rd_count : ℕ  -- how many `%rd`
+  pub body : List Instruction
