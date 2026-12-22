@@ -68,7 +68,7 @@ Until a Rattle host crate exists, `launcher/gpu_run.c` plays the host: it loads 
 
 ## 4. rattle-ptx
 
-`rattle-ptx/src/main.rs` reads `.rtm` files; `emit.rs` does everything else; `program.rs` (from rattle-wasm)
+`rattle-ptx/src/main.rs` reads `.rtm` files; `emit.rs` does nearly everything else; `parts.rs` keeps small structs in registers; `program.rs` (from rattle-wasm)
 stores functions and declarations. It is written in Rattle's Rust dialect and built by Rattle's compiler against
 the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_header`
 (`scripts/build_rattle_ptx.sh`).
@@ -93,8 +93,16 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 | `bool`, 8/16/32-bit integers | one `.b32` register, **canonical**: zero-extended if unsigned, sign-extended if signed, `bool` is 0 or 1. `normalize()` restores canonical form after wrapping operations |
 | 64-bit integers, `usize`, `isize`, pointers | one `.b64` register |
 | `f32`, `f64` (also `MaybeNan`) | one `.f32` / `.f64` register |
-| structs, enums, arrays, `u128`/`i128` | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
+| structs of up to 8 scalars and 64 bytes, `u128`/`i128` | one register for each scalar, as above, and no slot in the frame. A `u128` is two `.b64` registers |
+| enums, arrays, larger structs | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
 | zero-sized types | nothing. Their address, when taken, is one in the frame, so it isn't null. An assignment to one is dropped only if `assign()` lists it as having no effect |
+
+**Structs in registers** (`parts.rs`). A MIR local has no address, so nothing else can tell where it is. What moves is its
+scalars, and padding is dropped: in upstream's semantics it is uninitialized (`logic/semantics/language/src/Layout/Shapes.antt`).
+A `MaybeUninit` may hold any bytes, so one whose contents have padding stays in the frame. The type alone decides, so a
+caller and its callee agree on the pieces in which a struct crosses a call. A struct whose address is taken is in a
+`WithStorage` slot, which is always in the frame. A local in registers has no offset in the frame, and code that asks for one is
+refused, so a case that `emit.rs` forgot shows up as a refusal and not as wrong PTX.
 
 A statement may take more of the frame for itself, as for a constant struct or an unaligned load. The next
 statement uses the same bytes again.

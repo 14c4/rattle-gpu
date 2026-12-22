@@ -33,9 +33,9 @@ We are on the proof track. The order:
 | Step | Work | Why there |
 |---|---|---|
 | 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
-| 2 | M3 | It changes how frames are laid out, so it comes before any proof about them |
-| 3 | M8: `.local` frames | Needs steps 1 and 2. The next test of whether the proof track scales, since 60 of the pixel kernel's 88 functions have a frame. If it doesn't, go to step 7 |
-| 4 | M8: calls, branches and loops | Needs step 3: in the pixel kernel, 42 of the 51 functions with calls have a frame, and 16 of the 20 with branches |
+| 2 | M3 | **Done, E26.** It changed how frames are laid out, so it came before any proof about them |
+| 3 | M8: `.local` frames | Needs steps 1 and 2. The next test of whether the proof track scales, but a smaller one since M3: 15 of the pixel kernel's 88 functions have a frame, and 14 of those make calls. A struct in registers is new to the checker too. If it doesn't, go to step 7 |
+| 4 | M8: calls, branches and loops | Needs step 3 for less than it did: in the pixel kernel, 14 of the 51 functions with calls have a frame, and 12 of the 20 with branches |
 | 5 | M8: floats, then the entry around the function | |
 | 6 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during steps 1 to 5 |
 | 7 | M5 | Needs only M2, so the switch to the demo track is possible at any point |
@@ -53,10 +53,10 @@ We are on the proof track. The order:
   (`rattle verdict --mir`), and feed that MIR to rattle-ptx.
 - **Done when** `golden/pixel.ptx` is regenerated from verified MIR and CLAIMS C10 is shown.
 
-### M3. Smaller frames
+### M3. Smaller frames (done, E25 and E26)
 - Free each statement's scratch slots when it ends. Then keep small aggregate locals, such as `Vec3` and `Ray`,
   in registers. MIR locals have no address, so this is sound; rattle-wasm's `parts.rs` is the model.
-- So far: the scratch slots are freed (E25). That shrinks no frame in the pixel kernel, which has none.
+- Freeing the scratch slots shrank no frame in the pixel kernel, which has none. The registers took `radiance`'s from 1,320 bytes to 536.
 - **Done when** `radiance`'s frame in `ptxas.log` is well below 1,320 bytes and `scripts/check.sh --full` is
   green.
 

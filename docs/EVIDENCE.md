@@ -793,3 +793,53 @@ Checked with `scripts/check.sh`, and with its longer parts by themselves: all ni
 changed `filter.ptx` hasn't run on a GPU.
 
 Rerun: `scripts/check.sh --full`
+
+## E26. Small structs in registers (M3, second step)
+
+A struct of up to 8 scalars and 64 bytes, and a 128-bit integer, are now one register for each scalar
+(`rattle-ptx/src/parts.rs`, DESIGN.md 4.2). Enums, arrays, larger structs and whatever has its address taken are in the frame as
+before. From `golden/pixel.ptx` and `golden/ptxas.log`, for sm_89:
+
+| Function | Frame in the PTX | ptxas's stack frame | of it, spilled |
+|---|---|---|---|
+| `radiance` | 1,056 → 192 | **1,320 → 536** | 100 → 180 |
+| `first_hit` | 1,040 → 752 | 1,272 → 1,016 | 100 → 132 |
+| `hit_block` | 752 → 112 | 840 → 264 | 68 → 132 |
+| `hit_ball` | 624 → 240 | 712 → 376 | 64 → 108 |
+| `sunlight` | 368 → 80 | 584 → 296 | 72 → 80 |
+
+- **15 of the 88 functions have a frame**, where 60 had one. 14 of the 15 also make calls, and 12 have branches.
+- **Stack:** the entry's cumulative size went from 864 to 320 bytes. By E5's sum, 320 + 5 × 536 + 1,016 bytes and small frames, a
+  thread needs about 5 KB in place of 9 to 10. This is a sum of ptxas's figures, not a measurement. `gpu_run` still sets 16 KB.
+- **ptxas uses more registers**: 98 for the entry, from 56. Part of what left the frame comes back as registers saved around calls, so
+  `radiance` keeps 344 bytes beyond its own 192.
+- The PTX is about 1,500 lines shorter, and the simulated pixels take 13% fewer instructions. Whether a GPU is faster is open.
+
+**What tests it.** All that ran before still gives the CPU's bytes: nine pixels, the angles, the 31 kernels and the filter. Three new
+kernels are for this alone: `small_structs` (every kind of register, narrow signed fields, padding, one scalar too many, structs in
+arrays and options), `struct_loops` (structs that change places, with 128-bit fields) and `struct_bytes` (transmutes, unaligned
+loads and stores, `MaybeUninit`).
+
+**Broken on purpose**, one build of rattle-ptx each, on all the small kernels:
+
+| Change | Kernels that notice |
+|---|---|
+| signed fields loaded as unsigned | 3 |
+| the wrong half of a 128-bit constant | 1 |
+| a struct's field taken from the wrong offset | 3 |
+| one register left out of a copy | 8 |
+| one register left out of a store | 11 |
+| the low half of a 128-bit integer read as its high half | 6 |
+| the high half of a 128-bit sum wrong | 1 |
+| a `MaybeUninit` with padding kept in registers | 1 |
+
+Allowing 9 scalars, or none, changes no result, as it should: where a struct is kept doesn't matter.
+
+**Refused now:** a choice without a branch (MIR's `Select`) between two such structs. Only upstream's library can write one, and it does so
+for numbers and pointers. So is a proof (`--proof`) for a function with such a struct, since the checker knows one
+register for each local. The six proved kernels have none, and their PTX and proofs are unchanged.
+
+**What this doesn't show.** Nothing here has run on a GPU: E24 ran the PTX from before. And rattle-ptx is still trusted. That a struct is
+its fields' values, and that a local has no address, is read from upstream's semantics and not proved of this code.
+
+Rerun: `scripts/check.sh --full`

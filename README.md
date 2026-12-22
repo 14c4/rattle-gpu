@@ -20,12 +20,12 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
   arithmetic, enums, statics), and ptxas accepts it for sm_75 (Turing) and sm_89 (Ada).
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
 - **It compiles the proved code.** Rattle proves the pixel kernel with no axioms, and the MIR from that proof gives the
-  same PTX, byte for byte, as the GPU ran. rattle-ptx itself isn't proved.
+  same PTX, byte for byte, as `golden/pixel.ptx`. rattle-ptx itself isn't proved.
 - **Six small functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
   integers, loads and a return, and the ray tracer isn't among them ([refinement/](refinement/README.md)).
 - **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 31 small kernels give the CPU's
-  bytes. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
+  bytes. The PTX has changed since that run, and has to run again. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
 
@@ -61,7 +61,7 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 
 | Path | What |
 |---|---|
-| `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `proof.rs` writes the proof of a simple kernel, `program.rs` stores items |
+| `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `parts.rs` keeps small structs in registers, `proof.rs` writes the proof of a simple kernel, `program.rs` stores items |
 | `launcher/gpu_run.c` | Runs a map kernel on the GPU and checks every byte |
 | `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate, and a program for its verdict |
 | `kernels/double/`, `kernels/integers/` | Six small kernels with contracts, whose PTX is proved |

@@ -4,8 +4,9 @@
 //   - A scalar local is one virtual register. bool, u8, i8, u16, i16, u32 and i32 live in a .b32
 //     register, zero-extended if unsigned and sign-extended if signed ("canonical"); bool is 0 or 1.
 //     u64, i64, usize, isize and pointers are .b64; f32 and f64 are .f32 and .f64.
-//   - Every other local (structs, enums, arrays, u128, i128) has a slot in the function's .local
-//     frame, at a fixed offset from %rd0, a generic pointer to the frame.
+//   - A small struct, a u128 or an i128 is one such register for each scalar in it (parts.rs).
+//   - Every other local (enums, arrays, larger structs) has a slot in the function's .local frame, at a
+//     fixed offset from %rd0, a generic pointer to the frame.
 //   - Memory is reached by generic loads and stores, so the same code reads the frame, the GPU's
 //     memory and, under HMM, the host's.
 // Calls:
@@ -17,6 +18,7 @@
 // address first, and traps if it is anywhere else, such as in the context.
 // Anything unsupported becomes `trap;` and a line in the report.
 
+use crate::parts::{Leaf, Part};
 use crate::program::Program;
 use crate::proof;
 use base::ItemId;
@@ -30,7 +32,7 @@ use std::collections::HashMap;
 
 pub type Lower<T> = Result<T, String>;
 
-fn no<T>(text: &str) -> Lower<T> {
+pub fn no<T>(text: &str) -> Lower<T> {
     Err(String::from(text))
 }
 
@@ -61,13 +63,16 @@ pub struct Info {
 }
 
 #[derive(Clone, Copy)]
-struct Slot {
-    kind: Kind,
-    size: u64,
-    align: u64,
-    reg: u32,
-    frame: u64,
-    ty: Concrete,
+pub struct Slot {
+    pub kind: Kind,
+    pub size: u64,
+    pub align: u64,
+    pub reg: u32,
+    /// Where it is in the frame. None if it isn't there.
+    pub frame: Option<u64>,
+    /// Its number in `Func::parts`, if it is in registers there.
+    pub parts: Option<usize>,
+    pub ty: Concrete,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,13 +88,16 @@ struct Inst {
     name: String,
     params: Vec<Info>,
     result: Info,
+    result_ty: Concrete,
     proto: String,
 }
 
-struct Func {
+pub struct Func {
     name: String,
     env: Option<Environment>,
     locals: Vec<Slot>,
+    /// The registers of each local that is in several.
+    pub parts: Vec<Vec<Part>>,
     lines: Vec<String>,
     counts: [u32; 6],
     frame_top: u64,
@@ -107,6 +115,7 @@ impl Func {
             name: String::new(),
             env: None,
             locals: Vec::new(),
+            parts: Vec::new(),
             lines: Vec::new(),
             // %rd0 is the frame pointer.
             counts: [0, 1, 0, 0, 0, 0],
@@ -132,11 +141,15 @@ const RPRED: usize = 4;
 const R16: usize = 5;
 const PREFIX: [&str; 6] = ["%r", "%rd", "%f", "%fd", "%p", "%rs"];
 const DECLARED: [&str; 6] = [".b32", ".b64", ".f32", ".f64", ".pred", ".b16"];
+/// Either half of a 128-bit integer.
+pub const HALF: Scalar = Scalar::Int(IntTy::U64);
 const MOST_UNROLLED_BYTES: u64 = 4096;
 
 pub struct Compiler<'p> {
     program: &'p Program,
-    types: Types<'p>,
+    pub types: Types<'p>,
+    /// The scalars of each type that is kept in registers, or None.
+    pub leaves: HashMap<Concrete, Option<Vec<Leaf>>>,
     insts: Vec<Inst>,
     queue: Vec<usize>,
     bodies: Vec<String>,
@@ -145,7 +158,9 @@ pub struct Compiler<'p> {
     unsupported: Vec<String>,
     /// The register of each of the kernel's own locals, for its proof.
     places: Vec<proof::Register>,
-    f: Func,
+    /// Whether one of them is in several registers, which the proof has no way to say.
+    in_parts: bool,
+    pub f: Func,
 }
 
 pub fn scalar_of(ty: Ty) -> Option<Scalar> {
@@ -198,7 +213,7 @@ fn width(scalar: Scalar) -> u32 {
     }
 }
 
-fn is_wide(scalar: Scalar) -> bool {
+pub fn is_wide(scalar: Scalar) -> bool {
     matches!(scalar, Scalar::Int(IntTy::U128) | Scalar::Int(IntTy::I128))
 }
 
@@ -213,7 +228,7 @@ fn param_type(kind: Kind) -> &'static str {
     }
 }
 
-fn bits_type(kind: Kind) -> &'static str {
+pub fn bits_type(kind: Kind) -> &'static str {
     match kind {
         Kind::B32 => "b32",
         Kind::B64 => "b64",
@@ -334,6 +349,14 @@ fn chunk(align: u64, size: u64, at: u64) -> u64 {
         width /= 2;
     }
     width
+}
+
+/// Where a local is in the frame.
+fn frame_of(slot: Slot) -> Lower<u64> {
+    match slot.frame {
+        Some(at) => Ok(at),
+        None => no("a local in registers is used as one in the frame"),
+    }
 }
 
 /// The bits of an integer type's greatest value.
@@ -463,6 +486,7 @@ impl<'p> Compiler<'p> {
         Compiler {
             program,
             types: Types::new(program.items()),
+            leaves: HashMap::new(),
             insts: Vec::new(),
             queue: Vec::new(),
             bodies: Vec::new(),
@@ -470,6 +494,7 @@ impl<'p> Compiler<'p> {
             static_text: Vec::new(),
             unsupported: Vec::new(),
             places: Vec::new(),
+            in_parts: false,
             f: Func::new(),
         }
     }
@@ -479,6 +504,9 @@ impl<'p> Compiler<'p> {
     pub fn proof(&self, name: &str) -> Lower<String> {
         if self.insts.len() != 1 || self.unsupported_count() > 0 {
             return no("the model of PTX in refinement/ doesn't have calls");
+        }
+        if self.in_parts {
+            return no("the checker in refinement/ doesn't have a local in several registers");
         }
         proof::write(name, self.bodies[0].as_str(), &self.places)
     }
@@ -569,6 +597,7 @@ impl<'p> Compiler<'p> {
     fn entry(&mut self, root: usize, name: &str) -> Lower<String> {
         let scalars = self.parameter_scalars(self.insts[root].id)?;
         let result = self.insts[root].result;
+        let pieces = self.pieces(self.insts[root].result_ty, result)?;
         // Not their kinds: a `u8` and an `i32` are in the same registers as a `u32`, and a `u64` as a pointer.
         if scalars.len() != 2 || scalars[0] != Some(Scalar::Pointer) || scalars[1] != Some(Scalar::Int(IntTy::U32)) {
             return no("the kernel isn't fn(&Context, u32) -> T");
@@ -590,9 +619,7 @@ impl<'p> Compiler<'p> {
             Kind::Mem => {
                 t.push_str(format!("    .param .align {} .b8 ret[{}];\n", result.align, result.size).as_str());
                 t.push_str(format!("    call (ret), {}, (a0, a1);\n", callee).as_str());
-                let mut at = 0;
-                while at < result.size {
-                    let w = chunk(result.align, result.size, at);
+                for (at, w) in pieces {
                     let (reg, ty) = match w {
                         8 => ("%rd5", "u64"),
                         4 => ("%r6", "u32"),
@@ -601,7 +628,6 @@ impl<'p> Compiler<'p> {
                     };
                     t.push_str(format!("    ld.param.{} {}, [ret+{}];\n", ty, reg, at).as_str());
                     t.push_str(format!("    st.global.{} [%rd4+{}], {};\n", ty, at, reg).as_str());
-                    at += w;
                 }
             }
             kind => {
@@ -648,7 +674,7 @@ impl<'p> Compiler<'p> {
         Ok(Info { kind, size, align })
     }
 
-    fn scalar(&self, ty: Concrete) -> Lower<Scalar> {
+    pub fn scalar(&self, ty: Concrete) -> Lower<Scalar> {
         match self.types.view(ty) {
             View::Scalar(scalar) => match scalar_of(scalar) {
                 Some(found) => Ok(found),
@@ -723,10 +749,11 @@ impl<'p> Compiler<'p> {
             };
             params.push(self.info(concrete)?);
         }
-        let result = match env.resolve(function.result) {
-            Ok(found) => self.info(found)?,
+        let result_ty = match env.resolve(function.result) {
+            Ok(found) => found,
             Err(_) => return no("a result has no type"),
         };
+        let result = self.info(result_ty)?;
         let name = format!("{}_{}", sanitize(self.program.function_name(id).as_str()), self.insts.len());
         let mut proto = String::from(".func ");
         match result.kind {
@@ -760,6 +787,7 @@ impl<'p> Compiler<'p> {
             name,
             params,
             result,
+            result_ty,
             proto,
         });
         let index = self.insts.len() - 1;
@@ -835,6 +863,7 @@ impl<'p> Compiler<'p> {
         }
         t.push_str("}\n");
         if index == 0 {
+            self.in_parts = !self.f.parts.is_empty();
             for slot in &self.f.locals {
                 self.places.push(match slot.kind {
                     Kind::B32 => Some((false, slot.reg)),
@@ -868,7 +897,7 @@ impl<'p> Compiler<'p> {
                 Kind::Zero => {}
                 Kind::Mem => {
                     let from = format!("p{}", position);
-                    self.copy_bytes(".param", from.as_str(), 0, "", "%rd0", slot.frame, slot.size, slot.align);
+                    self.load_value(slot, ".param", from.as_str(), 0)?;
                 }
                 kind => {
                     let reg = self.name_of(kind, slot.reg);
@@ -901,10 +930,15 @@ impl<'p> Compiler<'p> {
     fn add_local(&mut self, ty: Concrete) -> Lower<()> {
         let info = self.info(ty)?;
         let mut reg = 0;
-        let mut frame = 0;
+        let mut frame = None;
+        let mut parts = None;
         match info.kind {
-            Kind::Zero => {}
-            Kind::Mem => frame = self.frame_alloc(info.size, info.align)?,
+            // Its address is never read or written, but there has to be one.
+            Kind::Zero => frame = Some(0),
+            Kind::Mem => match self.leaves(ty) {
+                Some(leaves) => parts = Some(self.new_parts(&leaves)),
+                None => frame = Some(self.frame_alloc(info.size, info.align)?),
+            },
             kind => reg = self.new_reg(kind),
         }
         self.f.locals.push(Slot {
@@ -913,6 +947,7 @@ impl<'p> Compiler<'p> {
             align: info.align,
             reg,
             frame,
+            parts,
             ty,
         });
         Ok(())
@@ -933,7 +968,7 @@ impl<'p> Compiler<'p> {
 
     // ---------------------------------------------------------------- registers and lines
 
-    fn line(&mut self, text: &str) {
+    pub fn line(&mut self, text: &str) {
         self.f.lines.push(String::from(text));
     }
 
@@ -942,14 +977,14 @@ impl<'p> Compiler<'p> {
         self.f.labels
     }
 
-    fn new_reg(&mut self, kind: Kind) -> u32 {
+    pub fn new_reg(&mut self, kind: Kind) -> u32 {
         let class = class_index(kind);
         let number = self.f.counts[class];
         self.f.counts[class] += 1;
         number
     }
 
-    fn name_of(&self, kind: Kind, number: u32) -> String {
+    pub fn name_of(&self, kind: Kind, number: u32) -> String {
         format!("{}{}", PREFIX[class_index(kind)], number)
     }
 
@@ -970,7 +1005,7 @@ impl<'p> Compiler<'p> {
         format!("%rs{}", number)
     }
 
-    fn slot(&self, local: Local) -> Lower<Slot> {
+    pub fn slot(&self, local: Local) -> Lower<Slot> {
         if (local as usize) < self.f.locals.len() {
             Ok(self.f.locals[local as usize])
         } else {
@@ -1002,7 +1037,7 @@ impl<'p> Compiler<'p> {
     }
 
     /// A register holding a scalar operand.
-    fn value(&mut self, operand: Operand) -> Lower<String> {
+    pub fn value(&mut self, operand: Operand) -> Lower<String> {
         match operand {
             Operand::Copy(local) => self.local_reg(local),
             Operand::Constant(ty, bits) => {
@@ -1017,11 +1052,16 @@ impl<'p> Compiler<'p> {
     }
 
     fn constant(&mut self, scalar: Scalar, bits: u128) -> Lower<String> {
-        let kind = kind_of(scalar);
-        let reg = match kind {
+        let reg = match kind_of(scalar) {
             Kind::Zero | Kind::Mem => return no("a constant in memory is used as a scalar"),
             kind => self.temp(kind),
         };
+        self.set_constant(reg.as_str(), scalar, bits);
+        Ok(reg)
+    }
+
+    pub fn set_constant(&mut self, reg: &str, scalar: Scalar, bits: u128) {
+        let kind = kind_of(scalar);
         let literal = match kind {
             Kind::B32 => hex32(canonical(scalar, bits)),
             Kind::B64 => hex64(bits as u64),
@@ -1029,16 +1069,16 @@ impl<'p> Compiler<'p> {
             _ => format!("0d{:016x}", bits as u64),
         };
         self.line(format!("mov.{} {}, {};", bits_type(kind), reg, literal).as_str());
-        Ok(reg)
     }
 
-    /// The generic address of a value in memory: a base register and a constant offset.
+    /// The generic address of a value in memory: a base register and a constant offset. A value in registers has
+    /// none, so whoever asks has to have dealt with those first.
     fn address(&mut self, operand: Operand) -> Lower<(String, u64)> {
         match operand {
             Operand::Copy(local) => {
                 let slot = self.slot(local)?;
                 match slot.kind {
-                    Kind::Mem | Kind::Zero => Ok((String::from("%rd0"), slot.frame)),
+                    Kind::Mem | Kind::Zero => Ok((String::from("%rd0"), frame_of(slot)?)),
                     _ => no("a scalar is read as a value in memory"),
                 }
             }
@@ -1114,13 +1154,21 @@ impl<'p> Compiler<'p> {
     }
 
     fn load_scalar(&mut self, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
+        self.load_scalar_from("", reg, scalar, base, offset)
+    }
+
+    pub fn load_scalar_from(&mut self, space: &str, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
         let suffix = memory_suffix(scalar)?;
         let at = ref_text(base, offset);
-        self.line(format!("ld.{} {}, {};", suffix, reg, at).as_str());
+        self.line(format!("ld{}.{} {}, {};", space, suffix, reg, at).as_str());
         Ok(())
     }
 
     fn store_scalar(&mut self, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
+        self.store_scalar_to("", reg, scalar, base, offset)
+    }
+
+    pub fn store_scalar_to(&mut self, space: &str, reg: &str, scalar: Scalar, base: &str, offset: u64) -> Lower<()> {
         let suffix = match memory_suffix(scalar)? {
             "s8" => "u8",
             "s16" => "u16",
@@ -1129,8 +1177,72 @@ impl<'p> Compiler<'p> {
             other => other,
         };
         let at = ref_text(base, offset);
-        self.line(format!("st.{} {}, {};", suffix, at, reg).as_str());
+        self.line(format!("st{}.{} {}, {};", space, suffix, at, reg).as_str());
         Ok(())
+    }
+
+    /// Reads a local's whole value from memory or a .param variable.
+    fn load_value(&mut self, slot: Slot, space: &str, base: &str, offset: u64) -> Lower<()> {
+        match self.parts(slot) {
+            Some(parts) => self.load_parts(&parts, space, base, offset),
+            None => {
+                self.copy_bytes(space, base, offset, "", "%rd0", frame_of(slot)?, slot.size, slot.align);
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes a value that isn't a scalar to memory or a .param variable. Its type alone decides the size of
+    /// each piece, so that both sides of a call agree on them.
+    fn store_value(&mut self, operand: Operand, ty: Concrete, space: &str, base: &str, offset: u64) -> Lower<()> {
+        match self.operand_parts(operand, ty)? {
+            Some(parts) => self.store_parts(&parts, space, base, offset),
+            None => {
+                let info = self.info(ty)?;
+                let (from, at) = self.address(operand)?;
+                self.copy_bytes("", from.as_str(), at, space, base, offset, info.size, info.align);
+                Ok(())
+            }
+        }
+    }
+
+    /// Copies a whole value that isn't a scalar into a local.
+    fn copy_value(&mut self, slot: Slot, source: Operand) -> Lower<()> {
+        if let Some(parts) = self.parts(slot) {
+            return self.fill_part(&parts, 0, source, slot.ty);
+        }
+        let home = frame_of(slot)?;
+        let (from, at) = self.address(source)?;
+        if from.as_str() != "%rd0" || at != home {
+            self.copy_bytes("", from.as_str(), at, "", "%rd0", home, slot.size, slot.align);
+        }
+        Ok(())
+    }
+
+    /// The offset and size of each piece in which a value travels through a .param variable.
+    fn pieces(&mut self, ty: Concrete, info: Info) -> Lower<Vec<(u64, u64)>> {
+        let mut found: Vec<(u64, u64)> = Vec::new();
+        if let Some(leaves) = self.leaves(ty) {
+            for leaf in &leaves {
+                found.push((leaf.offset, leaf.size));
+            }
+            return Ok(found);
+        }
+        let mut at = 0;
+        while at < info.size {
+            let w = chunk(info.align, info.size, at);
+            found.push((at, w));
+            at += w;
+        }
+        Ok(found)
+    }
+
+    /// Moves a register into a scalar at an offset in a local.
+    fn set_part(&mut self, slot: Slot, offset: u64, scalar: Scalar, reg: &str) -> Lower<()> {
+        match self.parts(slot) {
+            Some(parts) => self.move_to_part(&parts, offset, scalar, reg),
+            None => self.store_scalar(reg, scalar, "%rd0", frame_of(slot)? + offset),
+        }
     }
 
     /// Writes an operand of type `ty` to memory.
@@ -1138,11 +1250,7 @@ impl<'p> Compiler<'p> {
         let info = self.info(ty)?;
         match info.kind {
             Kind::Zero => Ok(()),
-            Kind::Mem => {
-                let (from, at) = self.address(operand)?;
-                self.copy_bytes("", from.as_str(), at, "", base, offset, info.size, info.align);
-                Ok(())
-            }
+            Kind::Mem => self.store_value(operand, ty, "", base, offset),
             _ => {
                 let scalar = self.scalar(ty)?;
                 let reg = self.value(operand)?;
@@ -1158,8 +1266,10 @@ impl<'p> Compiler<'p> {
         match slot.kind {
             Kind::Zero => Ok(()),
             Kind::Mem => {
-                self.copy_bytes("", base, offset, "", "%rd0", slot.frame, info.size, info.align);
-                Ok(())
+                if info.size != slot.size {
+                    return no("a value and its local have different sizes");
+                }
+                self.load_value(slot, "", base, offset)
             }
             kind => {
                 let scalar = self.scalar(ty)?;
@@ -1512,8 +1622,8 @@ impl<'p> Compiler<'p> {
         match result.kind {
             Kind::Zero => {}
             Kind::Mem => {
-                let (from, at) = self.address(source)?;
-                self.copy_bytes("", from.as_str(), at, ".param", "retval", 0, result.size, result.align);
+                let ty = self.operand_type(source)?;
+                self.store_value(source, ty, ".param", "retval", 0)?;
             }
             kind => {
                 let reg = self.value(source)?;
@@ -1652,17 +1762,6 @@ impl<'p> Compiler<'p> {
             }
             position += 1;
         }
-        let mut addresses: Vec<(String, u64)> = Vec::new();
-        position = 0;
-        while position < sources.len() {
-            if params[position].kind == Kind::Mem {
-                let found = self.address(sources[position])?;
-                addresses.push(found);
-            } else {
-                addresses.push((String::new(), 0));
-            }
-            position += 1;
-        }
         self.line("{");
         let mut list = String::new();
         position = 0;
@@ -1673,8 +1772,8 @@ impl<'p> Compiler<'p> {
                 Kind::Zero => {}
                 Kind::Mem => {
                     self.line(format!(".param .align {} .b8 {}[{}];", p.align, arg, p.size).as_str());
-                    let (from, at) = addresses[position].clone();
-                    self.copy_bytes("", from.as_str(), at, ".param", arg.as_str(), 0, p.size, p.align);
+                    let ty = self.operand_type(sources[position])?;
+                    self.store_value(sources[position], ty, ".param", arg.as_str(), 0)?;
                 }
                 kind => {
                     self.line(format!(".param {} {};", param_type(kind), arg).as_str());
@@ -1696,7 +1795,7 @@ impl<'p> Compiler<'p> {
                 self.line(format!(".param .align {} .b8 r[{}];", result.align, result.size).as_str());
                 self.line(format!("call (r), {}, ({});", name, list).as_str());
                 if slot.kind == Kind::Mem {
-                    self.copy_bytes(".param", "r", 0, "", "%rd0", slot.frame, result.size, result.align);
+                    self.load_value(slot, ".param", "r", 0)?;
                 }
             }
             kind => {
@@ -1740,14 +1839,7 @@ impl<'p> Compiler<'p> {
         }
         match rvalue {
             Rvalue::Operand(source) => match slot.kind {
-                Kind::Mem => {
-                    let (from, at) = self.address(*source)?;
-                    if from.as_str() == "%rd0" && at == slot.frame {
-                        return Ok(());
-                    }
-                    self.copy_bytes("", from.as_str(), at, "", "%rd0", slot.frame, slot.size, slot.align);
-                    Ok(())
-                }
+                Kind::Mem => self.copy_value(slot, *source),
                 kind => {
                     let reg = self.value(*source)?;
                     let to = self.name_of(kind, slot.reg);
@@ -1844,13 +1936,23 @@ impl<'p> Compiler<'p> {
                     }
                     return Ok(());
                 }
+                if let Some(parts) = self.parts(slot) {
+                    let mut index: u64 = 0;
+                    for source in sources.clone() {
+                        let (offset, field) = self.field(concrete, *variant, index)?;
+                        self.fill_part(&parts, offset, source, field)?;
+                        index += 1;
+                    }
+                    return Ok(());
+                }
                 let mut aliased = false;
                 for source in sources.clone() {
                     if source == Operand::Copy(target) {
                         aliased = true;
                     }
                 }
-                let at = if aliased { self.frame_alloc(info.size, info.align)? } else { slot.frame };
+                let home = frame_of(slot)?;
+                let at = if aliased { self.frame_alloc(info.size, info.align)? } else { home };
                 let mut index: u64 = 0;
                 for source in sources.clone() {
                     let (offset, field) = self.field(concrete, *variant, index)?;
@@ -1859,13 +1961,16 @@ impl<'p> Compiler<'p> {
                 }
                 self.write_tag("%rd0", at, concrete, *variant)?;
                 if aliased {
-                    self.copy_bytes("", "%rd0", at, "", "%rd0", slot.frame, info.size, info.align);
+                    self.copy_bytes("", "%rd0", at, "", "%rd0", home, info.size, info.align);
                 }
                 Ok(())
             }
             Rvalue::Extract(source, variant, index) => {
                 let ty = self.operand_type(*source)?;
                 let (offset, field) = self.field(ty, *variant, *index as u64)?;
+                if let Some(parts) = self.operand_parts(*source, ty)? {
+                    return self.take_part(target, &parts, offset, field);
+                }
                 let (base, at) = self.address(*source)?;
                 self.load_into(target, field, base.as_str(), at + offset)
             }
@@ -1933,7 +2038,7 @@ impl<'p> Compiler<'p> {
     }
 
     /// Moves a register into a scalar local.
-    fn set(&mut self, target: Local, reg: &str) -> Lower<()> {
+    pub fn set(&mut self, target: Local, reg: &str) -> Lower<()> {
         let slot = self.slot(target)?;
         match slot.kind {
             Kind::Zero => Ok(()),
@@ -2441,12 +2546,11 @@ impl<'p> Compiler<'p> {
         let scalar = self.operand_scalar(sources[0])?;
         let (first, first_ty) = self.field(concrete, 0, 0)?;
         let (second, second_ty) = self.field(concrete, 0, 1)?;
-        let (first, second) = (slot.frame + first, slot.frame + second);
         let (first_scalar, second_scalar) = (self.scalar(first_ty)?, self.scalar(second_ty)?);
         if op == WideOp::WideningMul {
             let (low, high) = self.widening_mul(scalar, sources)?;
-            self.store_scalar(low.as_str(), first_scalar, "%rd0", first)?;
-            return self.store_scalar(high.as_str(), second_scalar, "%rd0", second);
+            self.set_part(slot, first, first_scalar, low.as_str())?;
+            return self.set_part(slot, second, second_scalar, high.as_str());
         }
         if sources.len() != 2 {
             return no("a sum or difference with a carry is outside v0");
@@ -2475,15 +2579,15 @@ impl<'p> Compiler<'p> {
                 self.line(format!("cvt.u32.u64 {}, {};", flag, carry).as_str());
                 self.line(format!("and.b32 {}, {}, 1;", flag, flag).as_str());
             }
-            self.line(format!("st.u64 {}, {};", ref_text("%rd0", first), lo).as_str());
-            self.line(format!("st.u64 {}, {};", ref_text("%rd0", first + 8), hi).as_str());
+            self.set_part(slot, first, HALF, lo.as_str())?;
+            self.set_part(slot, first + 8, HALF, hi.as_str())?;
         } else {
             let (a, b) = (self.value(sources[0])?, self.value(sources[1])?);
             let (out, over) = self.overflowing(op, scalar, a.as_str(), b.as_str())?;
-            self.store_scalar(out.as_str(), first_scalar, "%rd0", first)?;
+            self.set_part(slot, first, first_scalar, out.as_str())?;
             self.line(format!("selp.b32 {}, 1, 0, {};", flag, over).as_str());
         }
-        self.store_scalar(flag.as_str(), second_scalar, "%rd0", second)
+        self.set_part(slot, second, second_scalar, flag.as_str())
     }
 
     /// Both halves of a product, to which a `u64`'s may add two more numbers.
@@ -2599,8 +2703,14 @@ impl<'p> Compiler<'p> {
 
     // ---------------------------------------------------------------- 128-bit integers
 
-    /// The two halves of a wide value, as .b64 registers.
+    /// The two halves of a wide value, as .b64 registers. They may be a local's own, so they are only read.
     fn halves(&mut self, operand: Operand) -> Lower<(String, String)> {
+        if let Operand::Copy(local) = operand {
+            let slot = self.slot(local)?;
+            if let Some(parts) = self.parts(slot) {
+                return Ok((self.part_name(&parts, 0, HALF)?, self.part_name(&parts, 8, HALF)?));
+            }
+        }
         let lo = self.temp(Kind::B64);
         let hi = self.temp(Kind::B64);
         match operand {
@@ -2625,9 +2735,8 @@ impl<'p> Compiler<'p> {
         if slot.kind != Kind::Mem || slot.size != 16 {
             return no("a wide result into a local that is not 16 bytes in memory");
         }
-        self.line(format!("st.u64 [%rd0+{}], {};", slot.frame, lo).as_str());
-        self.line(format!("st.u64 [%rd0+{}], {};", slot.frame + 8, hi).as_str());
-        Ok(())
+        self.set_part(slot, 0, HALF, lo)?;
+        self.set_part(slot, 8, HALF, hi)
     }
 
     fn wide_unary(&mut self, operator: UnaryOp, source: Operand, slot: Slot) -> Lower<()> {
@@ -2884,6 +2993,8 @@ impl<'p> Compiler<'p> {
                 match info.kind {
                     Kind::Zero => Ok(()),
                     Kind::Mem => {
+                        // Refused for a value in registers. The library alone can write this, for numbers and pointers.
+                        let home = frame_of(slot)?;
                         // Chooses an address, then copies from it.
                         let (a, a_at) = self.address(sources[1])?;
                         let (b, b_at) = self.address(sources[2])?;
@@ -2891,7 +3002,7 @@ impl<'p> Compiler<'p> {
                         self.line(format!("add.u64 {}, {}, {};", x, a, a_at).as_str());
                         self.line(format!("add.u64 {}, {}, {};", y, b, b_at).as_str());
                         self.line(format!("selp.b64 {}, {}, {}, {};", from, x, y, p).as_str());
-                        self.copy_bytes("", from.as_str(), 0, "", "%rd0", slot.frame, info.size, info.align);
+                        self.copy_bytes("", from.as_str(), 0, "", "%rd0", home, info.size, info.align);
                         Ok(())
                     }
                     kind => {
@@ -2929,9 +3040,10 @@ impl<'p> Compiler<'p> {
                 if size * count > MOST_UNROLLED_BYTES {
                     return no("a repeat larger than this backend unrolls");
                 }
+                let home = frame_of(slot)?;
                 let mut index = 0;
                 while index < count {
-                    self.store_operand(sources[0], element, "%rd0", slot.frame + index * size)?;
+                    self.store_operand(sources[0], element, "%rd0", home + index * size)?;
                     index += 1;
                 }
                 Ok(())
@@ -2940,11 +3052,7 @@ impl<'p> Compiler<'p> {
                 let slot = self.slot(target)?;
                 match slot.kind {
                     Kind::Zero => Ok(()),
-                    Kind::Mem => {
-                        let (from, at) = self.address(sources[0])?;
-                        self.copy_bytes("", from.as_str(), at, "", "%rd0", slot.frame, slot.size, slot.align);
-                        Ok(())
-                    }
+                    Kind::Mem => self.copy_value(slot, sources[0]),
                     _ => {
                         let reg = self.value(sources[0])?;
                         self.set(target, reg.as_str())

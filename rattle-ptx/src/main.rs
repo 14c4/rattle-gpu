@@ -8,6 +8,7 @@
 // The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
 
 mod emit;
+mod parts;
 mod program;
 mod proof;
 

@@ -41,9 +41,9 @@
 // kernels::bits_unsigned
 .func (.param .align 8 .b8 retval[224]) f_kernels__bits_unsigned_0(.param .b64 p0, .param .b32 p1)
 {
-    .local .align 16 .b8 __frame[240];
-    .reg .b32 %r<49>;
-    .reg .b64 %rd<77>;
+    .local .align 16 .b8 __frame[224];
+    .reg .b32 %r<50>;
+    .reg .b64 %rd<78>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
@@ -55,7 +55,7 @@
     st.param.b32 [a1], %r0;
     .param .b64 r;
     call (r), f_kernels__a_of_1, (a0, a1);
-    ld.param.b64 %rd3, [r];
+    ld.param.b64 %rd4, [r];
     }
     {
     .param .b64 a0;
@@ -64,378 +64,378 @@
     st.param.b32 [a1], %r0;
     .param .b32 r;
     call (r), f_kernels__b_of_2, (a0, a1);
-    ld.param.b32 %r2, [r];
+    ld.param.b32 %r3, [r];
     }
-    st.u64 [%rd0+224], %rd3;
-    st.u32 [%rd0+232], %r2;
-    ld.u64 %rd2, [%rd0+224];
-    ld.u32 %r1, [%rd0+232];
-    cvt.u32.u64 %r4, %rd2;
-    and.b32 %r4, %r4, 0x000000ff;
+    mov.b64 %rd3, %rd4;
+    mov.b32 %r2, %r3;
+    mov.b64 %rd2, %rd3;
+    mov.b32 %r1, %r2;
+    cvt.u32.u64 %r5, %rd2;
+    and.b32 %r5, %r5, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r4;
+    st.param.b32 [a0], %r5;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__rotate_left_3, (a0, a1);
-    ld.param.b32 %r3, [r];
+    ld.param.b32 %r4, [r];
     }
-    cvt.u64.u32 %rd4, %r3;
-    cvt.u32.u64 %r6, %rd2;
-    and.b32 %r6, %r6, 0x000000ff;
+    cvt.u64.u32 %rd5, %r4;
+    cvt.u32.u64 %r7, %rd2;
+    and.b32 %r7, %r7, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r6;
+    st.param.b32 [a0], %r7;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__rotate_right_4, (a0, a1);
-    ld.param.b32 %r5, [r];
+    ld.param.b32 %r6, [r];
     }
-    cvt.u64.u32 %rd5, %r5;
-    cvt.u32.u64 %r8, %rd2;
-    and.b32 %r8, %r8, 0x000000ff;
+    cvt.u64.u32 %rd6, %r6;
+    cvt.u32.u64 %r9, %rd2;
+    and.b32 %r9, %r9, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r8;
+    st.param.b32 [a0], %r9;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__trailing_zeros_5, (a0);
-    ld.param.b32 %r7, [r];
+    ld.param.b32 %r8, [r];
     }
-    cvt.u64.u32 %rd6, %r7;
-    cvt.u32.u64 %r10, %rd2;
-    and.b32 %r10, %r10, 0x000000ff;
+    cvt.u64.u32 %rd7, %r8;
+    cvt.u32.u64 %r11, %rd2;
+    and.b32 %r11, %r11, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r10;
+    st.param.b32 [a0], %r11;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__leading_zeros_6, (a0);
-    ld.param.b32 %r9, [r];
+    ld.param.b32 %r10, [r];
     }
-    cvt.u64.u32 %rd7, %r9;
-    cvt.u32.u64 %r12, %rd2;
-    and.b32 %r12, %r12, 0x000000ff;
+    cvt.u64.u32 %rd8, %r10;
+    cvt.u32.u64 %r13, %rd2;
+    and.b32 %r13, %r13, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r12;
+    st.param.b32 [a0], %r13;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__count_ones_7, (a0);
-    ld.param.b32 %r11, [r];
+    ld.param.b32 %r12, [r];
     }
-    cvt.u64.u32 %rd8, %r11;
-    cvt.u32.u64 %r14, %rd2;
-    and.b32 %r14, %r14, 0x000000ff;
+    cvt.u64.u32 %rd9, %r12;
+    cvt.u32.u64 %r15, %rd2;
+    and.b32 %r15, %r15, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r14;
+    st.param.b32 [a0], %r15;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u8_2__swap_bytes_8, (a0);
-    ld.param.b32 %r13, [r];
+    ld.param.b32 %r14, [r];
     }
-    cvt.u64.u32 %rd9, %r13;
-    cvt.u32.u64 %r16, %rd2;
-    and.b32 %r16, %r16, 0x000000ff;
+    cvt.u64.u32 %rd10, %r14;
+    cvt.u32.u64 %r17, %rd2;
+    and.b32 %r17, %r17, 0x000000ff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r16;
+    st.param.b32 [a0], %r17;
     .param .b32 r;
     call (r), f_core__num__direct__impl_u8__reverse_bits_9, (a0);
-    ld.param.b32 %r15, [r];
+    ld.param.b32 %r16, [r];
     }
-    cvt.u64.u32 %rd10, %r15;
-    cvt.u32.u64 %r18, %rd2;
-    and.b32 %r18, %r18, 0x0000ffff;
+    cvt.u64.u32 %rd11, %r16;
+    cvt.u32.u64 %r19, %rd2;
+    and.b32 %r19, %r19, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r18;
+    st.param.b32 [a0], %r19;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__rotate_left_10, (a0, a1);
-    ld.param.b32 %r17, [r];
+    ld.param.b32 %r18, [r];
     }
-    cvt.u64.u32 %rd11, %r17;
-    cvt.u32.u64 %r20, %rd2;
-    and.b32 %r20, %r20, 0x0000ffff;
+    cvt.u64.u32 %rd12, %r18;
+    cvt.u32.u64 %r21, %rd2;
+    and.b32 %r21, %r21, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r20;
+    st.param.b32 [a0], %r21;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__rotate_right_11, (a0, a1);
-    ld.param.b32 %r19, [r];
+    ld.param.b32 %r20, [r];
     }
-    cvt.u64.u32 %rd12, %r19;
-    cvt.u32.u64 %r22, %rd2;
-    and.b32 %r22, %r22, 0x0000ffff;
+    cvt.u64.u32 %rd13, %r20;
+    cvt.u32.u64 %r23, %rd2;
+    and.b32 %r23, %r23, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r22;
+    st.param.b32 [a0], %r23;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__trailing_zeros_12, (a0);
-    ld.param.b32 %r21, [r];
+    ld.param.b32 %r22, [r];
     }
-    cvt.u64.u32 %rd13, %r21;
-    cvt.u32.u64 %r24, %rd2;
-    and.b32 %r24, %r24, 0x0000ffff;
+    cvt.u64.u32 %rd14, %r22;
+    cvt.u32.u64 %r25, %rd2;
+    and.b32 %r25, %r25, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r24;
+    st.param.b32 [a0], %r25;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__leading_zeros_13, (a0);
-    ld.param.b32 %r23, [r];
+    ld.param.b32 %r24, [r];
     }
-    cvt.u64.u32 %rd14, %r23;
-    cvt.u32.u64 %r26, %rd2;
-    and.b32 %r26, %r26, 0x0000ffff;
+    cvt.u64.u32 %rd15, %r24;
+    cvt.u32.u64 %r27, %rd2;
+    and.b32 %r27, %r27, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r26;
+    st.param.b32 [a0], %r27;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__count_ones_14, (a0);
-    ld.param.b32 %r25, [r];
+    ld.param.b32 %r26, [r];
     }
-    cvt.u64.u32 %rd15, %r25;
-    cvt.u32.u64 %r28, %rd2;
-    and.b32 %r28, %r28, 0x0000ffff;
+    cvt.u64.u32 %rd16, %r26;
+    cvt.u32.u64 %r29, %rd2;
+    and.b32 %r29, %r29, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r28;
+    st.param.b32 [a0], %r29;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u16_2__swap_bytes_15, (a0);
-    ld.param.b32 %r27, [r];
+    ld.param.b32 %r28, [r];
     }
-    cvt.u64.u32 %rd16, %r27;
-    cvt.u32.u64 %r30, %rd2;
-    and.b32 %r30, %r30, 0x0000ffff;
+    cvt.u64.u32 %rd17, %r28;
+    cvt.u32.u64 %r31, %rd2;
+    and.b32 %r31, %r31, 0x0000ffff;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r30;
+    st.param.b32 [a0], %r31;
     .param .b32 r;
     call (r), f_core__num__direct__impl_u16__reverse_bits_16, (a0);
-    ld.param.b32 %r29, [r];
+    ld.param.b32 %r30, [r];
     }
-    cvt.u64.u32 %rd17, %r29;
-    cvt.u32.u64 %r32, %rd2;
+    cvt.u64.u32 %rd18, %r30;
+    cvt.u32.u64 %r33, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r32;
+    st.param.b32 [a0], %r33;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__rotate_left_17, (a0, a1);
-    ld.param.b32 %r31, [r];
+    ld.param.b32 %r32, [r];
     }
-    cvt.u64.u32 %rd18, %r31;
-    cvt.u32.u64 %r34, %rd2;
+    cvt.u64.u32 %rd19, %r32;
+    cvt.u32.u64 %r35, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r34;
+    st.param.b32 [a0], %r35;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__rotate_right_18, (a0, a1);
-    ld.param.b32 %r33, [r];
+    ld.param.b32 %r34, [r];
     }
-    cvt.u64.u32 %rd19, %r33;
-    cvt.u32.u64 %r36, %rd2;
+    cvt.u64.u32 %rd20, %r34;
+    cvt.u32.u64 %r37, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r36;
+    st.param.b32 [a0], %r37;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__trailing_zeros_19, (a0);
-    ld.param.b32 %r35, [r];
+    ld.param.b32 %r36, [r];
     }
-    cvt.u64.u32 %rd20, %r35;
-    cvt.u32.u64 %r38, %rd2;
+    cvt.u64.u32 %rd21, %r36;
+    cvt.u32.u64 %r39, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r38;
+    st.param.b32 [a0], %r39;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__leading_zeros_20, (a0);
-    ld.param.b32 %r37, [r];
+    ld.param.b32 %r38, [r];
     }
-    cvt.u64.u32 %rd21, %r37;
-    cvt.u32.u64 %r40, %rd2;
+    cvt.u64.u32 %rd22, %r38;
+    cvt.u32.u64 %r41, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r40;
+    st.param.b32 [a0], %r41;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__count_ones_21, (a0);
-    ld.param.b32 %r39, [r];
+    ld.param.b32 %r40, [r];
     }
-    cvt.u64.u32 %rd22, %r39;
-    cvt.u32.u64 %r42, %rd2;
+    cvt.u64.u32 %rd23, %r40;
+    cvt.u32.u64 %r43, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r42;
+    st.param.b32 [a0], %r43;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u32_2__swap_bytes_22, (a0);
-    ld.param.b32 %r41, [r];
+    ld.param.b32 %r42, [r];
     }
-    cvt.u64.u32 %rd23, %r41;
-    cvt.u32.u64 %r44, %rd2;
+    cvt.u64.u32 %rd24, %r42;
+    cvt.u32.u64 %r45, %rd2;
     {
     .param .b32 a0;
-    st.param.b32 [a0], %r44;
+    st.param.b32 [a0], %r45;
     .param .b32 r;
     call (r), f_core__num__direct__impl_u32__reverse_bits_23, (a0);
-    ld.param.b32 %r43, [r];
+    ld.param.b32 %r44, [r];
     }
-    cvt.u64.u32 %rd24, %r43;
-    mov.b64 %rd27, %rd2;
+    cvt.u64.u32 %rd25, %r44;
+    mov.b64 %rd28, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd27;
+    st.param.b64 [a0], %rd28;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b64 r;
     call (r), f_core__num__bits__impl_u64_2__rotate_left_24, (a0, a1);
-    ld.param.b64 %rd26, [r];
+    ld.param.b64 %rd27, [r];
     }
-    mov.b64 %rd25, %rd26;
-    mov.b64 %rd30, %rd2;
+    mov.b64 %rd26, %rd27;
+    mov.b64 %rd31, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd30;
+    st.param.b64 [a0], %rd31;
     .param .b32 a1;
     st.param.b32 [a1], %r1;
     .param .b64 r;
     call (r), f_core__num__bits__impl_u64_2__rotate_right_25, (a0, a1);
-    ld.param.b64 %rd29, [r];
+    ld.param.b64 %rd30, [r];
     }
-    mov.b64 %rd28, %rd29;
-    mov.b64 %rd32, %rd2;
+    mov.b64 %rd29, %rd30;
+    mov.b64 %rd33, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd32;
+    st.param.b64 [a0], %rd33;
     .param .b32 r;
     call (r), f_core__num__bits__impl_u64_2__trailing_zeros_26, (a0);
-    ld.param.b32 %r45, [r];
-    }
-    cvt.u64.u32 %rd31, %r45;
-    mov.b64 %rd34, %rd2;
-    {
-    .param .b64 a0;
-    st.param.b64 [a0], %rd34;
-    .param .b32 r;
-    call (r), f_core__num__bits__impl_u64_2__leading_zeros_27, (a0);
     ld.param.b32 %r46, [r];
     }
-    cvt.u64.u32 %rd33, %r46;
-    mov.b64 %rd36, %rd2;
+    cvt.u64.u32 %rd32, %r46;
+    mov.b64 %rd35, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd36;
+    st.param.b64 [a0], %rd35;
     .param .b32 r;
-    call (r), f_core__num__bits__impl_u64_2__count_ones_28, (a0);
+    call (r), f_core__num__bits__impl_u64_2__leading_zeros_27, (a0);
     ld.param.b32 %r47, [r];
     }
-    cvt.u64.u32 %rd35, %r47;
-    mov.b64 %rd39, %rd2;
+    cvt.u64.u32 %rd34, %r47;
+    mov.b64 %rd37, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd39;
+    st.param.b64 [a0], %rd37;
+    .param .b32 r;
+    call (r), f_core__num__bits__impl_u64_2__count_ones_28, (a0);
+    ld.param.b32 %r48, [r];
+    }
+    cvt.u64.u32 %rd36, %r48;
+    mov.b64 %rd40, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd40;
     .param .b64 r;
     call (r), f_core__num__bits__impl_u64_2__swap_bytes_29, (a0);
-    ld.param.b64 %rd38, [r];
+    ld.param.b64 %rd39, [r];
     }
-    mov.b64 %rd37, %rd38;
-    mov.b64 %rd42, %rd2;
+    mov.b64 %rd38, %rd39;
+    mov.b64 %rd43, %rd2;
     {
     .param .b64 a0;
-    st.param.b64 [a0], %rd42;
+    st.param.b64 [a0], %rd43;
     .param .b64 r;
     call (r), f_core__num__direct__impl_u64__reverse_bits_30, (a0);
-    ld.param.b64 %rd41, [r];
+    ld.param.b64 %rd42, [r];
     }
-    mov.b64 %rd40, %rd41;
-    st.u64 [%rd0], %rd4;
-    st.u64 [%rd0+8], %rd5;
-    st.u64 [%rd0+16], %rd6;
-    st.u64 [%rd0+24], %rd7;
-    st.u64 [%rd0+32], %rd8;
-    st.u64 [%rd0+40], %rd9;
-    st.u64 [%rd0+48], %rd10;
-    st.u64 [%rd0+56], %rd11;
-    st.u64 [%rd0+64], %rd12;
-    st.u64 [%rd0+72], %rd13;
-    st.u64 [%rd0+80], %rd14;
-    st.u64 [%rd0+88], %rd15;
-    st.u64 [%rd0+96], %rd16;
-    st.u64 [%rd0+104], %rd17;
-    st.u64 [%rd0+112], %rd18;
-    st.u64 [%rd0+120], %rd19;
-    st.u64 [%rd0+128], %rd20;
-    st.u64 [%rd0+136], %rd21;
-    st.u64 [%rd0+144], %rd22;
-    st.u64 [%rd0+152], %rd23;
-    st.u64 [%rd0+160], %rd24;
-    st.u64 [%rd0+168], %rd25;
-    st.u64 [%rd0+176], %rd28;
-    st.u64 [%rd0+184], %rd31;
-    st.u64 [%rd0+192], %rd33;
-    st.u64 [%rd0+200], %rd35;
-    st.u64 [%rd0+208], %rd37;
-    st.u64 [%rd0+216], %rd40;
-    ld.u64 %rd49, [%rd0];
-    st.param.u64 [retval], %rd49;
-    ld.u64 %rd50, [%rd0+8];
-    st.param.u64 [retval+8], %rd50;
-    ld.u64 %rd51, [%rd0+16];
-    st.param.u64 [retval+16], %rd51;
-    ld.u64 %rd52, [%rd0+24];
-    st.param.u64 [retval+24], %rd52;
-    ld.u64 %rd53, [%rd0+32];
-    st.param.u64 [retval+32], %rd53;
-    ld.u64 %rd54, [%rd0+40];
-    st.param.u64 [retval+40], %rd54;
-    ld.u64 %rd55, [%rd0+48];
-    st.param.u64 [retval+48], %rd55;
-    ld.u64 %rd56, [%rd0+56];
-    st.param.u64 [retval+56], %rd56;
-    ld.u64 %rd57, [%rd0+64];
-    st.param.u64 [retval+64], %rd57;
-    ld.u64 %rd58, [%rd0+72];
-    st.param.u64 [retval+72], %rd58;
-    ld.u64 %rd59, [%rd0+80];
-    st.param.u64 [retval+80], %rd59;
-    ld.u64 %rd60, [%rd0+88];
-    st.param.u64 [retval+88], %rd60;
-    ld.u64 %rd61, [%rd0+96];
-    st.param.u64 [retval+96], %rd61;
-    ld.u64 %rd62, [%rd0+104];
-    st.param.u64 [retval+104], %rd62;
-    ld.u64 %rd63, [%rd0+112];
-    st.param.u64 [retval+112], %rd63;
-    ld.u64 %rd64, [%rd0+120];
-    st.param.u64 [retval+120], %rd64;
-    ld.u64 %rd65, [%rd0+128];
-    st.param.u64 [retval+128], %rd65;
-    ld.u64 %rd66, [%rd0+136];
-    st.param.u64 [retval+136], %rd66;
-    ld.u64 %rd67, [%rd0+144];
-    st.param.u64 [retval+144], %rd67;
-    ld.u64 %rd68, [%rd0+152];
-    st.param.u64 [retval+152], %rd68;
-    ld.u64 %rd69, [%rd0+160];
-    st.param.u64 [retval+160], %rd69;
-    ld.u64 %rd70, [%rd0+168];
-    st.param.u64 [retval+168], %rd70;
-    ld.u64 %rd71, [%rd0+176];
-    st.param.u64 [retval+176], %rd71;
-    ld.u64 %rd72, [%rd0+184];
-    st.param.u64 [retval+184], %rd72;
-    ld.u64 %rd73, [%rd0+192];
-    st.param.u64 [retval+192], %rd73;
-    ld.u64 %rd74, [%rd0+200];
-    st.param.u64 [retval+200], %rd74;
-    ld.u64 %rd75, [%rd0+208];
-    st.param.u64 [retval+208], %rd75;
-    ld.u64 %rd76, [%rd0+216];
-    st.param.u64 [retval+216], %rd76;
+    mov.b64 %rd41, %rd42;
+    st.u64 [%rd0], %rd5;
+    st.u64 [%rd0+8], %rd6;
+    st.u64 [%rd0+16], %rd7;
+    st.u64 [%rd0+24], %rd8;
+    st.u64 [%rd0+32], %rd9;
+    st.u64 [%rd0+40], %rd10;
+    st.u64 [%rd0+48], %rd11;
+    st.u64 [%rd0+56], %rd12;
+    st.u64 [%rd0+64], %rd13;
+    st.u64 [%rd0+72], %rd14;
+    st.u64 [%rd0+80], %rd15;
+    st.u64 [%rd0+88], %rd16;
+    st.u64 [%rd0+96], %rd17;
+    st.u64 [%rd0+104], %rd18;
+    st.u64 [%rd0+112], %rd19;
+    st.u64 [%rd0+120], %rd20;
+    st.u64 [%rd0+128], %rd21;
+    st.u64 [%rd0+136], %rd22;
+    st.u64 [%rd0+144], %rd23;
+    st.u64 [%rd0+152], %rd24;
+    st.u64 [%rd0+160], %rd25;
+    st.u64 [%rd0+168], %rd26;
+    st.u64 [%rd0+176], %rd29;
+    st.u64 [%rd0+184], %rd32;
+    st.u64 [%rd0+192], %rd34;
+    st.u64 [%rd0+200], %rd36;
+    st.u64 [%rd0+208], %rd38;
+    st.u64 [%rd0+216], %rd41;
+    ld.u64 %rd50, [%rd0];
+    st.param.u64 [retval], %rd50;
+    ld.u64 %rd51, [%rd0+8];
+    st.param.u64 [retval+8], %rd51;
+    ld.u64 %rd52, [%rd0+16];
+    st.param.u64 [retval+16], %rd52;
+    ld.u64 %rd53, [%rd0+24];
+    st.param.u64 [retval+24], %rd53;
+    ld.u64 %rd54, [%rd0+32];
+    st.param.u64 [retval+32], %rd54;
+    ld.u64 %rd55, [%rd0+40];
+    st.param.u64 [retval+40], %rd55;
+    ld.u64 %rd56, [%rd0+48];
+    st.param.u64 [retval+48], %rd56;
+    ld.u64 %rd57, [%rd0+56];
+    st.param.u64 [retval+56], %rd57;
+    ld.u64 %rd58, [%rd0+64];
+    st.param.u64 [retval+64], %rd58;
+    ld.u64 %rd59, [%rd0+72];
+    st.param.u64 [retval+72], %rd59;
+    ld.u64 %rd60, [%rd0+80];
+    st.param.u64 [retval+80], %rd60;
+    ld.u64 %rd61, [%rd0+88];
+    st.param.u64 [retval+88], %rd61;
+    ld.u64 %rd62, [%rd0+96];
+    st.param.u64 [retval+96], %rd62;
+    ld.u64 %rd63, [%rd0+104];
+    st.param.u64 [retval+104], %rd63;
+    ld.u64 %rd64, [%rd0+112];
+    st.param.u64 [retval+112], %rd64;
+    ld.u64 %rd65, [%rd0+120];
+    st.param.u64 [retval+120], %rd65;
+    ld.u64 %rd66, [%rd0+128];
+    st.param.u64 [retval+128], %rd66;
+    ld.u64 %rd67, [%rd0+136];
+    st.param.u64 [retval+136], %rd67;
+    ld.u64 %rd68, [%rd0+144];
+    st.param.u64 [retval+144], %rd68;
+    ld.u64 %rd69, [%rd0+152];
+    st.param.u64 [retval+152], %rd69;
+    ld.u64 %rd70, [%rd0+160];
+    st.param.u64 [retval+160], %rd70;
+    ld.u64 %rd71, [%rd0+168];
+    st.param.u64 [retval+168], %rd71;
+    ld.u64 %rd72, [%rd0+176];
+    st.param.u64 [retval+176], %rd72;
+    ld.u64 %rd73, [%rd0+184];
+    st.param.u64 [retval+184], %rd73;
+    ld.u64 %rd74, [%rd0+192];
+    st.param.u64 [retval+192], %rd74;
+    ld.u64 %rd75, [%rd0+200];
+    st.param.u64 [retval+200], %rd75;
+    ld.u64 %rd76, [%rd0+208];
+    st.param.u64 [retval+208], %rd76;
+    ld.u64 %rd77, [%rd0+216];
+    st.param.u64 [retval+216], %rd77;
     ret;
     trap;
     ret;
