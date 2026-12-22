@@ -249,7 +249,7 @@ def main():
         "--library-crates", ",".join(LIBRARIES), *library, "kernels=main.rs,core,std", cwd=here)
     mir = make_mir("kernels", "main.rs", regen)
     cpu = split(run(f"{out}/cpu"))
-    interpreted = split(run(rattle, "interpret", "--library-crates", ",".join(LIBRARIES),
+    interpreted = split(run(rattle, "interpret", "--max-interpreted-steps", "1000000000", "--library-crates", ",".join(LIBRARIES),
                             "--crate-name", "kernels", "--output", f"{out}/interpreted", *mir))
     if cpu.keys() != interpreted.keys():
         sys.exit("run.py: the CPU and the interpreter ran different kernels")
