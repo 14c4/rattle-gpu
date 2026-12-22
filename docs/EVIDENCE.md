@@ -1415,6 +1415,11 @@ is unchanged. What has to be read grew from 1,566 lines to 1,586. `Statement.ant
 **The model against the simulator.** They agree on 300 random programs, which now also have decimal constants, arrays aligned to 16 bytes, and structs with two `u128`s. All 64 broken models are found out, two of them new: a decimal constant that keeps
 only 32 bits, and a struct aligned to 16 bytes that no number can be read from.
 
+**A weakness of that test, corrected.** At first two older broken models were no longer found: a NaN that equals itself, and one that is seen only on the left. The broken models run on the first 100 programs, and the new instructions had changed which programs those are. None of them
+compared a NaN with `neu` any more, and before that some did only by chance. Comparisons of floats now get a NaN on the left, one on the right and any two numbers by turns.
+
+**It is as fast as before.** AnTT checks the proof of `digits`, `part` or `carried` in about 0.4 s, from a cache with the theorem, and that of `word` and `unit` too.
+
 **Broken on purpose,** as in E23, with one kind more. A wrong high half makes no difference in the simulator if nobody reads it, but a function has to hand on all of a value. So the test now also changes the halves by name, and the checker has to refuse each, whatever the
 simulator says: the two exchanged, the low half in both places, the high half 8 bytes late or 4 bytes early, for each place where one is stored or loaded, and a high half of 1 or 2⁶³ where a `u64` becomes a `u128`.
 

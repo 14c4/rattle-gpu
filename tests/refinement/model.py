@@ -202,6 +202,11 @@ def edges(rng, key):
     if name.startswith("convert"):
         return [an_integer(rng, rng.choice(found)) & (1 << bits_of(found[1])) - 1]
     if "compare_f64" in name:
+        # By turns a NaN on one side only, and then any two. The broken models run on the first 100 functions, and chance may leave those without one.
+        turn = USED.get(key, 0) % 4
+        if turn < 2:
+            sides = [a_nan(rng), ptxsim.bits64(rng.uniform(-2, 2))]
+            return sides if turn == 0 else sides[::-1]
         x = rng.choice([rng.choice(FLOATS), a_nan(rng), ptxsim.bits64(rng.uniform(0, 2))]) | rng.getrandbits(1) << 63
         return [x, rng.choice([x, x, x ^ 1 << 63, x ^ 1, a_float(rng), a_nan(rng)])]
     if "(sh" in name:
