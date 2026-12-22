@@ -34,7 +34,7 @@ def refusal(proof):
     """The same file, with a theorem that the checker refuses it."""
     head, theorem = proof.split("pub theorem : ")
     unfolding = theorem[theorem.index("unfolding "):theorem.index("\ntheorem = ")]
-    return (head + "refused : Proved.accepts_claims Given.functions Given.types claims ≡ Bool.false\n" + unfolding + "\nrefused = refl\n").replace(
+    return (head + "refused : Proved.accepts_claims Given.functions Given.types tables claims ≡ Bool.false\n" + unfolding + "\nrefused = refl\n").replace(
         "from std.List use", "use RattlePtx.Proved\nuse std.Bool\nfrom std.List use").replace("from std.Path use refl", "from std.Path use refl, ◌≡◌")
 
 

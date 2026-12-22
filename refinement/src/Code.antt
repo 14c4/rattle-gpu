@@ -1,7 +1,7 @@
 -- What the checker finds about code holds when it runs: the registers get the numbers that the
 -- expressions stand for, no other local changes, arguments and results are passed on, and nothing undefined happens.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from RattleFunction.Operations use is_readable
 from RattleFunction.Processor use Setting
 from RattleFunction.Proofs.Blocks use by_test
@@ -9,14 +9,14 @@ from RattleFunction.Simulation use Reaches, State, after_instruction, by_instruc
 from RattleIeee.Bits use of_bits
 from RattleIeee.Convert use to_signed
 from RattleIeee.Float use Float, binary64, is_nan
-from RattleIntegers.Integer use modulo, ℤ
+from RattleIntegers.Integer use modulo, pos, ℤ
 from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use all, any, bind, only_if
 from RattleLanguage.Proofs.Options use only_if_found
 from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy
-from RattleLanguage.Syntax use IntTy, Local, i16, i32, u16, u32
+from RattleLanguage.Syntax use IntTy, Local, i16, i32, u16, u32, u64
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bits, bits_in, bytes_in, offset_of, unsigned
@@ -24,30 +24,32 @@ from RattlePtx.Checker use
     Certainty, Expression, Known, Places, Register, Step, begins, but_for_its_nan, calculated,
     calls, certainty, choice, clamped, compare_expressions, compare_kinds, compare_outgoing,
     compare_spots, computed, conversion, converted, declares, declares_answer, ends_call, every_bit,
-    exactly, floating, fused, has, held, holds, is_certain, is_exact, is_for, is_free, is_narrow,
-    is_plain, is_reached, is_step, is_total, is_within, loaded, number, reaches, received, returns,
-    root, same_by, same_register, saturated, sends, stores, unknown, unless_nan, writes
+    exactly, floating, fused, generic, global, has, held, holds, is_certain, is_exact, is_for,
+    is_free, is_narrow, is_plain, is_reached, is_step, is_total, is_within, loaded, number, reaches,
+    received, returns, root, same_by, same_register, saturated, sends, stores, unknown, unless_nan,
+    writes
 from RattlePtx.Floats use
     SameNumber, clamped_fits, integer_of_float, same_fma, same_result, same_root
 from RattlePtx.Integers use widens_16
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    File, HasPlace, HaveKinds, IsDefined, IsSafe, Passing, Permits, Unknown, Window, access_of,
-    address_in, apply, apply_f64, cells_in, declared, entered, eqb_Width, execute, extended,
-    fetched, find_function, float_of, fma_bits, get, given_back, is_declared, kind_of_incoming,
-    kind_of_outgoing, number_at, number_in, passes_on, ptx, put, returned_to, same_item, set,
-    sqrt_bits, undeclared
+    File, Globals, HasPlace, HaveKinds, IsDefined, IsSafe, Passing, Permits, Unknown, Window,
+    access_of, address_in, apply, apply_f64, cells_in, declared, entered, eqb_Width, execute,
+    extended, fetched, find_function, float_of, fma_bits, get, given_back, is_declared,
+    kind_of_incoming, kind_of_outgoing, number_at, number_in, passes_on, ptx, put, returned_to,
+    same_item, set, sqrt_bits, undeclared
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, answer, arithmetic, b16,
-    b32, b64, begin_call, binary, binary_constant, binary_f64, call, compare_f64, convert,
-    declare_answer, declare_argument, div, end_call, f64, fma_f64, integer, integer_to_f64, ld,
-    ld_param, mov, mov_b64_f64, mov_constant, mov_f64_b64, nan_f64, number_of, parameter, pred,
-    real, register_for, register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of,
-    selp_0, selp_1_0, sqrt_f64, st_param, width_of
+    Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, address_of_global,
+    answer, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, call,
+    compare_f64, convert, declare_answer, declare_argument, div, end_call, f64, fma_f64,
+    global_to_generic, integer, integer_to_f64, ld, ld_param, mad_lo_u64, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_lo, nan_f64, number_of, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of, selp_0, selp_1_0,
+    sqrt_f64, st_param, width_of
 from native.Bits use two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
-from native.Nat use mod-eq_of_lt, zero-mod
+from native.Nat use mod-eq_of_lt, mul-mod, zero-mod
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], cons≢nil, ◌∷◌
@@ -175,7 +177,7 @@ agrees all_of_it _ _ same = same
 agrees but_for_which_nan _ _ same = ap (forget_nan binary64) same
 agrees (only_if_number _) _ _ same = λ _. same
 
-mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
+mod _ (globals : Globals) (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   -- What an expression stands for, by the registers at the start of its statement.
   abbrev pub evaluate : Expression → ℕ
   evaluate (held width n) = get width n window
@@ -198,6 +200,8 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   evaluate (loaded item address offset) =
       extended item (number_at (bytes_in item) bytes ((evaluate address + offset) % 2 ^ 64))
       % 2 ^ bits (register_for item)
+  evaluate (global name) = globals.address name % 2 ^ 64
+  evaluate (generic it) = globals.generic (evaluate it) % 2 ^ 64
   evaluate (received item from spot) =
       extended item (number_in (cells_in from window (offset_of spot)))
       % 2 ^ bits (register_for item)
@@ -248,6 +252,8 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   total_is_allowed _ (calculated _ _ _) _ = tt
   total_is_allowed _ (root _) _ = tt
   total_is_allowed _ (fused _ _ _) _ = tt
+  total_is_allowed _ (global _) _ = tt
+  total_is_allowed _ (generic _) _ = tt
   total_is_allowed _ (loaded _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (received _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (computed (arithmetic div _) _ _) never = absurd (false≢true never)
@@ -390,6 +396,43 @@ free_is_apart places to local place other free differs is_its =
     is_not_its false outside is_place =
         false≢true (rw (get_or-eq_default places unknown (grind only outside)) at is_place)
 
+-- An unsigned integer of 64 bits, for a number that may have more.
+as_unsigned : (k : ℕ) → (it : ℕ) × (from_bits u64 k ≡ pos it) × (it % 2 ^ 64 ≡ k % 2 ^ 64)
+as_unsigned k =
+    by_test (ltb k (2 ^ 64)) (λ small. (k, grind_qf only small, refl))
+      λ large. (k - 2 ^ 64, grind_qf only large, grind only large)
+
+-- A product and sum in one step or in two.
+pub multiplies_and_adds : (m factor n : ℕ)
+    → (m * factor + n) % 2 ^ 64
+      ≡ apply
+          (arithmetic add u64)
+          (apply (arithmetic mul_lo u64) m factor % 2 ^ bits (result_of (arithmetic mul_lo u64)))
+          n
+        % 2 ^ bits (result_of (arithmetic add u64))
+multiplies_and_adds m factor n =
+    let (a, a_is, a_low) = as_unsigned m in
+    let (b, b_is, b_low) = as_unsigned factor in
+    let (c, c_is, c_low) = as_unsigned (apply (arithmetic mul_lo u64) m factor % 2 ^ 64) in
+    let (d, d_is, d_low) = as_unsigned n in
+    let product : apply (arithmetic mul_lo u64) m factor ≡ a * b % 2 ^ 64 = rw (a_is, b_is) refl in
+    let sum : apply (arithmetic add u64) (apply (arithmetic mul_lo u64) m factor % 2 ^ 64) n
+        ≡ (c + d) % 2 ^ 64 =
+      rw (c_is, d_is) refl in
+    let same : m * factor % 2 ^ 64 ≡ a * b % 2 ^ 64 =
+      mul-mod m factor (2 ^ 64)
+      ∙ ap₂ (λ x y. x * y % 2 ^ 64) (sym a_low) (sym b_low)
+      ∙ sym (mul-mod a b (2 ^ 64)) in
+    omega (same, product, sum, c_low, d_low)
+
+-- A sum of 64 bits, whatever the numbers are.
+pub adds : (m n : ℕ) → apply (arithmetic add u64) m n % 2 ^ 64 ≡ (m + n) % 2 ^ 64
+adds m n =
+    let (a, a_is, a_low) = as_unsigned m in
+    let (b, b_is, b_low) = as_unsigned n in
+    let sum : apply (arithmetic add u64) m n ≡ (a + b) % 2 ^ 64 = rw (a_is, b_is) refl in
+    omega (sum, a_low, b_low)
+
 -- ## Running
 
 abbrev is_received : Instruction → Bool
@@ -415,21 +458,25 @@ saturates_so any type m n same is_number =
     ∙ rw is_number
         (mod-eq_of_lt (modulo-lt (2 ^ size) (two-pow-pos size) (integer_of_float type n)))
 
-mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (own : ℕ)
-    (code : Function) (is_own : get_elem? file own ≡ some code) where
-  abbrev Goes : State (ptx file) → Type 0
-  Goes = Reaches (ptx file) setting Goal
+mod _ {globals : Globals} {file : File} {setting : Setting}
+    {Goal : State (ptx globals file) → Type 0} (own : ℕ) (code : Function)
+    (is_own : get_elem? file own ≡ some code) where
+  abbrev Goes : State (ptx globals file) → Type 0
+  Goes = Reaches (ptx globals file) setting Goal
 
   -- The code makes one move.
-  pub executes : (now : State (ptx file)) (instruction : Instruction)
+  pub executes : (now : State (ptx globals file)) (instruction : Instruction)
       → now.cpu.registers.now.own ≡ own
       → get_elem? code.body now.cpu.registers.now.pc ≡ some instruction
       → is_declared code instruction ≡ true
       → IsSafe file code instruction now.cpu
-      → Permits (plain_rights (ptx file) setting now) (access_of instruction now.cpu)
+      → Permits (plain_rights (ptx globals file) setting now) (access_of instruction now.cpu)
       → ((fresh : Unknown)
-          → Goes
-              (after_instruction (ptx file) setting now (execute file fresh instruction now.cpu)))
+          → Goes (
+              after_instruction
+                (ptx globals file)
+                setting now
+                (execute globals file fresh instruction now.cpu)))
       → Goes now
   executes now instruction same_own is_next is_known safe permitted rest =
       let is_here : get_elem? file now.cpu.registers.now.own ≡ some code =
@@ -447,31 +494,31 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
           is_permitted = permitted;
         })
         λ cpu (found, is_found, fresh, went).
-          subst (λ after. Goes (after_instruction (ptx file) setting now after))
-            (ap (λ it. execute file fresh it now.cpu)
+          subst (λ after. Goes (after_instruction (ptx globals file) setting now after))
+            (ap (λ it. execute globals file fresh it now.cpu)
                 (some-injective instruction found (sym is_fetched ∙ is_found))
               ∙ went)
             (rest fresh)
 
   -- One statement's code starts in this state.
-  mod _ (start : State (ptx file)) (starts : start.cpu.registers.now.own ≡ own) where
+  mod _ (start : State (ptx globals file)) (starts : start.cpu.registers.now.own ≡ own) where
     abbrev began : Window
     began = start.cpu.registers.now
 
-    abbrev pub at : (now : Window) (instructions : ℕ) → State (ptx file)
+    abbrev pub at : (now : Window) (instructions : ℕ) → State (ptx globals file)
     at now instructions = record start { cpu.registers.now = now; instructions = instructions }
 
     abbrev readable : ℕ → Bool
     readable = is_readable setting start.memory start.touched
 
     abbrev stands_for : Expression → ℕ
-    stands_for = evaluate code start.cpu.bytes began
+    stands_for = evaluate globals code start.cpu.bytes began
 
     abbrev Allows : Expression → Type 0
-    Allows = Allowed code start.cpu.bytes began readable
+    Allows = Allowed globals code start.cpu.bytes began readable
 
     abbrev KnowsNow : Known → Window → Type 0
-    KnowsNow = Knows code start.cpu.bytes began
+    KnowsNow = Knows globals code start.cpu.bytes began
 
     -- The code stands at these instructions, and is still in the same call.
     pub record IsHere (now : Window) (rest : List Instruction) : Type 0 where
@@ -498,7 +545,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
     abbrev Writes : Known → Window → Instruction → Option (Register × Expression) → Type 0
     Writes known now first (some ((width, to), it)) =
         (value : Unknown → ℕ) × ((fresh : Unknown)
-          → Matches code start.cpu.bytes began it (value fresh % 2 ^ bits width))
+          → Matches globals code start.cpu.bytes began it (value fresh % 2 ^ bits width))
         × ((instructions : ℕ)
             → Allows it
             → is_declared code first ≡ true
@@ -512,7 +559,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → KnowsNow known now
         → KnowsNow known (record now { pc = suc now.pc; passing = passing })
     moves_on known now passing knows width n =
-        subst⁻¹ (Matches code start.cpu.bytes began (holds known width n))
+        subst⁻¹ (Matches globals code start.cpu.bytes began (holds known width n))
           (get_at width n (suc now.pc) passing now) (knows width n)
 
     -- An instruction that computes with a register needs to know all of its bits.
@@ -526,8 +573,9 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         let it = holds known width n in
         by_test (is_exact it)
           (λ exact. rw exact (
-            then it
-              (is_exactly code start.cpu.bytes began it (get width n now) exact (knows width n))))
+            then it (
+              is_exactly globals code start.cpu.bytes began it (get width n now) exact
+                (knows width n))))
           λ inexact. rw inexact tt
 
     -- A conversion of an integer. It keeps what is known of a float that became one, if it only extends it.
@@ -535,12 +583,12 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         (known : Known) (now : Window) (to_type from_type : IntTy) (to from : ℕ)
         (source : Expression)
         → now.own ≡ own
-        → Matches code start.cpu.bytes began source (get (register_of from_type) from now)
+        → Matches globals code start.cpu.bytes began source (get (register_of from_type) from now)
         → Writes known now
             (convert to_type from_type to from)
             (bind (conversion to_type from_type source) λ it. some ((register_of to_type, to), it))
     converts_so known now to_type from_type to from source same_own is_source = by_source source (
-        subst⁻¹ (Matches code start.cpu.bytes began source)
+        subst⁻¹ (Matches globals code start.cpu.bytes began source)
           (get_at (register_of from_type) from (suc now.pc) now.passing now) is_source)
       where
         given : ℕ
@@ -550,7 +598,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         first = convert to_type from_type to from
 
         writes_it : (it : Expression)
-            → Matches code start.cpu.bytes began it
+            → Matches globals code start.cpu.bytes began it
                 (Machine.converted to_type from_type given % 2 ^ bits (register_of to_type))
             → Writes known now first (some ((register_of to_type, to), it))
         writes_it it is_it = (λ _. Machine.converted to_type from_type given, λ _. is_it,
@@ -558,7 +606,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
               executes (at now instructions) first same_own is_next is_known tt tt rest)
 
         by_exact : (it : Expression)
-            → Matches code start.cpu.bytes began it given
+            → Matches globals code start.cpu.bytes began it given
             → Writes known now first (
                 bind
                   (only_if (is_exact it) (converted to_type from_type it))
@@ -568,11 +616,11 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
               (λ exact. rw exact (
                 writes_it (converted to_type from_type it) (
                   ap (λ m. Machine.converted to_type from_type m % 2 ^ bits (register_of to_type))
-                    (is_exactly code start.cpu.bytes began it given exact is_it))))
+                    (is_exactly globals code start.cpu.bytes began it given exact is_it))))
               λ inexact. rw inexact tt
 
         by_source : (it : Expression)
-            → Matches code start.cpu.bytes began it given
+            → Matches globals code start.cpu.bytes began it given
             → Writes known now first (
                 bind
                   (conversion to_type from_type it)
@@ -605,7 +653,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
               λ fails. rw fails tt
           where
             integer_in : Expression → ℤ
-            integer_in it = integer_of_float type (evaluate code start.cpu.bytes began it)
+            integer_in it = integer_of_float type (evaluate globals code start.cpu.bytes began it)
 
             extends :
                 to_type ≡ cond (is_signed type) i32 u32
@@ -618,7 +666,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
                 let r = integer_in float in
                 let fits_it = clamped_fits type (
                   to_signed (Value.width type)
-                    (of_bits binary64 (evaluate code start.cpu.bytes began float))) in
+                    (of_bits binary64 (evaluate globals code start.cpu.bytes began float))) in
                 let size : bits (register_of (cond (is_signed type) i32 u32)) ≡ 32 =
                   by_test (is_signed type) (λ signed. rw signed refl)
                     λ unsigned. rw unsigned refl in
@@ -637,7 +685,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         (known : Known) (now : Window) (width : Width) (to other test : ℕ) (p source : Expression)
         → now.own ≡ own
         → get pred test now ≡ stands_for p
-        → Matches code start.cpu.bytes began source (get width other now)
+        → Matches globals code start.cpu.bytes began source (get width other now)
         → Writes known now
             (selp_0 width to other test)
             (bind (choice width p source) λ it. some ((width, to), it))
@@ -755,13 +803,15 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
     writes_so known now (selp_1_0 to from) knows same_own _ _ =
         with_exact known now (selp_1_0 to from) pred from (λ it. some ((b32, to), it)) knows
           λ it same. (λ _. get pred from now,
-            λ _. matches code start.cpu.bytes began it _ (omega (same, get_is_small pred from now)),
+            λ _.
+              matches globals code start.cpu.bytes began it _
+                (omega (same, get_is_small pred from now)),
             λ instructions _ is_known is_next rest.
               executes (at now instructions) (selp_1_0 to from) same_own is_next is_known tt tt
                 rest)
     writes_so known now (mov width to from) knows same_own _ _ = (λ _. get width from (moved now),
         λ _.
-          subst⁻¹ (Matches code start.cpu.bytes began (holds known width from))
+          subst⁻¹ (Matches globals code start.cpu.bytes began (holds known width from))
             (keeps width ∙ get_at width from (suc now.pc) now.passing now) (knows width from),
         λ instructions _ is_known is_next rest.
           executes (at now instructions) (mov width to from) same_own is_next is_known tt tt rest)
@@ -796,6 +846,37 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         mod_small b32 small = grind only small
         mod_small b64 small = grind only small
         mod_small f64 small = grind only small
+    writes_so known now (address_of_global to name) knows same_own _ _ = (λ _. globals.address name,
+        λ _. refl,
+        λ instructions _ is_known is_next rest.
+          executes (at now instructions) (address_of_global to name) same_own is_next is_known tt tt
+            rest)
+    writes_so known now (global_to_generic to from) knows same_own _ _ =
+        with_exact known now (global_to_generic to from) b64 from
+          (λ it. some ((b64, to), generic it)) knows
+          λ it same. (λ _. globals.generic (get b64 from (moved now)),
+            λ _.
+              ap (λ m. globals.generic m % 2 ^ 64)
+                (get_at b64 from (suc now.pc) now.passing now ∙ same),
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (global_to_generic to from) same_own is_next is_known
+                tt tt rest)
+    writes_so known now (mad_lo_u64 to left factor addend) knows same_own _ _ =
+        let first = mad_lo_u64 to left factor addend in
+        let whole = λ (a c : Expression).
+          computed (arithmetic add u64) (computed (arithmetic mul_lo u64) a (number factor)) c in
+        with_exact known now first b64 left
+          (λ a. bind (exactly known b64 addend) λ c. some ((b64, to), whole a c)) knows
+          λ a one.
+            with_exact known now first b64 addend (λ c. some ((b64, to), whole a c)) knows
+              λ c two. (λ _. get b64 left (moved now) * factor + get b64 addend (moved now),
+                λ _.
+                  ap₂ (λ m n. (m * factor + n) % 2 ^ 64)
+                    (get_at b64 left (suc now.pc) now.passing now ∙ one)
+                    (get_at b64 addend (suc now.pc) now.passing now ∙ two)
+                  ∙ multiplies_and_adds (stands_for a) factor (stands_for c),
+                λ instructions _ is_known is_next rest.
+                  executes (at now instructions) first same_own is_next is_known tt tt rest)
     writes_so known now (binary o to left right) knows same_own _ _ =
         let one_width = width_of o in
         let other_width = second_of o in
@@ -881,13 +962,13 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
                         executes (at now instructions) first same_own is_next is_known tt tt rest)
     writes_so known now (mov_b64_f64 to from) knows same_own _ _ = (λ _. get f64 from now,
         λ _.
-          subst⁻¹ (Matches code start.cpu.bytes began (holds known f64 from)) omega
+          subst⁻¹ (Matches globals code start.cpu.bytes began (holds known f64 from)) omega
             (knows f64 from),
         λ instructions _ is_known is_next rest.
           executes (at now instructions) (mov_b64_f64 to from) same_own is_next is_known tt tt rest)
     writes_so known now (mov_f64_b64 to from) knows same_own _ _ = (λ _. get b64 from now,
         λ _.
-          subst⁻¹ (Matches code start.cpu.bytes began (holds known b64 from)) omega
+          subst⁻¹ (Matches globals code start.cpu.bytes began (holds known b64 from)) omega
             (knows b64 from),
         λ instructions _ is_known is_next rest.
           executes (at now instructions) (mov_f64_b64 to from) same_own is_next is_known tt tt rest)
@@ -938,22 +1019,23 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
     are_reached : (known : Known) (now : Window) (targets : List (Register × Expression))
         → KnowsNow known now
         → all (is_reached known) targets ≡ true
-        → AreReached code start.cpu.bytes began targets now
+        → AreReached globals code start.cpu.bytes began targets now
     are_reached _ _ [] _ _ = tt
     are_reached known now (((width, n), it) ∷ rest) knows passes =
         let (first, others_too) = both (is_reached known ((width, n), it)) _ passes in
-        (subst (λ own_it. Matches code start.cpu.bytes began own_it (get width n now))
+        (subst (λ own_it. Matches globals code start.cpu.bytes began own_it (get width n now))
             (same_is compare_expressions (holds known width n) it first) (knows width n),
           are_reached known now rest knows others_too)
 
     is_allowed : (it : Expression) (targets : List (Register × Expression))
-        → AreAllowed code start.cpu.bytes began readable targets
+        → AreAllowed globals code start.cpu.bytes began readable targets
         → any (is_for it) targets ≡ true
         → Allows it
     is_allowed it [] _ never = absurd (false≢true never)
     is_allowed it ((place, wanted) ∷ rest) (first, others_too) passes =
         by_test (is_within it wanted)
-          (λ within. within_is_allowed code start.cpu.bytes began readable it wanted within first)
+          (λ within.
+            within_is_allowed globals code start.cpu.bytes began readable it wanted within first)
           λ outside. is_allowed it rest others_too (rw outside at passes)
 
     -- A register is written, and the code goes on after that.
@@ -980,12 +1062,12 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → Keeps places to now
         → IsHere now rest
         → now.passing ≡ began.passing
-        → AreAllowed code start.cpu.bytes began readable targets
+        → AreAllowed globals code start.cpu.bytes began readable targets
         → ((later : Window) (after : List Instruction) (count : ℕ)
             → next after ≡ true
             → IsHere later after
             → later.passing ≡ began.passing
-            → AreReached code start.cpu.bytes began targets later
+            → AreReached globals code start.cpu.bytes began targets later
             → Keeps places to later
             → Goes (at later count))
         → Goes (at now instructions)
@@ -1043,15 +1125,16 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
             let (two, more) = both (is_free places to (width, m) && may) _ passes' in
             let (free, is_fine) = both (is_free places to (width, m)) may two in
             runs instructions
-              (by_test (is_total it) (total_is_allowed code start.cpu.bytes began readable it)
+              (by_test (is_total it)
+                (total_is_allowed globals code start.cpu.bytes began readable it)
                 λ partial. is_allowed it targets allowed (rw partial at is_fine))
               is_known is_next
               λ fresh.
                 let after = after_put now width m (value fresh) first rest is_here in
                 again (((width, m), it) ∷ known) (put width m (value fresh) (moved now))
                   (suc instructions) more
-                  (knows_more code start.cpu.bytes began known (moved now) width m (value fresh) it
-                    (moves_on known now now.passing knows) (is_it fresh))
+                  (knows_more globals code start.cpu.bytes began known (moved now) width m
+                    (value fresh) it (moves_on known now now.passing knows) (is_it fresh))
                   (keeps_on places to now width m (value fresh) free keeps) after.0 (after.1 ∙ same)
 
     -- ## Code for a call or a return
@@ -1070,13 +1153,13 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → is_step known step first ≡ true
         → KnowsNow known now
         → now.own ≡ own
-        → IsReady code start.cpu.bytes began step now.passing
+        → IsReady globals code start.cpu.bytes began step now.passing
         → is_declared code first ≡ true
         → get_elem? code.body now.pc ≡ some first
         → Goes (
             at
               (record (moved now) {
-                passing = after_step code start.cpu.bytes began step now.passing;
+                passing = after_step globals code start.cpu.bytes began step now.passing;
               })
               (suc instructions))
         → Goes (at now instructions)
@@ -1117,8 +1200,10 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         let (same_w, same_to) = both a b two in
         let word_is : get from_width from (moved now) ≡ stands_for it =
           get_at from_width from (suc now.pc) now.passing now
-          ∙ is_exactly code start.cpu.bytes began it (get from_width from now) exact (
-              subst (λ own_it. Matches code start.cpu.bytes began own_it (get from_width from now))
+          ∙ is_exactly globals code start.cpu.bytes began it (get from_width from now) exact (
+              subst
+                (λ own_it.
+                  Matches globals code start.cpu.bytes began own_it (get from_width from now))
                 (same_is compare_expressions (holds known from_width from) it same_it)
                 (knows from_width from)) in
         by_same (same_item_is item from_item same_w) (same_is compare_outgoing to other same_to)
@@ -1152,11 +1237,11 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → KnowsNow known now
         → Keeps places (length places) now
         → IsHere now rest
-        → AreReady code start.cpu.bytes began steps now.passing
+        → AreReady globals code start.cpu.bytes began steps now.passing
         → ((later : Window) (after : List Instruction) (count : ℕ)
             → next after ≡ true
             → IsHere later after
-            → later.passing ≡ after_steps code start.cpu.bytes began steps now.passing
+            → later.passing ≡ after_steps globals code start.cpu.bytes began steps now.passing
             → Keeps places (length places) later
             → Goes (at later count))
         → Goes (at now instructions)
@@ -1168,7 +1253,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         let (is_next, _) = drops code.body now.pc first rest is_here.is_next in
         let (is_known, tested) = both (is_declared code first) _ passes in
         let next_window : Window = record (moved now) {
-          passing = after_step code start.cpu.bytes began step now.passing;
+          passing = after_step globals code start.cpu.bytes began step now.passing;
         } in
         let taken : sends code places steps next known rest ≡ true
             → Goes (at next_window (suc instructions)) =
@@ -1188,11 +1273,12 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
           λ more later count passed knows_later keeps_later is_there still.
             sends_so places (step ∷ steps) next more rest later count passed knows_later keeps_later
               is_there
-              (subst⁻¹ (AreReady code start.cpu.bytes began (step ∷ steps)) still
+              (subst⁻¹ (AreReady globals code start.cpu.bytes began (step ∷ steps)) still
                 (ready, all_ready))
               λ last after' count' passes' here same.
-                go_on last after' count' passes' here
-                  (same ∙ ap (after_steps code start.cpu.bytes began (step ∷ steps)) still) in
+                go_on last after' count' passes' here (
+                  same
+                  ∙ ap (after_steps globals code start.cpu.bytes began (step ∷ steps)) still) in
         by_test (is_step known step first)
           (λ takes.
             takes_step known now step first instructions takes knows is_here.same_own ready is_known
@@ -1235,14 +1321,15 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
             let (value, is_it, runs) =
               subst (Writes known now first) is_write
                 (wrote λ is_one. absurd (false≢true (sym not_answer ∙ is_one))) in
-            runs instructions (total_is_allowed code start.cpu.bytes began readable it total)
-              is_known is_next
+            runs instructions
+              (total_is_allowed globals code start.cpu.bytes began readable it total) is_known
+              is_next
               λ fresh.
                 let after = after_put now width m (value fresh) first rest is_here in
                 waits (((width, m), it) ∷ known) (put width m (value fresh) (moved now))
                   (suc instructions) more
-                  (knows_more code start.cpu.bytes began known (moved now) width m (value fresh) it
-                    (moves_on known now now.passing knows) (is_it fresh))
+                  (knows_more globals code start.cpu.bytes began known (moved now) width m
+                    (value fresh) it (moves_on known now now.passing knows) (is_it fresh))
                   (keeps_on places (length places) now width m (value fresh) free keeps) after.0
                   after.1
 

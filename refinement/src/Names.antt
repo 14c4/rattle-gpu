@@ -1,0 +1,24 @@
+-- When two names are the same, by the comparison of texts that AnTT runs natively.
+
+from Prim.Native.Nat use Ordering, eq, gt, lt
+from Prim.Native.String use String, compare
+from std.HLevel use Discrete
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextEquality use path_by_compare
+from text.TextPositions use compare_refl
+
+abbrev pub IsEqual : Ordering → Type 0
+IsEqual eq = Unit
+IsEqual _ = ⊥
+
+pub differs : (a b : String) (answer : Ordering) → compare a b ≡ answer → a ≡ b → IsEqual answer
+differs a b answer is_answer same =
+    subst IsEqual (sym (compare_refl a) ∙ ap (compare a) same ∙ is_answer) tt
+
+abbrev pub compare_names : Discrete String
+compare_names a b = by_answer (compare a b) refl
+  where
+    by_answer : (answer : Ordering) → compare a b ≡ answer → Dec (a ≡ b)
+    by_answer eq same = yes (path_by_compare a b same)
+    by_answer lt less = no λ same. differs a b lt less same
+    by_answer gt more = no λ same. differs a b gt more same

@@ -1,0 +1,66 @@
+//! Small map kernels that read tables of constants, for the proofs that rattle-ptx writes (refinement/). They have no branches.
+//! Rattle proves that each index is inside its table, so nothing is checked when they run. Their contracts say nothing of the results.
+
+/// Rows of three, so that neither a row's size nor its place is a power of two.
+const STEPS: &[[u16; 3]; 7] = &[
+    [1, 0xffff, 300],
+    [2, 0x8000, 301],
+    [40, 0x7fff, 302],
+    [500, 77, 0],
+    [6000, 5, 304],
+    [7, 0xff00, 305],
+    [65000, 0x00ff, 306],
+];
+
+/// Numbers whose bytes all differ.
+const PRIMES: &[u64; 5] = &[
+    0x0102_0304_0506_0709,
+    0x1112_1314_1516_1719,
+    0x2122_2324_2526_2729,
+    0x3132_3334_3536_3739,
+    0xf1f2_f3f4_f5f6_f7f9,
+];
+
+/// A struct has bytes that no field uses.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub small: u8,
+    pub near: f64,
+    pub turned: u16,
+    pub is_set: bool,
+}
+
+const ENTRIES: &[Entry; 3] = &[
+    Entry { small: 200, near: 0.1, turned: 65236, is_set: true },
+    Entry { small: 1, near: -2.5e100, turned: 0x7fff, is_set: false },
+    Entry { small: 255, near: 3.0, turned: 9, is_set: true },
+];
+
+/// One number of the table's rows, and one of another table.
+#[total]
+pub fn looked_up(context: &u32, index: u32) -> u64 {
+    let at = (*context).wrapping_mul(index);
+    let step = STEPS[(at % 7) as usize][(index % 3) as usize];
+    let prime = PRIMES[(at % 5) as usize];
+    prime.wrapping_mul(step as u64)
+}
+
+/// Follows a pointer into the table.
+#[total]
+pub fn turned_by(entry: &u16, by: u32) -> u64 {
+    (*entry as u64).wrapping_mul(by as u64)
+}
+
+/// The fields of a struct in a table, one of them by its address.
+#[total]
+pub fn entered(context: &u32, index: u32) -> u64 {
+    let entry = &ENTRIES[((*context).wrapping_add(index) % 3) as usize];
+    let near = entry.near.to_bits();
+    let one = (entry.small as u64) ^ (entry.is_set as u64).wrapping_mul(256);
+    near ^ one ^ turned_by(&entry.turned, index)
+}
+
+fn main() -> u8 {
+    let context = 0xffff_fffb_u32;
+    if looked_up(&context, 1) == entered(&context, 1) { 1 } else { 0 }
+}

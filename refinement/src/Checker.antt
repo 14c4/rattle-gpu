@@ -8,19 +8,21 @@
 -- operands, one for each scalar that it assigns, and the code has to put those in the registers of the local. It may
 -- get there by any moves, constants and unused registers.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.String use String
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleIeee.Float use binary64
-from RattleLanguage.Layout use layout_of, shape_of
+from RattleLanguage.Layout use layout_of, layout_within, shape_of
 from RattleLanguage.Options use all, any, bind, is_some, only_if, traverse, ◌>>=◌
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, Ty,
+    BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, StaticId, Ty,
     TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i16, i32, i64, i8,
     int, local_types, return, seq, strict, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, compare_numbers, concrete_type, instantiate, lookup, variants_of
+    Concrete, Environment, array_of, compare_numbers, concrete_type, instantiate, lookup,
+    variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, is_signed
 from RattlePtx.Abi use
@@ -28,17 +30,19 @@ from RattlePtx.Abi use
     fields_of, item_in, item_of, offset_of, scalar_of, unsigned
 from RattlePtx.Machine use
     File, eqb_Width, extended, find_function, has_place, is_declared, same_item
-from RattlePtx.Statement use Part, file_of
+from RattlePtx.Names use compare_names
+from RattlePtx.Statement use Part, Table, depth, file_of
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument, arithmetic,
-    b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor,
-    block, call, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
-    end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer, integer_to_f64, is_eq, is_ge,
-    is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real,
-    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
-    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, whole, width_of, word
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
+    argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
+    bits_or, bits_xor, block, call, compare, compare_f64, convert, declare_answer, declare_argument,
+    div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
+    mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64,
+    number_of, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
+    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub,
+    sub_f64, whole, width_of, word
 from RattlePtx.Types use declaring
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use get_elem?, get_or, length
@@ -103,9 +107,11 @@ pub data Expression : Type 0 where
   fused : (left right addend : Expression) → Expression
   loaded : Item → (address : Expression) (offset : ℕ) → Expression
   received : Item → Incoming → Spot → Expression  -- a parameter, or the answer of the last call
+  global : (name : String) → Expression  -- the address of a `.global` variable in its own space
+  generic : Expression → Expression  -- the generic address for one in that space
 
 abbrev pub compare_expressions : Discrete Expression
-compare_expressions = hlevel compare_numbers
+compare_expressions = hlevel (compare_numbers, compare_names)
 
 -- An expression with the type of the scalar that it is for.
 abbrev pub Sized : Type 0
@@ -285,6 +291,10 @@ constant_as a_bool n = only_if (ltb n 2) n
 constant_as a_pointer _ = none
 constant_as type n = only_if (ltb n (2 ^ bits_in (item_of type))) (extended (item_of type) n)
 
+abbrev pub name_of : List Table → StaticId → Option String
+name_of [] _ = none
+name_of (first ∷ rest) id = cond (eqb first.id id) (some first.name) (name_of rest id)
+
 abbrev pub compare_types : Discrete Ty
 compare_types = hlevel compare_numbers
 
@@ -292,6 +302,10 @@ compare_types = hlevel compare_numbers
 abbrev pub is_made_for : (own : Option Ty) → Rvalue → Bool
 is_made_for (some own) (Syntax.construct type _ _) = same_by compare_types own type
 is_made_for none (Syntax.construct _ _ _) = false
+-- An address goes to a pointer, which can't hold one that is too large.
+is_made_for (some Ty.raw_pointer) (Syntax.address_of _) = true
+is_made_for (some Ty.non_null) (Syntax.address_of _) = true
+is_made_for _ (Syntax.address_of _) = false
 is_made_for _ _ = true
 
 abbrev pub compare_scalars : Discrete Scalar
@@ -305,10 +319,14 @@ pub data Goal : Type 0 where
   gives : Tree Sized → Goal
   loads : Scalar → (address : Expression) (offset : ℕ) → Goal
   chooses : Expression → Goal  -- the bits of this float, where MIR may choose any NaN's
+  finds : StaticId → (name : String) → Goal  -- the address of the table that has this name
+  points : Expression → Goal  -- an address modulo 2 ^ 64. MIR has the whole of it, and is undefined if that is larger
 
 abbrev pub tree_of : Goal → Tree Sized
 tree_of (gives it) = it
 tree_of (chooses it) = single (a_float, it)
+tree_of (finds _ name) = single (a_pointer, generic (global name))
+tree_of (points it) = single (a_pointer, it)
 tree_of (loads type address offset) = single (type, loaded (item_of type) address offset)
 
 -- What the registers of a local held when the statement began.
@@ -341,6 +359,14 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     own ← bind (get_elem? variants variant) λ fields. get_elem? fields index
     some (place.offset, own)
 
+  -- What an array has, and how large one of them is.
+  abbrev pub elements_of : Concrete → Option (ℕ × Concrete)
+  elements_of (array_of element count) = do
+    _ ← layout_of (declaring types) (array_of element count)
+    layout ← layout_within (declaring types) depth element
+    some (layout.size, element)
+  elements_of _ = none
+
   mod _ (places : Places) where
     abbrev pub place_of : Local → Tree Home
     place_of local = get_or places local unknown
@@ -369,6 +395,15 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     read_all [] = no_trees
     read_all (first ∷ rest) = next_tree (read first) (read_all rest)
 
+    -- An address and an offset, so many times a size further. rattle-ptx adds a constant to the offset.
+    abbrev pub indexed :
+        (index : Expression) (size : ℕ) (address : Expression) (offset : ℕ) → Expression × ℕ
+    indexed (number n) size address offset = (address, offset + n * size)
+    indexed index size address offset =
+        (computed (arithmetic add u64) (computed (arithmetic mul_lo u64) index (number size))
+            address,
+          offset)
+
     -- Where a place is: an address, how far from there, and the type of what is there.
     abbrev pub locate : Place → Option (Expression × ℕ × Concrete)
     locate (deref source type) = do
@@ -379,6 +414,12 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       (address, offset, type) ← locate place
       (more, own) ← field_at type variant index
       some (address, offset + more, own)
+    locate (Syntax.element_of place source) = do
+      (address, offset, type) ← locate place
+      index ← read_scalar (an_integer u64) source
+      (size, own) ← elements_of type
+      let at = indexed index size address offset
+      some (at.0, at.1, own)
     locate _ = none
 
     abbrev pub load_of : Place → Option Goal
@@ -489,50 +530,51 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       layout ← layout_of (declaring types) own
       only_if (ltb layout.size (2 ^ 64)) (gives (single (an_integer u64, number layout.size)))
 
-    abbrev pub goal_of : Rvalue → Option Goal
-    goal_of (Syntax.operand source) = some (gives (read source))
-    goal_of (Syntax.cast from to source) = cast_from from to source
-    goal_of (Syntax.truncating_cast (int from) (int to) source) =
+    abbrev pub goal_of : List Table → Rvalue → Option Goal
+    goal_of _ (Syntax.operand source) = some (gives (read source))
+    goal_of _ (Syntax.cast from to source) = cast_from from to source
+    goal_of _ (Syntax.truncating_cast (int from) (int to) source) =
         cast_from (int from) (int to) source
-    goal_of (Syntax.truncating_cast Ty.bool (int to) source) = cast_from Ty.bool (int to) source
-    goal_of (Syntax.saturating_cast from to source) = do
+    goal_of _ (Syntax.truncating_cast Ty.bool (int to) source) = cast_from Ty.bool (int to) source
+    goal_of _ (Syntax.saturating_cast from to source) = do
       own ← scalar_type from
       other ← scalar_type to
       it ← read_scalar own source
       saturating_from own other it
-    goal_of (Syntax.binary operator type left right) =
+    goal_of _ (Syntax.binary operator type left right) =
         binary_of (scalar_type type) operator left right
-    goal_of (Syntax.unary operator type source) = unary_of (scalar_type type) operator source
-    goal_of (Syntax.mul_add strict (Ty.maybe_nan binary64) left right addend) = do
+    goal_of _ (Syntax.unary operator type source) = unary_of (scalar_type type) operator source
+    goal_of _ (Syntax.mul_add strict (Ty.maybe_nan binary64) left right addend) = do
       a ← read_scalar a_maybe_nan left
       b ← read_float right
       c ← read_float addend
       gives_one a_maybe_nan (fused a b c)
-    goal_of (Syntax.bit_cast (Ty.float binary64) (int u64) source) =
+    goal_of _ (Syntax.bit_cast (Ty.float binary64) (int u64) source) =
         bind (read_scalar a_float source) λ it. gives_one (an_integer u64) it
-    goal_of (Syntax.bit_cast (int u64) (Ty.float binary64) source) =
+    goal_of _ (Syntax.bit_cast (int u64) (Ty.float binary64) source) =
         bind (read_scalar (an_integer u64) source) λ it. gives_one a_float it
     -- To the type whose NaN has no bits. A register keeps the ones that it has.
-    goal_of (Syntax.rounding_cast strict (Ty.float binary64) (Ty.maybe_nan binary64) source) =
+    goal_of _ (Syntax.rounding_cast strict (Ty.float binary64) (Ty.maybe_nan binary64) source) =
         bind (read_scalar a_float source) λ it. gives_one a_maybe_nan it
-    goal_of (Syntax.rounding_cast strict (int from) (Ty.maybe_nan binary64) source) =
+    goal_of _ (Syntax.rounding_cast strict (int from) (Ty.maybe_nan binary64) source) =
         cast_from (int from) (Ty.maybe_nan binary64) source
-    goal_of (Syntax.rounding_cast strict (int from) (Ty.float binary64) source) =
+    goal_of _ (Syntax.rounding_cast strict (int from) (Ty.float binary64) source) =
         cast_from (int from) (Ty.float binary64) source
-    goal_of (Syntax.choose_bits binary64 source) =
+    goal_of _ (Syntax.choose_bits binary64 source) =
         bind (read_scalar a_maybe_nan source) λ it. some (chooses it)
-    goal_of (Syntax.construct _ variant sources) = some (gives (struct variant (read_all sources)))
-    goal_of (Syntax.extract source variant index) =
+    goal_of _ (Syntax.construct _ variant sources) =
+        some (gives (struct variant (read_all sources)))
+    goal_of _ (Syntax.extract source variant index) =
         bind (field_in (read source) variant index) λ it. some (gives it)
-    goal_of (Syntax.load place) = load_of place
-    -- Only of the whole of what a pointer points to. Further on, an address may be too large for a register.
-    goal_of (Syntax.address_of place) = do
+    goal_of _ (Syntax.load place) = load_of place
+    goal_of _ (Syntax.address_of place) = do
       (address, offset, _) ← locate place
-      only_if (eqb offset 0)
-          (gives (single (a_pointer, computed (arithmetic add u64) address (number 0))))
-    goal_of (Syntax.size_of type) = size_goal type
-    goal_of (Syntax.intrinsic name sources) = intrinsic_of name sources
-    goal_of _ = none
+      some (points (computed (arithmetic add u64) address (number offset)))
+    goal_of tables (Syntax.static_pointer id) =
+        bind (name_of tables id) λ name. some (finds id name)
+    goal_of _ (Syntax.size_of type) = size_goal type
+    goal_of _ (Syntax.intrinsic name sources) = intrinsic_of name sources
+    goal_of _ _ = none
 
 -- ## What the PTX does
 
@@ -597,6 +639,13 @@ writes known (selp_0 width to other test) =
     bind (exactly known pred test)
       λ p. bind (choice width p (holds known width other)) λ it. some ((width, to), it)
 writes known (ld_param item to from spot) = some ((register_for item, to), received item from spot)
+writes known (address_of_global to name) = some ((b64, to), global name)
+writes known (global_to_generic to from) =
+    bind (exactly known b64 from) λ it. some ((b64, to), generic it)
+-- As its two steps.
+writes known (mad_lo_u64 to left factor addend) = bind (exactly known b64 left) λ a.
+    bind (exactly known b64 addend) λ c. some ((b64, to),
+      computed (arithmetic add u64) (computed (arithmetic mul_lo u64) a (number factor)) c)
 writes known (binary o to left right) =
     bind (exactly known (width_of o) left)
       λ a. bind (exactly known (second_of o) right) λ b. some ((result_of o, to), computed o a b)
@@ -861,7 +910,7 @@ pub record Plan : Type 0 where
   pub steps : List Step
   pub targets : List (Register × Expression)
 
-mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
+mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part) where
   abbrev pub environment_of : Part → Option Environment
   environment_of part = instantiate (declaring types) part.mir.generics part.generic_args
 
@@ -905,7 +954,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
     abbrev pub runs : Environment → Body → List Instruction → Bool
     runs environment (seq (assign to value) rest) instructions =
         is_made_for (get_elem? (local_types part.mir) to) value
-        && elim (goal_of types environment places value) [
+        && elim (goal_of types environment places tables value) [
           | none ↦ false
           | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
             | none ↦ false
@@ -966,8 +1015,11 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
 
 -- Each function does what its MIR says, if those that it calls do.
 abbrev pub accept_all :
-    (types : TypeId → Option TypeDefinition) (parts : List Part) → List Part → List Places → Bool
-accept_all _ _ [] _ = true
-accept_all types parts (part ∷ rest) (places ∷ others) =
-    accepts types parts part places && accept_all types parts rest others
-accept_all _ _ (_ ∷ _) [] = false
+    (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
+    → List Part
+    → List Places
+    → Bool
+accept_all _ _ _ [] _ = true
+accept_all types tables parts (part ∷ rest) (places ∷ others) =
+    accepts types tables parts part places && accept_all types tables parts rest others
+accept_all _ _ _ (_ ∷ _) [] = false

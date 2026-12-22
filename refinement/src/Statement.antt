@@ -16,11 +16,11 @@ from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use State
 from RattleLanguage.Options use bind
 use RattleLanguage.Syntax
-from RattleLanguage.Syntax use FunctionId, TypeDefinition, TypeId
+from RattleLanguage.Syntax use FunctionId, StaticId, TypeDefinition, TypeId
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use Callee
-from RattlePtx.Machine use File, ptx
+from RattlePtx.Machine use File, Globals, generic_address, ptx
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
 from native.Bool use eqb
@@ -49,9 +49,15 @@ abbrev pub file_of : List Part → File
 file_of [] = []
 file_of (first ∷ rest) = first.code ∷ file_of rest
 
--- What the theorem asks of the program that the functions are in, and of where their code is.
-pub record Contains (setting : Setting) (parts : List Part)
-    (declared : TypeId → Option TypeDefinition) : Type 0 where
+-- A table of constants: a `.global` variable of the .ptx file, and the static of MIR that it holds.
+pub record Table : Type 0 where
+  pub name : String
+  pub id : StaticId
+
+-- What the theorem asks of the program that the functions are in, of where their code is, and of where the
+-- driver has put the tables.
+pub record Contains (setting : Setting) (globals : Globals) (parts : List Part)
+    (tables : List Table) (declared : TypeId → Option TypeDefinition) : Type 0 where
   pub has_functions : (index : ℕ) (part : Part)
       → get_elem? parts index ≡ some part
       → setting.program.functions part.id ≡ some part.mir
@@ -74,6 +80,10 @@ pub record Contains (setting : Setting) (parts : List Part)
       → setting.image.entry (function callee result way) ≡ some address
       → (index : ℕ) × (part : Part) × (get_elem? parts index ≡ some part)
         × (callee ≡ callee_of part)
+  -- The address that PTX gives for a table's name is where MIR's static is.
+  pub has_tables : (index : ℕ) (table : Table)
+      → get_elem? tables index ≡ some table
+      → generic_address globals table.name ≡ setting.image.static_address table.id
 
 -- Upstream's own reference for how a file of MIR holds a function.
 abbrev pub decode : List ℕ → Option Syntax.Function
@@ -105,6 +115,8 @@ written [] [] = ""
 pub record Refines (ptx_file : String) (function_bytes type_bytes : List (ℕ × List ℕ))
     : Type 1 where
   pub parts : List Part
+  -- The tables that these functions read.
+  pub tables : List Table
   -- The .ptx file is the text of these functions, in this order, with other text before, between and after them.
   pub others : List String
   pub has_code : ptx_file ≡ written others parts
@@ -115,11 +127,11 @@ pub record Refines (ptx_file : String) (function_bytes type_bytes : List (ℕ ×
   -- In any program that has the MIR, a call of any of these functions, for all arguments and memory, goes as MIR allows
   -- until it returns: through every function that it calls, and those that they call. Nothing is assumed of the
   -- callees. `WholeSimulation` and `IsExit` are upstream's.
-  pub implements : (setting : Setting)
-      → Contains setting parts (decode_types type_bytes)
-      → (site : CallSite) (start : State (ptx (file_of parts)))
-      → IsEntry (ptx (file_of parts)) setting site start
+  pub implements : (setting : Setting) (globals : Globals)
+      → Contains setting globals parts tables (decode_types type_bytes)
+      → (site : CallSite) (start : State (ptx globals (file_of parts)))
+      → IsEntry (ptx globals (file_of parts)) setting site start
       → WholeSimulation
-          (ptx (file_of parts))
+          (ptx globals (file_of parts))
           setting start
-          (IsExit (ptx (file_of parts)) setting site start)
+          (IsExit (ptx globals (file_of parts)) setting site start)

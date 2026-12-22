@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of fifteen small kernels and of 50 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of seventeen small kernels and of 55 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -268,6 +268,14 @@ behind it:
   faults and nothing is left to prove. So the checker doesn't look for overflow.
 - **Registers have the types of MIR's scalars.** A small integer in a 32-bit register is its value modulo 2³², so the sign matters, and
   the width alone doesn't say which numbers may be there. The checker compares each register's type with its local's.
+- **A table is a name and a static.** The PTX names a `.global` where MIR names a static, so the theorem needs to know that the two are
+  at one address. It assumes that, for each table that the functions read (`has_tables` in `Statement.antt`). Upstream already
+  has a place for a static's address, and its agreement between the two memories says what is there. So a load from a table is proved
+  as any other load is, and needs nothing new.
+- **Two kinds of addresses.** `mov.u64` gives a variable's address in the `.global` space, and `cvta.global.u64` makes the generic one that `ld`
+  takes. On a GPU the two may be the same number. The model says nothing of that, and only has a name for each.
+- **An element's address is computed modulo 2⁶⁴.** MIR's addresses have no end, and a pointer can't hold one that is too large. So MIR is undefined
+  there, or both have the same address.
 - **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
   complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 

@@ -35,8 +35,8 @@ use RattlePtx.Code
 from RattlePtx.Code use both, same_is, same_width
 from RattlePtx.Integers use low_bits, size_for
 from RattlePtx.Machine use
-    HasPlace, HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, extended, has_place,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_on, same_item, set
+    Globals, HasPlace, HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, extended,
+    has_place, kind_of_incoming, kind_of_outgoing, number_in, passes_on, same_item, set
 use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Fine, Is, Stands, is_fine
 from RattlePtx.Statement use depth
@@ -233,21 +233,21 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   unpacks a_maybe_nan value n small is_value =
       is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
 
-  mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
+  mod _ (globals : Globals) (code : Function) (bytes : ℕ → ℕ) (window : Window) where
     abbrev number_of : Expression → ℕ
-    number_of = Code.evaluate code bytes window
+    number_of = Code.evaluate globals code bytes window
 
     abbrev StandsFor : Tree Sized → Value → Type 0
-    StandsFor = Stands (Meaning.stands_for Public code bytes window)
+    StandsFor = Stands (Meaning.stands_for Public globals code bytes window)
 
     abbrev AllStandFor : Trees Sized → Values → Type 0
-    AllStandFor = AllStand (Meaning.stands_for Public code bytes window)
+    AllStandFor = AllStand (Meaning.stands_for Public globals code bytes window)
 
     abbrev AreTotal : Tree Sized → Type 0
-    AreTotal = Meaning.AreTotal Public code bytes window
+    AreTotal = Meaning.AreTotal Public globals code bytes window
 
     abbrev AllTotal : Trees Sized → Type 0
-    AllTotal = Meaning.AllTotal Public code bytes window
+    AllTotal = Meaning.AllTotal Public globals code bytes window
 
     -- ## Sending
 
@@ -342,8 +342,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
               (is_there
                 ∙ ap₂ (λ (key : Item) (size : ℕ). some (key, number_of it % 2 ^ size))
                     (unsigned_once (item_of own)) (unsigned_size (item_of own)))
-              (Meaning.shown Public code bytes window (certainty it) own value (number_of it)
-                (Code.plain_is_exact code bytes window it plain) stands)
+              (Meaning.shown Public globals code bytes window (certainty it) own value
+                (number_of it) (Code.plain_is_exact globals code bytes window it plain) stands)
               small,
             subst (AllFit kind) is_leaves (fit, tt))
       lies_so kind type at (struct variant trees) (aggregate concrete own values) leaves cells same
@@ -440,10 +440,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     cells_out retval passing = passing.result
 
     abbrev after_steps : List Step → Passing → Passing
-    after_steps = Code.after_steps code bytes window
+    after_steps = Code.after_steps globals code bytes window
 
     abbrev AreReady : List Step → Passing → Type 0
-    AreReady = Code.AreReady code bytes window
+    AreReady = Code.AreReady globals code bytes window
 
     passes_cells : (to : Outgoing) (item : Item) (offset n : ℕ) (passing : Passing)
         → cells_out to (passes_on item offset n to passing)
@@ -554,8 +554,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                 subst⁻¹ (λ s. IsScalar Sent own s value (number_of it))
                   (size ∙ ap bits (sym same_own))
                   (sent_is_public own (bits (width_for own)) value (number_of it) (
-                    Meaning.shown Public code bytes window (certainty it) own value (number_of it)
-                      (Code.plain_is_exact code bytes window it plain) stands)))))
+                    Meaning.shown Public globals code bytes window (certainty it) own value
+                      (number_of it) (Code.plain_is_exact globals code bytes window it plain)
+                      stands)))))
     sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (block align size) type tree value leaves same stands total =
@@ -577,15 +578,15 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → after_steps (first ++ rest) passing ≡ after_steps rest (after_steps first passing)
     after_both [] _ _ = refl
     after_both (step ∷ others) rest passing =
-        after_both others rest (Code.after_step code bytes window step passing)
+        after_both others rest (Code.after_step globals code bytes window step passing)
 
     pub ready_both : (first rest : List Step) (passing : Passing)
         → AreReady first passing
         → AreReady rest (after_steps first passing)
         → AreReady (first ++ rest) passing
     ready_both [] _ _ _ ready = ready
-    ready_both (step ∷ others) rest passing (one, more) ready =
-        (one, ready_both others rest (Code.after_step code bytes window step passing) more ready)
+    ready_both (step ∷ others) rest passing (one, more) ready = (one,
+        ready_both others rest (Code.after_step globals code bytes window step passing) more ready)
 
     -- One argument's steps leave the others as they are.
     stores_elsewhere : (n m : ℕ) (leaves : List Leaf) (passing : Passing)
@@ -718,11 +719,12 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (is_kind : kind_of_incoming code from window ≡ some kind) where
       abbrev Arrives : Tree Sized → Value → Type 0
       Arrives tree value =
-          StandsFor tree value × Meaning.AreAllowed Public code bytes window readable tree
+          StandsFor tree value × Meaning.AreAllowed Public globals code bytes window readable tree
 
       abbrev AllArrive : Trees Sized → Values → Type 0
       AllArrive trees values =
-          AllStandFor trees values × Meaning.AllAllowed Public code bytes window readable trees
+          AllStandFor trees values
+          × Meaning.AllAllowed Public globals code bytes window readable trees
 
       scalar_arrives : (found : Scalar) (spot : Spot) (value : Value)
           → has_place kind (item_of found) spot ≡ true
@@ -881,7 +883,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → kind_of_incoming code from window ≡ some kind
         → received_as types from kind type place ≡ some tree
         → Represents encode here (cells_in from window) kind type value
-        → StandsFor tree value × Meaning.AreAllowed Public code bytes window readable tree
+        → StandsFor tree value × Meaning.AreAllowed Public globals code bytes window readable tree
     received_so readable from (word width) type (single (own, _)) tree value is_kind same lies =
         let (item, is_item, rest) = bind_found (item_in width) _ same in
         let a = is_scalar (scalar_of type) own in
@@ -910,7 +912,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           ap (λ it. extended item (number_in it) % 2 ^ bits (register_for item)) there
           ∙ whole_number width item n is_item
               (subst (λ (it : Item). n < 2 ^ bits_in it) same_item_there small) in
-        subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
+        subst
+          (λ it.
+            StandsFor it value × Meaning.AreAllowed Public globals code bytes window readable it)
           is_tree
           (subst⁻¹ (Is Public own value) number_is (
               public_is_sent own (bits (width_for own)) value n
@@ -938,7 +942,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             by_width pred never = absurd (none-ne-some item never)
             by_width b16 never = absurd (none-ne-some item never)
     received_so readable from (word _) _ unknown tree value _ same _ =
-        subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
+        subst
+          (λ it.
+            StandsFor it value × Meaning.AreAllowed Public globals code bytes window readable it)
           (some-injective unknown tree same) (tt, tt)
     received_so _ _ (word _) _ (struct _ _) tree _ _ never _ = absurd (none-ne-some tree never)
     received_so readable from (block align size) type place tree value is_kind same lies =

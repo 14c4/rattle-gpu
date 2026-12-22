@@ -6,15 +6,15 @@ from Prim.Native.String use String, ◌++◌
 from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument,
-    arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
-    bits_xor, block, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument,
-    digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer,
-    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
-    mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred,
-    real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
-    second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of,
-    word
+    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global,
+    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
+    bits_and, bits_or, bits_xor, block, call, compare, compare_f64, convert, decimal,
+    declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64,
+    ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt,
+    is_ne, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
+    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
 from native.Bool use ltb
 from native.List use get_or
 from std.Bool use cond
@@ -245,6 +245,19 @@ instruction (saturate_f64 type to from) =
     ++ register (saturated_to type) to
     ++ ", "
     ++ register f64 from
+    ++ ";"
+instruction (address_of_global to name) = "mov.u64 " ++ register b64 to ++ ", " ++ name ++ ";"
+instruction (global_to_generic to from) =
+    "cvta.global.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ";"
+instruction (mad_lo_u64 to left factor addend) =
+    "mad.lo.u64 "
+    ++ register b64 to
+    ++ ", "
+    ++ register b64 left
+    ++ ", "
+    ++ number factor
+    ++ ", "
+    ++ register b64 addend
     ++ ";"
 instruction (selp_1_0 to test) =
     "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred test ++ ";"

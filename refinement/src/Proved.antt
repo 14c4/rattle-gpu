@@ -8,7 +8,7 @@ from RattleLanguage.Syntax use FunctionId
 from RattleLanguage.Types use Concrete
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, accept_all
-from RattlePtx.Statement use Part, Refines, decode_function, decode_types, written
+from RattlePtx.Statement use Part, Refines, Table, decode_function, decode_types, written
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
 from native.List use get_elem?
@@ -40,9 +40,9 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
   places_of [] = []
   places_of (first ∷ rest) = first.places ∷ places_of rest
 
-  abbrev pub accepts_claims : List (ℕ × List ℕ) → List Claim → Bool
-  accepts_claims type_bytes claims = elim (parts_of claims) [
-    | some parts ↦ accept_all (decode_types type_bytes) parts parts (places_of claims)
+  abbrev pub accepts_claims : List (ℕ × List ℕ) → List Table → List Claim → Bool
+  accepts_claims type_bytes tables claims = elim (parts_of claims) [
+    | some parts ↦ accept_all (decode_types type_bytes) tables parts parts (places_of claims)
     | none ↦ false
   ]
 
@@ -132,18 +132,19 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
       at_index (suc below) _ _ _ found again = again below found
 
   pub refines :
-      {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (claims : List Claim)
-      (others : List String)
+      {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (tables : List Table)
+      (claims : List Claim) (others : List String)
       → ptx_file ≡ written_as others claims
-      → accepts_claims type_bytes claims ≡ true
+      → accepts_claims type_bytes tables claims ≡ true
       → Refines ptx_file function_bytes type_bytes
-  refines {ptx_file} {type_bytes} claims others has_text accepted =
+  refines {ptx_file} {type_bytes} tables claims others has_text accepted =
       by_parts (parts_of claims) refl accepted
     where
       by_parts : (found : Option (List Part))
           → parts_of claims ≡ found
           → (elim found [
-            | some parts ↦ accept_all (decode_types type_bytes) parts parts (places_of claims)
+            | some parts ↦
+                accept_all (decode_types type_bytes) tables parts parts (places_of claims)
             | none ↦ false
           ])
             ≡ true
@@ -151,10 +152,11 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
       by_parts none _ never = absurd (false≢true never)
       by_parts (some parts) are_parts passes = record {
         parts = parts;
+        tables = tables;
         others = others;
         has_code = has_text ∙ same_text others claims parts are_parts;
         has_mir = each_mir claims parts are_parts;
-        implements = λ setting contains.
-            all_implement (decode_types type_bytes) parts (places_of claims) passes setting
+        implements = λ setting _ contains.
+            all_implement (decode_types type_bytes) tables parts (places_of claims) passes setting
               contains;
       }

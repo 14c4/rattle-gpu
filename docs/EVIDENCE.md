@@ -1285,3 +1285,40 @@ ALL 65 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E36. Proofs with constant tables (M8, step 1b): the addresses
+
+**55 of the pixel kernel's 88 functions have a proof now, from 50,** and seventeen small kernels, from fifteen. New are `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and
+`quarter_turns::word`, and `looked_up` and `entered` of `kernels/tables`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
+
+**What the proofs don't have yet: the tables' numbers.** They show that the code reads the right place in the right table. They don't compare the text of the `.global` with MIR's constants. Until then rattle-ptx is
+trusted for that, and for which name is which static.
+
+**The theorem says one thing more.** It assumes that a table's name gives the address where MIR's static is: `has_tables` in `Statement.antt`. With that, a load from a table is like any other load, by upstream's agreement
+between the two memories. What has to be read grew from 1,346 lines to 1,400.
+
+**Three instructions are newly trusted,** as read in the PTX ISA 9.5 on NVIDIA's site: `mov.u64` of a variable's name, which "places the non-generic address of the variable" in the register, `cvta.global.u64`, which converts such an
+address to a generic one, and `mad.lo.u64`, the low half of the product and sum. The model doesn't say how the two kinds of addresses go together.
+
+**The simulator is stricter.** Its generic addresses are now other numbers than those in the `.global` space, so code that forgets `cvta` goes wrong. All of `golden/` still gives the CPU's bytes.
+
+**The model against the simulator.** They agree on 300 random programs, which now have tables' names, `cvta.global.u64` and `mad.lo.u64`. All 62 broken models are found out, four of them new: a name that gives the generic address, a `cvta`
+that does nothing, and a `mad.lo` that keeps half of the product or adds first.
+
+**Broken on purpose,** as in E23. The changed instructions include the name of another table, other element sizes and other offsets:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|
+| `looked_up` | 323 | 576 | 1,051 | 8 |
+| `entered` | 426 | 470 | 1,236 | 9 |
+| `mark` | 355 | 587 | 1,153 | 2 |
+| `word` | 64 | 62 | 227 | 1 |
+
+`tests/refinement/Alike.antt` has two new lines. The type of all that a pointer points to doesn't matter if only its address is taken, which was a list of single exceptions before. And the checker doesn't know a cast to `usize` that may lose bits, so it refuses that.
+
+**One case that meets every assumption.** The function of `src/Example.antt` now reads a table too. Its memory is well-formed by upstream's definition, which the file proves for the first time, and both sides give 143.
+
+**For a run on a GPU.** `golden/kernels` has two new kernels. `table_edges` reads the first, the last and every other element of seven tables, with elements of 1, 2, 4, 6, 8 and 16 bytes. `index_edges` multiplies indices of up to 63 bits by the sizes of six
+types, for `mad.lo.u64`. The CPU, the interpreter and the simulator agree on them. `golden/proved` has `looked_up` and `entered`. None of the four has run on a GPU yet.
+
+Rerun: `scripts/check.sh --full`, or `tests/refinement/survey.py` for the 88 functions alone

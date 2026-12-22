@@ -870,6 +870,78 @@ pub fn ordered_edges(c: &Edges, i: u32) -> [u8; 7] {
     [(x == y) as u8, (x != y) as u8, (x < y) as u8, (x <= y) as u8, (x > y) as u8, (x >= y) as u8, x.is_nan() as u8]
 }
 
+// Tables with elements of every size. The first has an odd size, so the next one isn't right behind it.
+const BYTES: &[u8; 5] = &[0xff, 1, 0x80, 0x7f, 0xee];
+const SHORTS: &[i16; 7] = &[-32768, 1, 2, -3, 4, 5, 32767];
+const WORDS: &[u32; 9] = &[0xffff_ffff, 1, 2, 3, 4, 5, 6, 7, 0x8000_0001];
+const LONGS: &[u64; 3] = &[0x0102_0304_0506_0708, 0xffff_ffff_ffff_ffff, 0xf1f2_f3f4_f5f6_f7f8];
+const PAIRS: &[[f64; 2]; 4] = &[[0.1, -0.0], [f64::MAX, 5e-324], [f64::INFINITY, 1.0], [-2.5, 1e-310]];
+const TRIPLES: &[[u16; 3]; 5] = &[[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12], [13, 14, 0xfffe]];
+
+#[derive(Clone, Copy)]
+struct Record {
+    small: u8,
+    near: f64,
+    turned: i16,
+    is_set: bool,
+}
+
+const RECORDS: &[Record; 3] = &[
+    Record { small: 200, near: 0.1, turned: -300, is_set: true },
+    Record { small: 0, near: -1.0, turned: 32767, is_set: false },
+    Record { small: 255, near: 3.0, turned: -1, is_set: true },
+];
+
+#[inline(never)]
+fn through(short: &i16) -> u64 {
+    *short as u64
+}
+
+/// Every element of each table by an index, the first and the last ones among them, and those two by a constant.
+pub fn table_edges(_: &Pairs, i: u32) -> [u64; 16] {
+    let i = i as usize;
+    let record = &RECORDS[i % 3];
+    [
+        BYTES[i % 5] as u64,
+        SHORTS[i % 7] as u64,
+        WORDS[i % 9] as u64,
+        LONGS[i % 3],
+        PAIRS[i % 4][0].to_bits(),
+        PAIRS[i % 4][i / 4 % 2].to_bits(),
+        TRIPLES[i % 5][i / 5 % 3] as u64,
+        record.small as u64,
+        record.near.to_bits(),
+        through(&record.turned),
+        record.is_set as u64,
+        BYTES[0] as u64 + BYTES[4] as u64,
+        WORDS[0] as u64 + WORDS[8] as u64,
+        LONGS[0] ^ LONGS[2],
+        PAIRS[0][0].to_bits() ^ PAIRS[3][1].to_bits(),
+        TRIPLES[0][0] as u64 + TRIPLES[4][2] as u64,
+    ]
+}
+
+/// How far an element is from the start of a slice that goes on to the largest address that Rust allows. Nothing is loaded there.
+fn element<T>(from: *const T, n: usize) -> u64 {
+    let count = isize::MAX as usize / std::mem::size_of::<T>();
+    let all = unsafe { std::slice::from_raw_parts(from, count) };
+    (&all[n % count] as *const T as usize).wrapping_sub(from as usize) as u64
+}
+
+/// An index times the size of what it counts, for several sizes and indices of up to 63 bits.
+pub fn index_edges(c: &Numbers, i: u32) -> [u64; 6] {
+    let n = number(c, i) as usize;
+    let at = c as *const Numbers;
+    [
+        element(at as *const u8, n),
+        element(at as *const u16, n),
+        element(at as *const [u16; 3], n),
+        element(at as *const u64, n),
+        element(at as *const Record, n),
+        element(at, n),
+    ]
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -1016,4 +1088,6 @@ fn main() {
     dump("narrow_edges", "s64*9", 40, &at_numbers, narrow_edges);
     dump("clamped_edges", "s64*8", 48, &at_ends, clamped_edges);
     dump("ordered_edges", "u8*7", 1024, &at_edges, ordered_edges);
+    dump("table_edges", "u64*16", 40, &pairs, table_edges);
+    dump("index_edges", "u64*6", 40, &at_numbers, index_edges);
 }

@@ -2,9 +2,9 @@
 --
 -- The code for an integer operation is the same whether it may wrap or not, and so it is for a cast that may lose bits and one that may not. If they
 -- may not and do, MIR is undefined. So code that is right for one is right for the other. A constant's type doesn't matter either where it is
--- how far to shift.
+-- how far to shift, nor what the type is of all that a pointer points to, if only its address is taken.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Prim.Native.String use String
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
@@ -13,8 +13,9 @@ from RattleLanguage.Types use compare_numbers
 from RattlePtx.Checker use Places, accepts, same_by
 from RattlePtx.Machine use same_name
 from RattlePtx.Proved use Claim, parts_of, places_of
-from RattlePtx.Statement use Part, decode, decode_types
-from native.Bool use eqb
+from RattlePtx.Statement use Part, Table, decode, decode_types
+from native.Bool use eqb, ltb
+from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], ◌∷◌
@@ -35,9 +36,17 @@ compare_operands = hlevel compare_numbers
 abbrev compare_operators : Discrete BinaryOp
 compare_operators = hlevel compare_numbers
 
+-- The checker doesn't know a cast that may lose bits if it is of a `usize` or an `isize`, so there it refuses.
+abbrev is_sized : Ty → Bool
+is_sized (Ty.int _) = true
+is_sized Ty.bool = true
+is_sized _ = false
+
 abbrev same_cast : (from to other_from other_to : Ty) (source other_source : Operand) → Bool
 same_cast from to other_from other_to source other_source =
-    same_by compare_types from other_from
+    is_sized from
+    && is_sized to
+    && same_by compare_types from other_from
     && same_by compare_types to other_to
     && same_by compare_operands source other_source
 
@@ -69,11 +78,26 @@ is_integer Ty.usize = true
 is_integer Ty.isize = true
 is_integer _ = false
 
+-- The address of all of what a pointer points to doesn't depend on the type of that, if it is one: here a scalar, or one of
+-- the function's terms.
+abbrev is_type : (terms : ℕ) → Ty → Bool
+is_type terms (Ty.generic index) = ltb index terms
+is_type _ Ty.unit = true
+is_type _ Ty.bool = true
+is_type _ (Ty.int _) = true
+is_type _ Ty.usize = true
+is_type _ Ty.isize = true
+is_type _ (Ty.float _) = true
+is_type _ (Ty.maybe_nan _) = true
+is_type _ Ty.raw_pointer = true
+is_type _ Ty.non_null = true
+is_type _ _ = false
+
 -- The same but for that. One byte differs between the two, so then all the rest is the same.
-abbrev differs_so : (one other : Rvalue) → Bool
-differs_so (Syntax.cast a b c) (Syntax.truncating_cast d e f) = same_cast a b d e c f
-differs_so (Syntax.truncating_cast a b c) (Syntax.cast d e f) = same_cast a b d e c f
-differs_so (Syntax.binary one type left right)
+abbrev differs_so : (terms : ℕ) (one other : Rvalue) → Bool
+differs_so _ (Syntax.cast a b c) (Syntax.truncating_cast d e f) = same_cast a b d e c f
+differs_so _ (Syntax.truncating_cast a b c) (Syntax.cast d e f) = same_cast a b d e c f
+differs_so _ (Syntax.binary one type left right)
       (Syntax.binary other other_type other_left other_right) =
     is_integer type
     && same_by compare_types type other_type
@@ -84,18 +108,26 @@ differs_so (Syntax.binary one type left right)
         || same_by compare_operators one other
           && not (same_by compare_operands right other_right)
           && same_amount one right other_right)
-differs_so _ _ = false
+differs_so terms (Syntax.address_of (Syntax.deref one type))
+      (Syntax.address_of (Syntax.deref other other_type)) =
+    same_by compare_operands one other
+    && not (same_by compare_types type other_type)
+    && is_type terms other_type
+differs_so _ _ _ = false
 
-abbrev some_differs_so : (one other : Body) → Bool
-some_differs_so (seq (Syntax.assign _ value) rest) (seq (Syntax.assign _ other) others) =
-    differs_so value other || some_differs_so rest others
-some_differs_so (seq _ rest) (seq _ others) = some_differs_so rest others
-some_differs_so _ _ = false
+abbrev some_differs_so : (terms : ℕ) (one other : Body) → Bool
+some_differs_so terms (seq (Syntax.assign _ value) rest) (seq (Syntax.assign _ other) others) =
+    differs_so terms value other || some_differs_so terms rest others
+some_differs_so terms (seq _ rest) (seq _ others) = some_differs_so terms rest others
+some_differs_so _ _ _ = false
 
 abbrev pub are_alike : (one other : List ℕ) → Bool
 are_alike one other = elim (decode one) [
   | none ↦ false
-  | some f ↦ elim (decode other) [ none ↦ false | some g ↦ some_differs_so f.body g.body ]
+  | some f ↦ elim (decode other) [
+    | none ↦ false
+    | some g ↦ some_differs_so (f.generics.parameter_count + length f.generics.terms) f.body g.body
+  ]
 ]
 
 -- For lists of changes.
@@ -122,20 +154,24 @@ count (false ∷ rest) = count rest
 -- Only the parts with this name are checked. The others are as they were, and the proof has that the checker takes those. So if one of these is
 -- refused, so is the whole.
 abbrev accept_named :
-    (types : TypeId → Option TypeDefinition) (parts : List Part) (is_named : Part → Bool)
+    (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
+    (is_named : Part → Bool)
     → List Part
     → List Places
     → Bool
-accept_named _ _ _ [] _ = true
-accept_named types parts is_named (part ∷ rest) (places ∷ others) =
-    cond (is_named part) (accepts types parts part places) true
-    && accept_named types parts is_named rest others
-accept_named _ _ _ (_ ∷ _) [] = false
+accept_named _ _ _ _ [] _ = true
+accept_named types tables parts is_named (part ∷ rest) (places ∷ others) =
+    cond (is_named part) (accepts types tables parts part places) true
+    && accept_named types tables parts is_named rest others
+accept_named _ _ _ _ (_ ∷ _) [] = false
 
 abbrev pub accepts_those :
-    (is_named : Part → Bool) (functions types : List (ℕ × List ℕ)) → List Claim → Bool
-accepts_those is_named functions types claims = elim (parts_of functions claims) [
-  | some parts ↦ accept_named (decode_types types) parts is_named parts (places_of functions claims)
+    (is_named : Part → Bool) (functions types : List (ℕ × List ℕ)) (tables : List Table)
+    → List Claim
+    → Bool
+accepts_those is_named functions types tables claims = elim (parts_of functions claims) [
+  | some parts ↦
+      accept_named (decode_types types) tables parts is_named parts (places_of functions claims)
   | none ↦ false
 ]
 

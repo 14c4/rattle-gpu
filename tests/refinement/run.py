@@ -30,7 +30,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [here, f"{root}/tools"]
 import ptxsim
-from terms import INSTRUCTIONS, function_text, joined, split, written_as
+from terms import INSTRUCTIONS, Name, function_text, joined, split, written_as
 
 upstream = os.path.abspath(os.environ.get("RATTLE_SRC", os.path.expanduser("~/rattle-gpu-env/rattle/rattle")))
 extensions = ["nat", "char", "string"]
@@ -55,7 +55,7 @@ def libraries(out):
             if "antt-project.json" in names:
                 with open(f"{place}/antt-project.json") as file:
                     logic[json.load(file)["name"]] = place
-    mounts = {name: place for name, place in logic.items() if re.fullmatch(r"Rattle[A-Z]\w*|std|native", name)}
+    mounts = {name: place for name, place in logic.items() if re.fullmatch(r"Rattle[A-Z]\w*|std|native|text", name)}
 
     def add(crate, part):
         place = f"{out}/{crate}-{part}"
@@ -180,13 +180,12 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line")]
+    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
 SAME_MEANING = {
-    # `deref` takes the address of all of what a pointer points to. The changed type of that has nothing to do with it.
-    ("into_iter", 1, 159, 1), ("into_iter", 1, 159, 3), ("into_iter", 1, 159, 255),
     # Another way to write the constant 0. It decodes to the same MIR.
     ("into_iter", 2, 13, 1),
     # `context.up` is read as the second field of a `Step` and not of a `Point`. Both have an `f64` there.
@@ -246,6 +245,8 @@ class Proof:
         called = {called for function in self.functions for called in re.findall(r'^call "(\w+)"', "\n".join(function.terms), re.M)}
         roots = [function for function in self.functions if function.name not in called]
         self.first = roots[0] if len(roots) == 1 else None
+        # The file's tables, for the simulator.
+        self.statics = ptxsim.statics_in(self.ptx)
         by_id = dict(mir.functions.values())
         # Two instances of a generic function have the same MIR.
         self.mir = [(id, by_id[id]) for id in dict.fromkeys(function.id for function in self.functions)]
@@ -295,6 +296,8 @@ def changes(proof, function):
                 news = range(len(function.parameters))
             elif kind == "n":
                 news = range(3)
+            elif kind == "t":
+                news = [Name(other) for other in proof.statics]
             elif kind in WRITES:
                 news = range(min(3, function.counts["BSRDW".index(kind)]))
             else:
@@ -328,7 +331,7 @@ def renumbered(function):
 def results(proof, inputs, changed=None, terms=None):
     """What the simulator gives for each input to the function that calls the others, or why it stops, with one function changed."""
     machine = ptxsim.Machine({function.name: parse_function(function.text(terms if function is changed else None))
-                              for function in proof.functions}, {})
+                              for function in proof.functions}, proof.statics)
     given = []
     for memory, arguments in inputs:
         machine.memory = ptxsim.Memory()
@@ -352,6 +355,8 @@ def parse_function(text):
 
 
 AT = 0x10000
+# Functions that take an index into a table, and what it is below.
+WITHIN_TABLES = {"mark": 1 << 64, "word": 21}
 
 
 def some_float(rng):
@@ -364,9 +369,11 @@ def any_float(rng):
                        (0x7FF8 << 48).to_bytes(8, "little")])
 
 
-def random_argument(kind, rng):
+def random_argument(proof, kind, rng):
     """A pointer to the memory for a 64-bit number, any 32-bit number or float, and for a struct two 64-bit numbers, three floats, or narrow
     integers."""
+    if proof.name in WITHIN_TABLES:
+        return rng.randrange(WITHIN_TABLES[proof.name]).to_bytes(8, "little")
     if kind == "word b64":
         return AT.to_bytes(8, "little")
     if kind == "word b32":
@@ -404,7 +411,7 @@ def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    inputs = [(random_memory(proof, rng), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    inputs = [(random_memory(proof, rng), [random_argument(proof, kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
     right = results(proof, inputs)
     assert None not in right
 
@@ -446,7 +453,7 @@ mod Alike
 {uses}
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from Proof use {', '.join(function.claim for function in proof.functions)}, claims
+from Proof use {', '.join(function.claim for function in proof.functions)}, claims, tables
 from RattlePtx.Proved use Claim, accepts_claims
 from Refused.Alike use accepts_those, are_alike, bytes_at, count, has_id, has_name, nth, replaced
 {syntax}
@@ -461,7 +468,7 @@ codes = [
     {newline.join(wrong)}
   ]
 
-refuses_code : map (λ change. accepts_those (has_name change.0) Given.functions Given.types change.1) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
+refuses_code : map (λ change. accepts_those (has_name change.0) Given.functions Given.types tables change.1) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
 {unfolding.replace('unfolding ', 'unfolding codes ', 1)}
 refuses_code = refl
 
@@ -469,7 +476,7 @@ refuses_code = refl
 renumbered : List (List Claim)
 renumbered = [ {newline.join(moved)} ]
 
-accepts_renumbered : map (accepts_claims Given.functions Given.types) renumbered ≡ [ {', '.join(['true'] * len(moved))} ]
+accepts_renumbered : map (accepts_claims Given.functions Given.types tables) renumbered ≡ [ {', '.join(['true'] * len(moved))} ]
 {unfolding.replace('unfolding ', 'unfolding renumbered ', 1)}
 accepts_renumbered = refl
 
@@ -492,7 +499,7 @@ bodies = [
     {newline.join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in bodies)}
   ]
 
-refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types claims) bodies ≡ map is_fine bodies
+refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types tables claims) bodies ≡ map is_fine bodies
 {decoder_names()}
 refuses_mir = refl
 
@@ -542,8 +549,9 @@ def check(proof, out, cache):
     fine = int(found.stdout) if found.stdout.strip().isdigit() else 0
     say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
         "Accepted: other registers for what is in between",
-        # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
-        accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0, report)
+        # Copies of a struct leave the same number in several registers, so exchanging those changes nothing. Nor does another way to write a move,
+        # such as a conversion of an integer to its own type, and code that reads tables is mostly moves of addresses.
+        accepted(code, report, "Refused") and codes > 20 and same <= 2 * codes and moved > 0, report)
     return said, bad
 
 
