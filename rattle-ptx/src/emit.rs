@@ -13,6 +13,8 @@
 //     ptxas needs the PTX ABI for recursion, and the ABI allows one result and no 8- or 16-bit
 //     values across a call (docs/DESIGN.md, 4.3; docs/EVIDENCE.md, E2).
 // Floats: only the IEEE-exact `.rn` forms, never `.approx` or `.ftz`.
+// Stores: a thread may write only its own frame. A store that `frame_pointers` can't place there checks its
+// address first, and traps if it is anywhere else, such as in the context.
 // Anything unsupported becomes `trap;` and a line in the report.
 
 use crate::program::Program;
@@ -94,6 +96,8 @@ struct Func {
     labels: u32,
     control: Vec<Ctl>,
     result: Info,
+    /// Whether each local always points into this function's own frame.
+    in_frame: Vec<bool>,
 }
 
 impl Func {
@@ -114,6 +118,7 @@ impl Func {
                 size: 0,
                 align: 1,
             },
+            in_frame: Vec::new(),
         }
     }
 }
@@ -383,6 +388,61 @@ fn can_leave(statement: &Statement<'_>, inside: u32) -> bool {
             any_leaves(otherwise, inside)
         }
         _ => false,
+    }
+}
+
+/// Clears the locals that a body may point anywhere but into the function's own frame. A pointer to the
+/// frame comes from `WithStorage`, and from there by copies, offsets and the addresses of parts. All else
+/// that sets a local, such as a load or a call, may give any pointer.
+fn frame_pointers(body: &Body<'_>, in_frame: &mut Vec<bool>, changed: &mut bool) {
+    for statement in body.clone() {
+        match &statement {
+            Statement::Assign(target, rvalue) => {
+                let from = match rvalue {
+                    Rvalue::Operand(source) => Some(*source),
+                    Rvalue::AddressOf(place) => Some(place.pointer),
+                    Rvalue::Intrinsic(Intrinsic::Offset, operands) => operands.clone().next(),
+                    _ => None,
+                };
+                if !points_to_frame(from, in_frame) {
+                    clear(*target, in_frame, changed);
+                }
+            }
+            Statement::Store(_, _) => {}
+            Statement::WithStorage(_, _, inner) => frame_pointers(inner, in_frame, changed),
+            Statement::Cond(_, on_true, on_false) => {
+                frame_pointers(on_true, in_frame, changed);
+                frame_pointers(on_false, in_frame, changed);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for arm in arms.clone() {
+                    frame_pointers(&arm.body, in_frame, changed);
+                }
+                frame_pointers(otherwise, in_frame, changed);
+            }
+            Statement::Block(inner) | Statement::Loop(inner) => frame_pointers(inner, in_frame, changed),
+            Statement::Vector(target, _)
+            | Statement::Bulk(target, _, _)
+            | Statement::Call(target, _, _)
+            | Statement::ReadConstant(target, _, _, _) => clear(*target, in_frame, changed),
+            // Refused, body and all.
+            Statement::WithWitness(_, _, _, _, _) | Statement::Label(_) => {}
+            Statement::Exit(_) | Statement::Return(_) | Statement::Abort(_) | Statement::Unreachable => {}
+        }
+    }
+}
+
+fn points_to_frame(source: Option<Operand>, in_frame: &Vec<bool>) -> bool {
+    match source {
+        Some(Operand::Copy(local)) => (local as usize) < in_frame.len() && in_frame[local as usize],
+        _ => false,
+    }
+}
+
+fn clear(local: Local, in_frame: &mut Vec<bool>, changed: &mut bool) {
+    if (local as usize) < in_frame.len() && in_frame[local as usize] {
+        in_frame[local as usize] = false;
+        *changed = true;
     }
 }
 
@@ -795,10 +855,22 @@ impl<'p> Compiler<'p> {
             }
             position += 1;
         }
+        let parameters = position;
         for variable in function.variables.clone() {
             let concrete = self.resolve(variable)?;
             self.add_local(concrete)?;
         }
+        // Starts from every variable and no parameter, and takes away until nothing changes.
+        let mut in_frame: Vec<bool> = Vec::new();
+        while in_frame.len() < self.f.locals.len() {
+            in_frame.push(in_frame.len() >= parameters);
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            frame_pointers(&function.body, &mut in_frame, &mut changed);
+        }
+        self.f.in_frame = in_frame;
         // The loads above went to the body's lines; move them to the prologue.
         let lines = std::mem::replace(&mut self.f.lines, Vec::new());
         Ok(lines)
@@ -1295,6 +1367,12 @@ impl<'p> Compiler<'p> {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {
                 let (base, offset, ty, unaligned) = self.place(place)?;
+                if self.info(ty)?.size > 0 && !points_to_frame(Some(place.pointer), &self.f.in_frame) {
+                    // Every thread shares all other memory.
+                    let p = self.pred();
+                    self.line(format!("isspacep.local {}, {};", p, base).as_str());
+                    self.line(format!("@!{} trap;", p).as_str());
+                }
                 if !unaligned {
                     return self.store_operand(*source, ty, base.as_str(), offset);
                 }

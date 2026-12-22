@@ -24,7 +24,7 @@ int cuCtxCreate_v2(void **context, unsigned flags, int device) { *context = NULL
 static size_t stack;
 int cuCtxSetLimit(int limit, size_t value) { stack = value; return limit; }
 int cuCtxGetLimit(size_t *value, int limit) { *value = stack; return limit; }
-static int failed;
+static int failed; /* FAKE_CUDA_ERROR, or what a trap gives */
 int cuCtxSynchronize(void) { return failed; }
 int cuModuleLoadDataEx(void **module, const void *image, unsigned count, int *options, void **values) {
     (void)count, (void)options, (void)values;
@@ -60,7 +60,8 @@ int cuLaunchKernel(void *function, unsigned gx, unsigned gy, unsigned gz, unsign
     if (!file) file = fopen(getenv("FAKE_CUDA_RESULTS"), "rb");
     if (!context || gx * bx < n || gy * gz * by * bz != 1) return 1;
     int c = file ? fgetc(file) : EOF; /* a folder opens, and gives nothing */
-    failed = c == EOF ? 715 : 0;
+    const char *error = getenv("FAKE_CUDA_ERROR");
+    failed = c != EOF ? 0 : error ? atoi(error) : 719;
     if (!file) return 0;
     for (; c != EOF; c = fgetc(file)) *out++ = (char)c;
     fclose(file);

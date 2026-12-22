@@ -21,13 +21,15 @@ subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-o", f
 bad = 0
 
 
-def check(what, ptx, entry, dump, results, code, text, hmm=False):
+def check(what, ptx, entry, dump, results, code, text, hmm=False, error=None):
     global bad
     with open(f"{work}/results", "wb") as file:
         file.write(results)
     env = dict(os.environ, LD_LIBRARY_PATH=work, FAKE_CUDA_RESULTS=f"{work}/results")
     if hmm:
         env["FAKE_CUDA_HMM"] = "1"
+    if error:
+        env["FAKE_CUDA_ERROR"] = error
     done = subprocess.run([gpu_run, f"{root}/golden/{ptx}", entry, f"{root}/golden/{dump}"],
                           capture_output=True, text=True, env=env)
     ok = done.returncode == code and text in done.stdout + done.stderr
@@ -42,6 +44,11 @@ wrong = bytearray(scene)
 wrong[3 * 667 + 1] ^= 1
 check("a wrong pixel", "pixel.ptx", "pixel", "stairs_64x48.dump", wrong, 1, "index 667, scalar 1 (u8)")
 
+zeros = ptxsim.read_dump(open(f"{root}/golden/kernels/float_comparisons.dump").read()).results
+last = len(zeros) - 1
+assert zeros[last] == 0
+check("a zero that nobody wrote", "kernels/float_comparisons.ptx", "float_comparisons", "kernels/float_comparisons.dump",
+      zeros[:last], 1, "FAIL: 1 of 112 values")
 name = "float_arithmetic"
 floats = ptxsim.read_dump(open(f"{root}/golden/kernels/{name}.dump").read()).results
 values = [struct.unpack_from("<d", floats, at)[0] for at in range(0, len(floats), 8)]
@@ -53,9 +60,14 @@ lost = floats[:8 * number] + struct.pack("<d", float("nan")) + floats[8 * number
 check("a NaN for a number", f"kernels/{name}.ptx", name, f"kernels/{name}.dump", lost, 1, "FAIL: 1 of 96 values")
 check("no such entry", f"kernels/{name}.ptx", "missing", f"kernels/{name}.dump", floats, 1, "cuModuleGetFunction")
 name = "index_out_of_bounds"
-check("a panic", f"panics/{name}.ptx", name, f"panics/{name}.dump", b"", 0, "PASS: the kernel panics")
-check("no panic where one has to be", f"panics/{name}.ptx", name, f"panics/{name}.dump", bytes(32), 1, "FAIL: the kernel panics")
+check("a panic", f"panics/{name}.ptx", name, f"panics/{name}.dump", b"", 0, "PASS: the kernel has to trap")
+check("a timeout where a panic has to be", f"panics/{name}.ptx", name, f"panics/{name}.dump", b"", 1, "FAIL: the kernel has to trap", error="702")
+check("no panic where one has to be", f"panics/{name}.ptx", name, f"panics/{name}.dump", bytes(32), 1, "FAIL: the kernel has to trap")
 name = "filter"
+# Its Vec's capacity equals the address that the dump gives the buffer, and isn't a pointer.
+full = ptxsim.read_dump(open(f"{root}/golden/filter/filter_320x240.dump").read())
+assert full.regions[0][1][:8] == full.regions[0][1][8:16]
+check("a number like a pointer", "filter/filter.ptx", name, "filter/filter_320x240.dump", full.results, 0, "rewritten: 1\n")
 check("a panic where none has to be", "filter/filter.ptx", name, "filter/filter_64x48.dump", b"", 1, "it may have panicked")
 
 # The whole script, on a folder with every kernel's results, and then with one of them wrong.

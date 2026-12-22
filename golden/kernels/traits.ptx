@@ -1799,7 +1799,7 @@ $L1:
     .local .align 16 .b8 __frame[32];
     .reg .b32 %r<3>;
     .reg .b64 %rd<26>;
-    .reg .pred %p<2>;
+    .reg .pred %p<3>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
@@ -1825,6 +1825,8 @@ $L2:
     mov.b64 %rd17, 0x0000000000000001;
     add.u64 %rd18, %rd2, %rd17;
     mov.b64 %rd4, %rd18;
+    isspacep.local %p2, %rd1;
+    @!%p2 trap;
     st.u64 [%rd1+16], %rd4;
     mov.b64 %rd6, %rd2;
     ld.u64 %rd9, [%rd0+16];
@@ -2276,6 +2278,7 @@ $L1:
 {
     .reg .b32 %r<3>;
     .reg .b64 %rd<11>;
+    .reg .pred %p<1>;
     ld.param.b64 %rd1, [p0];
     ld.param.b64 %rd2, [p1];
     ld.u64 %rd4, [%rd1];
@@ -2288,6 +2291,8 @@ $L1:
     call (r), f_core__ops__add__impl_Add_for_u64__add_54, (a0, a1);
     ld.param.b64 %rd3, [r];
     }
+    isspacep.local %p0, %rd1;
+    @!%p0 trap;
     st.u64 [%rd1], %rd3;
     mov.b32 %r2, 0x00000001;
     mov.b32 %r0, %r2;
@@ -2727,7 +2732,7 @@ $L2:
     .local .align 16 .b8 __frame[32];
     .reg .b32 %r<3>;
     .reg .b64 %rd<26>;
-    .reg .pred %p<2>;
+    .reg .pred %p<3>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
     ld.param.b64 %rd1, [p0];
@@ -2753,6 +2758,8 @@ $L2:
     mov.b64 %rd17, 0x0000000000000001;
     add.u64 %rd18, %rd2, %rd17;
     mov.b64 %rd4, %rd18;
+    isspacep.local %p2, %rd1;
+    @!%p2 trap;
     st.u64 [%rd1+16], %rd4;
     mov.b64 %rd6, %rd2;
     ld.u64 %rd9, [%rd0+16];

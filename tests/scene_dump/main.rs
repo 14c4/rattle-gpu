@@ -22,6 +22,19 @@ fn main() {
     out.extend_from_slice(format!("size {} {}\n", width, height).as_bytes());
     let at = &scene as *const optics::Scene as usize;
     region(&mut out, "scene", at, std::mem::size_of::<optics::Scene>());
+    // Where the Scene points to its buffers.
+    let mut pointers: Vec<usize> = Vec::new();
+    for offset in 0..std::mem::size_of::<optics::Scene>() / 8 {
+        let word = unsafe { *((at + offset * 8) as *const usize) };
+        if word == scene.things.as_ptr() as usize || word == scene.noise.as_ptr() as usize {
+            pointers.push(offset * 8);
+        }
+    }
+    out.extend_from_slice(format!("pointers {}", pointers.len()).as_bytes());
+    for offset in pointers {
+        out.extend_from_slice(format!(" {}", offset).as_bytes());
+    }
+    out.push(b'\n');
     region(&mut out, "things", scene.things.as_ptr() as usize, scene.things.len() * std::mem::size_of::<optics::Thing>());
     region(&mut out, "noise", scene.noise.as_ptr() as usize, scene.noise.len() * 32);
     let pixels = plain::render(&scene);

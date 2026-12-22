@@ -88,9 +88,15 @@ fn dump(name: &str, image: &Image) {
     let length = image.pixels.len() * 3;
     let words = std::mem::size_of::<Image>() / 8;
     let mut context = Vec::new();
+    let mut pointer = 0;
     for i in 0..words {
         let word = unsafe { *(image as *const Image as *const u64).add(i) };
-        let word = if word == image.pixels.as_ptr() as u64 { 0x20000 } else { word };
+        let word = if word == image.pixels.as_ptr() as u64 {
+            pointer = i * 8;
+            0x20000
+        } else {
+            word
+        };
         hex(&mut context, &word.to_le_bytes());
     }
     let mut pixels = Vec::new();
@@ -102,6 +108,7 @@ fn dump(name: &str, image: &Image) {
     println!("kernel {} {} u8*3", name, image.width * image.height);
     println!("size {} {}", image.width, image.height);
     println!("context 10000 {}\n{}", words * 8, str::from_utf8(&context).unwrap());
+    println!("pointers 1 {}", pointer);
     println!("buffer 20000 {}\n{}", length, str::from_utf8(&pixels).unwrap());
     println!("results {}", str::from_utf8(&results).unwrap());
 }
