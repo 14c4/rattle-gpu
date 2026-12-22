@@ -1,0 +1,38 @@
+-- The theorem, of the two files that tests/refinement/run.py was given. `RattlePtxFiles` has their contents.
+
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+use RattlePtx.Double
+from RattlePtx.Refines use double_refines
+from RattlePtx.Statement use Refines, decode
+use RattlePtxFiles as Given
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- By running upstream's decoder on the bytes.
+has_mir : decode Given.mir ≡ some Double.mir
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32
+    Parser.counted_bytes Parser.one_of Parser.raw Shape.end Shape.both Shape.one_of Shape.has_u32
+    Shape.has_counted Shape.has_raw Shape.u32 Shape.inner Sound.is_sound Bodies.body_of
+    Grammar.int_ty Grammar.ty Grammar.mode Grammar.binary_op Grammar.operand Grammar.place
+    Grammar.rvalue Grammar.statement Grammar.generics Grammar.entry Grammar.function Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.rvalue
+    Shapes.statement Shapes.generics Shapes.entry Shapes.function Shape.list Shape.accepts_all
+    Parser.list Parser.items Nesting.nested
+has_mir = refl
+
+pub theorem : Refines Given.ptx Given.mir
+theorem = record {
+  code = Double.ptx;
+  before = Given.before;
+  after = Given.after;
+  has_code = refl;
+  mir = Double.mir;
+  has_mir = has_mir;
+  implements = λ _ _ contains. double_refines contains;
+}

@@ -39,6 +39,7 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 | Writing Rattle code, contracts or proofs | `$RATTLE_SRC/../skills/rattle/SKILL.md` |
 | Writing AnTT | `$RATTLE_SRC/../skills/antt/SKILL.md` |
 | Planning, scoping, choosing next work | `docs/ROADMAP.md` |
+| The Level 2 proof of `double`, or its PTX semantics | `refinement/README.md` |
 | Reporting status | `docs/CLAIMS.md` |
 
 ## Facts the code doesn't state

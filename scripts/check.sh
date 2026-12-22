@@ -10,7 +10,8 @@
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
 # 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
 # the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
-# kernels no verdict (tests/proved).
+# kernels no verdict (tests/proved); and AnTT must prove that the toy kernel's PTX does what its MIR says, and
+# refuse that of changed ones (tests/refinement).
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -38,7 +39,7 @@ finish() {
   exit $failed
 }
 
-for tool in ptxas python3.13 cc; do
+for tool in ptxas python3.13 cc antt; do
   command -v "$tool" > /dev/null || { echo "check: $tool isn't on PATH; run scripts/setup.sh, then . ~/rattle-gpu-env/env.sh" >&2; exit 2; }
 done
 [ -x "${RATTLE_HOME:-$HOME/.rattle}/bin/rattle" ] || { echo "check: no Rattle compiler; run scripts/setup.sh" >&2; exit 2; }
@@ -106,7 +107,11 @@ fi
 if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
 mkdir -p out/sim
 # Beside the pixels, since each takes a minute or so.
-python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved > out/proved.log 2>&1 &
+rm -f out/refinement.log
+(
+  python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved > out/proved.log 2>&1 || exit 1
+  python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement > out/refinement.log 2>&1 || exit 2
+) &
 proved=$!
 pids=()
 for p in "${pixels[@]}"; do
@@ -128,12 +133,20 @@ if [ $sim_ok = 1 ]; then
 else
   fail "simulated pixels equal the CPU's bytes (see out/sim/)"
 fi
-if wait "$proved"; then
+wait "$proved"
+proved_status=$?
+if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
   pass "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
 else
   fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
 fi
+if [ $proved_status = 0 ]; then
+  pass "the PTX of \`double\` is proved to do what its MIR says, and changed ones aren't"
+else
+  fail "the PTX of \`double\` is proved to do what its MIR says, and changed ones aren't"
+fi
 cat out/proved.log
+[ ! -f out/refinement.log ] || cat out/refinement.log
 
 if [ $update = 1 ] && [ $golden_changed = 1 ] && [ $failed = 0 ]; then
   cp out/regen/pixel.ptx golden/pixel.ptx

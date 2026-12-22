@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). One toy function has a Level 2 proof (C20).
 
 ## Milestones
 
@@ -67,11 +67,14 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (research)
+### M8. Level 2: translation validation (research, begun: E20)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
+- So far: a proof by hand for the toy `double`, whose PTX has no calls, branches, stores or floats (`refinement/`). What
+  the pixel kernel needs beyond it, roughly in order: a proof that rattle-ptx writes, so that nobody does it by hand;
+  frames in `.local` memory; calls and recursion; branches and loops; floats; and the entry around the function.
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 
