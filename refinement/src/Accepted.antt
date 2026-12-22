@@ -164,7 +164,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (part.mir.result ∷ local_types part.mir)
           ≡ true)
       × (Checker.enters types tables parts part places 0 part.code.parameters parameters
-            (Checker.runs types tables parts part places environment part.mir.body)
+            (λ instructions.
+              Checker.always_returns (
+                Checker.runs types tables parts part places environment part.mir.body instructions))
             part.code.body
           ≡ true)
   tests =

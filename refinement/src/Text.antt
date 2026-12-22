@@ -10,13 +10,13 @@ from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global,
     answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
-    bits_and, bits_or, bits_xor, block, call, compare, compare_f64, convert, decimal,
-    declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64,
-    ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt,
-    is_ne, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
-    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
+    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
+    decimal, declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field,
+    fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le,
+    is_lt, is_ne, label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
+    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -339,10 +339,18 @@ instruction (call callee count) =
     "call (" ++ incoming answer ++ "), " ++ name callee ++ ", (" ++ arguments 0 count ++ ");"
 instruction ret = "ret;"
 instruction trap = "trap;"
+instruction (label n) = "$L" ++ number n ++ ":"
+instruction (bra n) = "bra $L" ++ number n ++ ";"
+instruction (bra_unless test n) = "@!" ++ register pred test ++ " bra $L" ++ number n ++ ";"
+
+-- A label stands at the start of its line.
+abbrev pub indent : Instruction → String
+indent (label _) = ""
+indent _ = "    "
 
 abbrev pub instructions : List Instruction → String
 instructions [] = ""
-instructions (first ∷ rest) = "    " ++ instruction first ++ "\n" ++ instructions rest
+instructions (first ∷ rest) = indent first ++ instruction first ++ "\n" ++ instructions rest
 
 abbrev pub parameters : (first : ℕ) → List Kind → String
 parameters _ [] = ""

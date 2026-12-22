@@ -35,13 +35,13 @@ from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
     argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
-    bits_or, bits_xor, block, call, compare, compare_f64, convert, declare_answer, declare_argument,
-    div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
-    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
-    mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64,
-    number_of, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
-    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub,
-    sub_f64, trap, whole, width_of, word
+    bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, declare_answer,
+    declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
+    global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
+    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
+    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -281,6 +281,29 @@ called (some own) unknown registers = record {
 }
 called none _ registers = registers
 
+-- ## Labels
+
+-- How often a function has a label. ptxas refuses one that has it twice.
+abbrev pub times_label : ℕ → List Instruction → ℕ
+times_label _ [] = 0
+times_label n (label m ∷ rest) = cond (eqb m n) 1 0 + times_label n rest
+times_label n (_ ∷ rest) = times_label n rest
+
+-- The position of the first.
+abbrev pub find_label : ℕ → List Instruction → Option ℕ
+find_label _ [] = none
+find_label n (label m ∷ rest) =
+    cond (eqb m n) (some 0) (bind (find_label n rest) λ at. some (suc at))
+find_label n (_ ∷ rest) = bind (find_label n rest) λ at. some (suc at)
+
+-- Where a jump goes, in the function that has this number.
+abbrev pub target_in : File → (own n : ℕ) → Option ℕ
+target_in file own n = bind (get_elem? file own) λ f. find_label n f.body
+
+abbrev pub jumped : Option ℕ → Cpu Registers → Cpu Registers
+jumped (some at) cpu = record cpu { registers.now.pc = at }
+jumped none cpu = cpu
+
 mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
   -- ld.param.u8 to .u64, .s8 to .s64, .b32, .b64, .f64
@@ -370,6 +393,13 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
     registers = returned_to cpu.registers.callers cpu.registers.now.passing.result cpu.registers;
   }
   effect trap cpu = cpu
+  effect (label _) cpu = cpu
+  -- bra
+  effect (bra n) cpu = jumped (target_in file cpu.registers.now.own n) cpu
+  -- bra, with a guard: it goes on after it if the predicate holds
+  effect (bra_unless test n) cpu =
+      cond (eqb (get pred test cpu.registers.now) 1) cpu
+        (jumped (target_in file cpu.registers.now.own n) cpu)
 
   abbrev pub execute : Instruction → Cpu Registers → Cpu Registers
   execute instruction cpu =
@@ -456,6 +486,7 @@ is_declared f (selp_0 w to other test) =
     is_number w && has_register f w to && has_register f w other && has_register f pred test
 is_declared f (st_param item from _ _) =
     is_number (register_for item) && has_register f (register_for item) from
+is_declared f (bra_unless test _) = has_register f pred test
 is_declared _ _ = true
 
 abbrev pub same_item : Item → Item → Bool
@@ -524,6 +555,8 @@ IsSafe file _ (call name count) cpu =
 IsSafe _ _ ret cpu =
     (caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest)
 IsSafe _ _ trap _ = ⊥
+IsSafe _ f (bra n) _ = times_label n f.body ≡ 1
+IsSafe _ f (bra_unless _ n) _ = times_label n f.body ≡ 1
 IsSafe _ _ _ _ = Unit
 
 pub record Runs (file : File) (rights : Rights) (cpu : Cpu Registers) : Type 0 where
