@@ -19,7 +19,8 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
 - rattle-ptx compiles the ray tracer's whole pixel kernel (88 functions, recursion, 128-bit integer
   arithmetic, enums, statics), and ptxas accepts it for sm_75 (Turing) and sm_89 (Ada).
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
-- **It has not yet run on a GPU.**
+- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 30 small kernels give the CPU's
+  bytes, and a kernel that has to panic does.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
 

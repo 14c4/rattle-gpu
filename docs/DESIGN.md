@@ -182,7 +182,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | PTX computes what the MIR does, under PTX's semantics as modeled | CPU results, byte for byte, through `tools/ptxsim.py` | `scripts/check.sh` |
 | Each part of rattle-ptx, one small kernel at a time | the CPU and Rattle's interpreter, through the simulator | `tests/kernels`, in `scripts/check.sh` |
 | The launcher reads, runs and compares correctly | a fake driver | `tests/launcher`, in `scripts/check.sh` |
-| The model is right | the GPU, through `launcher/gpu_run` | needs an NVIDIA GPU |
+| The model is right | the GPU, through `launcher/gpu_run` | `scripts/gpu_test.sh`, by hand on an NVIDIA GPU |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
