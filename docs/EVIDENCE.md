@@ -839,7 +839,7 @@ Allowing 9 scalars, or none, changes no result, as it should: where a struct is 
 for numbers and pointers. So is a proof (`--proof`) for a function with such a struct, since the checker knows one
 register for each local. The six proved kernels have none, and their PTX and proofs are unchanged.
 
-**What this doesn't show.** Nothing here had run on a GPU: E24 ran the PTX from before. When it did, the ray tracer failed (E27). And rattle-ptx is still trusted. That a struct is
+**What this doesn't show.** Nothing here had run on a GPU: E24 ran the PTX from before. When it did, the ray tracer failed (E27), and with a fix it passed (E28). And rattle-ptx is still trusted. That a struct is
 its fields' values, and that a local has no address, is read from upstream's semantics and not proved of this code.
 
 Rerun: `scripts/check.sh --full`
@@ -912,6 +912,45 @@ of those four versions, and its only uniform registers that last across calls ho
 `scripts/check.sh`. It finds the two instructions above in the PTX that failed, the loop in `struct_bytes`, and none in the PTX of E24. It reads what
 ptxas 12.9 writes and not what a driver does, so it is no proof about a GPU.
 
-**Open:** the PTX with the fix hasn't run on a GPU.
+The PTX with the fix has since passed on the same GPU (E28).
 
 Rerun: `python3.13 tools/uniform.py golden/pixel.ptx`, and on a machine with an NVIDIA GPU `scripts/gpu_test.sh`
+
+## E28. The sixth run on a GPU: all 47 tests pass, and the ray tracer is 3.4 times faster
+
+`scripts/gpu_test.sh` at commit `b657b72`, with the fix of E27, on the machine of E16. The project's owner ran it. All 47 tests passed:
+the 34 small kernels, the six proved ones, the two that have to trap, the filter and the ray tracer. From the report, where each
+kernel left out here says `PASS  0.000 s`:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T04:26Z
+commit  b657b72
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  a kernel that panics         PASS
+  a write to the context       PASS
+  filter 320x240               PASS  0.001 s
+  ray tracer 64x48             PASS  2.443 s
+  ray tracer 320x240           PASS  16.141 s
+  ray tracer 64x48, managed    PASS  2.418 s
+
+== ray tracer 320x240 (exit 0)
+run 1: 600 blocks of 128 threads, 15.151 s
+run 2: 600 blocks of 128 threads, 16.141 s
+PASS: all 230400 bytes equal the CPU's
+ALL 47 PASS
+```
+
+- **It bears out E27's cause.** Between the run that failed and this one, rattle-ptx changed only by the zeros that it adds in loops with calls.
+  The dumps, the launcher and the driver are the same. That threads come apart is still inferred and not observed.
+- **Time,** second runs: 16.1 s at 320×240, from 55.2 s in E24, so 3.4 times faster, and 2.4 s at 64×48, from 3.5 s. The simulated
+  pixels take only about 12% fewer instructions (E26, E27), so most of the gain is something that the simulator doesn't count.
+  Less traffic to the stack, which is in the GPU's memory, is the likely reason, and hasn't been measured. Two runs in this report differ by 1 s.
+- This compares rattle-ptx with itself, and says nothing about how fast a ray tracer written for a GPU would be.
+- The driver warns that it can't determine the stack size of `pixel`, because `radiance` recurses. `gpu_run` sets 16 KB.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
