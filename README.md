@@ -24,7 +24,7 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
 - **Seventeen small kernels and 55 of the ray tracer's 88 functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
   integers up to 64 bits, `f64`, structs, loads, constant tables, calls and a return. The other 33 functions of the ray tracer have no such proof ([refinement/](refinement/README.md)).
-- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 43 small kernels give the CPU's
+- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 45 small kernels give the CPU's
   bytes. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.

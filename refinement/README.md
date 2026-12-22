@@ -4,7 +4,7 @@ A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proo
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
 there are proofs for seventeen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
 `kernels/floats`, `kernels/numbers`, `kernels/conversions` and `kernels/tables`), and for 55 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34 and E36, has the results.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36 and E37, has the results.
 
 ## What a proof says
 

@@ -1321,7 +1321,7 @@ These are the counts after a correction, which E37 explains.
 **One case that meets every assumption.** The function of `src/Example.antt` now reads a table too. Its memory is well-formed by upstream's definition, which the file proves for the first time, and both sides give 143.
 
 **For a run on a GPU.** `golden/kernels` has two new kernels. `table_edges` reads the first, the last and every other element of seven tables, with elements of 1, 2, 4, 6, 8 and 16 bytes. `index_edges` multiplies indices of up to 63 bits by the sizes of six
-types, for `mad.lo.u64`. The CPU, the interpreter and the simulator agree on them. `golden/proved` has `looked_up` and `entered`. None of the four has run on a GPU yet.
+types, for `mad.lo.u64`. The CPU, the interpreter and the simulator agree on them. `golden/proved` has `looked_up` and `entered`. All four have since run on a GPU (E38).
 
 Rerun: `scripts/check.sh --full`, or `tests/refinement/survey.py` for the 88 functions alone
 
@@ -1364,3 +1364,35 @@ No proof was affected, only what the test showed. Of the 198, most are another w
 xor-ing 0. One gives another result on some of 120 more inputs: a load of `i16` for `u16`.
 
 Rerun: `scripts/check.sh --full`
+
+## E38. The tenth run on a GPU: all 69 tests pass, with the tables
+
+`scripts/gpu_test.sh` at commit `c61ea6d`, on the machine of E16. The project's owner ran it. All 69 tests passed: the 65 of E35, and the four that
+E36 added. No other PTX in `golden/` has changed since E35. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T16:27Z
+commit  c61ea6d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  index_edges                  PASS  0.000 s
+  table_edges                  PASS  0.000 s
+  entered, proved              PASS  0.000 s
+  looked_up, proved            PASS  0.000 s
+  ray tracer 64x48             PASS  2.514 s
+  ray tracer 320x240           PASS  15.031 s
+  ray tracer 64x48, managed    PASS  2.451 s
+
+ALL 69 PASS
+```
+
+- **The tables are where their names say, and hold the file's bytes** (CLAIMS.md, C27), for the seven tables of `table_edges`: every element of each, the first and the last ones among them, with elements of 1 to 16 bytes.
+- **`mad.lo.u64` does what the PTX model says** for 40 indices of up to 63 bits and six sizes.
+- `looked_up` and `entered` gave the CPU's bytes for one context and 1,024 indices each. The five functions of the pixel kernel that E36 proved ran only as parts of the ray tracer, whose bytes are all right.
+- **What it doesn't show.** It is a test on one GPU, so C27 is still assumed for all other tables and GPUs. The driver compiles the PTX and may choose other instructions, so this is about each kernel as a whole.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
