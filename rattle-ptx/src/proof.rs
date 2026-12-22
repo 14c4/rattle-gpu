@@ -76,8 +76,8 @@ from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
     add, add_f64, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
-    bits_xor, block, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
-    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param,
+    bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
+    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param,
     le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
     rem, ret, retval, saturate_f64, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, word
 use RattlePtxFiles as Given
@@ -363,6 +363,15 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     }
     if line == "}" {
         return Ok(String::from("end_call"));
+    }
+    if let Some(label) = line.strip_prefix("$L").and_then(|it| it.strip_suffix(":")) {
+        return Ok(format!("label {}", label));
+    }
+    if let Some(label) = line.strip_prefix("bra $L") {
+        return Ok(format!("bra {}", label));
+    }
+    if let Some((test, label)) = line.strip_prefix("@!").and_then(|it| it.split_once(" bra $L")) {
+        return Ok(format!("bra_unless {} {}", register(test)?.1, label));
     }
     if line.starts_with(".param ") {
         if let Ok(kind) = kind(line, "r") {

@@ -5,7 +5,7 @@ The proofs assume that a PTX instruction does what Machine.antt says. This makes
 instructions that Syntax.antt has, on random arguments and memory, runs each in the simulator, and writes down every
 register and the memory touched after each instruction, and the result. Up to three functions call each other, with numbers and
 structs as arguments and results. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
-inside and outside of a type's range. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
+inside and outside of a type's range. A function may branch, and jump forward and back. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
 Machine.antt, for the function whose text (Text.antt) is what the simulator read. Both have to stop at the same
 place too: at a `trap` or a misaligned load.
 
@@ -102,6 +102,11 @@ MUTANTS = [
     ("`mad.lo` keeps half of the product", "(get b64 left cpu.registers.now * factor + get", "(get b64 left cpu.registers.now * factor % 2 ^ 32 + get"),
     ("`mad.lo` adds first", "(get b64 left cpu.registers.now * factor + get b64 addend cpu.registers.now)",
      "(get b64 left cpu.registers.now * (factor + get b64 addend cpu.registers.now))"),
+    ("a jump goes one too far", "jumped (some at) cpu = record cpu { registers.now.pc = at }", "jumped (some at) cpu = record cpu { registers.now.pc = suc at }"),
+    ("a jump stays where it is", "effect (bra n) cpu = jumped (target_in file cpu.registers.now.own n) cpu", "effect (bra n) cpu = cpu"),
+    ("a guard is upside down", "cond (eqb (get pred test cpu.registers.now) 1) cpu\n", "cond (eqb (get pred test cpu.registers.now) 0) cpu\n"),
+    ("a jump goes to the first label of any number", "    cond (eqb m n) (some 0) (bind (find_label n rest)", "    cond (eqb m m) (some 0) (bind (find_label n rest)"),
+    ("a jump may have two labels to go to", "IsSafe _ f (bra n) _ = times_label n f.body ≡ 1", "IsSafe _ f (bra n) _ = 0 < times_label n f.body"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
@@ -301,7 +306,16 @@ class Function:
         self.load("u64", "(parameter 0) whole", True)
         may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
                                                                          "global_to_generic", "mad_lo_u64") or key in COMPUTING]
-        for _ in range(rng.randrange(10, 26)):
+        self.labels, self.depth = 0, 0
+        self.some(rng.randrange(10, 26), may, callees)
+        for width, spot in self.parts(self.result):
+            self.store(width, f"retval {spot}")
+        self.terms.append("ret")
+
+    def some(self, count, may, callees):
+        """So many random instructions, or groups of them."""
+        rng = self.rng
+        for _ in range(count):
             pick = rng.random()
             if pick < 0.005:
                 self.terms.append("trap")
@@ -311,6 +325,8 @@ class Function:
                 self.load(item, f"(parameter {index}) {spot}", index == 0)
             elif pick < 0.32 and callees:
                 self.call(rng.choice(callees))
+            elif pick < 0.38 and self.depth < 2:
+                self.branch(may, callees)
             elif pick < 0.44:
                 self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
             elif pick < 0.75:
@@ -318,9 +334,57 @@ class Function:
             else:
                 able = [key for key in may if all(self.written["d" if kind == "a" else kind] for kind in INSTRUCTIONS[key][1].split() if kind in "abrsdw")]
                 self.add(self.rarest(able))
-        for width, spot in self.parts(self.result):
-            self.store(width, f"retval {spot}")
-        self.terms.append("ret")
+
+    def branch(self, may, callees):
+        """An `if` with both arms, one of them perhaps empty, or two jumps that go back and forth. Only what both ways have written may be read after that."""
+        rng = self.rng
+        first, second, last = (f"{self.labels + i}" for i in range(3))
+        self.labels += 3
+        self.depth += 1
+
+        def arm(count):
+            self.some(count, may, callees)
+
+        def held():
+            return {kind: set(some) for kind, some in self.written.items()}, set(self.holds_address)
+
+        if rng.random() < 0.25:
+            # Past some code, which then comes after what is behind it.
+            self.put(f"bra {second}")
+            before = held()
+            self.put(f"label {first}")
+            at = len(self.terms)
+            self.put(f"bra {last}")
+            self.put(f"label {second}")
+            self.written, self.holds_address = before
+            arm(rng.randrange(3))
+            self.put(f"bra {first}")
+            self.put(f"label {last}")
+            # What comes between is written last, since it runs last.
+            tail = self.terms[at:]
+            del self.terms[at:]
+            arm(rng.randrange(1, 3))
+            self.terms += tail
+        else:
+            if not self.written["b"]:
+                self.add("binary (compare is_eq u64) # # #")
+            # Either outcome, and then what the last comparison gave.
+            self.put(f"bra_unless {rng.choice(sorted(self.written['b']))} {first}")
+            before = held()
+            arm(rng.randrange(4))
+            self.put(f"bra {last}")
+            one = held()
+            self.written, self.holds_address = before
+            self.put(f"label {first}")
+            arm(rng.randrange(4))
+            other = held()
+            # ptxas refuses a label that is there twice or not at all, and the model stops at the jump.
+            wrong = rng.random()
+            for _ in range(2 if wrong < 0.015 else 0 if wrong < 0.03 else 1):
+                self.put(f"label {last}")
+            self.written = {kind: one[0][kind] & other[0][kind] for kind in self.written}
+            self.holds_address = one[1] & other[1]
+        self.depth -= 1
 
     def rarest(self, keys):
         """One of the instructions that these random files have had the fewest of."""
@@ -509,6 +573,8 @@ class Sample:
         self.nans, self.kinds = [], []
         read, run = machine.memory.read, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
+        # The simulator's code has no labels, so its positions are others.
+        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ")] for function in self.functions}
 
         def reading(address, size):
             touched.append((address, size))
@@ -523,6 +589,7 @@ class Sample:
         def watch(pc, regs, params):
             # Before an instruction, so after the last one. That is a call before a function's first.
             index, function = own[stack[-1]]
+            pc = places[stack[-1]][pc]
             if ran:
                 if ran[-1].split()[0] in CALCULATIONS:
                     self.watch_nan(ran[-1], regs)
@@ -533,15 +600,31 @@ class Sample:
                     self.kinds.append((ran[-1].split(" #")[0].split(" ", 1)[1], ("holds" if holds else "fails") + (" for a NaN" if is_nan else "")))
                 row = [n for address, size in touched for n in (1, address, size)]
                 touched.clear()
-                row += [index, pc]
+                # A jump goes to its label, and each label is a step in the model.
+                start = pc
+                if machine.jumped:
+                    start = function.terms.index(f"label {machine.jumped[2:]}")
+                else:
+                    while start and function.terms[start - 1].startswith("label "):
+                        start -= 1
+                if ran[-1].startswith("bra"):
+                    self.kinds.append((ran[-1].split(" ")[0], "goes on" if not machine.jumped else "back" if start < self.last_place else "forward"))
+                values = []
                 for prefix, kind in (("%r", "r"), ("%rd", "d"), ("%fd", "w"), ("%p", "b"), ("%rs", "s")):
-                    row += [regs.get(f"{prefix}{i}", UNWRITTEN + i) for i in range(function.count[kind])]
-                rows.append(row)
-            self.last, self.before = split(function.terms[pc]), dict(regs)
+                    values += [regs.get(f"{prefix}{i}", UNWRITTEN + i) for i in range(function.count[kind])]
+                rows.append(row + [index, start] + values)
+                for passed in range(start, pc):
+                    assert function.terms[passed].startswith("label ")
+                    ran.append("label #")
+                    rows.append([index, passed + 1] + values)
+            self.last, self.before, self.last_place = split(function.terms[pc]), dict(regs), pc
             ran.append(self.last[0])
             called = re.fullmatch(r'call "(\w+)" (\d+)', function.terms[pc])
             if called and int(called[2]) != len(own[called[1]][1].kinds):
                 raise ptxsim.Trap("a call with the wrong number of arguments")
+            jump = re.fullmatch(r"bra(?:_unless \d+)? (\d+)", function.terms[pc])
+            if jump and function.terms.count(f"label {jump[1]}") != 1:
+                raise ptxsim.Trap("a jump with no label or with two")
 
         given = [b"".join(value.to_bytes(SIZES[item], "little") for _, item, value in parts) for parts in self.arguments]
         machine.memory.write(self.at, self.memory)
@@ -552,7 +635,7 @@ class Sample:
             rows.append([99, 77] + [int.from_bytes(result[at:at + SIZES[item]], "little") for at, item in self.asked()])
             stopped = False
         except ptxsim.Trap as trap:
-            assert re.match("trap in|misaligned|integer division|a call with", str(trap)), trap
+            assert re.match("trap in|misaligned|integer division|a call with|a jump with", str(trap)), trap
             rows.append([])
             stopped = True
         machine.memory.read, machine.watch, machine.run = read, None, run
@@ -681,7 +764,7 @@ globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {}
+    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):
