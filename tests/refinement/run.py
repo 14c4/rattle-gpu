@@ -193,6 +193,9 @@ SAME_MEANING = {
     ("blend", 0, 42, 255),
     # The constant 3.0 is an `f64` and not a `MaybeNan<f64>`. MIR takes both as a product's second factor, and it isn't a NaN.
     ("blend", 3, 77, 255),
+    # `with_addr` takes the address from its second operand, and from the first only which memory the pointer may reach. In PTX a pointer is only
+    # its address, so the code is right for any pointer there. The changed one names a local that has no value yet, which MIR leaves undefined.
+    ("split_at", 1, 11, 255),
 }
 
 

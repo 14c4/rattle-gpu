@@ -7,7 +7,8 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String
 use RattleLanguage.Syntax
-from RattleLanguage.Syntax use TypeDefinition, TypeId, BinaryOp, Body, Operand, Rvalue, Ty, seq, strict, wrapping
+from RattleLanguage.Syntax use
+    BinaryOp, Body, Operand, Rvalue, Ty, TypeDefinition, TypeId, seq, strict, wrapping
 from RattleLanguage.Types use compare_numbers
 from RattlePtx.Checker use Places, accepts, same_by
 from RattlePtx.Machine use same_name
@@ -61,19 +62,28 @@ same_amount (Syntax.shl _) one other = same_constant one other
 same_amount (Syntax.shr _) one other = same_constant one other
 same_amount _ _ _ = false
 
+-- For floats MIR has no operation that wraps, so there it is another operation.
+abbrev is_integer : Ty → Bool
+is_integer (Ty.int _) = true
+is_integer Ty.usize = true
+is_integer Ty.isize = true
+is_integer _ = false
+
 -- The same but for that. One byte differs between the two, so then all the rest is the same.
 abbrev differs_so : (one other : Rvalue) → Bool
 differs_so (Syntax.cast a b c) (Syntax.truncating_cast d e f) = same_cast a b d e c f
 differs_so (Syntax.truncating_cast a b c) (Syntax.cast d e f) = same_cast a b d e c f
-differs_so (Syntax.binary one type left right) (Syntax.binary other other_type other_left other_right) =
-    same_by compare_types type other_type
+differs_so (Syntax.binary one type left right)
+      (Syntax.binary other other_type other_left other_right) =
+    is_integer type
+    && same_by compare_types type other_type
     && same_by compare_operands left other_left
     && (not (same_by compare_operators one other)
-        && same_by compare_operators (strictly one) (strictly other)
-        && same_by compare_operands right other_right
-      || same_by compare_operators one other
-        && not (same_by compare_operands right other_right)
-        && same_amount one right other_right)
+          && same_by compare_operators (strictly one) (strictly other)
+          && same_by compare_operands right other_right
+        || same_by compare_operators one other
+          && not (same_by compare_operands right other_right)
+          && same_amount one right other_right)
 differs_so _ _ = false
 
 abbrev some_differs_so : (one other : Body) → Bool
@@ -125,8 +135,7 @@ accept_named _ _ _ (_ ∷ _) [] = false
 abbrev pub accepts_those :
     (is_named : Part → Bool) (functions types : List (ℕ × List ℕ)) → List Claim → Bool
 accepts_those is_named functions types claims = elim (parts_of functions claims) [
-  | some parts ↦
-      accept_named (decode_types types) parts is_named parts (places_of functions claims)
+  | some parts ↦ accept_named (decode_types types) parts is_named parts (places_of functions claims)
   | none ↦ false
 ]
 
