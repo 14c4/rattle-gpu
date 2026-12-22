@@ -27,6 +27,11 @@ from std.List use List, [], ◌∷◌
 from std.Option use Option, map, none, some
 from std.Path use ◌≡◌
 
+-- How deep types may nest, one in another, in the functions that this covers. Our verdicts' programs
+-- allow 128.
+abbrev pub depth : ℕ
+depth = 32
+
 -- What the theorem asks of the program that the function is in, and of where its code is.
 pub record Contains (setting : Setting) (id : FunctionId) (f : Syntax.Function)
     (declared : TypeId → Option TypeDefinition) : Type 0 where
@@ -35,9 +40,8 @@ pub record Contains (setting : Setting) (id : FunctionId) (f : Syntax.Function)
   pub has_types : (type : TypeId) (definition : TypeDefinition)
       → declared type ≡ some definition
       → setting.program.declarations.types type ≡ some definition
-  -- Its limit on how deep types nest leaves room for a struct of numbers. Rattle's default is far
-  -- above that.
-  pub has_depth : 1 ≤ setting.program.declarations.limits.max_type_depth
+  -- Its limit on how deep types nest is no lower than ours.
+  pub has_depth : depth ≤ setting.program.declarations.limits.max_type_depth
   -- The target that Rattle proved the program for. PTX has the same pointers and byte order.
   pub is_x86_64 : setting.program.declarations.target ≡ x86_64
   -- No specialized copy stands in for a function, since rattle-ptx makes none.

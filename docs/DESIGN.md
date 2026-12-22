@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of six small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of seven small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -241,7 +241,12 @@ behind it:
   in how rattle-ptx picks instructions, and tactics can fail or be slow on a function that nobody has seen. The checker is a
   computation: it takes well under a second, and a yes is a proof.
 - **The checker compares expressions, not instructions.** It works out what each register holds, so moves,
-  temporaries and where constants are loaded don't matter. rattle-ptx gives it only the register of each local.
+  temporaries and where constants are loaded don't matter. rattle-ptx gives it only the registers of each local.
+- **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
+  such as a field with no size, is `unknown`, and then nothing is claimed of it.
+- **Types are computed, not described.** The checker runs upstream's own layout functions on the types that the file
+  declares. One lemma says that whatever they give there, they give in every program that has those declarations. So
+  generic and nested structs need no proof of their own.
 - **A local's value is known only through its register.** The proof never says which number a register holds, only that
   register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
 - **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR

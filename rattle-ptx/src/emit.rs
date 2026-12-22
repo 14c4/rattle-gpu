@@ -162,10 +162,8 @@ pub struct Compiler<'p> {
     statics: HashMap<ItemId, String>,
     static_text: Vec<String>,
     unsupported: Vec<String>,
-    /// The register of each of the kernel's own locals, for its proof.
-    places: Vec<proof::Register>,
-    /// Whether one of them is in several registers, which the proof has no way to say.
-    in_parts: bool,
+    /// The registers of each of the kernel's own locals, for its proof.
+    places: Vec<proof::Place>,
     pub f: Func,
 }
 
@@ -524,7 +522,6 @@ impl<'p> Compiler<'p> {
             static_text: Vec::new(),
             unsupported: Vec::new(),
             places: Vec::new(),
-            in_parts: false,
             f: Func::new(),
         }
     }
@@ -534,9 +531,6 @@ impl<'p> Compiler<'p> {
     pub fn proof(&self, name: &str) -> Lower<String> {
         if self.insts.len() != 1 || self.unsupported_count() > 0 {
             return no("the model of PTX in refinement/ doesn't have calls");
-        }
-        if self.in_parts {
-            return no("the checker in refinement/ doesn't have a local in several registers");
         }
         proof::write(name, self.bodies[0].as_str(), &self.places)
     }
@@ -899,13 +893,11 @@ impl<'p> Compiler<'p> {
         }
         t.push_str("}\n");
         if index == 0 {
-            self.in_parts = !self.f.parts.is_empty();
-            for slot in &self.f.locals {
-                self.places.push(match slot.kind {
-                    Kind::B32 => Some((false, slot.reg)),
-                    Kind::B64 => Some((true, slot.reg)),
-                    _ => None,
-                });
+            let mut local = 0;
+            while local < self.f.locals.len() {
+                let place = self.place_of(self.f.locals[local]);
+                self.places.push(place);
+                local += 1;
             }
         }
         self.bodies.push(t);

@@ -6,11 +6,12 @@ from RattleFunction.Operations use is_readable
 from RattleFunction.Processor use Setting
 from RattleFunction.Proofs.Blocks use by_equality, by_test
 from RattleFunction.Simulation use Reaches, State, after_instruction, by_instruction, plain_rights
-from RattleLanguage.Options use only_if
+from RattleLanguage.Options use all, any, only_if
 from RattleLanguage.Syntax use Local
 from RattlePtx.Checker use
-    Expression, Known, Places, compare_expressions, computed, ends, enters, held, holds, is_free,
-    is_place, is_ret, is_total, loaded, number, reaches, returns, same_by, same_register, writes
+    Expression, Known, Places, Register, Tree, compare_expressions, computed, ends, enters, has,
+    held, holds, is_for, is_free, is_one, is_reached, is_ret, is_total, loaded, number, reaches,
+    returns, same_by, same_register, single, struct, unknown, writes
 from RattlePtx.Machine use
     IsDefined, IsSafe, Permits, Window, access_of, address_in, apply, bits, bytes_in, eqb_Width,
     execute, get, is_declared, number_at, ptx, put, returned_to
@@ -82,6 +83,19 @@ same_register_is one other m n same =
     let (widths, numbers) = both (eqb_Width one other) (eqb n m) same in
     (same_width one other widths, grind only numbers)
 
+pub is_same_register : (width : Width) (n : ℕ) → same_register (width, n) (width, n) ≡ true
+is_same_register b32 n = grind
+is_same_register b64 n = grind
+
+is_one_so : (place : Tree Register) (width : Width) (n : ℕ)
+    → is_one place (width, n) ≡ true
+    → place ≡ single (width, n)
+is_one_so (single (own, m)) width n same =
+    let (widths, numbers) = same_register_is width own n m same in
+    ap₂ (λ (a : Width) (b : ℕ). single (a, b)) (sym widths) (sym numbers)
+is_one_so unknown _ _ never = absurd (false≢true never)
+is_one_so (struct _ _) _ _ never = absurd (false≢true never)
+
 is_ret_so : (instruction : Instruction) → is_ret instruction ≡ true → instruction ≡ ret
 is_ret_so ret _ = refl
 is_ret_so (ld_param _ _ _) never = absurd (false≢true never)
@@ -124,6 +138,15 @@ mod _ (bytes : ℕ → ℕ) (window : Window) where
   total_is_allowed _ (computed and_b32 _ _) _ = tt
   total_is_allowed _ (computed xor_b32 _ _) _ = tt
 
+  -- Registers hold what they have to.
+  abbrev pub AreReached : List (Register × Expression) → (now : Window) → Type 0
+  AreReached [] _ = Unit
+  AreReached (((width, n), it) ∷ rest) now = (get width n now ≡ evaluate it) × AreReached rest now
+
+  abbrev pub AreAllowed : (readable : ℕ → Bool) → List (Register × Expression) → Type 0
+  AreAllowed _ [] = Unit
+  AreAllowed readable ((_, it) ∷ rest) = Allowed readable it × AreAllowed readable rest
+
   -- The registers now hold what `known` says.
   abbrev pub Knows : Known → (now : Window) → Type 0
   Knows known now = (width : Width) (n : ℕ) → get width n now ≡ evaluate (holds known width n)
@@ -155,29 +178,39 @@ drops {A} (own ∷ others) zero first rest same = (ap head same, ap tail same)
     tail (_ ∷ after) = after
 drops (_ ∷ others) (suc at) first rest same = drops others at first rest same
 
--- A free register isn't that of another local.
-free_is_apart : (code : Function) (places : Places) (to local : Local) (own width : Width) (n m : ℕ)
-    → is_free code places to (own, n) ≡ true
+-- A free register isn't another local's.
+free_is_apart : (code : Function) (places : Places) (to local : Local) (place other : Register)
+    → is_free code places to place ≡ true
     → ¬ (local ≡ to)
-    → get_or places local none ≡ some (width, m)
-    → same_register (own, n) (width, m) ≡ false
-free_is_apart code places to local own width n m free differs has_place =
-    is_apart (ltb local (length places)) refl
+    → has (get_or places local unknown) other ≡ true
+    → same_register place other ≡ false
+free_is_apart code places to local place other free differs is_its =
+    by_test (same_register place other)
+      (λ same.
+        let same_place : place ≡ other = same_place_as place other same in
+        absurd (
+          is_not_its (ltb local (length places)) refl
+            (subst⁻¹ (λ it. has (get_or places local unknown) it ≡ true) same_place is_its)))
+      λ apart. apart
   where
-    is_apart : (inside : Bool)
+    same_place_as : (one other : Register) → same_register one other ≡ true → one ≡ other
+    same_place_as (width, m) (own, n) same =
+        let (widths, numbers) = same_register_is width own m n same in
+        ap₂ (λ (a : Width) (b : ℕ). (a, b)) widths numbers
+
+    is_not_its : (inside : Bool)
         → ltb local (length places) ≡ inside
-        → same_register (own, n) (width, m) ≡ false
-    is_apart true inside =
-        let tested : (eqb local to || not (is_place (get_or places local none) (own, n))) ≡ true =
+        → ¬ (has (get_or places local unknown) place ≡ true)
+    is_not_its true inside is_place =
+        let tested : (eqb local to || not (has (get_or places local unknown) place)) ≡ true =
           of_all_below (length places)
-            (λ it. eqb it to || not (is_place (get_or places it none) (own, n))) free local
+            (λ it. eqb it to || not (has (get_or places it unknown) place)) free local
             (grind only inside) in
         let not_own : eqb local to ≡ false =
           by_test (eqb local to) (λ same. absurd (differs (grind only same))) λ other. other in
-        grind_qf only (rw (has_place, not_own) at tested)
-    is_apart false outside = absurd (
-        none-ne-some (width, m)
-          (sym (get_or-eq_default places none (grind only outside)) ∙ has_place))
+        false≢true (rw (is_place, not_own) at tested)
+    is_not_its false outside is_place =
+        false≢true (rw (get_or-eq_default places unknown (grind only outside)) at is_place)
 
 past : {A : Type 0} (list : List A) (from at : ℕ)
     → drop from list ≡ []
@@ -318,64 +351,97 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
     Keeps places to now =
         (local : Local)
         → ¬ (local ≡ to)
-        → (width : Width) (n : ℕ) → get_or places local none ≡ some (width, n)
+        → (width : Width) (n : ℕ) → has (get_or places local unknown) (width, n) ≡ true
         → get width n now ≡ get width n began
 
     keeps_on : (places : Places) (to : Local) (now : Window) (own : Width) (n value pc : ℕ)
         → is_free code places to (own, n) ≡ true
         → Keeps places to now
         → Keeps places to (put own n value (record now { pc = pc }))
-    keeps_on places to now own n value pc free keeps local differs width m has_place =
+    keeps_on places to now own n value pc free keeps local differs width m is_its =
         get_put width own m n value (record now { pc = pc })
-        ∙ rw (free_is_apart code places to local own width n m free differs has_place)
+        ∙ rw (free_is_apart code places to local (own, n) (width, m) free differs is_its)
             (get_at width m pc now)
-        ∙ keeps local differs width m has_place
+        ∙ keeps local differs width m is_its
 
-    -- The code after this puts the goal in its place, and then goes on.
+    are_reached : (known : Known) (now : Window) (targets : List (Register × Expression))
+        → Knows start.cpu.bytes began known now
+        → all (is_reached known) targets ≡ true
+        → AreReached start.cpu.bytes began targets now
+    are_reached _ _ [] _ _ = tt
+    are_reached known now (((width, n), it) ∷ rest) knows passes =
+        let (first, others) = both (is_reached known ((width, n), it)) _ passes in
+        (knows width n ∙ ap stands_for (same_is compare_expressions (holds known width n) it first),
+          are_reached known now rest knows others)
+
+    is_allowed : (it : Expression) (targets : List (Register × Expression))
+        → AreAllowed start.cpu.bytes began readable targets
+        → any (is_for it) targets ≡ true
+        → Allowed start.cpu.bytes began readable it
+    is_allowed it [] _ never = absurd (false≢true never)
+    is_allowed it ((place, wanted) ∷ rest) (first, others) passes =
+        by_test (same_by compare_expressions it wanted)
+          (λ same.
+            subst⁻¹ (Allowed start.cpu.bytes began readable)
+              (same_is compare_expressions it wanted same) first)
+          λ differs. is_allowed it rest others (rw differs at passes)
+
+    -- The code after this puts the goals in their places, and then goes on.
     pub reaches_so :
-        (places : Places) (to : Local) (width : Width) (n : ℕ) (goal : Expression)
+        (places : Places) (to : Local) (targets : List (Register × Expression))
         (next : List Instruction → Bool) (known : Known) (rest : List Instruction) (now : Window)
         (instructions : ℕ)
-        → reaches code places to (width, n) goal next known rest ≡ true
+        → reaches code places to targets next known rest ≡ true
         → Knows start.cpu.bytes began known now
         → Keeps places to now
         → drop now.pc code.body ≡ rest
-        → Allowed start.cpu.bytes began readable goal
+        → AreAllowed start.cpu.bytes began readable targets
         → ((later : Window) (after : List Instruction) (count : ℕ)
             → next after ≡ true
             → drop later.pc code.body ≡ after
-            → get width n later ≡ stands_for goal
+            → AreReached start.cpu.bytes began targets later
             → Keeps places to later
             → Reaches (ptx code) setting Goal (at later count))
         → Reaches (ptx code) setting Goal (at now instructions)
-    reaches_so _ _ _ _ _ _ _ [] _ _ never _ _ _ _ _ = absurd (false≢true never)
-    reaches_so places to width n goal next known (first ∷ rest) now instructions passes knows keeps
+    reaches_so places to targets next known [] now instructions passes knows keeps is_here _ go_on =
+        let (reached, rest) = both (all (is_reached known) targets) _ passes in
+        go_on now [] instructions rest is_here (are_reached known now targets knows reached) keeps
+    reaches_so places to targets next known (first ∷ rest) now instructions passes knows keeps
           is_here allowed go_on =
-        let (declared, wrote) = both (is_declared code first) _ passes in
         let (is_next, is_after) = drops code.body now.pc first rest is_here in
-        by_write (writes known first) (writes_so known now first knows) wrote declared is_next
-          is_after
-          λ more later count again knows_later keeps_later is_there.
-            reaches_so places to width n goal next more rest later count again knows_later
-              keeps_later is_there allowed go_on
+        let again : (more : Known) (later : Window) (count : ℕ)
+            → reaches code places to targets next more rest ≡ true
+            → Knows start.cpu.bytes began more later
+            → Keeps places to later
+            → drop later.pc code.body ≡ rest
+            → Reaches (ptx code) setting Goal (at later count) =
+          λ more later count passed knows_later keeps_later is_there.
+            reaches_so places to targets next more rest later count passed knows_later keeps_later
+              is_there allowed go_on in
+        by_test (all (is_reached known) targets)
+          (λ done.
+            go_on now (first ∷ rest) instructions (rw done at passes) is_here
+              (are_reached known now targets knows done) keeps)
+          λ not_done.
+            let (declared, wrote) = both (is_declared code first) _ (rw not_done at passes) in
+            by_write (writes known first) (writes_so known now first knows) wrote declared is_next
+              is_after again
       where
-        by_write : (write : Option ((Width × ℕ) × Expression))
+        by_write : (write : Option (Register × Expression))
             → Writes known now first write
             → (elim write [
               | none ↦ false
               | some (place, it) ↦
-                  let is_goal = same_by compare_expressions it goal in
                   is_free code places to place
-                  && cond (same_register place (width, n) && is_goal) (next rest) (
-                      (is_total it || is_goal)
-                      && reaches code places to (width, n) goal next ((place, it) ∷ known) rest)
+                  && (is_total it || any (is_for it) targets)
+                  && reaches code places to targets next ((place, it) ∷ known) rest
             ])
               ≡ true
             → is_declared code first ≡ true
             → get_elem? code.body now.pc ≡ some first
             → drop (suc now.pc) code.body ≡ rest
             → ((more : Known) (later : Window) (count : ℕ)
-                → reaches code places to (width, n) goal next more rest ≡ true
+                → reaches code places to targets next more rest ≡ true
                 → Knows start.cpu.bytes began more later
                 → Keeps places to later
                 → drop later.pc code.body ≡ rest
@@ -385,42 +451,18 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
         by_write (some ((own, m), it)) (value, is_it, runs) passes' declared is_next is_after
               again =
             let next_one : Window = record now { pc = suc now.pc } in
-            let later : Window = put own m value next_one in
-            let is_goal = same_by compare_expressions it goal in
-            let (free, tested) = both (is_free code places to (own, m)) _ passes' in
-            let is_there : drop later.pc code.body ≡ rest =
-              ap (λ pc. drop pc code.body) (put_pc own m value next_one) ∙ is_after in
-            let keeps_later = keeps_on places to now own m value (suc now.pc) free keeps in
-            let knows_next : Knows start.cpu.bytes began known next_one =
-              λ w k. get_at w k (suc now.pc) now ∙ knows w k in
-            let knows_later =
-              knows_more start.cpu.bytes began known next_one own m value it knows_next is_it in
-            let go_again : ((is_total it || is_goal)
-                    && reaches code places to (width, n) goal next (((own, m), it) ∷ known) rest)
-                  ≡ true
-                → Reaches (ptx code) setting Goal (at now instructions) =
-              λ passed.
-                let (may, more) = both (is_total it || is_goal) _ passed in
-                runs instructions
-                  (by_test (is_total it) (total_is_allowed start.cpu.bytes began readable it)
-                    λ partial.
-                      subst⁻¹ (Allowed start.cpu.bytes began readable)
-                        (same_is compare_expressions it goal (grind_qf only (may, partial)))
-                        allowed)
-                  declared is_next
-                  (again (((own, m), it) ∷ known) later (suc instructions) more knows_later
-                    keeps_later is_there) in
-            by_test (same_register (own, m) (width, n) && is_goal)
-              (λ done.
-                let (there, equal) = both (same_register (own, m) (width, n)) is_goal done in
-                let same_it = same_is compare_expressions it goal equal in
-                runs instructions (subst⁻¹ (Allowed start.cpu.bytes began readable) same_it allowed)
-                  declared is_next
-                  (go_on later rest (suc instructions) (rw done at tested) is_there
-                    (get_put width own n m value next_one
-                      ∙ rw there (is_it ∙ ap stands_for same_it))
-                    keeps_later))
-              λ not_done. go_again (rw not_done at tested)
+            let may : Bool = is_total it || any (is_for it) targets in
+            let (two, more) = both (is_free code places to (own, m) && may) _ passes' in
+            let (free, is_fine) = both (is_free code places to (own, m)) may two in
+            runs instructions
+              (by_test (is_total it) (total_is_allowed start.cpu.bytes began readable it)
+                λ partial. is_allowed it targets allowed (rw partial at is_fine))
+              declared is_next
+              (again (((own, m), it) ∷ known) (put own m value next_one) (suc instructions) more
+                (knows_more start.cpu.bytes began known next_one own m value it
+                  (λ w k. get_at w k (suc now.pc) now ∙ knows w k) is_it)
+                (keeps_on places to now own m value (suc now.pc) free keeps)
+                (ap (λ pc. drop pc code.body) (put_pc own m value next_one) ∙ is_after))
 
     -- ## Code for a return
 
@@ -536,9 +578,9 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
     HasLoaded places index now =
         (local : ℕ)
         → local < index
-        → (width own : Width) (n : ℕ) → get_elem? code.parameters local ≡ some width
-        → get_or places local none ≡ some (own, n)
-        → (own ≡ width) × (get own n now ≡ began.parameters local % 2 ^ bits own)
+        → (width : Width) → get_elem? code.parameters local ≡ some width
+        → (n : ℕ) × (get_or places local unknown ≡ single (width, n))
+          × (get width n now ≡ began.parameters local % 2 ^ bits width)
 
     pub enters_so :
         (places : Places) (next : List Instruction → Bool) (index : ℕ) (widths : List Width)
@@ -556,13 +598,13 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
         → Reaches (ptx code) setting Goal (at now instructions)
     enters_so places next index [] rest now instructions passes no_more same has_loaded is_here
           go_on =
-        go_on now rest instructions passes is_here λ local inside width own n has_width has_place.
+        go_on now rest instructions passes is_here λ local inside width has_width.
           has_loaded local
             (by_test (ltb local index) (λ less. grind only less)
               λ more. absurd (
                 none-ne-some width
                   (sym (past code.parameters index local no_more (grind only more)) ∙ has_width)))
-            width own n has_width has_place
+            width has_width
     enters_so places next index (width ∷ widths) rest now instructions passes are_left same
           has_loaded is_here go_on =
         by_first rest passes is_here λ later rest' passes' same' loaded_more is_there.
@@ -587,7 +629,7 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
             let later : Window = put own to value next_one in
             let e : Bool = enters code places (suc index) widths next rest' in
             let d : Bool = is_free code places index (own, to) in
-            let c : Bool = is_place (get_or places index none) (own, to) in
+            let c : Bool = is_one (get_or places index unknown) (own, to) in
             let a : Bool = is_declared code first in
             let b : Bool = eqb_Width own width in
             let (five, more) = both (a && b && eqb parameter index && c && d) e passes' in
@@ -598,39 +640,39 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
             let (is_next, is_after) = drops code.body now.pc first rest' is_here' in
             executes (at now instructions) first is_next declared tt tt (
               again later rest' more (put_parameters own to value next_one ∙ same)
-                (λ local inside width' own' n has_width has_place.
+                (λ local inside width' has_width.
                   by_equality local index
                     (λ is_this.
-                      let there : same_register (own, to) (own', n) ≡ true =
-                        sym (
-                          ap (λ it. is_place it (own, to))
-                            (ap (λ at. get_or places at none) (sym is_this) ∙ has_place))
-                        ∙ is_there in
-                      let same_own = (same_register_is own own' to n there).0 in
                       let at_index : get_elem? code.parameters index ≡ some width =
                         (drops code.parameters index width widths are_left).0 in
-                      let same_widths : width ≡ width' =
-                        some-injective width width' (
-                          sym at_index
-                          ∙ ap (get_elem? code.parameters) (sym is_this)
-                          ∙ has_width) in
+                      let same_widths : own ≡ width' =
+                        same_width own width right_width
+                        ∙ some-injective width width' (
+                            sym at_index
+                            ∙ ap (get_elem? code.parameters) (sym is_this)
+                            ∙ has_width) in
                       let is_parameter : parameter ≡ local =
                         omega (is_this, (eqb-eq-true_iff parameter index).0 right_index) in
-                      (sym same_own ∙ same_width own width right_width ∙ same_widths,
-                        get_put own' own n to value next_one
-                          ∙ rw there refl
-                          ∙ ap₂ (λ number own_width. number % 2 ^ bits own_width)
-                              (ap (λ all. all parameter) same ∙ ap began.parameters is_parameter)
-                              same_own))
+                      subst
+                        (λ it.
+                          (n : ℕ) × (get_or places local unknown ≡ single (it, n))
+                          × (get it n later ≡ began.parameters local % 2 ^ bits it))
+                        same_widths (to,
+                          ap (λ at. get_or places at unknown) is_this
+                            ∙ is_one_so (get_or places index unknown) own to is_there,
+                          get_put own own to to value next_one
+                            ∙ rw (is_same_register own to) refl
+                            ∙ ap (λ number. number % 2 ^ bits own)
+                                (ap (λ all. all parameter) same
+                                  ∙ ap began.parameters is_parameter)))
                     λ is_other.
-                      let (same_width', same_value) =
-                        has_loaded local omega width' own' n has_width has_place in
-                      (same_width',
-                        get_put own' own n to value next_one
+                      let (n, has_place, same_value) = has_loaded local omega width' has_width in
+                      (n, has_place,
+                        get_put width' own n to value next_one
                           ∙ rw
-                              (free_is_apart code places index local own own' to n free is_other
-                                has_place)
-                              (get_at own' n (suc now.pc) now)
+                              (free_is_apart code places index local (own, to) (width', n) free
+                                is_other (rw has_place (is_same_register width' n)))
+                              (get_at width' n (suc now.pc) now)
                           ∙ same_value))
                 (ap (λ pc. drop pc code.body) (put_pc own to value next_one) ∙ is_after))
         by_first (ld _ _ _ _ ∷ _) never _ _ = absurd (false≢true never)

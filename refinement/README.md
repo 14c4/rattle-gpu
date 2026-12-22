@@ -1,8 +1,8 @@
 # The PTX of small kernels does what their MIR says
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
-that proves that function, for six kernels so far: `kernels/double` and the five of `kernels/integers`. Nobody writes
-anything by hand for a kernel. `scripts/check.sh` checks all of it. EVIDENCE.md, E23, has the results.
+that proves that function, for seven kernels so far: `kernels/double`, the five of `kernels/integers` and `kernels/structs`. Nobody writes
+anything by hand for a kernel. `scripts/check.sh` checks all of it. EVIDENCE.md, E23 and E29, has the results.
 
 ## What a proof says
 
@@ -20,10 +20,10 @@ as on a bad pointer or an overflow, the theorem promises nothing. The verdict ru
 ## How it works
 
 `src/Checker.antt` is a small program that takes MIR and PTX and says yes or no. It runs the PTX with unknown numbers, and
-asks of each MIR statement that the code puts the right expression in the right register, and disturbs no other local.
+asks of each MIR statement that the code puts the right expression in the right register, or one in each register of a struct, and disturbs no other local.
 `src/Accepted.antt` proves, once for all functions, that a yes means `Implements`.
 
-So a kernel's own file is short: the instructions as a term, the register of each MIR local, and one line that has AnTT
+So a kernel's own file is short: the instructions as a term, the registers of each MIR local, and one line that has AnTT
 run the checker. rattle-ptx writes it, and doesn't have to be trusted for it. A wrong term doesn't print as the `.ptx` file,
 and with a wrong register or a wrong instruction the checker says no.
 
@@ -38,10 +38,11 @@ calls. Both sides give 43.
 
 Functions with one or more parameters and a result that are `u32`, `u64` or pointers, and a body of assignments and a
 `return`: moves, `u32` to `u64`, 32-bit and 64-bit loads through a pointer or of a struct's field, and `+`, `*`, `/` on
-`u64` and `%`, `>>`, `&`, `^` on `u32`. rattle-ptx refuses to write a proof for a function with any other instruction.
+`u64` and `%`, `>>`, `&`, `^` on `u32`. A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
+take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: calls, branches, loops, stores, `.local` frames, floats, narrower or signed integers, and structs inside structs or with generic
-arguments.
+Not covered: calls, branches, loops, stores, `.local` frames, floats, narrower or signed integers, `u128`, enums, a load of a whole struct, and a
+struct as a parameter or result, which comes with calls.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
 `Checker`, `Meaning` (one arithmetic lemma, which a tactic has proved so far), and the tables of `rattle-ptx/src/proof.rs` and
@@ -85,7 +86,7 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 |---|---|
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Code.antt` | When the code runs, the registers get what the checker's expressions stand for |
-| `src/Structs.antt` | A struct of numbers lies in memory in the same way in every program that declares it |
+| `src/Types.antt` | What upstream computes of types and their layouts with the declarations of one file, it computes in every program that has those. So the checker runs upstream's own layout on the file |
 | `src/Meaning.antt` | What upstream's semantics of MIR says of each assignment that the checker takes |
 | `src/Sound.antt` | The two side by side, for a whole body |
 | `src/Accepted.antt` | The theorem: from a call's start to its return |

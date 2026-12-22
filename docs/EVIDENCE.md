@@ -954,3 +954,40 @@ ALL 47 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E29. Proofs with structs in registers (M8)
+
+Since M3 a small struct has one register for each scalar, and the checker of E23 knew only one register for each local. Now a local
+has a tree of them, and one MIR statement may set several. `kernels/structs` is the test. `mirror` makes a struct, makes another from its
+fields, puts both in a third, copies that, and takes it apart again. rattle-ptx writes its proof as it does for the others, and
+AnTT accepts it: proven, with no axioms. Nobody wrote anything for it by hand.
+
+- **The PTX model is the same.** `Syntax`, `Text` and `Machine` haven't changed. In `Statement`, the theorem now asks
+  that the program let types nest 32 deep, from 1 before. `tests/refinement/run.py` checks that in the file of MIR.
+- **The six earlier kernels** have the same PTX, and still pass.
+- **The theorem behind the proofs** is 333 declarations, with no axioms and no holes.
+
+**Broken on purpose,** as in E23. The checker refuses all 356 changed instructions of `mirror` that change what it gives in the
+simulator, and all 522 changed bytes of its MIR. Another 76 changed instructions give the same results on the test's 12 inputs. A copy
+of a struct leaves its numbers in two places, so many of those read the same number elsewhere.
+
+At first the checker accepted 10 of the changed bytes. Each made the MIR build a struct of another type than its local's. That is undefined in
+MIR, so the theorem was still true, with nothing to prove. The checker now compares the two types and refuses.
+
+**Checking time grows about in proportion to a function's size.** For a function that makes, copies and takes apart structs again and
+again, one run each on 4 cores, with the libraries checked before:
+
+| Instructions | Locals | AnTT |
+|---|---|---|
+| 24 | 21 | 0.5 s |
+| 108 | 63 | 0.4 s |
+| 204 | 111 | 0.6 s |
+| 396 | 207 | 0.7 s |
+| 780 | 399 | 1.0 s |
+
+About 0.4 s of each is AnTT starting. These functions were generated for the measurement and aren't in the repository.
+
+**Not covered:** a struct that a function takes or gives, a load of a whole struct, enums and `u128`. The simulator gives the CPU's bytes for
+`mirror` at 1,024 indices, and ptxas accepts it. It hasn't run on a GPU.
+
+Rerun: `scripts/check.sh`, whose last lines have these results

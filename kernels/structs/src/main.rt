@@ -1,0 +1,37 @@
+//! Small map kernels with structs that rattle-ptx keeps in registers, for the proofs that it writes (refinement/).
+//! They have no branches and no calls.
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub across: u64,
+    pub up: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub from: Point,
+    pub to: Point,
+}
+
+#[derive(Clone, Copy)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A point, the same one with its numbers exchanged, and a struct of both, whose fields then make the result.
+#[total]
+pub fn mirror(context: &Size, index: u32) -> u64
+    ensures { result ≡ context.now.width * index + context.now.height }
+{
+    let from = Point { across: context.width as u64, up: index as u64 };
+    let to = Point { across: from.up, up: context.height as u64 };
+    let segment = Segment { from, to };
+    // Reading through two fields at once would put the local in memory.
+    let Segment { from, to } = segment;
+    from.across * to.across + to.up
+}
+
+fn main() -> u8 {
+    if mirror(&Size { width: 2, height: 1 }, 21) == 43 { 0 } else { 1 }
+}

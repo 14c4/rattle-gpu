@@ -1,50 +1,57 @@
 -- What the checker finds about MIR is what upstream's semantics says: an assignment either is undefined,
--- or gives the number that the checker's expression stands for.
+-- or gives the value that the checker's expressions stand for.
 
 use Prim.Native.Nat
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
-from RattleDenotation.Context use Action, Context, has_type, performs, with_layout
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Context use Action, Context, concrete, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action, run_rvalue
 from RattleDenotation.Expressions use
-    Locals, evaluate, gives_in, offset_by, read, read_as, scalar_value
+    Locals, evaluate, gives_in, needed_align, offset_by, read, read_as, scalar_value, with_field,
+    with_place
 from RattleDenotation.Operations use on_memory
 from RattleDenotation.Tables use late_method
 from RattleFunction.Proofs.Blocks use by_test
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, read_digits
+from RattleLanguage.Layout use layout_of, shape_of
 from RattleLanguage.MemoryOp use load
 use RattleLanguage.Operators
-from RattleLanguage.Options use bind, is_some, only_if
+from RattleLanguage.Options use bind, is_some, only_if, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 use RattleLanguage.Syntax
-from RattleLanguage.Syntax use Local, Operand, Rvalue, Term, Ty, TypeDefinition, TypeId, u32, u64
+from RattleLanguage.Syntax use
+    IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, u32, u64
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Declarations, Environment, instance_of, lookup, no_args, scalar
-from RattleLanguage.Value use Pointer, Provenance, Value, eqb_IntTy, from_bits, int, ptr
+    Concrete, Declarations, Environment, concrete_type, scalar, variants_of
+from RattleLanguage.Value use
+    Pointer, Provenance, Value, Values, aggregate, eqb_IntTy, from_bits, from_values, int,
+    next_value, no_values, ptr, to_values
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Goal, Places, Sized, computed, find_field, gives, held, loads, meant_by, number,
-    width_of_type
+    Expression, Goal, Places, Register, Sized, Tree, Trees, all_held_in, all_targets_of, computed,
+    gives, held, held_in, integer_of, loads, meant_by, next_tree, no_trees, number, single, struct,
+    targets_of, tree_at, unknown, width_of_concrete, width_of_type
 use RattlePtx.Code
 from RattlePtx.Code use both, get_is_small, same_is, same_width
 from RattlePtx.Machine use IsDefined, Window, apply, bits, bytes_in, eqb_Width, get
-from RattlePtx.Structs use field_is_plain, finds_field, int_type, sized_type
+from RattlePtx.Statement use depth
 from RattlePtx.Syntax use
     Operation, Width, add_u64, and_b32, b32, b64, div_u64, mul_lo_u64, rem_u32, shr_u32, width_of,
     xor_b32
+from RattlePtx.Types use declaring, layouts_so, shapes_so, variants_so
 from RattleTrees.Node use fault, op
 from RattleTrees.Tree use node, pure
 from native.Bits use bit_and-le_left, bit_xor-lt-two-pow
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or
-from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
--- How a register holds a value. The locals that the checker follows have no others.
+-- How a register holds a scalar. The locals that the checker follows have no others.
 abbrev pub Is : (IsPublic : Provenance → Type 0) → Width → Value → ℕ → Type 0
 Is _ b32 value n = value ≡ int u32 (pos n)
 Is IsPublic b64 value n =
@@ -52,6 +59,61 @@ Is IsPublic b64 value n =
     ⊎ ((pointer : Pointer) × (value ≡ ptr pointer)
         × (pointer.address ≡ n)
         × IsPublic pointer.provenance)
+
+-- How numbers stand for a value: one for each of its scalars.
+mod _ (IsPublic : Provenance → Type 0) {A : Type 0} (stands_for : Width → A → ℕ) where
+  abbrev mutual
+    pub Stands : Tree (Width × A) → Value → Type 0
+    Stands unknown _ = Unit
+    Stands (single (width, it)) value = Is IsPublic width value (stands_for width it)
+    Stands (struct variant fields) (aggregate _ own values) =
+        (own ≡ variant) × AllStand fields values
+    Stands (struct _ _) _ = ⊥
+
+    pub AllStand : Trees (Width × A) → Values → Type 0
+    AllStand no_trees no_values = Unit
+    AllStand (next_tree first rest) (next_value value values) =
+        Stands first value × AllStand rest values
+    AllStand _ _ = ⊥
+
+-- Registers that keep their numbers still have the value.
+mod _ (IsPublic : Provenance → Type 0) (before later : Window) where
+  mutual
+    pub still_has : (place : Tree Register) (value : Value)
+        → ((width : Width) (n : ℕ)
+            → Checker.has place (width, n) ≡ true
+            → get width n later ≡ get width n before)
+        → Stands IsPublic (λ width n. get width n before) place value
+        → Stands IsPublic (λ width n. get width n later) place value
+    still_has unknown _ _ _ = tt
+    still_has (single (width, n)) value keeps stands =
+        subst⁻¹ (Is IsPublic width value) (keeps width n (Code.is_same_register width n)) stands
+    still_has (struct _ fields) (aggregate _ _ values) keeps (same, stand) =
+        (same, still_have fields values keeps stand)
+    still_has (struct _ _) Value.unit _ never = absurd never
+    still_has (struct _ _) (Value.bool _) _ never = absurd never
+    still_has (struct _ _) (int _ _) _ never = absurd never
+    still_has (struct _ _) (Value.float _ _) _ never = absurd never
+    still_has (struct _ _) (Value.maybe_nan _ _) _ never = absurd never
+    still_has (struct _ _) (ptr _) _ never = absurd never
+    still_has (struct _ _) (Value.any_bytes _ _) _ never = absurd never
+
+    still_have : (places : Trees Register) (values : Values)
+        → ((width : Width) (n : ℕ)
+            → Checker.have places (width, n) ≡ true
+            → get width n later ≡ get width n before)
+        → AllStand IsPublic (λ width n. get width n before) places values
+        → AllStand IsPublic (λ width n. get width n later) places values
+    still_have no_trees no_values _ _ = tt
+    still_have (next_tree first rest) (next_value value values) keeps (here, there) =
+        (still_has first value (λ width n is_its. keeps width n (rw is_its refl)) here,
+          still_have rest values
+            (λ width n is_its. keeps width n (
+              by_test (Checker.has first (width, n)) (λ yes_it. rw yes_it refl)
+                λ no_it. rw no_it is_its))
+            there)
+    still_have no_trees (next_value _ _) _ never = absurd never
+    still_have (next_tree _ _) no_values _ never = absurd never
 
 -- ## Arithmetic
 
@@ -97,7 +159,7 @@ is_strict shr_u32 = refl
 is_strict and_b32 = refl
 is_strict xor_b32 = refl
 
-has_operand_type : (o : Operation) → (meant_by o).1 ≡ Ty.int (type_of (width_of o))
+has_operand_type : (o : Operation) → (meant_by o).1 ≡ type_of (width_of o)
 has_operand_type add_u64 = refl
 has_operand_type mul_lo_u64 = refl
 has_operand_type div_u64 = refl
@@ -110,15 +172,235 @@ nothing : {A B : Type 0} (first : Option A) → bind {B = B} first (λ _. none) 
 nothing (some _) = refl
 nothing none = refl
 
--- ## Operands and pure assignments
+-- ## Expressions
 
-mod _ (declarations : Declarations) (environment : Environment)
+mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window) where
+  abbrev pub stands_for : Width → Expression → ℕ
+  stands_for _ = Code.evaluate bytes window
+
+  abbrev pub in_register : (now : Window) → Width → ℕ → ℕ
+  in_register now width n = get width n now
+
+  -- Each expression has a number of its width, and code may always compute it.
+  abbrev mutual
+    pub AreTotal : Tree Sized → Type 0
+    AreTotal unknown = Unit
+    AreTotal (single (width, it)) =
+        (stands_for width it < 2 ^ bits width) × (Checker.is_total it ≡ true)
+    AreTotal (struct _ fields) = AllTotal fields
+
+    pub AllTotal : Trees Sized → Type 0
+    AllTotal no_trees = Unit
+    AllTotal (next_tree first rest) = AreTotal first × AllTotal rest
+
+  mod _ (readable : ℕ → Bool) where
+    abbrev mutual
+      pub AreAllowed : Tree Sized → Type 0
+      AreAllowed unknown = Unit
+      AreAllowed (single (_, it)) = Code.Allowed bytes window readable it
+      AreAllowed (struct _ fields) = AllAllowed fields
+
+      pub AllAllowed : Trees Sized → Type 0
+      AllAllowed no_trees = Unit
+      AllAllowed (next_tree first rest) = AreAllowed first × AllAllowed rest
+
+    mutual
+      pub total_so : (tree : Tree Sized) → AreTotal tree → AreAllowed tree
+      total_so unknown _ = tt
+      total_so (single (_, it)) (_, total) = Code.total_is_allowed bytes window readable it total
+      total_so (struct _ fields) total = all_total_so fields total
+
+      all_total_so : (trees : Trees Sized) → AllTotal trees → AllAllowed trees
+      all_total_so no_trees _ = tt
+      all_total_so (next_tree first rest) (here, there) =
+          (total_so first here, all_total_so rest there)
+
+    joins : (first rest : List (Register × Expression))
+        → Code.AreAllowed bytes window readable first
+        → Code.AreAllowed bytes window readable rest
+        → Code.AreAllowed bytes window readable (first ++ rest)
+    joins [] _ _ rest = rest
+    joins (_ ∷ others) rest (here, there) after = (here, joins others rest there after)
+
+    mutual
+      pub targets_allowed :
+          (place : Tree Register) (tree : Tree Sized) (targets : List (Register × Expression))
+          → targets_of place tree ≡ some targets
+          → AreAllowed tree
+          → Code.AreAllowed bytes window readable targets
+      targets_allowed unknown _ targets same _ =
+          subst (Code.AreAllowed bytes window readable) (some-injective [] targets same) tt
+      targets_allowed (single (width, n)) (single (own, it)) targets same allowed =
+          subst (Code.AreAllowed bytes window readable)
+            (only_if_found (eqb_Width width own) [ ((width, n), it) ] same).1 (allowed, tt)
+      targets_allowed (struct variant fields) (struct own values) targets same allowed =
+          let (found, is_found, are_targets) =
+            bind_found (only_if (eqb variant own) values) (all_targets_of fields) same in
+          let (_, is_it) = only_if_found (eqb variant own) values is_found in
+          all_targets_allowed fields values targets (ap (all_targets_of fields) is_it ∙ are_targets)
+            allowed
+      targets_allowed (single _) unknown targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (single _) (struct _ _) targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (struct _ _) unknown targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (struct _ _) (single _) targets never _ = absurd (none-ne-some targets never)
+
+      all_targets_allowed :
+          (places : Trees Register) (trees : Trees Sized) (targets : List (Register × Expression))
+          → all_targets_of places trees ≡ some targets
+          → AllAllowed trees
+          → Code.AreAllowed bytes window readable targets
+      all_targets_allowed no_trees no_trees targets same _ =
+          subst (Code.AreAllowed bytes window readable) (some-injective [] targets same) tt
+      all_targets_allowed (next_tree first rest) (next_tree value values) targets same (a, b) =
+          let (here, is_here, more) = bind_found (targets_of first value) _ same in
+          let (there, is_there, joined) =
+            bind_found (all_targets_of rest values) (λ there. some (here ++ there)) more in
+          subst (Code.AreAllowed bytes window readable)
+            (some-injective (here ++ there) targets joined)
+            (joins here there (targets_allowed first value here is_here a)
+              (all_targets_allowed rest values there is_there b))
+      all_targets_allowed no_trees (next_tree _ _) targets never _ =
+          absurd (none-ne-some targets never)
+      all_targets_allowed (next_tree _ _) no_trees targets never _ =
+          absurd (none-ne-some targets never)
+
+  splits : (now : Window) (first rest : List (Register × Expression))
+      → Code.AreReached bytes window (first ++ rest) now
+      → Code.AreReached bytes window first now × Code.AreReached bytes window rest now
+  splits now [] rest reached = (tt, reached)
+  splits now (_ ∷ others) rest (here, there) =
+      let (mine, after) = splits now others rest there in ((here, mine), after)
+
+  -- Once its registers hold the expressions, a local has the value that these stand for.
+  mutual
+    pub has_value :
+        (now : Window) (place : Tree Register) (tree : Tree Sized) (value : Value)
+        (targets : List (Register × Expression))
+        → targets_of place tree ≡ some targets
+        → Code.AreReached bytes window targets now
+        → Stands IsPublic stands_for tree value
+        → Stands IsPublic (in_register now) place value
+    has_value _ unknown _ _ _ _ _ _ = tt
+    has_value now (single (width, n)) (single (own, it)) value targets same reached stands =
+        let (alike, is_it) = only_if_found (eqb_Width width own) [ ((width, n), it) ] same in
+        let (holds, _) = subst⁻¹ (λ all. Code.AreReached bytes window all now) is_it reached in
+        subst⁻¹ (Is IsPublic width value) holds (
+          subst⁻¹ (λ any_width. Is IsPublic any_width value (stands_for own it))
+            (same_width width own alike) stands)
+    has_value now (struct variant fields) (struct own trees) (aggregate _ actual values) targets
+          same reached (is_own, stand) =
+        let (found, is_found, are_targets) =
+          bind_found (only_if (eqb variant own) trees) (all_targets_of fields) same in
+        let (alike, is_it) = only_if_found (eqb variant own) trees is_found in
+        (is_own ∙ grind only alike,
+          have_values now fields trees values targets
+            (ap (all_targets_of fields) is_it ∙ are_targets) reached stand)
+    has_value _ (struct _ _) (struct _ _) Value.unit _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (Value.bool _) _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (int _ _) _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (Value.float _ _) _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (Value.maybe_nan _ _) _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (ptr _) _ _ _ never = absurd never
+    has_value _ (struct _ _) (struct _ _) (Value.any_bytes _ _) _ _ _ never = absurd never
+    has_value _ (single _) unknown _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (single _) (struct _ _) _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (struct _ _) unknown _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (struct _ _) (single _) _ targets never _ _ = absurd (none-ne-some targets never)
+
+    have_values :
+        (now : Window) (places : Trees Register) (trees : Trees Sized) (values : Values)
+        (targets : List (Register × Expression))
+        → all_targets_of places trees ≡ some targets
+        → Code.AreReached bytes window targets now
+        → AllStand IsPublic stands_for trees values
+        → AllStand IsPublic (in_register now) places values
+    have_values _ no_trees no_trees no_values _ _ _ _ = tt
+    have_values now (next_tree place places) (next_tree tree trees) (next_value value values)
+          targets same reached (first, rest) =
+        let (here, is_here, more) = bind_found (targets_of place tree) _ same in
+        let (there, is_there, joined) =
+          bind_found (all_targets_of places trees) (λ there. some (here ++ there)) more in
+        let (mine, after) = splits now here there (
+          subst⁻¹ (λ all. Code.AreReached bytes window all now)
+            (some-injective (here ++ there) targets joined) reached) in
+        (has_value now place tree value here is_here mine first,
+          have_values now places trees values there is_there after rest)
+    have_values _ no_trees no_trees (next_value _ _) _ _ _ never = absurd never
+    have_values _ (next_tree _ _) (next_tree _ _) no_values _ _ _ never = absurd never
+    have_values _ no_trees (next_tree _ _) _ targets never _ _ = absurd (none-ne-some targets never)
+    have_values _ (next_tree _ _) no_trees _ targets never _ _ = absurd (none-ne-some targets never)
+
+  mutual
+    pub was_held : (place : Tree Register) (value : Value)
+        → Stands IsPublic (in_register window) place value
+        → Stands IsPublic stands_for (held_in place) value
+    was_held unknown _ _ = tt
+    was_held (single _) _ stands = stands
+    was_held (struct _ fields) (aggregate _ _ values) (same, stand) =
+        (same, were_held fields values stand)
+    was_held (struct _ _) Value.unit never = absurd never
+    was_held (struct _ _) (Value.bool _) never = absurd never
+    was_held (struct _ _) (int _ _) never = absurd never
+    was_held (struct _ _) (Value.float _ _) never = absurd never
+    was_held (struct _ _) (Value.maybe_nan _ _) never = absurd never
+    was_held (struct _ _) (ptr _) never = absurd never
+    was_held (struct _ _) (Value.any_bytes _ _) never = absurd never
+
+    were_held : (places : Trees Register) (values : Values)
+        → AllStand IsPublic (in_register window) places values
+        → AllStand IsPublic stands_for (all_held_in places) values
+    were_held no_trees no_values _ = tt
+    were_held (next_tree first rest) (next_value value values) (here, there) =
+        (was_held first value here, were_held rest values there)
+    were_held no_trees (next_value _ _) never = absurd never
+    were_held (next_tree _ _) no_values never = absurd never
+
+  mutual
+    held_is_total : (place : Tree Register) → AreTotal (held_in place)
+    held_is_total unknown = tt
+    held_is_total (single (width, n)) = (get_is_small width n window, refl)
+    held_is_total (struct _ fields) = held_are_total fields
+
+    held_are_total : (places : Trees Register) → AllTotal (all_held_in places)
+    held_are_total no_trees = tt
+    held_are_total (next_tree first rest) = (held_is_total first, held_are_total rest)
+
+  -- A field of a value.
+  item : (trees : Trees Sized) (values : Values) (index : ℕ) (tree : Tree Sized)
+      → tree_at trees index ≡ some tree
+      → AllStand IsPublic stands_for trees values
+      → AllTotal trees
+      → (value : Value) × (get_elem? (from_values values) index ≡ some value)
+        × Stands IsPublic stands_for tree value
+        × AreTotal tree
+  item no_trees _ _ tree never _ _ = absurd (none-ne-some tree never)
+  item (next_tree _ _) no_values _ _ _ never _ = absurd never
+  item (next_tree first _) (next_value value _) zero tree same (stands, _) (total, _) =
+      let is_first = some-injective first tree same in
+      (value, refl, subst (λ it. Stands IsPublic stands_for it value) is_first stands,
+        subst AreTotal is_first total)
+  item (next_tree _ rest) (next_value _ values) (suc index) tree same (_, stand) (_, total) =
+      item rest values index tree same stand total
+
+-- ## Assignments
+
+abbrev pub int_type : Width → Concrete
+int_type width = scalar (Ty.int (type_of width))
+
+sized_concrete :
+    (type : Concrete) (width : Width) → width_of_concrete type ≡ some width → type ≡ int_type width
+sized_concrete (scalar (Ty.int u32)) width same = ap int_type (some-injective b32 width same)
+sized_concrete (scalar (Ty.int u64)) width same = ap int_type (some-injective b64 width same)
+sized_concrete _ width never = absurd (none-ne-some width never)
+
+mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
+    (knows_types : (id : TypeId) (definition : TypeDefinition)
+      → types id ≡ some definition
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) (environment : Environment)
     (IsPublic : Provenance → Type 0) where
   abbrev pub context : Context
-  context = record {
-    declarations = record declarations { target = x86_64 };
-    environment = environment;
-  }
+  context = record { declarations = record given { target = x86_64 }; environment = environment }
 
   typed : (width : Width) (n : ℕ)
       → n < 2 ^ bits width
@@ -126,81 +408,197 @@ mod _ (declarations : Declarations) (environment : Environment)
   typed b32 n small = grind_qf only small
   typed b64 n small = grind_qf only small
 
-  -- Each local with a register has its value there.
+  -- Each local with registers has its value there.
   abbrev pub Holds : Places → Locals → Window → Type 0
   Holds places locals window =
       (local : Local) (value : Value)
       → locals local ≡ some value
-      → (width : Width) (n : ℕ) → get_or places local none ≡ some (width, n)
-      → Is IsPublic width value (get width n window)
+      → Stands IsPublic (λ width n. get width n window) (get_or places local unknown) value
 
-  mod _ (types : TypeId → Option TypeDefinition) (terms : List Term) (places : Places)
-      (locals : Locals) (bytes : ℕ → ℕ) (window : Window) (holding : Holds places locals window)
-      (knows_types : (id : TypeId) (definition : TypeDefinition)
-        → types id ≡ some definition
-        → declarations.types id ≡ some definition)
-      (depth : ℕ) (has_depth : declarations.limits.max_type_depth ≡ suc depth)
-      (knows_terms : (index : ℕ) (id : TypeId)
-        → get_elem? terms index ≡ some (Syntax.named_term id [])
-        → lookup environment index ≡ some (instance_of id no_args)) where
-    abbrev stands_for : Expression → ℕ
-    stands_for = Code.evaluate bytes window
+  mod _ (places : Places) (locals : Locals) (bytes : ℕ → ℕ) (window : Window)
+      (holding : Holds places locals window) where
+    abbrev number_of : Expression → ℕ
+    number_of = Code.evaluate bytes window
 
-    abbrev pub Gives : Option Value → Width → Expression → Type 0
-    Gives found width it =
+    abbrev StandsFor : Tree Sized → Value → Type 0
+    StandsFor = Stands IsPublic (stands_for IsPublic bytes window)
+
+    abbrev pub Gives : Option Value → Tree Sized → Type 0
+    Gives found tree =
         (found ≡ none)
         ⊎ ((value : Value) × (found ≡ some value)
-            × Is IsPublic width value (stands_for it)
-            × (stands_for it < 2 ^ bits width)
-            × (Checker.is_total it ≡ true))
+            × StandsFor tree value
+            × AreTotal IsPublic bytes window tree)
 
-    copies : (local : Local) (width : Width) (n : ℕ) (found : Option Value)
+    abbrev pub GivesScalar : Option Value → Width → Expression → Type 0
+    GivesScalar found width it = Gives found (single (width, it))
+
+    copies : (local : Local) (found : Option Value)
         → locals local ≡ found
-        → get_or places local none ≡ some (width, n)
-        → Gives found width (held width n)
-    copies _ _ _ none _ _ = inl refl
-    copies local width n (some value) is_found has_place = inr (value, refl,
-        holding local value is_found width n has_place, get_is_small width n window, refl)
+        → Gives found (held_in (get_or places local unknown))
+    copies _ none _ = inl refl
+    copies local (some value) is_found =
+        let place = get_or places local unknown in
+        inr (value, refl, was_held IsPublic bytes window place value (holding local value is_found),
+          held_is_total IsPublic bytes window place)
 
-    abbrev IsConstant : Ty → ℕ → Option Width → Type 0
-    IsConstant type n (some width) =
-        ltb n (2 ^ bits width) ≡ true → Gives (scalar_value context type n) width (number n)
-    IsConstant _ _ none = Unit
+    gives_something : (found : Option Value) → Gives found unknown
+    gives_something none = inl refl
+    gives_something (some value) = inr (value, refl, tt, tt)
 
-    constant_so : (type : Ty) (n : ℕ) → IsConstant type n (width_of_type type)
+    long_so : (n : ℕ)
+        → Gives
+            (scalar_value context (Ty.int u64) n)
+            (Checker.constant_of types environment places (some b64) n)
+    long_so n =
+        by_test (ltb n (2 ^ 64))
+          (λ small.
+            rw small
+              (inr (int u64 (pos n), grind_qf only small, inl refl, (grind only small, refl))))
+          λ large. rw large (gives_something _)
+
+    constant_so : (type : Ty) (n : ℕ)
+        → Gives
+            (scalar_value context type n)
+            (Checker.constant_of types environment places (width_of_type type) n)
     constant_so (Ty.int u32) n =
-        λ small. inr (int u32 (pos n), grind_qf only small, refl, grind only small, refl)
-    constant_so (Ty.int u64) n =
-        λ small. inr (int u64 (pos n), grind_qf only small, inl refl, grind only small, refl)
-    constant_so _ _ = tt
+        by_test (ltb n (2 ^ 32))
+          (λ small.
+            rw small (inr (int u32 (pos n), grind_qf only small, refl, (grind only small, refl))))
+          λ large. rw large (gives_something _)
+    constant_so (Ty.int u64) n = long_so n
+    constant_so Ty.usize n = long_so n
+    constant_so _ _ = gives_something _
 
-    pub read_so : (source : Operand) (width : Width) (it : Expression)
-        → Checker.read types terms places source ≡ some (width, it)
-        → Gives (read context locals source) width it
-    read_so (Syntax.copy local) width it same =
-        let ((own, n), has_place, is_it) =
-          bind_found (get_or places local none)
-            (λ (place : Width × ℕ). some (place.0, held place.0 place.1)) same in
-        subst (λ (sized : Sized). Gives (locals local) sized.0 sized.1)
-          (some-injective (own, held own n) (width, it) is_it)
-          (copies local own n (locals local) refl has_place)
-    read_so (Syntax.constant type n) width it same =
-        let (own, has_width, rest) =
-          bind_found (width_of_type type)
-            (λ (own : Width). only_if (ltb n (2 ^ bits own)) (own, number n)) same in
-        let (small, is_it) = only_if_found (ltb n (2 ^ bits own)) (own, number n) rest in
-        subst (λ (sized : Sized). Gives (scalar_value context type n) sized.0 sized.1)
-          (some-injective (own, number n) (width, it) (ap some is_it))
-          (subst (IsConstant type n) has_width (constant_so type n) small)
+    pub read_so : (source : Operand)
+        → Gives (read context locals source) (Checker.read types environment places source)
+    read_so (Syntax.copy local) = copies local (locals local) refl
+    read_so (Syntax.constant type n) = constant_so type n
+
+    pub as_one_so :
+        (tree : Tree Sized) (it : Sized) → Checker.as_one tree ≡ some it → tree ≡ single it
+    as_one_so (single own) it same = ap single (some-injective own it same)
+    as_one_so unknown it never = absurd (none-ne-some it never)
+    as_one_so (struct _ _) it never = absurd (none-ne-some it never)
+
+    pub scalar_so : (width : Width) (source : Operand) (it : Expression)
+        → Checker.read_scalar types environment places width source ≡ some it
+        → GivesScalar (read context locals source) width it
+    scalar_so width source it same =
+        let tree = Checker.read types environment places source in
+        let ((own, found), is_one, rest) =
+          bind_found (Checker.as_one tree)
+            (λ (sized : Sized). only_if (eqb_Width sized.0 width) sized.1) same in
+        let (alike, is_it) = only_if_found (eqb_Width own width) found rest in
+        subst (Gives (read context locals source))
+          (as_one_so tree (own, found) is_one
+            ∙ ap₂ (λ (a : Width) b. single (a, b)) (same_width own width alike) is_it)
+          (read_so source)
+
+    all_read : (sources : List Operand)
+        → (traverse (read context locals) sources ≡ none)
+          ⊎ ((values : List Value) × (traverse (read context locals) sources ≡ some values)
+              × AllStand IsPublic
+                  (stands_for IsPublic bytes window)
+                  (Checker.read_all types environment places sources)
+                  (to_values values)
+              × AllTotal IsPublic bytes window (Checker.read_all types environment places sources))
+    all_read [] = inr ([], refl, tt, tt)
+    all_read (first ∷ rest) = joined (read_so first) (all_read rest)
+      where
+        joined :
+            Gives (read context locals first) (Checker.read types environment places first)
+            → (traverse (read context locals) rest ≡ none)
+              ⊎ ((values : List Value) × (traverse (read context locals) rest ≡ some values)
+                  × AllStand IsPublic
+                      (stands_for IsPublic bytes window)
+                      (Checker.read_all types environment places rest)
+                      (to_values values)
+                  × AllTotal IsPublic bytes window (Checker.read_all types environment places rest))
+            → (traverse (read context locals) (first ∷ rest) ≡ none)
+              ⊎ ((values : List Value) × (traverse (read context locals) (first ∷ rest)
+                    ≡ some values)
+                  × AllStand IsPublic
+                      (stands_for IsPublic bytes window)
+                      (Checker.read_all types environment places (first ∷ rest))
+                      (to_values values)
+                  × AllTotal IsPublic bytes window
+                      (Checker.read_all types environment places (first ∷ rest)))
+        joined (inl nothing_there) _ = inl (rw nothing_there refl)
+        joined (inr (_, is_read, _, _)) (inl nothing_there) = inl (rw (is_read, nothing_there) refl)
+        joined (inr (value, is_read, stands, total)) (inr (values, are_read, stand, all_total)) =
+            inr (value ∷ values, rw (is_read, are_read) refl, (stands, stand), (total, all_total))
 
     -- What an assignment gives, if it touches no memory.
-    abbrev pub Outcome : (readable : ℕ → Bool) → Rvalue → Width → Expression → Type 0
-    Outcome readable value width it =
+    abbrev pub Outcome : (readable : ℕ → Bool) → Rvalue → Tree Sized → Type 0
+    Outcome readable value tree =
         let run = run_rvalue x86_64 value (evaluate context locals value) in
         (run ≡ node fault)
         ⊎ ((result : Value) × (run ≡ pure result)
-            × Is IsPublic width result (stands_for it)
-            × Code.Allowed bytes window readable it)
+            × StandsFor tree result
+            × AreAllowed IsPublic bytes window readable tree)
+
+    moves : (readable : ℕ → Bool) (source : Operand)
+        → Outcome readable (Syntax.operand source) (Checker.read types environment places source)
+    moves readable source = moved (read_so source)
+      where
+        moved : {tree : Tree Sized}
+            → Gives (read context locals source) tree
+            → Outcome readable (Syntax.operand source) tree
+        moved (inl nothing_there) = inl (rw nothing_there refl)
+        moved {tree} (inr (value, is_read, stands, total)) =
+            inr (value, rw is_read refl, stands, total_so IsPublic bytes window readable tree total)
+
+    constructs : (readable : ℕ → Bool) (type : Ty) (variant : ℕ) (sources : List Operand)
+        → Outcome readable
+            (Syntax.construct type variant sources)
+            (struct variant (Checker.read_all types environment places sources))
+    constructs readable type variant sources = built (concrete context type) refl (all_read sources)
+      where
+        built : (own : Option Concrete)
+            → concrete context type ≡ own
+            → (traverse (read context locals) sources ≡ none)
+              ⊎ ((values : List Value) × (traverse (read context locals) sources ≡ some values)
+                  × AllStand IsPublic
+                      (stands_for IsPublic bytes window)
+                      (Checker.read_all types environment places sources)
+                      (to_values values)
+                  × AllTotal IsPublic bytes window
+                      (Checker.read_all types environment places sources))
+            → Outcome readable
+                (Syntax.construct type variant sources)
+                (struct variant (Checker.read_all types environment places sources))
+        built none is_own _ = inl (rw is_own refl)
+        built (some own) is_own (inl nothing_there) = inl (rw (is_own, nothing_there) refl)
+        built (some own) is_own (inr (values, are_read, stand, total)) =
+            inr (aggregate own variant (to_values values), rw (is_own, are_read) refl,
+              (refl, stand),
+              all_total_so IsPublic bytes window readable
+                (Checker.read_all types environment places sources) total)
+
+    extracts : (readable : ℕ → Bool) (source : Operand) (variant index : ℕ) (tree it : Tree Sized)
+        → Checker.field_in types environment places tree variant index ≡ some it
+        → Gives (read context locals source) tree
+        → Outcome readable (Syntax.extract source variant index) it
+    extracts _ source _ _ (struct _ _) _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    extracts readable source variant index (struct own fields) it same
+          (inr (aggregate type actual values, is_read, (is_own, stand), total)) =
+        by_test (eqb own variant)
+          (λ alike.
+            let (value, is_there, stands, is_total) =
+              item IsPublic bytes window fields values index it (rw alike at same) stand total in
+            inr (value, rw (is_read, is_own, alike, is_there) refl, stands,
+              total_so IsPublic bytes window readable it is_total))
+          λ differs. absurd (none-ne-some it (rw differs at same))
+    extracts _ _ _ _ (struct _ _) _ _ (inr (Value.unit, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (Value.bool _, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (int _ _, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (Value.float _ _, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (Value.maybe_nan _ _, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (ptr _, _, never, _)) = absurd never
+    extracts _ _ _ _ (struct _ _) _ _ (inr (Value.any_bytes _ _, _, never, _)) = absurd never
+    extracts _ _ _ _ unknown it never _ = absurd (none-ne-some it never)
+    extracts _ _ _ _ (single _) it never _ = absurd (none-ne-some it never)
 
     -- Both operands have values. If one is a pointer, MIR's operation is undefined.
     computes :
@@ -235,23 +633,119 @@ mod _ (declarations : Declarations) (environment : Environment)
     computes b64 _ _ _ _ _ _ _ _ (inr (_, is_left, _, _)) _ _ _ = inl (rw is_left refl)
 
     binary_so : (readable : ℕ → Bool) (o : Operation) (left right : Operand) (a b : Expression)
-        → Gives (read context locals left) (width_of o) a
-        → Gives (read context locals right) (width_of o) b
+        → GivesScalar (read context locals left) (width_of o) a
+        → GivesScalar (read context locals right) (width_of o) b
         → Outcome readable
-            (Syntax.binary (meant_by o).0 (meant_by o).1 left right)
-            (width_of o)
-            (computed o a b)
+            (Syntax.binary (meant_by o).0 (Ty.int (meant_by o).1) left right)
+            (single (width_of o, computed o a b))
     binary_so readable o left right a b (inl no_left) _ = inl (rw no_left refl)
-    binary_so readable o left right a b (inr one) (inl no_right) =
-        inl (rw no_right (ap run_action (nothing (read_as context locals (meant_by o).1 left))))
-    binary_so readable o left right a b (inr (one, is_one, holds_one, small_one, _))
-          (inr (two, is_two, holds_two, small_two, _)) =
-        let m = stands_for a in
-        let n = stands_for b in
+    binary_so readable o left right a b (inr one) (inl no_right) = inl (
+        rw no_right (ap run_action (nothing (read_as context locals (Ty.int (meant_by o).1) left))))
+    binary_so readable o left right a b (inr (one, is_one, holds_one, (small_one, _)))
+          (inr (two, is_two, holds_two, (small_two, _))) =
+        let m = number_of a in
+        let n = number_of b in
         rw (is_one, is_two, has_operand_type o, is_strict o)
           (computes (width_of o) (meant_by o).0 one two m n (apply o m n % 2 ^ bits (width_of o))
             (IsDefined o n) (is_like_operand o) holds_one holds_two small_one
             (operates o m n small_one small_two))
+
+    -- ## Loads
+
+    abbrev spot : Expression × ℕ × Concrete → Option (Expression × ℕ × Concrete)
+    spot = some
+
+    -- A place is undefined, or is at the address where the checker has it.
+    abbrev IsAt : Place → (address : Expression) (offset : ℕ) → Concrete → Type 0
+    IsAt place address offset type =
+        ((align : ℕ) → needed_align place align ≡ align)
+        × ((next : Pointer → Concrete → Option Action)
+            → (with_place context locals place next ≡ none)
+              ⊎ ((pointer : Pointer) × (with_place context locals place next ≡ next pointer type)
+                  × (pointer.address ≡ number_of address + offset)
+                  × IsPublic pointer.provenance))
+
+    field_so : (type own : Concrete) (variant index more : ℕ)
+        → Checker.field_at types environment type variant index ≡ some (more, own)
+        → (next : Pointer → Concrete → Option Action) (pointer : Pointer)
+        → with_field context locals variant index next pointer type
+          ≡ next (offset_by pointer more) own
+    field_so type own variant index more same next pointer =
+        let (layout, is_layout, one) = bind_found (layout_of (declaring types) type) _ same in
+        let (shape, is_shape, two) = bind_found (shape_of (declaring types) type) _ one in
+        let (field, is_field, three) =
+          bind_found (bind (get_elem? shape.variants variant) λ fields. get_elem? fields index) _
+            two in
+        let (variants, are_variants, four) =
+          bind_found (variants_of (declaring types) type) _ three in
+        let (found, is_found, is_it) =
+          bind_found (bind (get_elem? variants variant) λ fields. get_elem? fields index)
+            (λ (it : Concrete). some (field.offset, it)) four in
+        rw (layouts_so types given knows_types is_deeper type layout is_layout,
+            shapes_so types given knows_types is_deeper type shape is_shape, is_field,
+            variants_so types given knows_types is_deeper type variants are_variants, is_found)
+          (ap (λ (it : ℕ × Concrete). next (offset_by pointer it.0) it.1)
+            (some-injective (field.offset, found) (more, own) is_it))
+
+    locates : (place : Place) (address : Expression) (offset : ℕ) (type : Concrete)
+        → Checker.locate types environment places place ≡ some (address, offset, type)
+        → IsAt place address offset type
+    locates (Syntax.deref source type) address offset own same =
+        let (found, is_found, one) =
+          bind_found (Checker.read_scalar types environment places b64 source) _ same in
+        let (actual, is_type, is_it) =
+          bind_found (concrete (Checker.context types environment) type)
+            (λ (it : Concrete). spot (found, 0, it)) one in
+        subst (λ (it : Expression × ℕ × Concrete). IsAt (Syntax.deref source type) it.0 it.1 it.2)
+          (some-injective {A = Expression × ℕ × Concrete} (found, 0, actual) (address, offset, own)
+            is_it)
+          (λ _. refl, λ next. at_start next (scalar_so b64 source found is_found) is_type)
+      where
+        at_start :
+            {found : Expression} {actual : Concrete} (next : Pointer → Concrete → Option Action)
+            → GivesScalar (read context locals source) b64 found
+            → concrete (Checker.context types environment) type ≡ some actual
+            → (with_place context locals (Syntax.deref source type) next ≡ none)
+              ⊎ ((pointer : Pointer) × (with_place context locals (Syntax.deref source type) next
+                    ≡ next pointer actual)
+                  × (pointer.address ≡ number_of found + 0)
+                  × IsPublic pointer.provenance)
+        at_start next (inl nothing_there) _ = inl (rw nothing_there refl)
+        at_start next (inr (_, is_read, inl is_number, _)) _ = inl (rw (is_read, is_number) refl)
+        at_start next (inr (_, is_read, inr (pointer, is_pointer, same_address, public), _))
+              is_type =
+            inr (pointer, rw (is_read, is_pointer, is_type) refl, omega same_address, public)
+    locates (Syntax.field_of place variant index) address offset own same =
+        let ((found, before, type), is_place, one) =
+          bind_found (Checker.locate types environment places place) _ same in
+        let ((more, actual), is_field, is_it) =
+          bind_found (Checker.field_at types environment type variant index)
+            (λ (it : ℕ × Concrete). spot (found, before + it.0, it.1)) one in
+        subst
+          (λ (it : Expression × ℕ × Concrete).
+            IsAt (Syntax.field_of place variant index) it.0 it.1 it.2)
+          (some-injective {A = Expression × ℕ × Concrete} (found, before + more, actual)
+            (address, offset, own) is_it)
+          (further_in {found = found} {before = before} (locates place found before type is_place)
+            is_field)
+      where
+        further_in : {found : Expression} {before more : ℕ} {type actual : Concrete}
+            → IsAt place found before type
+            → Checker.field_at types environment type variant index ≡ some (more, actual)
+            → IsAt (Syntax.field_of place variant index) found (before + more) actual
+        further_in {before} {more} {type} {actual} (same_align, at_place) is_field = (same_align,
+            λ next. elim (at_place (with_field context locals variant index next)) [
+              | inl nothing_there ↦ inl nothing_there
+              | inr (pointer, goes, same_address, public) ↦ inr (offset_by pointer more,
+                  goes ∙ field_so type actual variant index more is_field next pointer,
+                  omega same_address, public)
+            ])
+    locates (Syntax.element_of _ _) address offset own never =
+        absurd (none-ne-some (address, offset, own) never)
+    locates (Syntax.further _ _) address offset own never =
+        absurd (none-ne-some (address, offset, own) never)
+    locates (Syntax.unaligned _) address offset own never =
+        absurd (none-ne-some (address, offset, own) never)
 
     abbrev loaded_value : Width → Bytes → Option Value
     loaded_value width loaded =
@@ -266,90 +760,54 @@ mod _ (declarations : Declarations) (environment : Environment)
         ⊎ ((pointer : Pointer) × (run ≡ node (
                 op (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
                   λ loaded. or_fault (loaded_value width loaded)))
-            × (pointer.address ≡ stands_for address + offset)
+            × (pointer.address ≡ number_of address + offset)
             × IsPublic pointer.provenance)
 
-    deref_so : (source : Operand) (width : Width) (address : Expression)
-        → Gives (read context locals source) b64 address
-        → Loads (Syntax.load (Syntax.deref source (int_type width))) width address 0
-    deref_so source width address (inl nothing_there) = inl (rw nothing_there refl)
-    deref_so source width address (inr (_, is_read, inl is_number, _, _)) =
-        inl (rw (is_read, is_number) refl)
-    deref_so source b32 address (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
-        inr (pointer, rw (is_read, is_pointer) refl, omega same, public)
-    deref_so source b64 address (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
-        inr (pointer, rw (is_read, is_pointer) refl, omega same, public)
-
-    struct_term : (term : Term) (definition : TypeDefinition)
-        → Checker.struct_in types term ≡ some definition
-        → (id : TypeId) × (term ≡ Syntax.named_term id []) × (types id ≡ some definition)
-    struct_term (Syntax.named_term id []) _ same = (id, refl, same)
-    struct_term _ definition never = absurd (none-ne-some definition never)
-
-    loads_scalar : (width : Width) (pointer : Pointer)
+    loads_scalar : (width : Width) (pointer : Pointer) (align : ℕ → ℕ)
+        → ((n : ℕ) → align n ≡ n)
         → run_action (
-            with_layout context
-              (scalar (int_type width))
-              λ layout. performs (on_memory (load pointer layout.size layout.align)) layout.decode)
+            with_layout context (int_type width) λ layout.
+              performs (on_memory (load pointer layout.size (align layout.align))) layout.decode)
           ≡ node (
               op
                 (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
                 λ loaded. or_fault (loaded_value width loaded))
-    loads_scalar b32 _ = refl
-    loads_scalar b64 _ = refl
+    loads_scalar b32 _ align same = rw (same 4) refl
+    loads_scalar b64 _ align same = rw (same 8) refl
 
-    field_so :
-        (source : Operand) (index variant field : ℕ) (definition : TypeDefinition) (width : Width)
-        (address : Expression) (offset : ℕ)
-        → Checker.struct_at types terms places index ≡ some definition
-        → find_field definition variant field ≡ some (width, offset)
-        → Gives (read context locals source) b64 address
-        → Loads
-            (Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field))
-            width address offset
-    field_so source index variant field definition width address offset is_struct found
-          (inl nothing_there) =
-        inl (rw nothing_there refl)
-    field_so source index variant field definition width address offset is_struct found
-          (inr (_, is_read, inl is_number, _, _)) =
-        inl (rw (is_read, is_number) refl)
-    field_so source index variant field definition width address offset is_struct found
-          (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
-        let (term, is_term, declares) =
-          bind_found (get_elem? terms index) (Checker.struct_in types) is_struct in
-        let (id, is_named, has_definition) = struct_term term definition declares in
-        let next : Pointer → Concrete → Option Action = λ at type.
-          with_layout context type
-            λ layout. performs (on_memory (load at layout.size layout.align)) layout.decode in
-        inr (offset_by pointer offset,
-          rw (is_read, is_pointer, knows_terms index id (is_term ∙ ap some is_named))
-            (ap run_action (
-                finds_field declarations id definition depth
-                  (knows_types id definition has_definition) has_depth
-                  (field_is_plain definition variant field width offset found) variant field width
-                  offset found environment locals next pointer)
-              ∙ loads_scalar width (offset_by pointer offset)),
-          ap (λ at. at + offset) same, public)
+    loads_so : (place : Place) (width : Width) (address : Expression) (offset : ℕ) (type : Concrete)
+        → width_of_concrete type ≡ some width
+        → IsAt place address offset type
+        → Loads (Syntax.load place) width address offset
+    loads_so place width address offset type is_scalar (same_align, at_place) =
+        elim (at_place λ pointer own. with_layout context own λ layout.
+          performs (on_memory (load pointer layout.size (needed_align place layout.align)))
+            layout.decode) [
+              | inl nothing_there ↦ inl (rw nothing_there refl)
+              | inr (pointer, goes, same_address, public) ↦ inr (pointer,
+                  ap run_action goes
+                    ∙ ap
+                        (λ own. run_action (
+                          with_layout context own λ layout.
+                            performs
+                              (on_memory
+                                (load pointer layout.size (needed_align place layout.align)))
+                              layout.decode))
+                        (sized_concrete type width is_scalar)
+                    ∙ loads_scalar width pointer (needed_align place) same_align,
+                  same_address, public)
+            ]
+
+    -- ## Any assignment
 
     abbrev pub Does : (readable : ℕ → Bool) → Rvalue → Goal → Type 0
-    Does readable value (gives (width, it)) = Outcome readable value width it
+    Does readable value (gives tree) = Outcome readable value tree
     Does _ value (loads width address offset) = Loads value width address offset
 
     abbrev Plain : Rvalue → Type 0
     Plain value = (to : Local) → is_some (late_method (Syntax.assign to value)) ≡ false
 
-    address_of_read : (source : Operand) (address : Expression)
-        → Checker.read_address types terms places source ≡ some address
-        → Gives (read context locals source) b64 address
-    address_of_read source address same =
-        let ((own, it), is_read, rest) =
-          bind_found (Checker.read types terms places source)
-            (λ (sized : Sized). only_if (eqb_Width sized.0 b64) sized.1) same in
-        let (wide, is_it) = only_if_found (eqb_Width own b64) it rest in
-        read_so source b64 address
-          (is_read ∙ ap₂ (λ a b. some (a, b)) (same_width own b64 wide) is_it)
-
-    find_so : (list : List Operation) (wanted : Syntax.BinaryOp × Ty) (o : Operation)
+    find_so : (list : List Operation) (wanted : Syntax.BinaryOp × IntTy) (o : Operation)
         → Checker.find_operation list wanted ≡ some o
         → meant_by o ≡ wanted
     find_so [] _ o never = absurd (none-ne-some o never)
@@ -360,113 +818,156 @@ mod _ (declarations : Declarations) (environment : Environment)
             ∙ same_is Checker.compare_operators (meant_by first) wanted here)
           λ later. find_so rest wanted o (rw later at same)
 
-    casts : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → Gives (read context locals source) b32 it
-        → Outcome readable (Syntax.cast (Ty.int u32) (Ty.int u64) source) b64 it
-    casts _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    casts readable source it (inr (_, is_read, is_number, small, total)) =
-        let n = stands_for it in
+    -- A `usize` is a `u64` here.
+    binary_type :
+        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (type : Ty) (own : IntTy)
+        (left right : Operand) (tree : Tree Sized)
+        → integer_of type ≡ some own
+        → Outcome readable (Syntax.binary operator (Ty.int own) left right) tree
+        → Outcome readable (Syntax.binary operator type left right) tree
+    binary_type readable operator (Ty.int one) own left right tree same outcome =
+        subst⁻¹ (λ it. Outcome readable (Syntax.binary operator (Ty.int it) left right) tree)
+          (some-injective one own same) outcome
+    binary_type readable operator Ty.usize own left right tree same outcome =
+        subst⁻¹ (λ it. Outcome readable (Syntax.binary operator (Ty.int it) left right) tree)
+          (some-injective u64 own same) outcome
+    binary_type _ _ _ own _ _ _ never _ = absurd (none-ne-some own never)
+
+    cast_type :
+        (readable : ℕ → Bool) (from to : Ty) (own other : IntTy) (source : Operand)
+        (tree : Tree Sized)
+        → integer_of from ≡ some own
+        → integer_of to ≡ some other
+        → Outcome readable (Syntax.cast (Ty.int own) (Ty.int other) source) tree
+        → Outcome readable (Syntax.cast from to source) tree
+    cast_type readable from to own other source tree is_from is_to outcome =
+        by_from from is_from (by_to to is_to outcome)
+      where
+        by_to : (it : Ty)
+            → integer_of it ≡ some other
+            → Outcome readable (Syntax.cast (Ty.int own) (Ty.int other) source) tree
+            → Outcome readable (Syntax.cast (Ty.int own) it source) tree
+        by_to (Ty.int one) same done =
+            subst⁻¹
+              (λ any_type.
+                Outcome readable (Syntax.cast (Ty.int own) (Ty.int any_type) source) tree)
+              (some-injective one other same) done
+        by_to Ty.usize same done =
+            subst⁻¹
+              (λ any_type.
+                Outcome readable (Syntax.cast (Ty.int own) (Ty.int any_type) source) tree)
+              (some-injective u64 other same) done
+        by_to _ never _ = absurd (none-ne-some other never)
+
+        by_from : (it : Ty)
+            → integer_of it ≡ some own
+            → Outcome readable (Syntax.cast (Ty.int own) to source) tree
+            → Outcome readable (Syntax.cast it to source) tree
+        by_from (Ty.int one) same done =
+            subst⁻¹ (λ any_type. Outcome readable (Syntax.cast (Ty.int any_type) to source) tree)
+              (some-injective one own same) done
+        by_from Ty.usize same done =
+            subst⁻¹ (λ any_type. Outcome readable (Syntax.cast (Ty.int any_type) to source) tree)
+              (some-injective u64 own same) done
+        by_from _ never _ = absurd (none-ne-some own never)
+
+    widens : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read context locals source) b32 it
+        → Outcome readable (Syntax.cast (Ty.int u32) (Ty.int u64) source) (single (b64, it))
+    widens _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    widens readable source it (inr (_, is_read, is_number, (small, total))) =
+        let n = number_of it in
         inr (int u64 (pos n), rw (is_read, is_number, typed b32 n small) (grind_qf only small),
           inl refl, Code.total_is_allowed bytes window readable it total)
 
+    stays : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read context locals source) b64 it
+        → Outcome readable (Syntax.cast (Ty.int u64) (Ty.int u64) source) (single (b64, it))
+    stays _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    stays readable source it (inr (_, is_read, inl is_number, (small, total))) =
+        let n = number_of it in
+        inr (int u64 (pos n), rw (is_read, is_number, typed b64 n small) (grind_qf only small),
+          inl refl, Code.total_is_allowed bytes window readable it total)
+    stays _ _ _ (inr (_, is_read, inr (_, is_pointer, _, _), _)) =
+        inl (rw (is_read, is_pointer) refl)
+
+    casts : (readable : ℕ → Bool) (from to : IntTy) (source : Operand) (goal : Goal)
+        → Checker.cast_of types environment places from to source ≡ some goal
+        → (tree : Tree Sized) × (gives tree ≡ goal)
+          × Outcome readable (Syntax.cast (Ty.int from) (Ty.int to) source) tree
+    casts readable u32 u64 source goal same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places b32 source)
+            (λ it. some (gives (single (b64, it)))) same in
+        (single (b64, it), some-injective (gives (single (b64, it))) goal is_goal,
+          widens readable source it (scalar_so b32 source it is_read))
+    casts readable u64 u64 source goal same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places b64 source)
+            (λ it. some (gives (single (b64, it)))) same in
+        (single (b64, it), some-injective (gives (single (b64, it))) goal is_goal,
+          stays readable source it (scalar_so b64 source it is_read))
+    casts _ _ _ _ goal never = absurd (none-ne-some goal never)
+
     -- The checker's goal is what the assignment does.
     pub goal_so : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
-        → Checker.goal_of types terms places value ≡ some goal
+        → Checker.goal_of types environment places value ≡ some goal
         → Plain value × Does readable value goal
-    goal_so readable (Syntax.operand source) goal same =
-        let ((width, it), is_read, is_goal) =
-          bind_found (Checker.read types terms places source) (λ it. some (gives it)) same in
+    goal_so readable (Syntax.operand source) goal same = (λ _. refl,
+        subst (Does readable (Syntax.operand source))
+          (some-injective (gives (Checker.read types environment places source)) goal same)
+          (moves readable source))
+    goal_so readable (Syntax.construct type variant sources) goal same = (λ _. refl,
+        subst (Does readable (Syntax.construct type variant sources))
+          (some-injective
+            (gives (struct variant (Checker.read_all types environment places sources))) goal same)
+          (constructs readable type variant sources))
+    goal_so readable (Syntax.extract source variant index) goal same =
+        let tree = Checker.read types environment places source in
+        let (it, is_field, is_goal) =
+          bind_found (Checker.field_in types environment places tree variant index)
+            (λ it. some (gives it)) same in
         (λ _. refl,
-          subst (Does readable (Syntax.operand source))
-            (some-injective (gives (width, it)) goal is_goal)
-            (moves (read_so source width it is_read)))
-      where
-        moves : {width : Width} {it : Expression}
-            → Gives (read context locals source) width it
-            → Outcome readable (Syntax.operand source) width it
-        moves (inl nothing_there) = inl (rw nothing_there refl)
-        moves {it} (inr (value, is_read, holds, _, total)) =
-            inr
-              (value, rw is_read refl, holds, Code.total_is_allowed bytes window readable it total)
+          subst (Does readable (Syntax.extract source variant index))
+            (some-injective (gives it) goal is_goal)
+            (extracts readable source variant index tree it is_field (read_so source)))
     goal_so readable (Syntax.cast from to source) goal same =
-        let ((width, it), is_read, rest) =
-          bind_found (Checker.read types terms places source)
-            (λ (sized : Sized).
-              only_if
-                (eqb_Width sized.0 b32
-                  && Checker.same_by Checker.compare_types from (Ty.int u32)
-                  && Checker.same_by Checker.compare_types to (Ty.int u64))
-                (gives (b64, sized.1)))
-            same in
-        let (tests, is_goal) = only_if_found _ (gives (b64, it)) rest in
-        let (two, is_to) =
-          both (eqb_Width width b32 && Checker.same_by Checker.compare_types from (Ty.int u32))
-            (Checker.same_by Checker.compare_types to (Ty.int u64)) tests in
-        let (narrow, is_from) =
-          both (eqb_Width width b32) (Checker.same_by Checker.compare_types from (Ty.int u32))
-            two in
-        let same_from = same_is Checker.compare_types from (Ty.int u32) is_from in
-        let same_to = same_is Checker.compare_types to (Ty.int u64) is_to in
+        let (own, is_from, one) = bind_found (integer_of from) _ same in
+        let (other, is_to, two) =
+          bind_found (integer_of to) (λ it. Checker.cast_of types environment places own it source)
+            one in
+        let (tree, is_goal, outcome) = casts readable own other source goal two in
         (λ _. refl,
-          subst (Does readable (Syntax.cast from to source)) is_goal (
-            subst⁻¹ (λ one. Outcome readable (Syntax.cast one to source) b64 it) same_from
-              (subst⁻¹ (λ one. Outcome readable (Syntax.cast (Ty.int u32) one source) b64 it)
-                same_to
-                (casts readable source it (
-                  subst (λ own. Gives (read context locals source) own it)
-                    (same_width width b32 narrow) (read_so source width it is_read))))))
+          subst (Does readable (Syntax.cast from to source)) is_goal
+            (cast_type readable from to own other source tree is_from is_to outcome))
     goal_so readable (Syntax.binary operator type left right) goal same =
-        let (o, is_found, after_found) =
-          bind_found (Checker.find_operation Checker.operations (operator, type)) _ same in
-        let ((one, a), is_left, after_left) =
-          bind_found (Checker.read types terms places left) _ after_found in
-        let ((two, b), is_right, rest) =
-          bind_found (Checker.read types terms places right)
-            (λ (sized : Sized).
-              only_if (eqb_Width one (width_of o) && eqb_Width sized.0 (width_of o))
-                (gives (width_of o, computed o a sized.1)))
-            after_left in
-        let (tests, is_goal) = only_if_found _ (gives (width_of o, computed o a b)) rest in
-        let (is_one, is_two) =
-          both (eqb_Width one (width_of o)) (eqb_Width two (width_of o)) tests in
+        let (own, is_type, one) = bind_found (integer_of type) _ same in
+        let (o, is_found, two) =
+          bind_found (Checker.find_operation Checker.operations (operator, own)) _ one in
+        let (a, is_left, three) =
+          bind_found (Checker.read_scalar types environment places (width_of o) left) _ two in
+        let (b, is_right, is_goal) =
+          bind_found (Checker.read_scalar types environment places (width_of o) right)
+            (λ (it : Expression). some (gives (single (width_of o, computed o a it)))) three in
+        let tree = single (width_of o, computed o a b) in
         (λ _. refl,
-          subst (Does readable (Syntax.binary operator type left right)) is_goal (
-            subst
-              (λ (wanted : Syntax.BinaryOp × Ty).
-                Outcome readable (Syntax.binary wanted.0 wanted.1 left right) (width_of o)
-                  (computed o a b))
-              (find_so Checker.operations (operator, type) o is_found)
-              (binary_so readable o left right a b
-                (subst (λ own. Gives (read context locals left) own a)
-                  (same_width one (width_of o) is_one) (read_so left one a is_left))
-                (subst (λ own. Gives (read context locals right) own b)
-                  (same_width two (width_of o) is_two) (read_so right two b is_right)))))
-    goal_so readable (Syntax.load (Syntax.deref source type)) goal same =
-        let (address, is_address, rest) =
-          bind_found (Checker.read_address types terms places source) _ same in
-        let (width, has_width, is_goal) =
-          bind_found (width_of_type type) (λ own. some (loads own address 0)) rest in
+          subst (Does readable (Syntax.binary operator type left right))
+            (some-injective (gives tree) goal is_goal)
+            (binary_type readable operator type own left right tree is_type (
+              subst
+                (λ (wanted : Syntax.BinaryOp × IntTy).
+                  Outcome readable (Syntax.binary wanted.0 (Ty.int wanted.1) left right) tree)
+                (find_so Checker.operations (operator, own) o is_found)
+                (binary_so readable o left right a b (scalar_so (width_of o) left a is_left)
+                  (scalar_so (width_of o) right b is_right)))))
+    goal_so readable (Syntax.load place) goal same =
+        let ((address, offset, type), is_place, one) =
+          bind_found (Checker.locate types environment places place) _ same in
+        let (width, is_scalar, is_goal) =
+          bind_found (width_of_concrete type) (λ own. some (loads own address offset)) one in
         (λ _. refl,
-          subst (Does readable (Syntax.load (Syntax.deref source type)))
-            (some-injective (loads width address 0) goal is_goal)
-            (subst⁻¹ (λ own. Loads (Syntax.load (Syntax.deref source own)) width address 0)
-              (sized_type type width has_width)
-              (deref_so source width address (address_of_read source address is_address))))
-    goal_so readable
-          (Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field))
-          goal same =
-        let (address, is_address, after_address) =
-          bind_found (Checker.read_address types terms places source) _ same in
-        let (definition, is_struct, after_struct) =
-          bind_found (Checker.struct_at types terms places index) _ after_address in
-        let ((width, offset), found, is_goal) =
-          bind_found (find_field definition variant field)
-            (λ (it : Width × ℕ). some (loads it.0 address it.1)) after_struct in
-        (λ _. refl,
-          subst
-            (Does readable (
-              Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field)))
+          subst (Does readable (Syntax.load place))
             (some-injective (loads width address offset) goal is_goal)
-            (field_so source index variant field definition width address offset is_struct found
-              (address_of_read source address is_address)))
+            (loads_so place width address offset type is_scalar
+              (locates place address offset type is_place)))
     goal_so _ _ goal never = absurd (none-ne-some goal never)

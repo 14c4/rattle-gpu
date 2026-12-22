@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves kernels/double and kernels/integers, and the ray tracer's pixel kernel in a program of its own, by way of
+Proves kernels/double, kernels/integers and kernels/structs, and the ray tracer's pixel kernel in a program of its own, by way of
 scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
@@ -42,6 +42,7 @@ SMALL = {
         "mask": ("u32", "u32", ["0xfedcba98_u32"]),
         "half": ("u64", "u64", ["0xfffffffffffffc03_u64"]),
     },
+    "structs": {"mirror": ("u64", "Size { width, height }", ["0xfffffffd_u32", "0x80000001_u32"])},
 }
 COUNT = 1024
 
@@ -141,7 +142,7 @@ def main():
         return done.returncode == 0, done.stdout + done.stderr
 
     jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"],
-            "integers": [f"integers={root}/kernels/integers"]}
+            "integers": [f"integers={root}/kernels/integers"], "structs": [f"structs={root}/kernels/structs"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -154,7 +155,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", "double", "integers"):
+    for name in ("pixel", "double", "integers", "structs"):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),

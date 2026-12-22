@@ -1,6 +1,6 @@
 -- What the checker accepts implements its MIR, whatever the function.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Context, has_type
 from RattleDenotation.Denotation use Flow, and_then, finish_with, or_fault, returned_value, run_body
 from RattleDenotation.Expressions use Locals, read, update
@@ -22,7 +22,7 @@ from RattleLanguage.Options use any, bind, is_some
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     Body, Local, Rvalue, Ty, TypeDefinition, TypeId, assign, return, seq, u32, u64
-from RattleLanguage.Types use Declarations, Environment, instance_of, lookup, no_args
+from RattleLanguage.Types use Declarations, Environment
 from RattleLanguage.Value use Pointer, Provenance, Value, from_bits, int
 use RattleMachine.History
 from RattleMachine.Thread use Caller, Computation, Thread, at_node
@@ -30,12 +30,15 @@ from RattleMachine.World use access_at
 from RattleMemory.Memory use Memory, load_bytes
 from RattleMemory.Result use done, undefined
 use RattlePtx.Checker
-from RattlePtx.Checker use Expression, Places, expression_of, gives, goal_of, loads, place_of, runs
+from RattlePtx.Checker use
+    Expression, Places, Register, Sized, Tree, gives, goal_of, loads, place_of, runs, single,
+    targets_of, tree_of, unknown
 use RattlePtx.Code
 from RattlePtx.Code use both, same_width
 from RattlePtx.Machine use Registers, Window, bits, bytes_in, eqb_Width, get, number_at, ptx
 use RattlePtx.Meaning
-from RattlePtx.Meaning use Is, type_of
+from RattlePtx.Meaning use Is, Stands, type_of
+from RattlePtx.Statement use depth
 from RattlePtx.Syntax use Function, Instruction, Width, b32, b64
 from RattleTrees.Node use fault, op, ret
 from RattleTrees.Proofs.Tree use fault-bind, node-bind, pure-bind, root-node
@@ -95,20 +98,19 @@ is_aligned width memory pointer loaded went =
 
 mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
     (mir : Syntax.Function) (types : TypeId → Option TypeDefinition) (places : Places)
-    (declarations : Declarations) (environment : Environment)
+    (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
       → types id ≡ some definition
-      → declarations.types id ≡ some definition)
-    (depth : ℕ) (has_depth : declarations.limits.max_type_depth ≡ suc depth)
-    (knows_terms : (index : ℕ) (id : TypeId)
-      → get_elem? mir.generics.terms index ≡ some (Syntax.named_term id [])
-      → lookup environment index ≡ some (instance_of id no_args))
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) (environment : Environment)
     (local_types : List Ty) (callers : List Caller) (origin : State (ptx code)) (caller : Window)
     (windows : List Window) (has_caller : origin.cpu.registers.callers ≡ caller ∷ windows)
     (in_sync : Agree (λ _. Unit) origin.memory origin.cpu.bytes)
     (well_formed : IsWellFormed setting origin.memory origin.cpu.bytes) where
   abbrev context : Context
-  context = Meaning.context declarations environment (IsPublic (λ _. Unit) origin.memory)
+  context =
+      Meaning.context types given knows_types is_deeper environment
+        (IsPublic (λ _. Unit) origin.memory)
 
   abbrev Public : Provenance → Type 0
   Public = IsPublic (λ _. Unit) origin.memory
@@ -179,55 +181,57 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
             λ differs. inl (simp (is_type, differs, fault-bind) refl)
 
   abbrev Holds : Locals → Window → Type 0
-  Holds = Meaning.Holds declarations environment Public places
+  Holds = Meaning.Holds types given knows_types is_deeper environment Public places
 
-  abbrev terms : List Syntax.Term
-  terms = mir.generics.terms
+  abbrev at_place : Local → Tree Register
+  at_place local = get_or places local unknown
 
-  updated :
-      (locals : Locals) (to : Local) (value : Value) (width : Width) (n : ℕ) (before later : Window)
+  -- What the registers of a local's place hold, for a value.
+  abbrev Has : (now : Window) → Tree Register → Value → Type 0
+  Has now = Stands Public λ width n. get width n now
+
+  updated : (locals : Locals) (to : Local) (value : Value) (before later : Window)
       → Holds locals before
-      → get_or places to none ≡ some (width, n)
-      → Is Public width value (get width n later)
+      → Has later (at_place to) value
       → ((local : Local)
           → ¬ (local ≡ to)
-          → (own : Width) (m : ℕ) → get_or places local none ≡ some (own, m)
+          → (own : Width) (m : ℕ) → Checker.has (at_place local) (own, m) ≡ true
           → get own m later ≡ get own m before)
       → Holds (update locals to value) later
-  updated locals to value width n before later holds has_place is_value keeps local it is_it own m
-        its_place =
+  updated locals to value before later holds is_value keeps local it is_it =
       by_equality local to
         (λ same.
-          let same_place : (width, n) ≡ (own, m) =
-            some-injective (width, n) (own, m)
-              (sym has_place ∙ ap (λ at. get_or places at none) (sym same) ∙ its_place) in
           let same_value : value ≡ it =
             let is_own : eqb local to ≡ true = grind only same in
             some-injective value it (rw is_own at is_it) in
-          subst (λ (place : Width × ℕ). Is Public place.0 it (get place.0 place.1 later)) same_place
-            (subst (λ own_value. Is Public width own_value (get width n later)) same_value
-              is_value))
+          subst (λ at. Has later (at_place at) it) (sym same)
+            (subst (Has later (at_place to)) same_value is_value))
         λ differs.
           let is_other : eqb local to ≡ false =
             by_test (eqb local to) (λ same. absurd (differs (grind only same))) λ other. other in
           let is_old : locals local ≡ some it = rw is_other at is_it in
-          subst⁻¹ (Is Public own it) (keeps local differs own m its_place)
-            (holds local it is_old own m its_place)
+          Meaning.still_has Public before later (at_place local) it (keeps local differs)
+            (holds local it is_old)
+
+  abbrev stands_for : Window → Width → Expression → ℕ
+  stands_for window = Meaning.stands_for Public origin.cpu.bytes window
 
   -- The code computes an assignment's value, which MIR has.
   code_so :
-      (to : Local) (more : Body) (locals : Locals) (value : Value) (width : Width) (n : ℕ)
-      (it : Expression) (rest : List Instruction) (touched : List History.Access)
-      (steps instructions : ℕ) (window : Window)
-      → get_or places to none ≡ some (width, n)
-      → Checker.reaches code places to (width, n) it (runs types mir code places more) [] rest
+      (to : Local) (more : Body) (locals : Locals) (value : Value) (tree : Tree Sized)
+      (targets : List (Register × Expression)) (rest : List Instruction)
+      (touched : List History.Access) (steps instructions : ℕ) (window : Window)
+      → targets_of (at_place to) tree ≡ some targets
+      → Checker.reaches code places to targets (runs types mir code places environment more) [] rest
         ≡ true
       → Holds locals window
       → drop window.pc code.body ≡ rest
-      → Is Public width value (Code.evaluate origin.cpu.bytes window it)
-      → Code.Allowed origin.cpu.bytes window (is_readable setting origin.memory touched) it
+      → Stands Public (stands_for window) tree value
+      → Meaning.AreAllowed Public origin.cpu.bytes window
+          (is_readable setting origin.memory touched)
+          tree
       → ((later : Window) (after : List Instruction) (count : ℕ)
-          → runs types mir code places more after ≡ true
+          → runs types mir code places environment more after ≡ true
           → Holds (update locals to value) later
           → drop later.pc code.body ≡ after
           → Goes (
@@ -235,8 +239,8 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
                 (run_body context local_types more (update locals to value) >>= finish)
                 touched steps count later))
       → Goes (at (then_writes to more locals value) touched steps instructions window)
-  code_so to more locals value width n it rest touched steps instructions window has_place passes
-        holds is_here is_value allowed go_on =
+  code_so to more locals value tree targets rest touched steps instructions window are_targets
+        passes holds is_here is_value allowed go_on =
       elim (writes_or_faults to more locals value) [
         | inl is_fault ↦
             is_undefined (then_writes to more locals value) is_fault touched steps instructions
@@ -244,13 +248,18 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
         | inr goes_on ↦
             let next = run_body context local_types more (update locals to value) >>= finish in
             subst⁻¹ (λ tree. Goes (at tree touched steps instructions window)) goes_on
-              (Code.reaches_so (at next touched steps instructions window) places to width n it
-                (runs types mir code places more) [] rest window instructions passes (λ _ _. refl)
-                (λ _ _ _ _ _. refl) is_here allowed
-                λ later after count again is_there is_number keeps.
+              (Code.reaches_so (at next touched steps instructions window) places to targets
+                (runs types mir code places environment more) [] rest window instructions passes
+                (λ _ _. refl) (λ _ _ _ _ _. refl) is_here
+                (Meaning.targets_allowed Public origin.cpu.bytes window
+                  (is_readable setting origin.memory touched) (at_place to) tree targets are_targets
+                  allowed)
+                λ later after count again is_there reached keeps.
                   go_on later after count again
-                    (updated locals to value width n window later holds has_place
-                      (subst⁻¹ (Is Public width value) is_number is_value) keeps)
+                    (updated locals to value window later holds
+                      (Meaning.has_value Public origin.cpu.bytes window later (at_place to) tree
+                        value targets are_targets reached is_value)
+                      keeps)
                     is_there)
       ]
 
@@ -349,7 +358,7 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
   Again more =
       (locals : Locals) (rest : List Instruction) (touched : List History.Access) (steps count : ℕ)
       (window : Window)
-      → runs types mir code places more rest ≡ true
+      → runs types mir code places environment more rest ≡ true
       → Holds locals window
       → drop window.pc code.body ≡ rest
       → Goes (at (run_body context local_types more locals >>= finish) touched steps count window)
@@ -359,43 +368,41 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
   is_int b64 n m same = inl (ap (λ it. int u64 (pos it)) (sym same))
 
   assigns :
-      (to : Local) (value : Rvalue) (more : Body) (locals : Locals) (goal : Checker.Goal) (n : ℕ)
-      (rest : List Instruction) (touched : List History.Access) (steps instructions : ℕ)
-      (window : Window) (holds : Holds locals window)
+      (to : Local) (value : Rvalue) (more : Body) (locals : Locals) (goal : Checker.Goal)
+      (targets : List (Register × Expression)) (rest : List Instruction)
+      (touched : List History.Access) (steps instructions : ℕ) (window : Window)
+      (holds : Holds locals window)
       → ((local : Local) → is_some (late_method (assign local value)) ≡ false)
-      → Meaning.Does declarations environment Public types terms places locals origin.cpu.bytes
-          window holds knows_types depth has_depth knows_terms
+      → Meaning.Does types given knows_types is_deeper environment Public places locals
+          origin.cpu.bytes window holds
           (is_readable setting origin.memory touched)
           value goal
-      → get_or places to none ≡ some ((expression_of goal).0, n)
-      → Checker.reaches code places to
-          ((expression_of goal).0, n)
-          (expression_of goal).1
-          (runs types mir code places more)
-          [] rest
+      → targets_of (at_place to) (tree_of goal) ≡ some targets
+      → Checker.reaches code places to targets (runs types mir code places environment more) [] rest
         ≡ true
       → drop window.pc code.body ≡ rest
       → Again more
       → Goes (at (whole to value more locals) touched steps instructions window)
-  assigns to value more locals (gives (width, it)) n rest touched steps instructions window holds
+  assigns to value more locals (gives tree) targets rest touched steps instructions window holds
         plain (inl same) _ _ _ _ =
       is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) touched steps
         instructions window
-  assigns to value more locals (gives (width, it)) n rest touched steps instructions window holds
-        plain (inr (result, same, is_result, allowed)) has_place reaching is_here again =
+  assigns to value more locals (gives tree) targets rest touched steps instructions window holds
+        plain (inr (result, same, is_result, allowed)) are_targets reaching is_here again =
       subst⁻¹ (λ tree. Goes (at tree touched steps instructions window))
         (simp (plain, same, pure-bind) refl)
-        (code_so to more locals result width n it rest touched steps instructions window has_place
-          reaching holds is_here is_result allowed
+        (code_so to more locals result tree targets rest touched steps instructions window
+          are_targets reaching holds is_here is_result allowed
           λ later after count passes holds_later is_there.
             again (update locals to result) after touched steps count later passes holds_later
               is_there)
-  assigns to value more locals (loads width address offset) n rest touched steps instructions window
-        holds plain (inl same) _ _ _ _ =
+  assigns to value more locals (loads width address offset) targets rest touched steps instructions
+        window holds plain (inl same) _ _ _ _ =
       is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) touched steps
         instructions window
-  assigns to value more locals (loads width address offset) n rest touched steps instructions window
-        holds plain (inr (pointer, same, is_address, public)) has_place reaching is_here again =
+  assigns to value more locals (loads width address offset) targets rest touched steps instructions
+        window holds plain (inr (pointer, same, is_address, public)) are_targets reaching is_here
+        again =
       let size = bytes_in width in
       let next : Bytes → Computation = λ loaded.
         or_fault (
@@ -438,8 +445,9 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
             ap (λ it. it % 2 ^ 64) (sym is_address) in
           subst⁻¹ (λ tree. Goes (at tree now_touched (suc steps) instructions window))
             (simp (is_number, pure-bind, is_itself width m small) refl)
-            (code_so to more locals result width n (Checker.loaded width address offset) rest
-              now_touched (suc steps) instructions window has_place reaching holds is_here
+            (code_so to more locals result (single (width, Checker.loaded width address offset))
+              targets rest now_touched (suc steps) instructions window are_targets reaching holds
+              is_here
               (is_int width m _ (
                 ap (λ it. number_at (bytes_in width) origin.cpu.bytes it % 2 ^ bits width) same_at
                 ∙ is_word))
@@ -455,7 +463,7 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
       Exits
       → (body : Body) (rest : List Instruction) (locals : Locals) (touched : List History.Access)
         (steps instructions : ℕ) (window : Window)
-      → runs types mir code places body rest ≡ true
+      → runs types mir code places environment body rest ≡ true
       → Holds locals window
       → drop window.pc code.body ≡ rest
       → Goes (
@@ -464,71 +472,58 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
             touched steps instructions window)
   body_so exits (seq (assign to value) more) rest locals touched steps instructions window passes
         holds is_here =
-      by_goal (goal_of types terms places value) refl passes
+      by_goal (goal_of types environment places value) refl
+        (both (Checker.is_made_for (get_elem? (Syntax.local_types mir) to) value) _ passes).1
         λ locals' rest' touched' steps' count later.
           body_so exits more rest' locals' touched' steps' count later
     where
-      by_goal : (found : Option Checker.Goal)
-          → goal_of types terms places value ≡ found
+      by_targets : (goal : Checker.Goal)
+          → goal_of types environment places value ≡ some goal
+          → (found : Option (List (Register × Expression)))
+          → targets_of (at_place to) (tree_of goal) ≡ found
           → (elim found [
             | none ↦ false
-            | some goal ↦ elim (place_of types terms places to) [
+            | some targets ↦
+                Checker.reaches code places to targets
+                  (runs types mir code places environment more)
+                  [] rest
+          ])
+            ≡ true
+          → Again more
+          → Goes (at (whole to value more locals) touched steps instructions window)
+      by_targets _ _ none _ never _ = absurd (false≢true never)
+      by_targets goal is_goal (some targets) are_targets reaching again =
+          let (plain, does) =
+            Meaning.goal_so types given knows_types is_deeper environment Public places locals
+              origin.cpu.bytes window holds (is_readable setting origin.memory touched) value goal
+              is_goal in
+          assigns to value more locals goal targets rest touched steps instructions window holds
+            plain does are_targets reaching is_here again
+
+      by_goal : (found : Option Checker.Goal)
+          → goal_of types environment places value ≡ found
+          → (elim found [
+            | none ↦ false
+            | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
               | none ↦ false
-              | some target ↦
-                  eqb_Width target.0 (expression_of goal).0
-                  && Checker.reaches code places to target
-                      (expression_of goal).1
-                      (runs types mir code places more)
-                      [] rest
+              | some targets ↦
+                  Checker.reaches code places to targets
+                    (runs types mir code places environment more)
+                    [] rest
             ]
           ])
             ≡ true
           → Again more
           → Goes (at (whole to value more locals) touched steps instructions window)
       by_goal none _ never _ = absurd (false≢true never)
-      by_goal (some goal) is_goal passes' again = by_place (get_or places to none) refl passes'
-        where
-          by_place : (found : Option (Width × ℕ))
-              → get_or places to none ≡ found
-              → (elim found [
-                | none ↦ false
-                | some target ↦
-                    eqb_Width target.0 (expression_of goal).0
-                    && Checker.reaches code places to target
-                        (expression_of goal).1
-                        (runs types mir code places more)
-                        [] rest
-              ])
-                ≡ true
-              → Goes (at (whole to value more locals) touched steps instructions window)
-          by_place none _ never = absurd (false≢true never)
-          by_place (some (own, n)) has_place tests =
-              let (same, reaching) =
-                both (eqb_Width own (expression_of goal).0)
-                  (Checker.reaches code places to (own, n) (expression_of goal).1
-                    (runs types mir code places more) [] rest)
-                  tests in
-              let width = (expression_of goal).0 in
-              let same_own = same_width own width same in
-              let (plain, does) =
-                Meaning.goal_so declarations environment Public types terms places locals
-                  origin.cpu.bytes window holds knows_types depth has_depth knows_terms
-                  (is_readable setting origin.memory touched) value goal is_goal in
-              assigns to value more locals goal n rest touched steps instructions window holds plain
-                does (has_place ∙ ap (λ it. some (it, n)) same_own)
-                (subst
-                  (λ it.
-                    Checker.reaches code places to (it, n) (expression_of goal).1
-                      (runs types mir code places more) [] rest
-                    ≡ true)
-                  same_own reaching)
-                is_here again
+      by_goal (some goal) is_goal passes' again =
+          by_targets goal is_goal (targets_of (at_place to) (tree_of goal)) refl passes' again
   body_so exits (seq (return source) more) rest locals touched steps instructions window passes
         holds is_here =
-      by_read (Checker.read types terms places source) refl passes
+      by_read (Checker.as_one (Checker.read types environment places source)) refl passes
     where
       by_read : (found : Option Checker.Sized)
-          → Checker.read types terms places source ≡ found
+          → Checker.as_one (Checker.read types environment places source) ≡ found
           → (elim found [
             | none ↦ false
             | some (width, it) ↦
@@ -544,16 +539,21 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
           let (same, returning_it) =
             both (eqb_Width width code.result) (Checker.returns code places it [] rest) tests in
           by_value
-            (Meaning.read_so declarations environment Public types terms places locals
-              origin.cpu.bytes window holds knows_types depth has_depth knows_terms source width it
-              is_read)
+            (subst
+              (Meaning.Gives types given knows_types is_deeper environment Public places locals
+                origin.cpu.bytes window holds (read context locals source))
+              (Meaning.as_one_so types given knows_types is_deeper environment Public places locals
+                origin.cpu.bytes window holds (Checker.read types environment places source)
+                (width, it) is_read)
+              (Meaning.read_so types given knows_types is_deeper environment Public places locals
+                origin.cpu.bytes window holds source))
             (same_width width code.result same) returning_it
         where
           by_value : {width : Width} {it : Expression}
-              → Meaning.Gives declarations environment Public types terms places locals
-                  origin.cpu.bytes window holds knows_types depth has_depth knows_terms
+              → Meaning.Gives types given knows_types is_deeper environment Public places locals
+                  origin.cpu.bytes window holds
                   (read context locals source)
-                  width it
+                  (single (width, it))
               → width ≡ code.result
               → Checker.returns code places it [] rest ≡ true
               → Goes (
@@ -563,7 +563,7 @@ mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0}
           by_value (inl nothing_there) _ _ =
               is_undefined _ (simp (nothing_there, fault-bind) refl) touched steps instructions
                 window
-          by_value {width} {it} (inr (value, is_read, is_value, small, _)) same returning_it =
+          by_value {width} {it} (inr (value, is_read, is_value, (small, _))) same returning_it =
               by_test (has_type context value mir.result)
                 (λ fits_result.
                   subst⁻¹ (λ tree. Goes (at tree touched steps instructions window))

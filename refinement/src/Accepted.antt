@@ -1,7 +1,7 @@
 -- The theorem: PTX that the checker accepts implements its MIR, by upstream's `Implements`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
-from RattleDenotation.Context use Context, have_types, type_layout
+from RattleDenotation.Context use Context, concrete, have_types, type_layout
 from RattleDenotation.Denotation use
     aborting, can_start, check_result, context_of, denotation, goes_on, or_fault, reserving,
     returned_value, run_body, run_function
@@ -18,25 +18,27 @@ from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_step, en
 from RattleInstances.Program use enter, or_instance
 from RattleInstances.Thread use reserves
 from RattleIntegers.Integer use pos
-from RattleLanguage.Options use all, is_some
-from RattleLanguage.Proofs.Options use index_in_bounds
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Options use all, bind, is_some
+from RattleLanguage.Proofs.Options use index_in_bounds, only_if_found
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use FunctionId, Term, Ty, TypeDefinition, TypeId, local_types, u32, u64
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use
-    Concrete, Declarations, Environment, add_terms, instance_of, lookup, no_args, part_of
+from RattleLanguage.Types use Concrete, Declarations, Environment, instantiate
 from RattleLanguage.Value use Callee, Provenance, Value, int, ptr
 use RattleMachine.History
 from RattleMachine.Thread use Computation, Thread, at_node
 use RattlePtx.Checker
-from RattlePtx.Checker use Places, accepts, is_named, is_scalar
+from RattlePtx.Checker use Places, accepts, single, unknown
 use RattlePtx.Code
 from RattlePtx.Code use both
 from RattlePtx.Machine use AreRepresented, Represents, Window, bits, get, ptx, returned_to
 use RattlePtx.Meaning
+from RattlePtx.Meaning use Stands
 use RattlePtx.Sound
-from RattlePtx.Statement use Contains
+from RattlePtx.Statement use Contains, depth
 from RattlePtx.Syntax use Function, Width, b32, b64
+from RattlePtx.Types use declaring, instantiates, layouts_so, same_environment
 use RattleTrees.Node
 from RattleTrees.Node use fault, op
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-node
@@ -49,68 +51,60 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
--- ## The types that a function names
-
-abbrev named : Term → Option Concrete
-named (Syntax.named_term id _) = some (instance_of id no_args)
-named _ = none
-
-mod _ (part : (witness : Concrete) (index : ℕ) → Option Concrete) where
-  names : (terms : List Term) (earlier : Environment)
-      → all is_named terms ≡ true
-      → add_terms x86_64 part terms earlier ≡ earlier ++ map named terms
-  names [] earlier _ = sym (append-nil earlier)
-  names (Syntax.named_term id [] ∷ rest) earlier passes =
-      names rest (earlier ++ [ some (instance_of id no_args) ]) passes
-      ∙ append_assoc earlier [ some (instance_of id no_args) ] (map named rest)
-  names (_ ∷ _) _ never = absurd (false≢true never)
-
-names_at : (terms : List Term) (index : ℕ) (id : TypeId)
-    → get_elem? terms index ≡ some (Syntax.named_term id [])
-    → lookup (map named terms) index ≡ some (instance_of id no_args)
-names_at [] _ id never = absurd (none-ne-some (Syntax.named_term id []) never)
-names_at (first ∷ _) zero id same = ap named (some-injective first (Syntax.named_term id []) same)
-names_at (_ ∷ rest) (suc index) id same = names_at rest index id same
-
-all_named : (terms : List Term) → all is_named terms ≡ true → all is_some (map named terms) ≡ true
-all_named [] _ = refl
-all_named (Syntax.named_term id [] ∷ rest) passes = all_named rest passes
-all_named (_ ∷ _) never = absurd (false≢true never)
-
-mod _ (given : Declarations) (environment : Environment) where
-  abbrev context : Context
-  context = record { declarations = record given { target = x86_64 }; environment = environment }
-
-  is_laid_out : (type : Ty) → is_scalar type ≡ true → is_some (type_layout context type) ≡ true
-  is_laid_out (Ty.array _ _) never = absurd (false≢true never)
-  is_laid_out (Ty.simd _ _) never = absurd (false≢true never)
-  is_laid_out (Ty.named _) never = absurd (false≢true never)
-  is_laid_out (Ty.maybe_uninit _) never = absurd (false≢true never)
-  is_laid_out (Ty.generic _) never = absurd (false≢true never)
-  is_laid_out _ _ = refl
-
-  all_laid_out : (types : List Ty)
-      → all is_scalar types ≡ true
-      → all (λ type. is_some (type_layout context type)) types ≡ true
-  all_laid_out [] _ = refl
-  all_laid_out (type ∷ rest) passes =
-      let (here, there) = both (is_scalar type) (all is_scalar rest) passes in
-      rw (is_laid_out type here) (all_laid_out rest there)
+is_there : {A : Type 0} (found : Option A) → is_some found ≡ true → (a : A) × (found ≡ some a)
+is_there (some a) _ = (a, refl)
+is_there none never = absurd (false≢true never)
 
 -- ## What a call of the function means
 
-mod _ (mir : Syntax.Function) (given : Declarations)
-    (no_parameters : mir.generics.parameter_count ≡ 0)
-    (are_named : all is_named mir.generics.terms ≡ true)
-    (are_scalar : all is_scalar (mir.result ∷ local_types mir) ≡ true) where
+mod _ (mir : Syntax.Function) (types : TypeId → Option TypeDefinition) (given : Declarations)
+    (knows_types : (id : TypeId) (definition : TypeDefinition)
+      → types id ≡ some definition
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) (environment : Environment)
+    (is_environment : instantiate (declaring types) mir.generics [] ≡ some environment)
+    (has_terms : all is_some environment ≡ true)
+    (are_laid_out : all
+        (λ type. is_some (type_layout (Checker.context types environment) type))
+        (mir.result ∷ local_types mir)
+      ≡ true) where
   abbrev declarations : Declarations
   declarations = record given { target = x86_64 }
 
-  abbrev pub types_here : Environment
-  types_here = map named mir.generics.terms
-
   abbrev own : Context
-  own = context given types_here
+  own = record { declarations = declarations; environment = environment }
+
+  is_the_same : instantiate declarations mir.generics [] ≡ some environment
+  is_the_same =
+      let (other, is_other, below) =
+        instantiates types given knows_types is_deeper mir.generics [] environment is_environment in
+      is_other
+      ∙ ap some
+          (same_environment types given knows_types is_deeper environment other below has_terms)
+
+  has_no_parameters : mir.generics.parameter_count ≡ 0
+  has_no_parameters =
+      let (none_there, _) = only_if_found (eqb 0 mir.generics.parameter_count) _ is_environment in
+      grind only none_there
+
+  laid_out : (all_types : List Ty)
+      → all (λ type. is_some (type_layout (Checker.context types environment) type)) all_types
+        ≡ true
+      → all (λ type. is_some (type_layout own type)) all_types ≡ true
+  laid_out [] _ = refl
+  laid_out (type ∷ rest) passes =
+      let (here, there) =
+        both (is_some (type_layout (Checker.context types environment) type)) _ passes in
+      rw (one_type (concrete own type) refl here) (laid_out rest there)
+    where
+      one_type : (found : Option Concrete)
+          → concrete own type ≡ found
+          → is_some (bind found (layout_of (declaring types))) ≡ true
+          → is_some (type_layout own type) ≡ true
+      one_type none _ never = absurd (false≢true never)
+      one_type (some it) is_it passes' =
+          let (layout, is_layout) = is_there (layout_of (declaring types) it) passes' in
+          rw (is_it, layouts_so types given knows_types is_deeper it layout is_layout) refl
 
   abbrev pub inside : (generic_args : List Concrete) → List Value → Concrete → Computation
   inside generic_args values result = do
@@ -130,18 +124,12 @@ mod _ (mir : Syntax.Function) (given : Declarations)
   runs_or_faults (first ∷ others) values result =
       let too_many : eqb (length (first ∷ others)) 0 ≡ false = grind_qf in
       let no_context : context_of declarations mir (first ∷ others) ≡ none =
-        rw (no_parameters, too_many) refl in
+        rw (has_no_parameters, too_many) refl in
       inl (simp (no_context, fault-bind) refl)
   runs_or_faults [] values result =
-      let has_context : context_of declarations mir [] ≡ some own =
-        rw (no_parameters,
-            names (part_of declarations declarations.limits.max_type_depth) mir.generics.terms []
-              are_named)
-          refl in
+      let has_context : context_of declarations mir [] ≡ some own = rw is_the_same refl in
       let starts : can_start own mir ≡ true =
-        rw (all_named mir.generics.terms are_named,
-            all_laid_out given types_here (mir.result ∷ local_types mir) are_scalar)
-          refl in
+        rw (has_terms, laid_out (mir.result ∷ local_types mir) are_laid_out) refl in
       by_check (check_result own mir result) refl has_context starts
     where
       by_check : (checked : Option (Unit {0}))
@@ -172,10 +160,6 @@ represented_at encode (width ∷ _) (first ∷ _) words passes zero value same =
     subst (λ it. Represents encode width it (words 0)) (some-injective first value same) passes.0)
 represented_at encode (_ ∷ widths) (_ ∷ values) words passes (suc index) value same =
     represented_at encode widths values (λ i. words (suc i)) passes.1 index value same
-
-one_less : (n : ℕ) → 1 ≤ n → (m : ℕ) × (n ≡ suc m)
-one_less zero never = absurd omega
-one_less (suc m) _ = (m, refl)
 
 mod _ {code : Function} (setting : Setting) (now : State (ptx code)) where
   abbrev encode : Encoding
@@ -209,30 +193,25 @@ mod _ {code : Function} (setting : Setting) (now : State (ptx code)) where
 -- ## The theorem
 
 mod _ (mir : Syntax.Function) (code : Function) (places : Places)
-    (types : TypeId → Option TypeDefinition) (passes : accepts types mir code places ≡ true)
+    (types : TypeId → Option TypeDefinition) (environment : Environment)
+    (is_environment : instantiate (declaring types) mir.generics [] ≡ some environment)
+    (has_terms : all is_some environment ≡ true)
+    (are_laid_out : all
+        (λ type. is_some (type_layout (Checker.context types environment) type))
+        (mir.result ∷ local_types mir)
+      ≡ true)
+    (enters : Checker.enters code places 0 code.parameters
+        (Checker.runs types mir code places environment mir.body)
+        code.body
+      ≡ true)
     {setting : Setting} {id : FunctionId} (contains : Contains setting id mir types) where
   abbrev given : Declarations
   given = setting.program.declarations
 
-  tests :
-      (mir.generics.parameter_count ≡ 0)
-      × (all is_named mir.generics.terms ≡ true)
-      × (all is_scalar (mir.result ∷ local_types mir) ≡ true)
-      × (Checker.enters code places 0 code.parameters
-            (Checker.runs types mir code places mir.body)
-            code.body
-          ≡ true)
-  tests =
-      let a = eqb mir.generics.parameter_count 0 in
-      let b = all is_named mir.generics.terms in
-      let c = all is_scalar (mir.result ∷ local_types mir) in
-      let (three, entering) = both (a && b && c) _ passes in
-      let (two, scalar) = both (a && b) c three in
-      let (none_there, are_named) = both a b two in
-      (grind only none_there, are_named, scalar, entering)
-
   abbrev meaning : (generic_args : List Concrete) → List Value → Concrete → Computation
-  meaning = inside mir given tests.0 tests.1 tests.2
+  meaning =
+      inside mir types given contains.has_types contains.has_depth environment is_environment
+        has_terms are_laid_out
 
   abbrev after_frame : (generic_args : List Concrete) → List Value → Concrete → Computation
   after_frame generic_args values result =
@@ -326,25 +305,26 @@ mod _ (mir : Syntax.Function) (code : Function) (places : Places)
 
     from_tree : (steps : ℕ) → Goes (at_top (resumed tree site.callers) steps)
     from_tree steps = assumes λ valid.
-        elim (runs_or_faults mir given tests.0 tests.1 tests.2 site.callee.generic_args
-          site.arguments site.result_type) [
+        elim (runs_or_faults mir types given contains.has_types contains.has_depth environment
+          is_environment has_terms are_laid_out site.callee.generic_args site.arguments
+          site.result_type) [
             | inl is_fault ↦ faults (
                 subst⁻¹ (λ own. HasFaulted (resumed own site.callers)) is_fault
                   (subst⁻¹ (λ top. HasFaulted (at_node top site.callers)) (root-node fault) tt))
             | inr does_run ↦
                 let body =
-                  from_locals mir given tests.0 tests.1 tests.2 (get_elem? site.arguments) in
-                let (depth, has_depth) = one_less given.limits.max_type_depth contains.has_depth in
+                  from_locals mir types given contains.has_types contains.has_depth environment
+                    is_environment has_terms are_laid_out (get_elem? site.arguments) in
                 subst⁻¹ (λ own. Goes (at_top (resumed own site.callers) steps)) does_run
                   (Code.enters_so (at_top (resumed body site.callers) steps) places
-                    (Checker.runs types mir code places mir.body) 0 code.parameters code.body window
-                    start.instructions tests.3 refl refl (λ _ never. absurd omega) refl
+                    (Checker.runs types mir code places environment mir.body) 0 code.parameters
+                    code.body window start.instructions enters refl refl (λ _ never. absurd omega)
+                    refl
                     λ later after count passes_body is_there has_loaded.
-                      Sound.body_so mir types places given
-                        (types_here mir given tests.0 tests.1 tests.2) contains.has_types depth
-                        has_depth (names_at mir.generics.terms) (local_types mir) site.callers start
-                        caller windows has_caller is_entry.is_call.in_sync valid.0 returned mir.body
-                        after (get_elem? site.arguments) start.touched steps count later passes_body
+                      Sound.body_so mir types places given contains.has_types contains.has_depth
+                        environment (local_types mir) site.callers start caller windows has_caller
+                        is_entry.is_call.in_sync valid.0 returned mir.body after
+                        (get_elem? site.arguments) start.touched steps count later passes_body
                         (holds_arguments later has_loaded) is_there)
           ]
       where
@@ -354,28 +334,26 @@ mod _ (mir : Syntax.Function) (code : Function) (places : Places)
         holds_arguments : (later : Window)
             → ((local : ℕ)
                 → local < length code.parameters
-                → (width own : Width) (n : ℕ) → get_elem? code.parameters local ≡ some width
-                → get_or places local none ≡ some (own, n)
-                → (own ≡ width)
-                  × (get own n later ≡ start.cpu.registers.now.parameters local % 2 ^ bits own))
-            → Meaning.Holds given
-                (types_here mir given tests.0 tests.1 tests.2)
+                → (width : Width) → get_elem? code.parameters local ≡ some width
+                → (n : ℕ) × (get_or places local unknown ≡ single (width, n))
+                  × (get width n later ≡ start.cpu.registers.now.parameters local % 2 ^ bits width))
+            → Meaning.Holds types given contains.has_types contains.has_depth environment
                 (IsPublic (λ _. Unit) start.memory)
                 places
                 (get_elem? site.arguments)
                 later
-        holds_arguments later has_loaded local value is_value own n has_place =
+        holds_arguments later has_loaded local value is_value =
             let words = start.cpu.registers.now.parameters in
+            let Public = IsPublic (λ _. Unit) start.memory in
             let (width, has_width, represented) =
               represented_at (encode setting start) code.parameters site.arguments words
                 is_entry.is_call.passes.0 local value is_value in
-            let (same, is_word) =
-              has_loaded local (index_in_bounds code.parameters local width has_width) width own n
-                has_width has_place in
-            subst⁻¹ (Meaning.Is (IsPublic (λ _. Unit) start.memory) own value) is_word (
-              is_argument setting start own value (words local) (
-                subst⁻¹ (λ it. Represents (encode setting start) it value (words local)) same
-                  represented))
+            let (n, has_place, is_word) =
+              has_loaded local (index_in_bounds code.parameters local width has_width) width
+                has_width in
+            subst⁻¹ (λ place. Stands Public (λ own m. get own m later) place value) has_place
+              (subst⁻¹ (Meaning.Is Public width value) is_word
+                (is_argument setting start width value (words local) represented))
 
     pub reaches : Goes start
     reaches = subst⁻¹ Goes is_at_top (
@@ -398,8 +376,8 @@ mod _ (mir : Syntax.Function) (code : Function) (places : Places)
                 has_none (from_tree (suc start.steps))))
 
   -- For every call, whatever its arguments and memory are, the PTX does what the MIR may do.
-  pub implements : Implements (ptx code) setting id
-  implements site start same_id is_entry =
+  implements_so : Implements (ptx code) setting id
+  implements_so site start same_id is_entry =
       let (caller, windows, has_caller) = is_entry.is_call.passes.1 in
       record {
         Invariant = λ now. start ≡ now;
@@ -417,3 +395,40 @@ mod _ (mir : Syntax.Function) (code : Function) (places : Places)
               (reaches site start is_entry same_id _ (λ _ exits. inl exits) caller windows
                 has_caller);
       }
+
+mod _ (mir : Syntax.Function) (code : Function) (places : Places)
+    (types : TypeId → Option TypeDefinition) where
+  -- What the checker accepts does what its MIR says, in every program that has it.
+  pub implements :
+      accepts types mir code places ≡ true
+      → {setting : Setting} {id : FunctionId} → Contains setting id mir types
+      → Implements (ptx code) setting id
+  implements passes contains =
+      by_environment (instantiate (declaring types) mir.generics []) refl passes contains
+    where
+      by_environment : (found : Option Environment)
+          → instantiate (declaring types) mir.generics [] ≡ found
+          → (elim found [
+            | none ↦ false
+            | some environment ↦
+                all is_some environment
+                && all
+                    (λ type. is_some (type_layout (Checker.context types environment) type))
+                    (mir.result ∷ local_types mir)
+                && Checker.enters code places 0 code.parameters
+                    (Checker.runs types mir code places environment mir.body)
+                    code.body
+          ])
+            ≡ true
+          → {setting : Setting} {id : FunctionId} → Contains setting id mir types
+          → Implements (ptx code) setting id
+      by_environment none _ never _ = absurd (false≢true never)
+      by_environment (some environment) is_environment passes' contains' =
+          let a = all is_some environment in
+          let b =
+            all (λ type. is_some (type_layout (Checker.context types environment) type))
+              (mir.result ∷ local_types mir) in
+          let (two, entering) = both (a && b) _ passes' in
+          let (has_terms, are_laid_out) = both a b two in
+          implements_so mir code places types environment is_environment has_terms are_laid_out
+            entering contains'

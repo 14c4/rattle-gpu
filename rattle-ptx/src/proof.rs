@@ -1,10 +1,29 @@
-// The AnTT file that proves one function: its PTX as a term, the register of each MIR local, and the claim
+// The AnTT file that proves one function: its PTX as a term, the registers of each MIR local, and the claim
 // that refinement/src/Checker.antt accepts them. Nothing here has to be trusted. AnTT prints the term and
 // compares it with the .ptx file, decodes the MIR itself, and runs the checker, which is proved. So a mistake
 // here, or in the PTX, makes that file fail to check.
 
-/// A MIR local's register: whether it has 64 bits, and its number. None for a local with no value.
-pub type Register = Option<(bool, u32)>;
+/// Where a MIR local or a field of one is: in a register, which has 64 bits or 32, or in those of its fields. Unknown if
+/// it has no value, or one that the proofs don't have yet.
+pub enum Place {
+    Unknown,
+    Single(bool, u32),
+    Struct(Vec<Place>),
+}
+
+fn write_place(place: &Place) -> String {
+    match place {
+        Place::Unknown => String::from("unknown"),
+        Place::Single(wide, number) => format!("single ({}, {})", if *wide { "b64" } else { "b32" }, number),
+        Place::Struct(fields) => {
+            let mut parts: Vec<String> = Vec::new();
+            for field in fields {
+                parts.push(write_place(field));
+            }
+            format!("struct 0 (to_trees [ {} ])", parts.join(", "))
+        }
+    }
+}
 
 const HEAD: &str = "
 use Rattle.mir.specs.Bodies
@@ -14,7 +33,7 @@ use Rattle.mir.specs.Internal.Parser
 use Rattle.mir.specs.Internal.Shape
 use Rattle.mir.specs.Internal.Shapes
 use Rattle.mir.specs.Internal.Sound
-from RattlePtx.Checker use Places
+from RattlePtx.Checker use Places, single, struct, to_trees, unknown
 from RattlePtx.Proved use refines
 from RattlePtx.Statement use Refines
 from RattlePtx.Syntax use
@@ -22,7 +41,6 @@ from RattlePtx.Syntax use
     mul_lo_u64, rem_u32, ret, shr_u32, st_param, trap, xor_b32
 use RattlePtxFiles as Given
 from std.List use [], ◌∷◌
-from std.Option use none, some
 from std.Path use refl
 
 ";
@@ -54,7 +72,7 @@ const OPERATIONS: [(&str, &str); 7] = [
 ];
 
 /// The file for a function, given its text in the .ptx file. Fails if the model of PTX has no such instruction.
-pub fn write(function: &str, text: &str, places: &Vec<Register>) -> Result<String, String> {
+pub fn write(function: &str, text: &str, places: &Vec<Place>) -> Result<String, String> {
     let mut lines = text.lines();
     let mut header = "";
     while let Some(line) = lines.next() {
@@ -108,12 +126,9 @@ pub fn write(function: &str, text: &str, places: &Vec<Register>) -> Result<Strin
     out.push_str(format!("  body = [\n    {}\n  ];\n}}\n", body.join(",\n    ")).as_str());
     let mut registers: Vec<String> = Vec::new();
     for place in places {
-        registers.push(match place {
-            Some((wide, number)) => format!("some ({}, {})", if *wide { "b64" } else { "b32" }, number),
-            None => String::from("none"),
-        });
+        registers.push(write_place(place));
     }
-    out.push_str("\n-- The register of each local of MIR.\nabbrev pub places : Places\n");
+    out.push_str("\n-- The registers of each local of MIR.\nabbrev pub places : Places\n");
     out.push_str(format!("places = [\n    {}\n  ]\n", registers.join(",\n    ")).as_str());
     out.push_str(THEOREM);
     Ok(out)

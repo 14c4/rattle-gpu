@@ -31,7 +31,7 @@ from RattleMachine.Thread use Computation
 from RattleMemory.Memory use Block, Memory, load_bytes, new_block, pages, pointer_into
 from RattleMemory.Result use done
 from RattlePtx.Accepted use implements
-from RattlePtx.Checker use Places
+from RattlePtx.Checker use Places, single
 from RattlePtx.Machine use Registers, Window, execute, ptx
 from RattlePtx.Statement use Contains
 from RattlePtx.Syntax use
@@ -93,8 +93,8 @@ code = record {
 }
 
 abbrev places : Places
-places = [ some (b64, 1), some (b32, 0), some (b64, 2), some (b64, 3), some (b64, 4), some (b64, 5),
-    some (b64, 6), some (b32, 1), some (b32, 2) ]
+places = [ single (b64, 1), single (b32, 0), single (b64, 2), single (b64, 3), single (b64, 4),
+    single (b64, 5), single (b64, 6), single (b32, 1), single (b32, 2) ]
 
 -- A program with this one function, which is number 7.
 abbrev setting : Setting
@@ -102,7 +102,7 @@ setting = record {
   program = record {
     declarations = record {
       target = x86_64;
-      limits = record { max_type_depth = 1 };
+      limits = record { max_type_depth = 32 };
       types = declared;
       impls = λ _. none;
       any_trait = 0;

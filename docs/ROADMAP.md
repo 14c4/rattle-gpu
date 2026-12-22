@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Six small kernels have a Level 2 proof (C20).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Seven small kernels have a Level 2 proof (C20).
 
 ## Milestones
 
@@ -34,7 +34,7 @@ We are on the proof track. The order:
 |---|---|---|
 | 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
 | 2 | M3 | **Done, E26 to E28.** It changed how frames are laid out, so it came before any proof about them |
-| 3 | M8: structs in registers | A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
+| 3 | M8: structs in registers | **Done for locals, E29.** As parameters and results they come with calls. A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
 | 4 | M8: calls | 51 of the 88 functions call another. Memory writes and recursion have to fit in later without redoing them |
 | 5 | M8: floats | 66 of the 88 functions. With these three, up to 65 are within reach |
 | 6 | M8: branches and loops, and recursion with them | A recursion needs a branch to end. Up to 73 functions |
@@ -96,7 +96,7 @@ checker.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no calls, branches, stores or floats, and six small kernels have
+- So far: rattle-ptx writes the proof for functions with no calls, branches, stores or floats, and seven small kernels have
   one (`refinement/`). What the pixel kernel needs beyond it, in order: structs in registers; calls; floats; branches and
   loops, with recursion; frames in `.local` memory, with writes; and the entry around the function. Each also needs its
   operations in the checker, and signed and narrower integers.
