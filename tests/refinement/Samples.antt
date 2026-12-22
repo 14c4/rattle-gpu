@@ -1,18 +1,22 @@
 -- Runs PTX functions by the rules of refinement/src/Machine.antt, and writes down each step, for tests/refinement/model.py
 -- to compare with what tools/ptxsim.py does. Not part of any theorem.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
+from RattleIntegers.Integer use ◌/ℤ◌
 from RattleLanguage.Options use bind
-from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of
+from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy, eqb_IntTy_refl
+from RattleLanguage.Syntax use IntTy
+from RattleLanguage.Value use fits, from_bits
+from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
-    File, Fits, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window, access_of,
-    address_in, cells_in, eqb_Width, execute, find_function, fits, get, is_declared,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing
+    File, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window, access_of,
+    address_in, cells_in, eqb_Width, execute, find_function, get, has_place, is_declared,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item
 from RattlePtx.Syntax use
-    Function, Instruction, Kind, Operation, Spot, Width, b32, b64, binary, binary_f64, block, call,
-    div_u64, f64, fma_f64, ld, ld_param, pred, rem_u32, ret, sqrt_f64, st_param, trap, width_of,
-    word
+    Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
+    binary_constant, binary_f64, block, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
+    pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
@@ -22,10 +26,13 @@ from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## `IsDefined` and `IsSafe` as tests
 
-abbrev pub is_defined : Operation → (right : ℕ) → Bool
-is_defined div_u64 right = ltb 0 right
-is_defined rem_u32 right = ltb 0 right
-is_defined _ _ = true
+abbrev pub divides : IntTy → (left right : ℕ) → Bool
+divides type a b = ltb 0 b && fits type (from_bits type a /ℤ from_bits type b)
+
+abbrev pub is_defined : Operation → (left right : ℕ) → Bool
+is_defined (arithmetic div type) a b = divides type a b
+is_defined (arithmetic rem type) a b = divides type a b
+is_defined _ _ _ = true
 
 abbrev pub eqb_Kind : Kind → Kind → Bool
 eqb_Kind (word one) (word other) = eqb_Width one other
@@ -37,12 +44,12 @@ abbrev pub is_kind : Option Kind → Kind → Bool
 is_kind (some own) kind = eqb_Kind own kind
 is_kind none _ = false
 
-abbrev pub fits_in : Option Kind → Width → Spot → Bool
-fits_in (some kind) width spot = fits kind width spot
+abbrev pub fits_in : Option Kind → Item → Spot → Bool
+fits_in (some kind) item spot = has_place kind item spot
 fits_in none _ _ = false
 
-abbrev pub has_number : Option (Width × ℕ) → Width → Bool
-has_number (some (own, _)) width = eqb_Width own width
+abbrev pub has_number : Option (Item × ℕ) → Item → Bool
+has_number (some (own, _)) item = same_item own (unsigned item)
 has_number none _ = false
 
 abbrev pub have_kinds : List Kind → (ℕ → Param) → Bool
@@ -58,16 +65,20 @@ may_call (some callee) count cpu =
 may_call none _ _ = false
 
 abbrev pub is_safe : File → Function → Instruction → Cpu Registers → Bool
-is_safe _ f (ld_param width _ from spot) cpu =
-    fits_in (kind_of_incoming f from cpu.registers.now) width spot
-    && has_number (cells_in from cpu.registers.now (offset_of spot)) width
-is_safe _ f (st_param width _ to spot) cpu =
-    fits_in (kind_of_outgoing f to cpu.registers.now.passing) width spot
+is_safe _ f (ld_param item _ from spot) cpu =
+    fits_in (kind_of_incoming f from cpu.registers.now) item spot
+    && has_number (cells_in from cpu.registers.now (offset_of spot)) item
+is_safe _ f (st_param item _ to spot) cpu =
+    fits_in (kind_of_outgoing f to cpu.registers.now.passing) item spot
 is_safe file _ (call name count) cpu =
     may_call (bind (find_function name file) λ own. get_elem? file own) count cpu
-is_safe _ _ (ld width _ address offset) cpu =
-    eqb (address_in address offset cpu.registers.now % bytes_in width) 0
-is_safe _ _ (binary o _ _ right) cpu = is_defined o (get (width_of o) right cpu.registers.now)
+is_safe _ _ (ld item _ address offset) cpu =
+    eqb (address_in address offset cpu.registers.now % bytes_in item) 0
+is_safe _ _ (binary o _ left right) cpu =
+    is_defined o (get (width_of o) left cpu.registers.now)
+      (get (second_of o) right cpu.registers.now)
+is_safe _ _ (binary_constant o _ left n) cpu =
+    is_defined o (get (width_of o) left cpu.registers.now) (number_of n)
 is_safe _ _ ret cpu = leb 1 (length cpu.registers.callers)
 is_safe _ _ trap _ = false
 is_safe _ _ _ _ = true
@@ -79,6 +90,7 @@ both false _ never = absurd (false≢true never)
 
 same_width : (a b : Width) → eqb_Width a b ≡ true → a ≡ b
 same_width pred pred _ = refl
+same_width b16 b16 _ = refl
 same_width b32 b32 _ = refl
 same_width b64 b64 _ = refl
 same_width f64 f64 _ = refl
@@ -86,9 +98,20 @@ same_width _ _ never = absurd (false≢true never)
 
 alike : (a : Width) → eqb_Width a a ≡ true
 alike pred = refl
+alike b16 = refl
 alike b32 = refl
 alike b64 = refl
 alike f64 = refl
+
+same_item_is : (a b : Item) → same_item a b ≡ true → a ≡ b
+same_item_is (integer one) (integer other) holds = ap integer (eq_of_eqb_IntTy one other holds)
+same_item_is real real _ = refl
+same_item_is (integer _) real never = absurd (false≢true never)
+same_item_is real (integer _) never = absurd (false≢true never)
+
+item_alike : (a : Item) → same_item a a ≡ true
+item_alike (integer type) = eqb_IntTy_refl type
+item_alike real = refl
 
 kind_if : (found : Option Kind) (kind : Kind) → is_kind found kind ≡ true → found ≡ some kind
 kind_if (some (word one)) (word other) holds =
@@ -104,28 +127,28 @@ only_if_kind : (found : Option Kind) (kind : Kind) → found ≡ some kind → i
 only_if_kind found (word width) same = rw same (alike width)
 only_if_kind found (block align size) same = rw same grind
 
-fits_if : (found : Option Kind) (width : Width) (spot : Spot)
-    → fits_in found width spot ≡ true
-    → Fits found width spot
+fits_if : (found : Option Kind) (item : Item) (spot : Spot)
+    → fits_in found item spot ≡ true
+    → HasPlace found item spot
 fits_if (some kind) _ _ holds = (kind, refl, holds)
 fits_if none _ _ never = absurd (false≢true never)
 
-only_if_fits : (found : Option Kind) (width : Width) (spot : Spot)
-    → Fits found width spot
-    → fits_in found width spot ≡ true
-only_if_fits found width spot (kind, same, holds) = rw same holds
+only_if_fits : (found : Option Kind) (item : Item) (spot : Spot)
+    → HasPlace found item spot
+    → fits_in found item spot ≡ true
+only_if_fits found item spot (kind, same, holds) = rw same holds
 
-number_if : (found : Option (Width × ℕ)) (width : Width)
-    → has_number found width ≡ true
-    → (n : ℕ) × (found ≡ some (width, n))
-number_if (some (own, n)) width holds =
-    (n, ap (λ (it : Width). some (it, n)) (same_width own width holds))
+number_if : (found : Option (Item × ℕ)) (item : Item)
+    → has_number found item ≡ true
+    → (n : ℕ) × (found ≡ some (unsigned item, n))
+number_if (some (own, n)) item holds =
+    (n, ap (λ (it : Item). some (it, n)) (same_item_is own (unsigned item) holds))
 number_if none _ never = absurd (false≢true never)
 
-only_if_number : (found : Option (Width × ℕ)) (width : Width)
-    → (n : ℕ) × (found ≡ some (width, n))
-    → has_number found width ≡ true
-only_if_number found width (_, same) = rw same (alike width)
+only_if_number : (found : Option (Item × ℕ)) (item : Item)
+    → (n : ℕ) × (found ≡ some (unsigned item, n))
+    → has_number found item ≡ true
+only_if_number found item (_, same) = rw same (item_alike (unsigned item))
 
 kinds_if : (kinds : List Kind) (arguments : ℕ → Param)
     → have_kinds kinds arguments ≡ true
@@ -143,26 +166,41 @@ only_if_kinds (kind ∷ kinds) arguments (one, more) =
     ap₂ (λ a b. a && b) (only_if_kind (arguments 0).kind kind one)
       (only_if_kinds kinds (λ n. arguments (suc n)) more)
 
-defined_if : (o : Operation) (right : ℕ) → is_defined o right ≡ true → IsDefined o right
-defined_if div_u64 _ holds = grind only holds
-defined_if rem_u32 _ holds = grind only holds
-defined_if _ _ _ = tt
+positive : (n : ℕ) → ltb 0 n ≡ true → 0 < n
+positive n holds = grind only holds
 
-only_if_defined : (o : Operation) (right : ℕ) → IsDefined o right → is_defined o right ≡ true
-only_if_defined div_u64 _ holds = grind only holds
-only_if_defined rem_u32 _ holds = grind only holds
-only_if_defined _ _ _ = refl
+is_positive : (n : ℕ) → 0 < n → ltb 0 n ≡ true
+is_positive n holds = grind only holds
+
+divides_if : (type : IntTy) (a b : ℕ)
+    → divides type a b ≡ true
+    → (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
+divides_if type a b holds =
+    let (one, two) = both (ltb 0 b) (fits type (from_bits type a /ℤ from_bits type b)) holds in
+    (positive b one, two)
+
+defined_if :
+    (o : Operation) (left right : ℕ) → is_defined o left right ≡ true → IsDefined o left right
+defined_if (arithmetic div type) a b holds = divides_if type a b holds
+defined_if (arithmetic rem type) a b holds = divides_if type a b holds
+defined_if _ _ _ _ = tt
+
+only_if_defined :
+    (o : Operation) (left right : ℕ) → IsDefined o left right → is_defined o left right ≡ true
+only_if_defined (arithmetic div type) a b (one, two) = rw (is_positive b one) two
+only_if_defined (arithmetic rem type) a b (one, two) = rw (is_positive b one) two
+only_if_defined _ _ _ _ = refl
 
 pub safe_if : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
     → is_safe file f instruction cpu ≡ true
     → IsSafe file f instruction cpu
-safe_if _ f (ld_param width _ from spot) cpu holds =
+safe_if _ f (ld_param item _ from spot) cpu holds =
     let found = kind_of_incoming f from cpu.registers.now in
-    let (one, two) = both (fits_in found width spot) _ holds in
-    (fits_if found width spot one,
-      number_if (cells_in from cpu.registers.now (offset_of spot)) width two)
-safe_if _ f (st_param width _ to spot) cpu holds =
-    fits_if (kind_of_outgoing f to cpu.registers.now.passing) width spot holds
+    let (one, two) = both (fits_in found item spot) _ holds in
+    (fits_if found item spot one,
+      number_if (cells_in from cpu.registers.now (offset_of spot)) item two)
+safe_if _ f (st_param item _ to spot) cpu holds =
+    fits_if (kind_of_outgoing f to cpu.registers.now.passing) item spot holds
 safe_if file _ (call name count) cpu holds = by_name (find_function name file) refl holds
   where
     by_callee : (own : ℕ)
@@ -195,8 +233,11 @@ safe_if file _ (call name count) cpu holds = by_name (find_function name file) r
     by_name (some own) is_own passes = by_callee own is_own (get_elem? file own) refl passes
     by_name none _ never = absurd (false≢true never)
 safe_if _ _ (ld _ _ _ _) _ holds = grind only holds
-safe_if _ _ (binary o _ _ right) cpu holds =
-    defined_if o (get (width_of o) right cpu.registers.now) holds
+safe_if _ _ (binary o _ left right) cpu holds =
+    defined_if o (get (width_of o) left cpu.registers.now)
+      (get (second_of o) right cpu.registers.now) holds
+safe_if _ _ (binary_constant o _ left n) cpu holds =
+    defined_if o (get (width_of o) left cpu.registers.now) (number_of n) holds
 safe_if _ _ ret cpu holds = has_caller cpu.registers.callers holds
   where
     has_caller : (callers : List Window)
@@ -210,11 +251,11 @@ safe_if _ _ _ _ _ = tt
 pub only_if_safe : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
     → IsSafe file f instruction cpu
     → is_safe file f instruction cpu ≡ true
-only_if_safe _ f (ld_param width _ from spot) cpu (fit, there) =
-    ap₂ (λ a b. a && b) (only_if_fits (kind_of_incoming f from cpu.registers.now) width spot fit)
-      (only_if_number (cells_in from cpu.registers.now (offset_of spot)) width there)
-only_if_safe _ f (st_param width _ to spot) cpu fit =
-    only_if_fits (kind_of_outgoing f to cpu.registers.now.passing) width spot fit
+only_if_safe _ f (ld_param item _ from spot) cpu (fit, there) =
+    ap₂ (λ a b. a && b) (only_if_fits (kind_of_incoming f from cpu.registers.now) item spot fit)
+      (only_if_number (cells_in from cpu.registers.now (offset_of spot)) item there)
+only_if_safe _ f (st_param item _ to spot) cpu fit =
+    only_if_fits (kind_of_outgoing f to cpu.registers.now.passing) item spot fit
 only_if_safe file _ (call name count) cpu
       (own, callee, is_own, is_callee, counted, given, answers) =
     let is_count : eqb count (length callee.parameters) ≡ true = grind only counted in
@@ -222,8 +263,11 @@ only_if_safe file _ (call name count) cpu
         only_if_kinds callee.parameters cpu.registers.now.passing.arguments given)
       (only_if_kind cpu.registers.now.passing.answered.kind callee.result answers)
 only_if_safe _ _ (ld _ _ _ _) _ holds = grind only holds
-only_if_safe _ _ (binary o _ _ right) cpu holds =
-    only_if_defined o (get (width_of o) right cpu.registers.now) holds
+only_if_safe _ _ (binary o _ left right) cpu holds =
+    only_if_defined o (get (width_of o) left cpu.registers.now)
+      (get (second_of o) right cpu.registers.now) holds
+only_if_safe _ _ (binary_constant o _ left n) cpu holds =
+    only_if_defined o (get (width_of o) left cpu.registers.now) (number_of n) holds
 only_if_safe _ _ ret cpu (one, rest, same) = rw same (grind only)
 only_if_safe _ _ trap _ never = absurd never
 only_if_safe _ _ _ _ _ = refl
@@ -249,6 +293,7 @@ shown file window = window.own ∷ window.pc ∷ elim (get_elem? file window.own
       ++ first f.rd_count window.rd
       ++ first f.fd_count window.fd
       ++ first f.p_count window.p
+      ++ first f.rs_count window.rs
   | none ↦ []
 ]
 
@@ -261,6 +306,7 @@ fresh = record {
   own = 0;
   pc = 0;
   p = unwritten;
+  rs = unwritten;
   r = unwritten;
   rd = unwritten;
   fd = unwritten;
@@ -272,15 +318,15 @@ fresh = record {
 abbrev pub caller : Window
 caller = record fresh { own = 99; pc = 77 }
 
--- The numbers in a parameter: each one's offset, its width and itself.
-abbrev pub cells_of : List (ℕ × Width × ℕ) → Cells
+-- The numbers in a parameter: each one's offset, its item and itself.
+abbrev pub cells_of : List (ℕ × Item × ℕ) → Cells
 cells_of [] _ = none
-cells_of ((offset, width, number) ∷ rest) at =
-    cond (eqb at offset) (some (width, number)) (cells_of rest at)
+cells_of ((offset, item, number) ∷ rest) at =
+    cond (eqb at offset) (some (unsigned item, number)) (cells_of rest at)
 
 -- Memory is zero but for some bytes from `at` on.
 abbrev pub start :
-    (parameters : List (List (ℕ × Width × ℕ))) (at : ℕ) (bytes : List ℕ) → Cpu Registers
+    (parameters : List (List (ℕ × Item × ℕ))) (at : ℕ) (bytes : List ℕ) → Cpu Registers
 start parameters at bytes = record {
   registers = record {
     now = record fresh { parameters = λ n. cells_of (get_or parameters n []) };
@@ -297,13 +343,14 @@ abbrev pub is_calculation : Instruction → Bool
 is_calculation (binary_f64 _ _ _ _) = true
 is_calculation (sqrt_f64 _ _) = true
 is_calculation (fma_f64 _ _ _ _) = true
+is_calculation (saturate_f64 _ _ _) = true
 is_calculation _ = false
 
 abbrev pub after_one : List ℕ → List ℕ
 after_one [] = []
 after_one (_ ∷ rest) = rest
 
--- `nans` has what the simulator gave for each operation of floats, which is the NaN that the model gives if it gives one.
+-- `nans` has what the simulator gave for each operation of floats and each conversion from one. If a NaN leaves the model open, it gives that.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
 abbrev pub steps : (fuel : ℕ) (offsets nans : List ℕ) → File → Cpu Registers → List (List ℕ)

@@ -3,14 +3,18 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from Prim.Native.String use String, ◌++◌
+from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from RattlePtx.Syntax use
-    BitOperation, FloatOperation, Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot,
-    Width, add_constant, add_f64, add_u64, and_b32, and_b64, answer, argument, b32, b64, begin_call,
-    binary, binary_f64, bit_constant, block, call, cvt_u64_u32, declare_answer, declare_argument,
-    div_f64, div_u64, end_call, eq_u64, f64, field, fma_f64, ld, ld_param, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
-    retval, selp_1_0, shr_u32, sqrt_f64, st_param, sub_f64, trap, whole, width_of, word, xor_b32,
-    xor_b64
+    Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
+    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument,
+    arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
+    bits_xor, block, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument,
+    digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
+    mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred,
+    real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
+    second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of,
+    word
 from native.Bool use ltb
 from native.List use get_or
 from std.Bool use cond
@@ -20,12 +24,12 @@ abbrev pub digit : ℕ → String
 digit n = get_or [ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" ] n "?"
 
 -- In decimal, with at most `size` digits.
-abbrev pub decimal : (size n : ℕ) → String
-decimal zero _ = "?"
-decimal (suc size) n = cond (ltb n 10) (digit n) (decimal size (n / 10) ++ digit (n % 10))
+abbrev pub in_decimal : (size n : ℕ) → String
+in_decimal zero _ = "?"
+in_decimal (suc size) n = cond (ltb n 10) (digit n) (in_decimal size (n / 10) ++ digit (n % 10))
 
 abbrev pub number : ℕ → String
-number = decimal 20
+number = in_decimal 20
 
 -- The last `size` digits in base 16.
 abbrev pub hexadecimal : (size n : ℕ) → String
@@ -37,12 +41,14 @@ hexadecimal (suc size) n =
 
 abbrev pub width : Width → String
 width pred = "pred"
+width b16 = "b16"
 width b32 = "b32"
 width b64 = "b64"
 width f64 = "f64"
 
 abbrev pub register : Width → ℕ → String
 register pred n = "%p" ++ number n
+register b16 n = "%rs" ++ number n
 register b32 n = "%r" ++ number n
 register b64 n = "%rd" ++ number n
 register f64 n = "%fd" ++ number n
@@ -50,6 +56,7 @@ register f64 n = "%fd" ++ number n
 -- A constant has all of its register's digits.
 abbrev pub constant : Width → ℕ → String
 constant pred _ = "?"
+constant b16 _ = "?"
 constant b32 n = "0x" ++ hexadecimal 8 n
 constant b64 n = "0x" ++ hexadecimal 16 n
 constant f64 n = "0d" ++ hexadecimal 16 n  -- a float's bits
@@ -58,25 +65,64 @@ abbrev pub place : (address offset : ℕ) → String
 place address zero = "[" ++ register b64 address ++ "]"
 place address (suc before) = "[" ++ register b64 address ++ "+" ++ number (suc before) ++ "]"
 
+abbrev pub integer_type : IntTy → String
+integer_type u8 = "u8"
+integer_type u16 = "u16"
+integer_type u32 = "u32"
+integer_type u64 = "u64"
+integer_type i8 = "s8"
+integer_type i16 = "s16"
+integer_type i32 = "s32"
+integer_type i64 = "s64"
+integer_type _ = "?"
+
+abbrev pub arithmetic_name : Arithmetic → String
+arithmetic_name add = "add"
+arithmetic_name sub = "sub"
+arithmetic_name mul_lo = "mul.lo"
+arithmetic_name div = "div"
+arithmetic_name rem = "rem"
+
+abbrev pub logical_name : Logical → String
+logical_name bits_and = "and"
+logical_name bits_or = "or"
+logical_name bits_xor = "xor"
+
+abbrev pub comparison_name : Comparison → String
+comparison_name is_eq = "eq"
+comparison_name is_ne = "ne"
+comparison_name is_lt = "lt"
+comparison_name is_le = "le"
+comparison_name is_gt = "gt"
+comparison_name is_ge = "ge"
+
+abbrev pub float_comparison_name : FloatComparison → String
+float_comparison_name eq_f64 = "eq"
+float_comparison_name neu_f64 = "neu"
+float_comparison_name lt_f64 = "lt"
+float_comparison_name le_f64 = "le"
+float_comparison_name gt_f64 = "gt"
+float_comparison_name ge_f64 = "ge"
+float_comparison_name nan_f64 = "nan"
+
 abbrev pub operation : Operation → String
-operation add_u64 = "add.u64"
-operation mul_lo_u64 = "mul.lo.u64"
-operation div_u64 = "div.u64"
-operation rem_u32 = "rem.u32"
-operation shr_u32 = "shr.u32"
-operation and_b32 = "and.b32"
-operation xor_b32 = "xor.b32"
-operation eq_u64 = "setp.eq.u64"
+operation (arithmetic o type) = arithmetic_name o ++ "." ++ integer_type type
+operation (logical o w) = logical_name o ++ "." ++ width w
+operation (shl w) = "shl." ++ width w
+operation (shr type) = "shr." ++ integer_type type
+operation (compare o type) = "setp." ++ comparison_name o ++ "." ++ integer_type type
+operation (compare_f64 o) = "setp." ++ float_comparison_name o ++ ".f64"
+
+-- A constant operand, for a register of this width.
+abbrev pub literal : Width → Literal → String
+literal _ (decimal n) = number n
+literal w (digits n) = constant w n
 
 abbrev pub float_operation : FloatOperation → String
 float_operation add_f64 = "add.rn.f64"
 float_operation sub_f64 = "sub.rn.f64"
 float_operation mul_f64 = "mul.rn.f64"
 float_operation div_f64 = "div.rn.f64"
-
-abbrev pub bit_operation : BitOperation → String
-bit_operation and_b64 = "and.b64"
-bit_operation xor_b64 = "xor.b64"
 
 -- A `.param` variable, its kind and a part of it. rattle-ptx writes `.b64` for one that is a number, and `.u64` for a
 -- number in a struct. A float has `.f64` in both, and there the two are read the same.
@@ -93,12 +139,17 @@ abbrev pub outgoing : Outgoing → String
 outgoing (argument n) = "a" ++ number n
 outgoing retval = "retval"
 
-abbrev pub suffix : Width → Spot → String
-suffix w whole = width w
-suffix b32 (field _) = "u32"
-suffix b64 (field _) = "u64"
-suffix f64 (field _) = "f64"
-suffix pred (field _) = "?"
+abbrev pub item : Item → String
+item (integer type) = integer_type type
+item real = "f64"
+
+-- All of a variable, which is a register's bits.
+abbrev pub suffix : Item → Spot → String
+suffix (integer u32) whole = "b32"
+suffix (integer u64) whole = "b64"
+suffix real whole = "f64"
+suffix _ whole = "?"
+suffix i (field _) = item i
 
 abbrev pub part : (name : String) → Spot → String
 part name whole = "[" ++ name ++ "]"
@@ -112,25 +163,47 @@ arguments n (suc zero) = outgoing (argument n)
 arguments n (suc (suc more)) = outgoing (argument n) ++ ", " ++ arguments (n + 1) (suc more)
 
 abbrev pub instruction : Instruction → String
-instruction (ld_param w to from spot) =
-    "ld.param." ++ suffix w spot ++ " " ++ register w to ++ ", " ++ part (incoming from) spot ++ ";"
-instruction (ld w to address offset) =
-    "ld." ++ suffix w (field 0) ++ " " ++ register w to ++ ", " ++ place address offset ++ ";"
-instruction (cvt_u64_u32 to from) =
-    "cvt.u64.u32 " ++ register b64 to ++ ", " ++ register b32 from ++ ";"
+instruction (ld_param i to from spot) =
+    "ld.param."
+    ++ suffix i spot
+    ++ " "
+    ++ register (register_for i) to
+    ++ ", "
+    ++ part (incoming from) spot
+    ++ ";"
+instruction (ld i to address offset) =
+    "ld." ++ item i ++ " " ++ register (register_for i) to ++ ", " ++ place address offset ++ ";"
+instruction (convert to_type from_type to from) =
+    "cvt."
+    ++ integer_type to_type
+    ++ "."
+    ++ integer_type from_type
+    ++ " "
+    ++ register (register_of to_type) to
+    ++ ", "
+    ++ register (register_of from_type) from
+    ++ ";"
 instruction (mov w to from) =
     "mov." ++ width w ++ " " ++ register w to ++ ", " ++ register w from ++ ";"
 instruction (mov_constant w to n) =
     "mov." ++ width w ++ " " ++ register w to ++ ", " ++ constant w n ++ ";"
 instruction (binary o to left right) =
-    let w = width_of o in
     operation o
     ++ " "
     ++ register (result_of o) to
     ++ ", "
-    ++ register w left
+    ++ register (width_of o) left
     ++ ", "
-    ++ register w right
+    ++ register (second_of o) right
+    ++ ";"
+instruction (binary_constant o to left n) =
+    operation o
+    ++ " "
+    ++ register (result_of o) to
+    ++ ", "
+    ++ register (width_of o) left
+    ++ ", "
+    ++ literal (second_of o) n
     ++ ";"
 instruction (binary_f64 o to left right) =
     float_operation o
@@ -157,21 +230,42 @@ instruction (mov_b64_f64 to from) =
     "mov.b64 " ++ register b64 to ++ ", " ++ register f64 from ++ ";"
 instruction (mov_f64_b64 to from) =
     "mov.b64 " ++ register f64 to ++ ", " ++ register b64 from ++ ";"
-instruction (bit_constant o to from n) =
-    bit_operation o
+instruction (integer_to_f64 type to from) =
+    "cvt.rn.f64."
+    ++ integer_type type
     ++ " "
-    ++ register b64 to
+    ++ register f64 to
     ++ ", "
-    ++ register b64 from
-    ++ ", "
-    ++ constant b64 n
+    ++ register (register_of type) from
     ++ ";"
-instruction (add_constant to from n) =
-    "add.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ", " ++ number n ++ ";"
-instruction (selp_1_0 to from) =
-    "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred from ++ ";"
-instruction (st_param w from to spot) =
-    "st.param." ++ suffix w spot ++ " " ++ part (outgoing to) spot ++ ", " ++ register w from ++ ";"
+instruction (saturate_f64 type to from) =
+    "cvt.rzi.sat."
+    ++ integer_type type
+    ++ ".f64 "
+    ++ register (saturated_to type) to
+    ++ ", "
+    ++ register f64 from
+    ++ ";"
+instruction (selp_1_0 to test) =
+    "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred test ++ ";"
+instruction (selp_0 w to other test) =
+    "selp."
+    ++ width w
+    ++ " "
+    ++ register w to
+    ++ ", 0, "
+    ++ register w other
+    ++ ", "
+    ++ register pred test
+    ++ ";"
+instruction (st_param i from to spot) =
+    "st.param."
+    ++ suffix i spot
+    ++ " "
+    ++ part (outgoing to) spot
+    ++ ", "
+    ++ register (register_for i) from
+    ++ ";"
 instruction begin_call = "{"
 instruction end_call = "}"
 instruction (declare_argument n kind) = declared kind (outgoing (argument n)) ++ ";"
@@ -195,6 +289,7 @@ parameters n (one ∷ another ∷ rest) =
 abbrev pub registers : Width → (count : ℕ) → String
 registers _ zero = ""
 registers pred (suc before) = "    .reg .pred %p<" ++ number (suc before) ++ ">;\n"
+registers b16 (suc before) = "    .reg .b16 %rs<" ++ number (suc before) ++ ">;\n"
 registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n"
 registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
 registers f64 (suc before) = "    .reg .f64 %fd<" ++ number (suc before) ++ ">;\n"
@@ -212,5 +307,6 @@ function f =
     ++ registers b64 f.rd_count
     ++ registers f64 f.fd_count
     ++ registers pred f.p_count
+    ++ registers b16 f.rs_count
     ++ instructions f.body
     ++ "}\n"

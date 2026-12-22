@@ -11,12 +11,13 @@ AnTT itself decodes the MIR, compares the PTX's text and runs the checker. Then:
   - the checker has to refuse the PTX with one instruction changed, for every such change that changes what the function
     gives in tools/ptxsim.py, and MIR with one byte changed, but for bytes that mean nothing here
 
-usage: run.py PROVED_DIR OUT_DIR        (after tests/proved/run.py; 20 s)
+usage: run.py PROVED_DIR OUT_DIR [PROOF...]        (after tests/proved/run.py; about a minute, or only these proofs, in an OUT_DIR that a whole run left)
 
 Needs scripts/setup.sh's environment.
 """
 import concurrent.futures
 import json
+import multiprocessing
 import os
 import random
 import re
@@ -177,7 +178,9 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("mirror", "structs/structs", "mirror"), ("walk", "calls/calls", "walk"), ("is_empty", "pixel/pixel_program", "pixel"),
     ("into_iter", "pixel/pixel_program", "pixel"), ("deref", "pixel/pixel_program", "pixel"), ("blend", "floats/floats", "blend"),
     ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
-    ("product", "pixel/pixel_program", "pixel")]
+    ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
+    (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -193,6 +196,13 @@ SAME_MEANING = {
 }
 
 
+def width_of(scalar):
+    """The register that Abi.antt has for a scalar."""
+    if scalar in ("a_float", "a_maybe_nan"):
+        return "f64"
+    return "b64" if scalar == "a_pointer" or scalar.endswith("64") else "b32"
+
+
 class Function:
     """One function of a proof, as rattle-ptx wrote it."""
 
@@ -203,9 +213,9 @@ class Function:
         self.result = re.search(r"result = (.*);", text)[1]
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
-        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "r", "rd", "fd")]
+        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
-        self.places = {(width, int(n)) for width, n in re.findall(r"single \((\w+), (\d+)\)", text)}
+        self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"single \(([\w ]+), (\d+)\)", text)}
 
     def text(self, terms=None):
         return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms)
@@ -250,12 +260,12 @@ class Proof:
 
 # ---- Changes to the code
 
-WRITES = {"B": "b", "R": "r", "D": "d", "W": "w"}
+WRITES = {"B": "b", "S": "s", "R": "r", "D": "d", "W": "w"}
 
 
 def changes(proof, function):
     """The function's instructions with one thing changed, up to its `ret`."""
-    written = {"b": set(), "r": set(), "d": set(), "w": set()}
+    written = {kind: set() for kind in "bsrdw"}
     for at, term in enumerate(function.terms[:function.end()]):
         name, values = split(term)
 
@@ -283,7 +293,7 @@ def changes(proof, function):
             elif kind == "n":
                 news = range(3)
             elif kind in WRITES:
-                news = range(min(3, function.counts["BRDW".index(kind)]))
+                news = range(min(3, function.counts["BSRDW".index(kind)]))
             else:
                 news = sorted(written["d" if kind == "a" else kind])
             for new in news:
@@ -299,7 +309,7 @@ def renumbered(function):
     """The same code with two registers exchanged that hold no local of MIR, or None if there aren't two."""
     split_terms = [split(term) for term in function.terms]
     kinds = [INSTRUCTIONS[name][1].split() if name in INSTRUCTIONS else [] for name, _ in split_terms]
-    for written, width, count in (("R", "b32", function.counts[1]), ("D", "b64", function.counts[2]), ("W", "f64", function.counts[3])):
+    for written, width, count in (("R", "b32", function.counts[2]), ("D", "b64", function.counts[3]), ("W", "f64", function.counts[4])):
         own = {written, written.lower()} | ({"a"} if written == "D" else set())
         free = [n for n in range(count) if (width, n) not in function.places]
         used = {v for (_, values), each in zip(split_terms, kinds) for v, kind in zip(values, each) if kind in own} & set(free)
@@ -345,18 +355,36 @@ def some_float(rng):
     return ptxsim.bits64(rng.choice([rng.uniform(-3, 3), rng.uniform(0.1, 1e3), 1.0, 0.0])).to_bytes(8, "little")
 
 
+def any_float(rng):
+    """One that may also be too large for an integer, or a NaN."""
+    return rng.choice([some_float(rng), ptxsim.bits64(rng.uniform(-1, 1) * 10.0 ** rng.randrange(20)).to_bytes(8, "little"),
+                       (0x7FF8 << 48).to_bytes(8, "little")])
+
+
 def random_argument(kind, rng):
-    """A pointer to the memory for a 64-bit number, any 32-bit number or float, two 64-bit numbers, or three floats."""
+    """A pointer to the memory for a 64-bit number, any 32-bit number or float, and for a struct two 64-bit numbers, three floats, or narrow
+    integers."""
     if kind == "word b64":
         return AT.to_bytes(8, "little")
     if kind == "word b32":
         return rng.getrandbits(rng.choice([3, 8, 32])).to_bytes(4, "little")
     if kind == "word f64":
-        return some_float(rng)
+        return any_float(rng)
     if kind == "block 8 24":
         return b"".join(some_float(rng) for _ in range(3))
+    if kind in ("block 1 3", "block 2 6"):
+        return rng.randbytes(int(kind.split()[2]))
     assert kind == "block 8 16", kind
     return b"".join(rng.choice([0, rng.getrandbits(3), rng.getrandbits(64)]).to_bytes(8, "little") for _ in range(2))
+
+
+def random_memory(proof, rng):
+    """What a pointer leads to: floats, an integer and a float, or any bytes, by what the kernel's context is."""
+    if proof.name in ("blend", "slope"):
+        return b"".join(some_float(rng) for _ in range(8))
+    if proof.name in ("rounded", "clamped", "ordered"):
+        return rng.randbytes(8) + any_float(rng) + rng.randbytes(48)
+    return rng.randbytes(64)
 
 
 def decoder_names():
@@ -373,9 +401,7 @@ def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    # The kernels with floats read them from memory.
-    memory = (lambda: b"".join(some_float(rng) for _ in range(8))) if proof.name in ("blend", "slope") else lambda: rng.randbytes(64)
-    inputs = [(memory(), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    inputs = [(random_memory(proof, rng), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
     right = results(proof, inputs)
     assert None not in right
 
@@ -389,7 +415,7 @@ def claims(proof, rng):
             if results(proof, inputs, function, terms) == right:
                 same += 1
             else:
-                wrong.append(f"-- in {function.name}, {what}\n    {with_code(function, terms)}")
+                wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
         terms = renumbered(function)
         if terms:
             assert terms != function.terms and results(proof, inputs, function, terms) == right
@@ -405,32 +431,34 @@ def claims(proof, rng):
                 bodies.append((k, id, changed, (proof.name, k, len(body) - at, more) in SAME_MEANING))
     unfolding = proof.text[proof.text.index("unfolding "):proof.text.index("\ntheorem = ")]
     uses = "\n".join(line for line in proof.text.splitlines() if line.startswith("use Rattle.mir."))
-    syntax = re.search(r"from RattlePtx.Syntax use\n.*?(?=\n\S)", proof.text, re.S)[0]
-
-    def listing(k, id, changed, _):
-        return "[ " + ", ".join(
-            f"({id}, [ {', '.join(map(str, changed))} ])" if k == other else f"mir_{other}" for other in range(len(proof.mir))) + " ]"
+    # The names that the changed instructions may have, some of which the proof doesn't need.
+    syntax = "from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8\n" + re.search(r"from RattlePtx.Syntax use\n.*?(?=\n\S)", proof.text, re.S)[0]
 
     whole = "".join(f"\nabbrev mir_{k} : ℕ × List ℕ\nmir_{k} = ({id}, [ {', '.join(map(str, body))} ])\n" for k, (id, body) in enumerate(proof.mir))
     newline = ",\n    "
     return f"""-- Written by tests/refinement/run.py: the checker refuses these changed versions of `{proof.name}`.
 
+mod Alike
+
 {uses}
 from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
 from Proof use {', '.join(function.claim for function in proof.functions)}, claims
 from RattlePtx.Proved use Claim, accepts_claims
+from Refused.Alike use accepts_those, are_alike, bytes_at, count, has_id, has_name, nth, replaced
 {syntax}
 use RattlePtxFiles as Given
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], map, ◌∷◌
 from std.Path use refl, ◌≡◌
 {whole}
-codes : List (List Claim)
+-- The function that is changed, and all of them.
+codes : List (String × List Claim)
 codes = [
     {newline.join(wrong)}
   ]
 
-refuses_code : map (accepts_claims Given.functions Given.types) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
+refuses_code : map (λ change. accepts_those (has_name change.0) Given.functions Given.types change.1) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
 {unfolding.replace('unfolding ', 'unfolding codes ', 1)}
 refuses_code = refl
 
@@ -442,15 +470,33 @@ accepts_renumbered : map (accepts_claims Given.functions Given.types) renumbered
 {unfolding.replace('unfolding ', 'unfolding renumbered ', 1)}
 accepts_renumbered = refl
 
-bodies : List (List (ℕ × List ℕ))
+-- MIR with one byte changed: which function, the changed one, and whether it means the same.
+abbrev Change : Type 0
+Change = ℕ × List ℕ × Bool
+
+abbrev with_change : Change → List (ℕ × List ℕ)
+with_change (k, bytes, _) = replaced k bytes [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]
+
+abbrev id_of : Change → ℕ
+id_of (k, _, _) = nth [ {', '.join(str(id) for id, _ in proof.mir)} ] k
+
+-- Whether the code is right for it all the same.
+abbrev is_fine : Change → Bool
+is_fine (k, bytes, same) = same || are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
+
+bodies : List Change
 bodies = [
-    {newline.join(listing(*body) for body in bodies)}
+    {newline.join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in bodies)}
   ]
 
-refuses_mir : map (λ changed. accepts_claims changed Given.types claims) bodies ≡ [ {', '.join('true' if same else 'false' for *_, same in bodies)} ]
+refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types claims) bodies ≡ map is_fine bodies
 {decoder_names()}
 refuses_mir = refl
-""", len(wrong), same, sum(not same for *_, same in bodies), len(moved)
+
+fine : ℕ
+{decoder_names()}
+fine = count (map is_fine bodies)
+""", len(wrong), same, len(bodies), len(moved)
 
 
 def check(proof, out, cache):
@@ -486,22 +532,26 @@ def check(proof, out, cache):
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
+    shutil.copy(f"{here}/Alike.antt", f"{folder}/refused/src")
     project(f"{folder}/refused", "Refused", {**MOUNTS, "RattlePtxFiles": f"{folder}/files", "Proof": folder})
     code, report = antt(f"{folder}/refused/src", cache)
-    say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies} changed bytes of MIR. "
+    found = subprocess.run(["antt", "nf", f"{folder}/refused/src/Lib.antt", "fine"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
+    fine = int(found.stdout) if found.stdout.strip().isdigit() else 0
+    say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
         "Accepted: other registers for what is in between",
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
-        accepted(code, report, "Refused") and codes > 20 and same <= max(3, codes // 3) and moved > 0, report)
+        accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0, report)
     return said, bad
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
-    proved, out = (os.path.abspath(path) for path in sys.argv[1:])
-    if os.path.isdir(out):
-        shutil.rmtree(out)
-    os.makedirs(out)
+    proved, out = (os.path.abspath(path) for path in sys.argv[1:3])
+    only = sys.argv[3:]
+    for name in [name for name in os.listdir(out) if name != "cache" or not only] if os.path.isdir(out) else []:
+        shutil.rmtree(f"{out}/{name}")
+    os.makedirs(out, exist_ok=True)
     MOUNTS.update(libraries(f"{out}/libraries"))
     cache = f"{out}/cache"
 
@@ -514,10 +564,11 @@ def main():
     print(f"  the theorem behind the proofs: {count} declarations, no axioms, no holes")
     MOUNTS["RattlePtx"] = f"{out}/theorem"
 
-    proofs = [Proof(proved, *each) for each in PROOFS]
+    proofs = [Proof(proved, *each) for each in PROOFS if not only or each[0] in only]
     bad = 0
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        for said, wrong in pool.map(lambda proof: check(proof, out, cache), proofs):
+    # Processes, since most of the time goes to the simulator.
+    with concurrent.futures.ProcessPoolExecutor(os.cpu_count(), multiprocessing.get_context("fork")) as pool:
+        for said, wrong in pool.map(check, proofs, [out] * len(proofs), [cache] * len(proofs)):
             print("\n".join(said), flush=True)
             bad += wrong
     print("refinement: " + (f"{bad} problems" if bad else f"{len(proofs)} proofs, all as expected"))

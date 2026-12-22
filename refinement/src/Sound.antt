@@ -32,42 +32,45 @@ from RattleLanguage.Options use any, bind, is_some, traverse
 from RattleLanguage.Proofs.Options use bind_found
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    Body, FunctionId, GenericArg, Local, Operand, Rvalue, Ty, TypeDefinition, TypeId, assign,
-    local_types, return, seq, u32, u64
+    Body, FunctionId, GenericArg, Local, Operand, Rvalue, Ty, TypeDefinition, TypeId, assign, i128,
+    i16, i32, i64, i8, local_types, return, seq, u128, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, Environment, concrete_type
 from RattleLanguage.Value use
-    Byte, Pointer, Provenance, Value, byte, float, from_bits, int, ptr, to_values, uninit
+    Byte, Pointer, Provenance, Value, byte, float, from_bits, to_values, uninit
 use RattleMachine.History
 from RattleMachine.Thread use Caller, Computation, Thread, at_node
 from RattleMachine.World use access_at
 from RattleMemory.Memory use Memory, load_bytes
 from RattleMemory.Result use done, undefined
 from RattlePtx.Abi use
-    AreRepresented, Cells, Represents, bits, bytes_in, declarations_in, parameter_types
+    AreRepresented, Cells, Represents, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer,
+    bits, bits_in, bytes_in, declarations_in, item_of, parameter_types, scalar_of
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Loadable, Places, Plan, Register, Sized, Step, Tree, a_float, a_u32, a_u64,
-    any_pointer, chooses, compare_parts, declares_answer, find_part, gives, goal_of, is_exact,
-    loads, not_null, number_or_nan, plan_of, received_as, result_steps, runs, sends, single,
-    targets_of, tree_of, types_of, unknown, width_loaded
+    Expression, Home, Places, Plan, Register, Sized, Step, Tree, certainty, chooses, compare_parts,
+    declares_answer, find_part, gives, goal_of, loads, plan_of, received_as, result_steps, runs,
+    sends, single, targets_of, tree_of, types_of, unknown, width_for
 use RattlePtx.Code
 from RattlePtx.Code use both, same_is
 use RattlePtx.Crossing
+use RattlePtx.Integers
 from RattlePtx.Machine use
-    HaveKinds, Passing, Registers, Unknown, Window, declared, entered, get, given_back, is_number,
+    HaveKinds, Passing, Registers, Unknown, Window, declared, entered, extended, get, given_back,
     number_at, ptx, returned_to
 use RattlePtx.Meaning
-from RattlePtx.Meaning use AllStand, Is, Stands, loaded_value, pointer_loaded, type_of
+from RattlePtx.Meaning use AllStand, Fine, Is, Stands
 from RattlePtx.Statement use Contains, Part, callee_of, file_of
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Kind, Width, answer, b32, b64, f64, pred, retval
+    Function, Incoming, Instruction, Item, Kind, Width, answer, b16, b32, b64, f64, integer, pred,
+    real, register_for, retval
 from RattlePtx.Types use concretes, instantiates, traverses
 from RattleTrees.Node use choose, fault, op, ret, ω
 from RattleTrees.Proofs.Tree use fault-bind, node-bind, pure-bind, root-node
 from RattleTrees.Tree use node, ◌>>=◌
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
+from native.Nat use mod-eq_of_lt, pow-suc
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -88,46 +91,52 @@ numbers_agree (suc size) bytes address =
     shifted : (i : ℕ) → address + suc i ≡ address + 1 + i
     shifted i = omega
 
-eight_bytes :
-    (bytes : ℕ → ℕ) (address : ℕ) → ((at : ℕ) → bytes at < 256) → number_at 8 bytes address < 2 ^ 64
-eight_bytes bytes address small = omega (small address, small (address + 1),
-    small (address + 1 + 1), small (address + 1 + 1 + 1), small (address + 1 + 1 + 1 + 1),
-    small (address + 1 + 1 + 1 + 1 + 1), small (address + 1 + 1 + 1 + 1 + 1 + 1),
-    small (address + 1 + 1 + 1 + 1 + 1 + 1 + 1))
-
-number_is_small : (width : Width) (bytes : ℕ → ℕ) (address : ℕ)
-    → is_number width ≡ true
+number_below : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
     → ((at : ℕ) → bytes at < 256)
-    → number_at (bytes_in width) bytes address < 2 ^ bits width
-number_is_small pred _ _ never _ = absurd (false≢true never)
-number_is_small b32 bytes address _ small =
-    omega (small address, small (address + 1), small (address + 1 + 1), small (address + 1 + 1 + 1))
-number_is_small b64 bytes address _ small = eight_bytes bytes address small
-number_is_small f64 bytes address _ small = eight_bytes bytes address small
+    → number_at size bytes address < 256 ^ size
+number_below zero _ _ _ = omega
+number_below (suc size) bytes address small =
+    let first = small address in
+    let rest = number_below size bytes (address + 1) small in
+    subst⁻¹ (λ it. bytes address + 256 * number_at size bytes (address + 1) < it) (pow-suc 256 size)
+      (grind_qf only (first, rest))
 
-is_itself : (width : Width) (n : ℕ) → n < 2 ^ bits width → from_bits (type_of width) n ≡ pos n
-is_itself pred n small = grind_qf only small
-is_itself b32 n small = grind_qf only small
-is_itself b64 n small = grind_qf only small
-is_itself f64 n small = grind_qf only small
+-- What a scalar has in memory: some whole bytes, and at least one.
+item_fits : (type : Scalar)
+    → Fine type
+    → (256 ^ bytes_in (item_of type) ≡ 2 ^ bits_in (item_of type)) × (0 < bytes_in (item_of type))
+item_fits (an_integer u8) _ = (refl, omega)
+item_fits (an_integer u16) _ = (refl, omega)
+item_fits (an_integer u32) _ = (refl, omega)
+item_fits (an_integer u64) _ = (refl, omega)
+item_fits (an_integer i8) _ = (refl, omega)
+item_fits (an_integer i16) _ = (refl, omega)
+item_fits (an_integer i32) _ = (refl, omega)
+item_fits (an_integer i64) _ = (refl, omega)
+item_fits (an_integer u128) never = absurd (false≢true never)
+item_fits (an_integer i128) never = absurd (false≢true never)
+item_fits a_bool _ = (refl, omega)
+item_fits a_pointer _ = (refl, omega)
+item_fits a_float _ = (refl, omega)
+item_fits a_maybe_nan _ = (refl, omega)
 
-stays_small : (width : Width) (n : ℕ) → n < 2 ^ bits width → n % 2 ^ bits width ≡ n
-stays_small pred n small = omega small
-stays_small b32 n small = omega small
-stays_small b64 n small = omega small
-stays_small f64 n small = omega small
+-- What a load leaves in a register has no more bits than that.
+extended_is_small : (type : Scalar) (m : ℕ)
+    → Fine type
+    → m < 2 ^ bits_in (item_of type)
+    → extended (item_of type) m % 2 ^ bits (register_for (item_of type)) ≡ extended (item_of type) m
+extended_is_small (an_integer type) m _ _ =
+    mod-eq_of_lt (Integers.register_is_small type (from_bits type m))
+extended_is_small a_bool m _ _ = mod-eq_of_lt (Integers.register_is_small u8 (from_bits u8 m))
+extended_is_small a_pointer m _ _ = mod-eq_of_lt (Integers.register_is_small u64 (from_bits u64 m))
+extended_is_small a_float _ _ small = mod-eq_of_lt small
+extended_is_small a_maybe_nan _ _ small = mod-eq_of_lt small
 
-has_bytes : (width : Width) → 0 < bytes_in width
-has_bytes pred = omega
-has_bytes b32 = omega
-has_bytes b64 = omega
-has_bytes f64 = omega
-
-is_aligned : (width : Width) (memory : Memory) (pointer : Pointer) (loaded : Bytes)
-    → load_bytes memory pointer (bytes_in width) (bytes_in width) ≡ done loaded
-    → pointer.address % bytes_in width ≡ 0
-is_aligned width memory pointer loaded went =
-    by_test (eqb (pointer.address % bytes_in width) 0) (λ same. grind only same)
+is_aligned : (item : Item) (memory : Memory) (pointer : Pointer) (loaded : Bytes)
+    → load_bytes memory pointer (bytes_in item) (bytes_in item) ≡ done loaded
+    → pointer.address % bytes_in item ≡ 0
+is_aligned item memory pointer loaded went =
+    by_test (eqb (pointer.address % bytes_in item) 0) (λ same. grind only same)
       λ differs. absurd (when_done (λ _. ⊥) undefined (rw differs at went) tt)
 
 -- ## The functions of a file
@@ -264,7 +273,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
         Meaning.Holds types given contains.has_types contains.has_depth environment (Public memory)
           places
 
-    abbrev at_place : Local → Tree Register
+    abbrev at_place : Local → Tree Home
     at_place local = get_or places local unknown
 
     abbrev then_writes : Local → Body → Locals → Value → Computation
@@ -397,7 +406,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
     -- ### One statement
 
     -- What the registers of a local's place hold, for a value.
-    abbrev Has : Memory → (now : Window) → Tree Register → Value → Type 0
+    abbrev Has : Memory → (now : Window) → Tree Home → Value → Type 0
     Has memory now = Stands (Meaning.in_window (Public memory) now)
 
     updated :
@@ -555,26 +564,28 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
 
     -- What a load gives both sides.
     loaded_so :
-        (world : World) (width : Width) (pointer : Pointer) (loaded : Bytes) (n : ℕ)
+        (world : World) (type : Scalar) (pointer : Pointer) (loaded : Bytes) (n : ℕ)
         (touched : List History.Access)
-        → is_number width ≡ true
+        → Fine type
         → Public world.memory pointer.provenance
-        → load_bytes world.memory pointer (bytes_in width) (bytes_in width) ≡ done loaded
-        → read_digits (bytes_in width) loaded ≡ some n
+        → load_bytes world.memory pointer (bytes_in (item_of type)) (bytes_in (item_of type))
+          ≡ done loaded
+        → read_digits (bytes_in (item_of type)) loaded ≡ some n
         → let at = pointer.address % 2 ^ 64 in
-          (number_at (bytes_in width) world.bytes at % 2 ^ bits width ≡ n)
-          × (n < 2 ^ bits width)
-          × (at % bytes_in width ≡ 0)
+          (number_at (bytes_in (item_of type)) world.bytes at ≡ n)
+          × (n < 2 ^ bits_in (item_of type))
+          × (at % bytes_in (item_of type) ≡ 0)
           × ((i : ℕ)
-              → i < bytes_in width
+              → i < bytes_in (item_of type)
               → is_readable setting world.memory
-                  (touched_after (access_at pointer (bytes_in width) false false) touched)
+                  (touched_after (access_at pointer (bytes_in (item_of type)) false false) touched)
                   (at + i)
                 ≡ true)
-    loaded_so world width pointer loaded n touched a_number public went is_number =
-        let size = bytes_in width in
+    loaded_so world type pointer loaded n touched fine public went is_number =
+        let item = item_of type in
+        let size = bytes_in item in
         let is_shared = public_is_shared (λ _. Unit) world.memory pointer public in
-        let positive : 0 < size = has_bytes width in
+        let (powers, positive) = item_fits type fine in
         let (id, block, _, found, has, _) =
           loaded_from world.memory pointer size size loaded is_shared went 0 positive in
         let has_first : any (has_byte (pointer.address + 0)) world.memory ≡ true =
@@ -588,14 +599,12 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
           sym (numbers_agree size world.bytes pointer.address)
           ∙ reads_number (λ _. Unit) world.memory size n loaded
               (λ i. world.bytes (pointer.address + i)) each is_number in
-        let small : n < 2 ^ bits width =
-          subst (λ word. word < 2 ^ bits width) is_word
-            (number_is_small width world.bytes pointer.address a_number
-              world.well_formed.has_bytes) in
-        (ap (λ at. number_at size world.bytes at % 2 ^ bits width) no_wrap
-            ∙ ap (λ word. word % 2 ^ bits width) is_word
-            ∙ stays_small width n small,
-          small, ap (λ at. at % size) no_wrap ∙ is_aligned width world.memory pointer loaded went,
+        let small : n < 2 ^ bits_in item =
+          subst (λ limit. n < limit) powers
+            (subst (λ word. word < 256 ^ size) is_word
+              (number_below size world.bytes pointer.address world.well_formed.has_bytes)) in
+        (ap (λ at. number_at size world.bytes at) no_wrap ∙ is_word, small,
+          ap (λ at. at % size) no_wrap ∙ is_aligned item world.memory pointer loaded went,
           λ i inside.
             ap
               (λ at.
@@ -620,23 +629,27 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
             at (run_body context (local_types mir) more locals >>= finish) world touched steps count
               window)
 
-    -- A number that was loaded fits its width, and a pointer that was is public, as all that memory has is.
-    loaded_is_small : (world : World) (width : Width) (pointer : Pointer) (loaded : Bytes)
-        → is_number width ≡ true
+    -- A number that was loaded fits its size, and a pointer that was is public, as all that memory has is.
+    loaded_is_small : (world : World) (type : Scalar) (pointer : Pointer) (loaded : Bytes)
+        → Fine type
         → Public world.memory pointer.provenance
-        → load_bytes world.memory pointer (bytes_in width) (bytes_in width) ≡ done loaded
-        → (m : ℕ) → read_digits (bytes_in width) loaded ≡ some m
-        → m < 2 ^ bits width
-    loaded_is_small world width pointer loaded a_number public went m is_digits =
-        (loaded_so world width pointer loaded m [] a_number public went is_digits).1
+        → load_bytes world.memory pointer (bytes_in (item_of type)) (bytes_in (item_of type))
+          ≡ done loaded
+        → (m : ℕ) → read_digits (bytes_in (item_of type)) loaded ≡ some m
+        → m < 2 ^ bits_in (item_of type)
+    loaded_is_small world type pointer loaded fine public went m is_digits =
+        (loaded_so world type pointer loaded m [] fine public went is_digits).1
 
-    loaded_is_public : (world : World) (width : Width) (pointer : Pointer) (loaded : Bytes)
+    loaded_is_public : (world : World) (type : Scalar) (pointer : Pointer) (loaded : Bytes)
+        → Fine type
         → Public world.memory pointer.provenance
-        → load_bytes world.memory pointer (bytes_in width) (bytes_in width) ≡ done loaded
-        → Public world.memory (read_provenance (bytes_in width) loaded)
-    loaded_is_public world width pointer loaded public went =
+        → load_bytes world.memory pointer (bytes_in (item_of type)) (bytes_in (item_of type))
+          ≡ done loaded
+        → Public world.memory (read_provenance (bytes_in (item_of type)) loaded)
+    loaded_is_public world type pointer loaded fine public went =
+        let size = bytes_in (item_of type) in
         by_test
-          (all_below (bytes_in width)
+          (all_below size
             λ i. same_provenance (byte_provenance (loaded i)) (byte_provenance (loaded 0)))
           (λ same. rw same is_first) λ differ. rw differ tt
       where
@@ -648,73 +661,10 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
 
         is_first : Public world.memory (byte_provenance (loaded 0))
         is_first = of_byte (loaded 0) (world.bytes (pointer.address + 0)) (
-            loaded_encodes (λ _. Unit) world.memory world.bytes pointer (bytes_in width)
-              (bytes_in width) loaded world.frame.agree
-              (public_is_shared (λ _. Unit) world.memory pointer public) went 0 (has_bytes width))
-
-    abbrev LoadsValue : (Provenance → Type 0) → Loadable → Bytes → Type 0
-    LoadsValue IsPublic what loaded =
-        (loaded_value what loaded ≡ none)
-        ⊎ ((result : Value) × (m : ℕ) × (loaded_value what loaded ≡ some result)
-            × (read_digits (bytes_in (width_loaded what)) loaded ≡ some m)
-            × Is IsPublic (width_loaded what) result m)
-
-    -- What MIR loads is nothing, or a value that the same number stands for.
-    loads_a_value : {IsPublic : Provenance → Type 0} (what : Loadable) (loaded : Bytes)
-        → is_number (width_loaded what) ≡ true
-        → ((m : ℕ)
-            → read_digits (bytes_in (width_loaded what)) loaded ≡ some m
-            → m < 2 ^ bits (width_loaded what))
-        → IsPublic (read_provenance (bytes_in (width_loaded what)) loaded)
-        → LoadsValue IsPublic what loaded
-    loads_a_value {IsPublic} what loaded a_number small public =
-        by_digits (read_digits (bytes_in (width_loaded what)) loaded) refl
-      where
-        a_pointer : (lowest m : ℕ)
-            → read_digits 8 loaded ≡ some m
-            → IsPublic (read_provenance 8 loaded)
-            → (pointer_loaded lowest loaded ≡ none)
-              ⊎ ((result : Value) × (n : ℕ) × (pointer_loaded lowest loaded ≡ some result)
-                  × (read_digits 8 loaded ≡ some n)
-                  × Is IsPublic b64 result n)
-        a_pointer lowest m is_digits public_too =
-            by_test (leb lowest m)
-              (λ above. inr (ptr (record { address = m; provenance = read_provenance 8 loaded }), m,
-                rw (is_digits, above) refl, is_digits, inr (_, refl, refl, public_too)))
-              λ below. inl (rw (is_digits, below) refl)
-
-        by_what : (it : Loadable) (m : ℕ)
-            → is_number (width_loaded it) ≡ true
-            → read_digits (bytes_in (width_loaded it)) loaded ≡ some m
-            → m < 2 ^ bits (width_loaded it)
-            → IsPublic (read_provenance (bytes_in (width_loaded it)) loaded)
-            → LoadsValue IsPublic it loaded
-        by_what a_u32 m _ is_digits less _ =
-            inr (int u32 (pos m), m, rw (is_digits, is_itself b32 m less) refl, is_digits, inl refl)
-        by_what a_u64 m _ is_digits less _ =
-            inr (int u64 (pos m), m, rw (is_digits, is_itself b64 m less) refl, is_digits, inl refl)
-        by_what any_pointer m _ is_digits _ public_too = a_pointer 0 m is_digits public_too
-        by_what not_null m _ is_digits _ public_too = a_pointer 1 m is_digits public_too
-        by_what a_float m _ is_digits _ _ =
-            inr (float binary64 m, m, rw is_digits refl, is_digits, inl refl)
-        by_what number_or_nan m _ is_digits _ _ =
-            inr (forget_nan binary64 m, m, rw is_digits refl, is_digits, inr refl)
-
-        nothing_loaded : (it : Loadable)
-            → read_digits (bytes_in (width_loaded it)) loaded ≡ none
-            → LoadsValue IsPublic it loaded
-        nothing_loaded a_u32 is_none = inl (rw is_none refl)
-        nothing_loaded a_u64 is_none = inl (rw is_none refl)
-        nothing_loaded any_pointer is_none = inl (rw is_none refl)
-        nothing_loaded not_null is_none = inl (rw is_none refl)
-        nothing_loaded a_float is_none = inl (rw is_none refl)
-        nothing_loaded number_or_nan is_none = inl (rw is_none refl)
-
-        by_digits : (found : Option ℕ)
-            → read_digits (bytes_in (width_loaded what)) loaded ≡ found
-            → LoadsValue IsPublic what loaded
-        by_digits (some m) is_digits = by_what what m a_number is_digits (small m is_digits) public
-        by_digits none is_none = nothing_loaded what is_none
+            loaded_encodes (λ _. Unit) world.memory world.bytes pointer (bytes_in (item_of type))
+              (bytes_in (item_of type)) loaded world.frame.agree
+              (public_is_shared (λ _. Unit) world.memory pointer public) went 0
+              (item_fits type fine).1)
 
     assigns :
         (to : Local) (value : Rvalue) (more : Body) (locals : Locals) (goal : Checker.Goal)
@@ -754,11 +704,12 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
         is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
     assigns to value more locals (loads what address offset) targets rest world touched steps
-          instructions window holds plain (inr (pointer, same, is_address, public, a_number))
-          are_targets reaching stands again =
-        let size = bytes_in (width_loaded what) in
+          instructions window holds plain
+          (inr (pointer, decode, same, decodes, is_address, public, fine)) are_targets reaching
+          stands again =
+        let size = bytes_in (item_of what) in
         let next : Bytes → Computation = λ loaded.
-          or_fault (loaded_value what loaded)
+          or_fault (decode loaded)
           >>= finish_with context (local_types mir) locals to
           >>= and_then (run_body context (local_types mir) more)
           >>= finish in
@@ -767,53 +718,54 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
           (mir_loads pointer size next world touched steps instructions window
             (public_is_shared (λ _. Unit) world.memory pointer public)
             λ loaded went. by_value loaded went (
-              loads_a_value what loaded a_number
-                (loaded_is_small world (width_loaded what) pointer loaded a_number public went)
-                (loaded_is_public world (width_loaded what) pointer loaded public went)))
+              decodes loaded (loaded_is_small world what pointer loaded fine public went)
+                (loaded_is_public world what pointer loaded fine public went)))
       where
+        item : Item
+        item = item_of what
+
         by_value : (loaded : Bytes)
-            → load_bytes world.memory pointer
-                (bytes_in (width_loaded what))
-                (bytes_in (width_loaded what))
-              ≡ done loaded
-            → (loaded_value what loaded ≡ none)
-              ⊎ ((result : Value) × (m : ℕ) × (loaded_value what loaded ≡ some result)
-                  × (read_digits (bytes_in (width_loaded what)) loaded ≡ some m)
-                  × Is (Public world.memory) (width_loaded what) result m)
+            → load_bytes world.memory pointer (bytes_in item) (bytes_in item) ≡ done loaded
+            → (decode loaded ≡ none)
+              ⊎ ((result : Value) × (m : ℕ) × (decode loaded ≡ some result)
+                  × (read_digits (bytes_in item) loaded ≡ some m)
+                  × Is (Public world.memory) what result (extended item m))
             → Goes (
                 at
-                  (or_fault (loaded_value what loaded)
+                  (or_fault (decode loaded)
                     >>= finish_with context (local_types mir) locals to
                     >>= and_then (run_body context (local_types mir) more)
                     >>= finish)
                   world
-                  (touched_after
-                    (access_at pointer (bytes_in (width_loaded what)) false false)
-                    touched)
+                  (touched_after (access_at pointer (bytes_in item) false false) touched)
                   (suc steps)
                   instructions window)
         by_value loaded went (inl is_none) =
             is_undefined _ (simp (is_none, fault-bind) refl) world _ (suc steps) instructions window
         by_value loaded went (inr (result, m, is_result, is_digits, is_value)) =
-            let width = width_loaded what in
             let now_touched =
-              touched_after (access_at pointer (bytes_in width) false false) touched in
-            let (is_word, _, aligned, readable) =
-              loaded_so world width pointer loaded m touched a_number public went is_digits in
+              touched_after (access_at pointer (bytes_in item) false false) touched in
+            let (is_word, less, aligned, readable) =
+              loaded_so world what pointer loaded m touched fine public went is_digits in
             let same_at : (Code.evaluate code world.bytes window address + offset) % 2 ^ 64
                 ≡ pointer.address % 2 ^ 64 =
               ap (λ it. it % 2 ^ 64) (sym is_address) in
             subst⁻¹
               (λ own_tree. Goes (at own_tree world now_touched (suc steps) instructions window))
               (simp (is_result, pure-bind) refl)
-              (code_so to more locals result (single (width, Checker.loaded width address offset))
+              (code_so to more locals result (single (what, Checker.loaded item address offset))
                 targets (runs types parts part places environment more) rest world now_touched
                 (suc steps) instructions window are_targets reaching holds stands
-                (subst⁻¹ (Is (Public world.memory) width result)
-                  (ap (λ it. number_at (bytes_in width) world.bytes it % 2 ^ bits width) same_at
-                    ∙ is_word)
+                (subst⁻¹ (Is (Public world.memory) what result)
+                  (ap
+                      (λ it.
+                        extended item (number_at (bytes_in item) world.bytes it)
+                        % 2 ^ bits (register_for item))
+                      same_at
+                    ∙ ap (λ it. extended item it % 2 ^ bits (register_for item)) is_word
+                    ∙ extended_is_small what m fine less)
                   is_value)
-                (ap (λ it. it % bytes_in width) same_at ∙ aligned,
+                (ap (λ it. it % bytes_in item) same_at ∙ aligned,
                   λ i inside.
                     ap (λ it. is_readable setting world.memory now_touched (it + i)) same_at
                     ∙ readable i inside)
@@ -825,7 +777,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
         is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
     assigns to value more locals (chooses it) targets rest world touched steps instructions window
-          holds plain (inr (how, exact, allowed)) are_targets reaching stands again =
+          holds plain (inr (how, plain_it)) are_targets reaching stands again =
         elim how [
           | inl same ↦
               subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
@@ -859,12 +811,13 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
                   (then_writes to more locals (float binary64 n))
                   world touched steps_now instructions window)
         goes_on steps_now =
-            code_so to more locals (float binary64 n) (single (f64, it)) targets
+            code_so to more locals (float binary64 n) (single (a_float, it)) targets
               (runs types parts part places environment more) rest world touched steps_now
               instructions window are_targets reaching holds stands
-              (Meaning.shows (Public world.memory) code world.bytes window (is_exact it) f64
-                (float binary64 n) n exact (inl refl))
-              allowed
+              (Meaning.shows (Public world.memory) code world.bytes window (certainty it) a_float
+                (float binary64 n) n (Code.plain_is_exact code world.bytes window it plain_it) refl)
+              (Code.plain_is_allowed code world.bytes window
+                (is_readable setting world.memory touched) it plain_it)
               λ later after count passes holds_later is_there.
                 again (update locals to (float binary64 n)) after world touched steps_now count
                   later passes holds_later is_there
@@ -1094,6 +1047,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
     get_next : (width : Width) (n : ℕ) (window : Window)
         → get width n (record window { pc = suc window.pc }) ≡ get width n window
     get_next pred _ _ = refl
+    get_next b16 _ _ = refl
     get_next b32 _ _ = refl
     get_next b64 _ _ = refl
     get_next f64 _ _ = refl
@@ -1366,10 +1320,6 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
           (both (Checker.is_made_for (get_elem? (local_types mir) to) value) _ passes).1
           (body_so more)
       where
-        type_there : Local → Option Concrete
-        type_there local =
-            bind (get_elem? (local_types mir) local) (concrete (Checker.context types environment))
-
         by_targets : (goal : Checker.Goal)
             → goal_of types environment places value ≡ some goal
             → (found : Option (List (Register × Expression)))
@@ -1397,23 +1347,20 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
             → goal_of types environment places value ≡ found
             → (elim found [
               | none ↦ false
-              | some goal ↦
-                  Checker.is_loaded_for (type_there to) goal
-                  && elim (targets_of (at_place to) (tree_of goal)) [
-                    | none ↦ false
-                    | some targets ↦
-                        Checker.reaches code places to targets
-                          (runs types parts part places environment more)
-                          [] rest
-                  ]
+              | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
+                | none ↦ false
+                | some targets ↦
+                    Checker.reaches code places to targets
+                      (runs types parts part places environment more)
+                      [] rest
+              ]
             ])
               ≡ true
             → Again more
             → Goes (at (whole to value more locals) world touched steps instructions window)
         by_goal none _ never _ = absurd (false≢true never)
         by_goal (some goal) is_goal passes' again =
-            by_targets goal is_goal (targets_of (at_place to) (tree_of goal)) refl
-              (both (Checker.is_loaded_for (type_there to) goal) _ passes').1 again
+            by_targets goal is_goal (targets_of (at_place to) (tree_of goal)) refl passes' again
     body_so (seq (Syntax.call to (Syntax.function id arguments) sources) more) locals rest world
           touched steps instructions window passes holds stands =
         by_plan (plan_of types parts part places environment to id arguments sources) refl passes
@@ -1466,6 +1413,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
     get_given : (width : Width) (n : ℕ) (window : Window) (cells : Cells)
         → get width n (given_back window cells) ≡ get width n window
     get_given pred _ _ _ = refl
+    get_given b16 _ _ _ = refl
     get_given b32 _ _ _ = refl
     get_given b64 _ _ _ = refl
     get_given f64 _ _ _ = refl

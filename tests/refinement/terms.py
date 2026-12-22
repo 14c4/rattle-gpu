@@ -3,40 +3,91 @@ Text.antt, which has the last word."""
 import re
 
 # Each instruction's term with `#` for its numbers, how it is written, and what the numbers are, in the term's order: a
-# register that it writes (B for one bit, R for 32, D for 64 or W for a float's 64), one that it reads (b, r, d or w), one that
-# holds an address (a) with a constant offset (o), a constant (c32, c64 or a float's bits, cw), a parameter that is a number
-# (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), or an array's alignment and size (k).
-INSTRUCTIONS = {
-    "ld_param b32 # (parameter #) whole": ("ld.param.b32 %r{0}, [p{1}];", "R pr"),
-    "ld_param b64 # (parameter #) whole": ("ld.param.b64 %rd{0}, [p{1}];", "D pd"),
-    "ld_param f64 # (parameter #) whole": ("ld.param.f64 %fd{0}, [p{1}];", "W pw"),
-    "ld_param b32 # (parameter #) (field #)": ("ld.param.u32 %r{0}, [p{1}{2:+}];", "R q fr"),
-    "ld_param b64 # (parameter #) (field #)": ("ld.param.u64 %rd{0}, [p{1}{2:+}];", "D q fd"),
-    "ld_param f64 # (parameter #) (field #)": ("ld.param.f64 %fd{0}, [p{1}{2:+}];", "W q fw"),
-    "ld_param b32 # answer whole": ("ld.param.b32 %r{0}, [r];", "R"),
-    "ld_param b64 # answer whole": ("ld.param.b64 %rd{0}, [r];", "D"),
-    "ld_param f64 # answer whole": ("ld.param.f64 %fd{0}, [r];", "W"),
-    "ld_param b32 # answer (field #)": ("ld.param.u32 %r{0}, [r{1:+}];", "R fr"),
-    "ld_param b64 # answer (field #)": ("ld.param.u64 %rd{0}, [r{1:+}];", "D fd"),
-    "ld_param f64 # answer (field #)": ("ld.param.f64 %fd{0}, [r{1:+}];", "W fw"),
-    "ld b32 # # #": ("ld.u32 %r{0}, [%rd{1}{2:+}];", "R a o"),
-    "ld b64 # # #": ("ld.u64 %rd{0}, [%rd{1}{2:+}];", "D a o"),
-    "ld f64 # # #": ("ld.f64 %fd{0}, [%rd{1}{2:+}];", "W a o"),
-    "cvt_u64_u32 # #": ("cvt.u64.u32 %rd{0}, %r{1};", "D r"),
+# register that it writes (B for one bit, S for 16, R for 32, D for 64 or W for a float's 64), one that it reads (b, s, r, d or w), one that
+# holds an address (a) with a constant offset (o), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw), a parameter that is a
+# number (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), or an array's alignment and size (k).
+INSTRUCTIONS = {}
+
+# MIR's name of each integer type, and PTX's.
+TYPES = {f"{mir}{bits}": f"{ptx}{bits}" for mir, ptx in (("u", "u"), ("i", "s")) for bits in (8, 16, 32, 64)}
+
+
+def bits_of(item):
+    return int(item[1:]) if item in TYPES else 64
+
+
+def register(item):
+    """The register for an item that is loaded or stored: its letter, and its prefix in PTX."""
+    return ("w", "%fd") if item == "real" else ("d", "%rd") if bits_of(item) == 64 else ("r", "%r")
+
+
+def exact(item):
+    """The register of an instruction that computes with this type."""
+    return {16: ("s", "%rs"), 32: ("r", "%r"), 64: ("d", "%rd")}[bits_of(item)]
+
+
+def term_of(item):
+    return "real" if item == "real" else f"(integer {item})"
+
+
+def add(term, text, kinds=""):
+    INSTRUCTIONS[term] = (text, kinds)
+
+
+ITEMS = {**TYPES, "real": "f64"}
+WHOLE = {"u32": "b32", "u64": "b64", "real": "f64"}
+for _item, _suffix in ITEMS.items():
+    (_kind, _register), _term = register(_item), term_of(_item)
+    if _item in WHOLE:
+        _bits = WHOLE[_item]
+        add(f"ld_param {_term} # (parameter #) whole", f"ld.param.{_bits} {_register}{{0}}, [p{{1}}];", f"{_kind.upper()} p{_kind}")
+        add(f"ld_param {_term} # answer whole", f"ld.param.{_bits} {_register}{{0}}, [r];", _kind.upper())
+        add(f"st_param {_term} # retval whole", f"st.param.{_bits} [retval], {_register}{{0}};", _kind)
+        add(f"st_param {_term} # (argument #) whole", f"st.param.{_bits} [a{{1}}], {_register}{{0}};", f"{_kind} n")
+    add(f"ld_param {_term} # (parameter #) (field #)", f"ld.param.{_suffix} {_register}{{0}}, [p{{1}}{{2:+}}];", f"{_kind.upper()} q f{_kind}")
+    add(f"ld_param {_term} # answer (field #)", f"ld.param.{_suffix} {_register}{{0}}, [r{{1:+}}];", f"{_kind.upper()} f{_kind}")
+    add(f"st_param {_term} # retval (field #)", f"st.param.{_suffix} [retval{{1:+}}], {_register}{{0}};", f"{_kind} f{_kind}")
+    add(f"st_param {_term} # (argument #) (field #)", f"st.param.{_suffix} [a{{1}}{{2:+}}], {_register}{{0}};", f"{_kind} n f{_kind}")
+    add(f"ld {_term} # # #", f"ld.{_suffix} {_register}{{0}}, [%rd{{1}}{{2:+}}];", f"{_kind.upper()} a o")
+
+COMPUTED = [name for name in TYPES if bits_of(name) >= 32]
+BITS = {"b32": ("r", "%r", "0x{2:08x}", "c32"), "b64": ("d", "%rd", "0x{2:016x}", "c64")}
+for _name in COMPUTED:
+    _kind, _register = exact(_name)
+    for _term, _text in (("add", "add"), ("sub", "sub"), ("mul_lo", "mul.lo"), ("div", "div"), ("rem", "rem")):
+        add(f"binary (arithmetic {_term} {_name}) # # #", f"{_text}.{TYPES[_name]} {_register}{{0}}, {_register}{{1}}, {_register}{{2}};", f"{_kind.upper()} {_kind} {_kind}")
+    for _text in ("eq", "ne", "lt", "le", "gt", "ge"):
+        add(f"binary (compare is_{_text} {_name}) # # #", f"setp.{_text}.{TYPES[_name]} %p{{0}}, {_register}{{1}}, {_register}{{2}};", f"B {_kind} {_kind}")
+    add(f"binary (shr {_name}) # # #", f"shr.{TYPES[_name]} {_register}{{0}}, {_register}{{1}}, %r{{2}};", f"{_kind.upper()} {_kind} r")
+    add(f"binary_constant (shr {_name}) # # (decimal #)", f"shr.{TYPES[_name]} {_register}{{0}}, {_register}{{1}}, {{2}};", f"{_kind.upper()} {_kind} c5")
+for _name, (_kind, _register, _digits, _constant) in BITS.items():
+    for _text in ("and", "or", "xor"):
+        add(f"binary (logical bits_{_text} {_name}) # # #", f"{_text}.{_name} {_register}{{0}}, {_register}{{1}}, {_register}{{2}};", f"{_kind.upper()} {_kind} {_kind}")
+        add(f"binary_constant (logical bits_{_text} {_name}) # # (digits #)", f"{_text}.{_name} {_register}{{0}}, {_register}{{1}}, {_digits};", f"{_kind.upper()} {_kind} {_constant}")
+    add(f"binary (shl {_name}) # # #", f"shl.{_name} {_register}{{0}}, {_register}{{1}}, %r{{2}};", f"{_kind.upper()} {_kind} r")
+    add(f"binary_constant (shl {_name}) # # (decimal #)", f"shl.{_name} {_register}{{0}}, {_register}{{1}}, {{2}};", f"{_kind.upper()} {_kind} c5")
+    add(f"selp_0 {_name} # # #", f"selp.{_name} {_register}{{0}}, 0, {_register}{{1}}, %p{{2}};", f"{_kind.upper()} {_kind} b")
+for _text in ("eq", "neu", "lt", "le", "gt", "ge", "nan"):
+    add(f"binary (compare_f64 {_text}_f64) # # #", f"setp.{_text}.f64 %p{{0}}, %fd{{1}}, %fd{{2}};", "B w w")
+add("binary_constant (arithmetic add u64) # # (decimal #)", "add.u64 %rd{0}, %rd{1}, {2};", "D d c64")
+
+for _to in TYPES:
+    for _from in TYPES:
+        if bits_of(_to) > 8 and bits_of(_from) > 8:
+            (_kind, _register), (_other, _source) = exact(_to), exact(_from)
+            add(f"convert {_to} {_from} # #", f"cvt.{TYPES[_to]}.{TYPES[_from]} {_register}{{0}}, {_source}{{1}};", f"{_kind.upper()} {_other}")
+    _kind, _register = exact(_to) if bits_of(_to) > 8 else ("s", "%rs")
+    add(f"saturate_f64 {_to} # #", f"cvt.rzi.sat.{TYPES[_to]}.f64 {_register}{{0}}, %fd{{1}};", f"{_kind.upper()} w")
+    if bits_of(_to) >= 32:
+        add(f"integer_to_f64 {_to} # #", f"cvt.rn.f64.{TYPES[_to]} %fd{{0}}, {_register}{{1}};", f"W {_kind}")
+
+INSTRUCTIONS.update({
     "mov b32 # #": ("mov.b32 %r{0}, %r{1};", "R r"),
     "mov b64 # #": ("mov.b64 %rd{0}, %rd{1};", "D d"),
     "mov f64 # #": ("mov.f64 %fd{0}, %fd{1};", "W w"),
     "mov_constant b32 # #": ("mov.b32 %r{0}, 0x{1:08x};", "R c32"),
     "mov_constant b64 # #": ("mov.b64 %rd{0}, 0x{1:016x};", "D c64"),
     "mov_constant f64 # #": ("mov.f64 %fd{0}, 0d{1:016x};", "W cw"),
-    "binary add_u64 # # #": ("add.u64 %rd{0}, %rd{1}, %rd{2};", "D d d"),
-    "binary mul_lo_u64 # # #": ("mul.lo.u64 %rd{0}, %rd{1}, %rd{2};", "D d d"),
-    "binary div_u64 # # #": ("div.u64 %rd{0}, %rd{1}, %rd{2};", "D d d"),
-    "binary rem_u32 # # #": ("rem.u32 %r{0}, %r{1}, %r{2};", "R r r"),
-    "binary shr_u32 # # #": ("shr.u32 %r{0}, %r{1}, %r{2};", "R r r"),
-    "binary and_b32 # # #": ("and.b32 %r{0}, %r{1}, %r{2};", "R r r"),
-    "binary xor_b32 # # #": ("xor.b32 %r{0}, %r{1}, %r{2};", "R r r"),
-    "binary eq_u64 # # #": ("setp.eq.u64 %p{0}, %rd{1}, %rd{2};", "B d d"),
     "binary_f64 add_f64 # # #": ("add.rn.f64 %fd{0}, %fd{1}, %fd{2};", "W w w"),
     "binary_f64 sub_f64 # # #": ("sub.rn.f64 %fd{0}, %fd{1}, %fd{2};", "W w w"),
     "binary_f64 mul_f64 # # #": ("mul.rn.f64 %fd{0}, %fd{1}, %fd{2};", "W w w"),
@@ -45,22 +96,7 @@ INSTRUCTIONS = {
     "fma_f64 # # # #": ("fma.rn.f64 %fd{0}, %fd{1}, %fd{2}, %fd{3};", "W w w w"),
     "mov_b64_f64 # #": ("mov.b64 %rd{0}, %fd{1};", "D w"),
     "mov_f64_b64 # #": ("mov.b64 %fd{0}, %rd{1};", "W d"),
-    "bit_constant and_b64 # # #": ("and.b64 %rd{0}, %rd{1}, 0x{2:016x};", "D d c64"),
-    "bit_constant xor_b64 # # #": ("xor.b64 %rd{0}, %rd{1}, 0x{2:016x};", "D d c64"),
-    "add_constant # # #": ("add.u64 %rd{0}, %rd{1}, {2};", "D d c64"),
     "selp_1_0 # #": ("selp.b32 %r{0}, 1, 0, %p{1};", "R b"),
-    "st_param b32 # retval whole": ("st.param.b32 [retval], %r{0};", "r"),
-    "st_param b64 # retval whole": ("st.param.b64 [retval], %rd{0};", "d"),
-    "st_param f64 # retval whole": ("st.param.f64 [retval], %fd{0};", "w"),
-    "st_param b32 # retval (field #)": ("st.param.u32 [retval{1:+}], %r{0};", "r fr"),
-    "st_param b64 # retval (field #)": ("st.param.u64 [retval{1:+}], %rd{0};", "d fd"),
-    "st_param f64 # retval (field #)": ("st.param.f64 [retval{1:+}], %fd{0};", "w fw"),
-    "st_param b32 # (argument #) whole": ("st.param.b32 [a{1}], %r{0};", "r n"),
-    "st_param b64 # (argument #) whole": ("st.param.b64 [a{1}], %rd{0};", "d n"),
-    "st_param f64 # (argument #) whole": ("st.param.f64 [a{1}], %fd{0};", "w n"),
-    "st_param b32 # (argument #) (field #)": ("st.param.u32 [a{1}{2:+}], %r{0};", "r n fr"),
-    "st_param b64 # (argument #) (field #)": ("st.param.u64 [a{1}{2:+}], %rd{0};", "d n fd"),
-    "st_param f64 # (argument #) (field #)": ("st.param.f64 [a{1}{2:+}], %fd{0};", "w n fw"),
     "begin_call": ("{{", ""),
     "end_call": ("}}", ""),
     "declare_argument # (word b32)": (".param .b32 a{0};", "n"),
@@ -73,7 +109,7 @@ INSTRUCTIONS = {
     "declare_answer (block # #)": (".param .align {0} .b8 r[{1}];", "k k"),
     "ret": ("ret;", ""),
     "trap": ("trap;", ""),
-}
+})
 
 
 class Offset(int):
@@ -121,10 +157,10 @@ def size_of(kind):
     return int(words[1][1:]) // 8 if words[0] == "word" else int(words[2])
 
 
-def function_text(name, result, parameters, p_count, r_count, rd_count, fd_count, terms):
+def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms):
     """As rattle-ptx writes a function."""
     given = ", ".join(declared(kind, f"p{i}") for i, kind in enumerate(parameters))
-    counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count))
+    counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
     registers = "".join(f"    .reg .{kind}<{count}>;\n" for kind, count in counts if count)
     body = "".join(f"    {written_as(term)}\n" for term in terms)
     return f".func ({declared(result, 'retval')}) {name}({given})\n{{\n{registers}{body}}}\n"

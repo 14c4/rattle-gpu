@@ -7,32 +7,43 @@
 -- There is room for any number of calls, one in another. A GPU's stack is finite, so that the launch sets one that is
 -- large enough is an assumption too.
 
-from Prim.Native.Nat use bit_and, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
-from Prim.Native.String use String, compare
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+use Prim.Native.String
+from Prim.Native.String use String
 from RattleFunction.Cache use Cache
 from RattleFunction.Processor use
     Access, Cpu, Processor, Rights, atomic, function, plain, reads, updates, writes
-use RattleIeee.Arithmetic
+use RattleIeee.Arithmetic as Ieee
 from RattleIeee.Bits use of_bits, to_bits
+use RattleIeee.Compare
+from RattleIeee.Convert use of_int, to_signed
 from RattleIeee.Float use Float, binary64, is_nan
+from RattleIntegers.Integer use
+    eqb_ℤ, floor_div, leb_ℤ, ltb_ℤ, modulo, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use range
 from RattleLanguage.Floats use some_nan
+from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use IntTy
 from RattleLanguage.Types use Concrete
+use RattleLanguage.Value
+from RattleLanguage.Value use eqb_IntTy, fits, from_bits
 from RattlePtx.Abi use
-    AreRepresented, Cells, Represents, bytes_in, declarations_in, nothing, offset_of,
-    parameter_types, stored
+    AreRepresented, Cells, Represents, bits, bits_in, bytes_in, declarations_in, item_in, nothing,
+    offset_of, parameter_types, stored, unsigned
 from RattlePtx.Syntax use
-    BitOperation, FloatOperation, Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot,
-    Width, add_constant, add_f64, add_u64, and_b32, and_b64, answer, argument, b32, b64, begin_call,
-    binary, binary_f64, bit_constant, block, call, cvt_u64_u32, declare_answer, declare_argument,
-    div_f64, div_u64, end_call, eq_u64, f64, field, fma_f64, ld, ld_param, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
-    retval, selp_1_0, shr_u32, sqrt_f64, st_param, sub_f64, trap, whole, width_of, word, xor_b32,
-    xor_b64
+    Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument, arithmetic,
+    b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor,
+    block, call, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
+    end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer, integer_to_f64, is_eq, is_ge,
+    is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
+    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -63,6 +74,7 @@ pub record Window : Type 0 where
   pub own : ℕ  -- which of the file's functions this is a call of
   pub pc : ℕ  -- the next instruction's position in the function's body
   pub p : ℕ → ℕ
+  pub rs : ℕ → ℕ
   pub r : ℕ → ℕ
   pub rd : ℕ → ℕ
   pub fd : ℕ → ℕ  -- a float's bits
@@ -81,12 +93,14 @@ set values at value other = cond (eqb other at) value (values other)
 
 abbrev pub get : Width → (from : ℕ) → Window → ℕ
 get pred from window = window.p from % 2 ^ 1
+get b16 from window = window.rs from % 2 ^ 16
 get b32 from window = window.r from % 2 ^ 32
 get b64 from window = window.rd from % 2 ^ 64
 get f64 from window = window.fd from % 2 ^ 64
 
 abbrev pub put : Width → (to value : ℕ) → Window → Window
 put pred to value window = record window { p = set window.p to (value % 2 ^ 1) }
+put b16 to value window = record window { rs = set window.rs to (value % 2 ^ 16) }
 put b32 to value window = record window { r = set window.r to (value % 2 ^ 32) }
 put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64) }
 put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64) }
@@ -98,16 +112,52 @@ abbrev pub number_at : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ) → �
 number_at zero _ _ = 0
 number_at (suc size) bytes address = bytes address + 256 * number_at size bytes (address + 1)
 
--- What each gives for two numbers of its width. The register keeps the low bits.
+-- What a register gets of a number that was loaded: it is extended with zeros, or for a signed type with its sign.
+abbrev pub extended : Item → (number : ℕ) → ℕ
+extended (integer type) n = modulo (from_bits type n) (2 ^ bits (register_for (integer type)))
+extended real n = n
+
+-- An instruction takes a register's bits for the integer that they are in its type, in two's complement (`from_bits`). The
+-- register keeps the low bits of the exact result (`to_bits`).
+abbrev pub calculate_integer : Arithmetic → (left right : ℤ) → ℤ
+calculate_integer add a b = a +ℤ b
+calculate_integer sub a b = a -ℤ b
+calculate_integer mul_lo a b = a *ℤ b
+calculate_integer div a b = a /ℤ b  -- rounded toward zero
+calculate_integer rem a b = a %ℤ b  -- so it has the sign of `a`
+
+abbrev pub combine : Logical → (left right : ℕ) → ℕ
+combine bits_and = bit_and
+combine bits_or = bit_or
+combine bits_xor = bit_xor
+
+abbrev pub holds_for : Comparison → (left right : ℤ) → Bool
+holds_for is_eq a b = eqb_ℤ a b
+holds_for is_ne a b = not (eqb_ℤ a b)
+holds_for is_lt a b = ltb_ℤ a b
+holds_for is_le a b = leb_ℤ a b
+holds_for is_gt a b = ltb_ℤ b a
+holds_for is_ge a b = leb_ℤ b a
+
+abbrev pub holds_for_floats : FloatComparison → (left right : Float) → Bool
+holds_for_floats eq_f64 a b = Compare.eq a b
+holds_for_floats neu_f64 a b = Compare.ne a b
+holds_for_floats lt_f64 a b = Compare.lt a b
+holds_for_floats le_f64 a b = Compare.le a b
+holds_for_floats gt_f64 a b = Compare.lt b a
+holds_for_floats ge_f64 a b = Compare.le b a
+holds_for_floats nan_f64 a b = is_nan a || is_nan b
+
+-- What each gives for two numbers of its widths. A shift by more than the width counts as one by the width.
 abbrev pub apply : Operation → (left right : ℕ) → ℕ
-apply add_u64 a b = a + b
-apply mul_lo_u64 a b = a * b  -- the low half of the product
-apply div_u64 a b = a / b
-apply rem_u32 a b = a % b
-apply shr_u32 a b = a / 2 ^ min b 32  -- a larger amount counts as 32
-apply and_b32 a b = bit_and a b
-apply xor_b32 a b = bit_xor a b
-apply eq_u64 a b = cond (eqb a b) 1 0
+apply (arithmetic o type) a b =
+    Value.to_bits type (calculate_integer o (from_bits type a) (from_bits type b))
+apply (logical o _) a b = combine o a b
+apply (shl w) a b = a * 2 ^ min b (bits w)
+apply (shr type) a b =
+    Value.to_bits type (floor_div (from_bits type a) (2 ^ min b (Value.width type)))
+apply (compare o type) a b = cond (holds_for o (from_bits type a) (from_bits type b)) 1 0
+apply (compare_f64 o) a b = cond (holds_for_floats o (of_bits binary64 a) (of_bits binary64 b)) 1 0
 
 -- The bits that an operation of floats leaves. Of a number, IEEE 754 fixes each. A NaN may be any, which `nan` picks.
 abbrev pub float_bits : (nan : ℕ) → Float → ℕ
@@ -115,32 +165,44 @@ float_bits nan x = cond (is_nan x) (some_nan binary64 nan) (to_bits binary64 x)
 
 -- What it gives, by the definitions of IEEE 754 that MIR's semantics uses too.
 abbrev pub calculate : FloatOperation → (left right : Float) → Float
-calculate add_f64 = Arithmetic.add binary64
-calculate sub_f64 = Arithmetic.sub binary64
-calculate mul_f64 = Arithmetic.mul binary64
-calculate div_f64 = Arithmetic.div binary64
+calculate add_f64 = Ieee.add binary64
+calculate sub_f64 = Ieee.sub binary64
+calculate mul_f64 = Ieee.mul binary64
+calculate div_f64 = Ieee.div binary64
 
 abbrev pub apply_f64 : (nan : ℕ) → FloatOperation → (left right : ℕ) → ℕ
 apply_f64 nan o a b = float_bits nan (calculate o (of_bits binary64 a) (of_bits binary64 b))
 
 abbrev pub sqrt_bits : (nan from : ℕ) → ℕ
-sqrt_bits nan a = float_bits nan (Arithmetic.sqrt binary64 (of_bits binary64 a))
+sqrt_bits nan a = float_bits nan (Ieee.sqrt binary64 (of_bits binary64 a))
 
 -- The product isn't rounded before the sum.
 abbrev pub fma_bits : (nan left right addend : ℕ) → ℕ
 fma_bits nan a b c =
     float_bits nan
-      (Arithmetic.mul_add binary64 (of_bits binary64 a) (of_bits binary64 b) (of_bits binary64 c))
+      (Ieee.mul_add binary64 (of_bits binary64 a) (of_bits binary64 b) (of_bits binary64 c))
 
-abbrev pub apply_constant : BitOperation → (from number : ℕ) → ℕ
-apply_constant and_b64 a n = bit_and a n
-apply_constant xor_b64 a n = bit_xor a n
+abbrev pub converted : (to from : IntTy) (number : ℕ) → ℕ
+converted to from n = Value.to_bits to (from_bits from n)
 
--- PTX leaves a division of integers by zero open.
-abbrev pub IsDefined : Operation → (right : ℕ) → Type 0
-IsDefined div_u64 right = 0 < right
-IsDefined rem_u32 right = 0 < right
-IsDefined _ _ = Unit
+-- An integer is never a NaN.
+abbrev pub float_of : IntTy → (number : ℕ) → ℕ
+float_of type n = to_bits binary64 (of_int binary64 (from_bits type n))
+
+-- The float without its fraction, or the end of the type's range that it is beyond. PTX says what a NaN gives too, but `any` leaves it open.
+abbrev pub saturated : (any : ℕ) → IntTy → (number : ℕ) → ℕ
+saturated any type n =
+    let x = of_bits binary64 n in
+    cond (is_nan x) any
+      (modulo (clamp type (to_signed (Value.width type) x)) (2 ^ bits (saturated_to type)))
+
+-- PTX leaves a division of integers by zero open, and doesn't mention a quotient that is too large, as of the least integer by -1.
+abbrev pub IsDefined : Operation → (left right : ℕ) → Type 0
+IsDefined (arithmetic div type) a b =
+    (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
+IsDefined (arithmetic rem type) a b =
+    (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
+IsDefined _ _ _ = Unit
 
 -- An address wraps, as any 64-bit number does.
 abbrev pub address_in : (from offset : ℕ) → Window → ℕ
@@ -153,23 +215,22 @@ abbrev pub cells_in : Incoming → Window → Cells
 cells_in (parameter n) window = window.parameters n
 cells_in answer window = window.passing.answered.cells
 
-abbrev pub number_in : Option (Width × ℕ) → ℕ
+abbrev pub number_in : Option (Item × ℕ) → ℕ
 number_in (some (_, number)) = number
 number_in none = 0
 
-abbrev pub passes_on : Width → (offset number : ℕ) → Outgoing → Passing → Passing
-passes_on w offset number (argument n) passing = record passing {
-  arguments =
-      set passing.arguments n (record (passing.arguments n) {
-        cells = stored w offset number (passing.arguments n).cells;
-      });
+abbrev pub passes_on : Item → (offset number : ℕ) → Outgoing → Passing → Passing
+passes_on item offset number (argument n) passing = record passing {
+  arguments = set passing.arguments n (record (passing.arguments n) {
+    cells = stored item offset number (passing.arguments n).cells;
+  });
 }
-passes_on w offset number retval passing = record passing {
-  result = stored w offset number passing.result;
+passes_on item offset number retval passing = record passing {
+  result = stored item offset number passing.result;
 }
 
 abbrev pub same_name : String → String → Bool
-same_name a b = elim (compare a b) [ eq ↦ true | _ ↦ false ]
+same_name a b = elim (String.compare a b) [ eq ↦ true | _ ↦ false ]
 
 -- Which function has this name. ptxas refuses a file in which two do.
 abbrev pub find_function : String → File → Option ℕ
@@ -183,7 +244,7 @@ passes_nothing = record { arguments = λ _. undeclared; answered = undeclared; r
 -- What the model leaves open at each instruction. A proof has to hold for any.
 pub record Unknown : Type 0 where
   pub window : Window  -- what a callee's registers hold when it starts
-  pub nan : ℕ  -- which NaN an operation of floats gives, if it gives one
+  pub nan : ℕ  -- which NaN an operation of floats gives, if it gives one, or which number the conversion of a NaN does
 
 -- A callee starts with its arguments, and with registers that hold anything, which `unknown` stands for.
 abbrev pub entered : (own : ℕ) (unknown caller : Window) → Window
@@ -211,22 +272,32 @@ called none _ registers = registers
 
 mod _ (file : File) (unknown : Unknown) where
   abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
-  -- ld.param.b32, ld.param.b64, ld.param.u32, ld.param.u64, ld.param.f64
-  effect (ld_param w to from spot) cpu =
-      into w to (number_in (cells_in from cpu.registers.now (offset_of spot))) cpu
-  -- ld.u32, ld.u64, ld.f64: a load from a generic address
-  effect (ld w to address offset) cpu =
-      into w to (number_at (bytes_in w) cpu.bytes (address_in address offset cpu.registers.now)) cpu
-  -- cvt.u64.u32: zero-extends
-  effect (cvt_u64_u32 to from) cpu = into b64 to (get b32 from cpu.registers.now) cpu
+  -- ld.param.u8 to .u64, .s8 to .s64, .b32, .b64, .f64
+  effect (ld_param item to from spot) cpu =
+      into (register_for item) to
+        (extended item (number_in (cells_in from cpu.registers.now (offset_of spot)))) cpu
+  -- ld.u8 to .u64, .s8 to .s64, .f64: a load from a generic address
+  effect (ld item to address offset) cpu =
+      into (register_for item) to
+        (extended item
+          (number_at (bytes_in item) cpu.bytes (address_in address offset cpu.registers.now)))
+        cpu
+  -- cvt.u64.u32, cvt.s64.s32, cvt.u32.u16 and so on: extends a narrower integer, and keeps the low bits of a wider one
+  effect (convert to_type from_type to from) cpu =
+      into (register_of to_type) to
+        (converted to_type from_type (get (register_of from_type) from cpu.registers.now)) cpu
   -- mov.b32, mov.b64, mov.f64: a move keeps every bit, of a NaN too
   effect (mov w to from) cpu = into w to (get w from cpu.registers.now) cpu
   effect (mov_constant w to number) cpu = into w to number cpu
+  -- add, sub, mul.lo, div, rem of .u32, .s32, .u64, .s64; and, or, xor, shl of .b32, .b64; shr of .u32, .s32, .u64, .s64;
+  -- setp.eq, .ne, .lt, .le, .gt, .ge of the same four, and setp.eq, .neu, .lt, .le, .gt, .ge, .nan of .f64
   effect (binary o to left right) cpu =
       into (result_of o) to
         (apply o (get (width_of o) left cpu.registers.now)
-          (get (width_of o) right cpu.registers.now))
+          (get (second_of o) right cpu.registers.now))
         cpu
+  effect (binary_constant o to left n) cpu =
+      into (result_of o) to (apply o (get (width_of o) left cpu.registers.now) (number_of n)) cpu
   -- add.rn.f64, sub.rn.f64, mul.rn.f64, div.rn.f64
   effect (binary_f64 o to left right) cpu =
       into f64 to
@@ -244,18 +315,24 @@ mod _ (file : File) (unknown : Unknown) where
   -- mov.b64, between a float and its bits
   effect (mov_b64_f64 to from) cpu = into b64 to (get f64 from cpu.registers.now) cpu
   effect (mov_f64_b64 to from) cpu = into f64 to (get b64 from cpu.registers.now) cpu
-  -- and.b64, xor.b64, with a constant
-  effect (bit_constant o to from number) cpu =
-      into b64 to (apply_constant o (get b64 from cpu.registers.now) number) cpu
-  -- add.u64, with a constant
-  effect (add_constant to from number) cpu =
-      into b64 to (get b64 from cpu.registers.now + number) cpu
+  -- cvt.rn.f64.u32, .s32, .u64, .s64
+  effect (integer_to_f64 type to from) cpu =
+      into f64 to (float_of type (get (register_of type) from cpu.registers.now)) cpu
+  -- cvt.rzi.sat.u8.f64 to .u64.f64, and .s8.f64 to .s64.f64
+  effect (saturate_f64 type to from) cpu =
+      into (saturated_to type) to (saturated unknown.nan type (get f64 from cpu.registers.now)) cpu
   -- selp.b32, of 1 and 0
-  effect (selp_1_0 to from) cpu = into b32 to (get pred from cpu.registers.now) cpu
-  -- st.param.b32, st.param.b64, st.param.u32, st.param.u64, st.param.f64
-  effect (st_param w from to spot) cpu = record cpu {
+  effect (selp_1_0 to test) cpu = into b32 to (get pred test cpu.registers.now) cpu
+  -- selp.b32, selp.b64, of 0 and a register
+  effect (selp_0 w to other test) cpu =
+      into w to (cond (eqb (get pred test cpu.registers.now) 1) 0 (get w other cpu.registers.now))
+        cpu
+  -- st.param.u8 to .u64, .b32, .b64, .f64: keeps as many low bits as the item has
+  effect (st_param item from to spot) cpu = record cpu {
     registers.now.passing =
-        passes_on w (offset_of spot) (get w from cpu.registers.now) to cpu.registers.now.passing;
+        passes_on item (offset_of spot)
+          (get (register_for item) from cpu.registers.now % 2 ^ bits_in item) to
+          cpu.registers.now.passing;
   }
   effect begin_call cpu = cpu
   -- .param, in a call's scope
@@ -280,14 +357,15 @@ mod _ (file : File) (unknown : Unknown) where
       effect instruction (record cpu { registers.now.pc = suc cpu.registers.now.pc })
 
 abbrev pub access_of : Instruction → Cpu Registers → Option Access
-access_of (ld w _ address offset) cpu =
-    some (reads (range (address_in address offset cpu.registers.now) (bytes_in w)))
+access_of (ld item _ address offset) cpu =
+    some (reads (range (address_in address offset cpu.registers.now) (bytes_in item)))
 access_of _ _ = none
 
 -- ## What has to hold for an instruction to be defined
 
 abbrev pub eqb_Width : Width → Width → Bool
 eqb_Width pred pred = true
+eqb_Width b16 b16 = true
 eqb_Width b32 b32 = true
 eqb_Width b64 b64 = true
 eqb_Width f64 f64 = true
@@ -299,21 +377,37 @@ is_number _ = true
 
 abbrev pub has_register : Function → Width → ℕ → Bool
 has_register f pred n = ltb n f.p_count
+has_register f b16 n = ltb n f.rs_count
 has_register f b32 n = ltb n f.r_count
 has_register f b64 n = ltb n f.rd_count
 has_register f f64 n = ltb n f.fd_count
 
--- It names only registers that the function declares, and `ld` and `mov` have no form for a predicate.
+-- It names only registers that the function declares, and each type is one that the instruction has. Only a comparison writes a predicate,
+-- and only `selp` reads one.
 abbrev pub is_declared : Function → Instruction → Bool
-is_declared f (ld_param w to _ _) = is_number w && has_register f w to
-is_declared f (ld w to address _) = is_number w && has_register f w to && has_register f b64 address
-is_declared f (cvt_u64_u32 to from) = has_register f b64 to && has_register f b32 from
+is_declared f (ld_param item to _ _) =
+    is_number (register_for item) && has_register f (register_for item) to
+is_declared f (ld item to address _) =
+    is_number (register_for item)
+    && has_register f (register_for item) to
+    && has_register f b64 address
+is_declared f (convert to_type from_type to from) =
+    is_number (register_of to_type)
+    && is_number (register_of from_type)
+    && has_register f (register_of to_type) to
+    && has_register f (register_of from_type) from
 is_declared f (mov w to from) = is_number w && has_register f w to && has_register f w from
 is_declared f (mov_constant w to _) = is_number w && has_register f w to
 is_declared f (binary o to left right) =
-    has_register f (result_of o) to
+    is_number (width_of o)
+    && has_register f (result_of o) to
     && has_register f (width_of o) left
-    && has_register f (width_of o) right
+    && has_register f (second_of o) right
+is_declared f (binary_constant o to left n) =
+    is_number (width_of o)
+    && has_register f (result_of o) to
+    && has_register f (width_of o) left
+    && ltb (number_of n) (2 ^ bits (second_of o))
 is_declared f (binary_f64 _ to left right) =
     has_register f f64 to && has_register f f64 left && has_register f f64 right
 is_declared f (sqrt_f64 to from) = has_register f f64 to && has_register f f64 from
@@ -324,21 +418,36 @@ is_declared f (fma_f64 to left right addend) =
     && has_register f f64 addend
 is_declared f (mov_b64_f64 to from) = has_register f b64 to && has_register f f64 from
 is_declared f (mov_f64_b64 to from) = has_register f f64 to && has_register f b64 from
-is_declared f (bit_constant _ to from _) = has_register f b64 to && has_register f b64 from
-is_declared f (add_constant to from _) = has_register f b64 to && has_register f b64 from
-is_declared f (selp_1_0 to from) = has_register f b32 to && has_register f pred from
-is_declared f (st_param w from _ _) = is_number w && has_register f w from
+is_declared f (integer_to_f64 type to from) =
+    is_number (register_of type) && has_register f f64 to && has_register f (register_of type) from
+is_declared f (saturate_f64 type to from) =
+    is_number (saturated_to type)
+    && has_register f (saturated_to type) to
+    && has_register f f64 from
+is_declared f (selp_1_0 to test) = has_register f b32 to && has_register f pred test
+is_declared f (selp_0 w to other test) =
+    is_number w && has_register f w to && has_register f w other && has_register f pred test
+is_declared f (st_param item from _ _) =
+    is_number (register_for item) && has_register f (register_for item) from
 is_declared _ _ = true
 
--- A part of a `.param` variable: all of a number, or a number in an array, at a multiple of its size.
-abbrev pub fits : Kind → Width → Spot → Bool
-fits (word own) w whole = eqb_Width own w
-fits (block align size) w (field offset) =
-    eqb (align % bytes_in w) 0 && eqb (offset % bytes_in w) 0 && leb (offset + bytes_in w) size
-fits _ _ _ = false
+abbrev pub same_item : Item → Item → Bool
+same_item (integer one) (integer other) = eqb_IntTy one other
+same_item real real = true
+same_item _ _ = false
 
-abbrev pub Fits : Option Kind → Width → Spot → Type 0
-Fits declared_as w spot = (kind : Kind) × (declared_as ≡ some kind) × (fits kind w spot ≡ true)
+-- A part of a `.param` variable: all of a number, or a number in an array, at a multiple of its size.
+abbrev pub has_place : Kind → Item → Spot → Bool
+has_place (word own) item whole = elim (item_in own) [ some it ↦ same_item it item | none ↦ false ]
+has_place (block align size) item (field offset) =
+    eqb (align % bytes_in item) 0
+    && eqb (offset % bytes_in item) 0
+    && leb (offset + bytes_in item) size
+has_place _ _ _ = false
+
+abbrev pub HasPlace : Option Kind → Item → Spot → Type 0
+HasPlace declared_as item spot =
+    (kind : Kind) × (declared_as ≡ some kind) × (has_place kind item spot ≡ true)
 
 abbrev pub kind_of_incoming : Function → Incoming → Window → Option Kind
 kind_of_incoming f (parameter n) _ = get_elem? f.parameters n
@@ -366,14 +475,19 @@ Permits (atomic expected) actual = actual ≡ some expected
 -- call has the callee's kinds, in order. `trap` ends the whole launch, so it never may run.
 -- Nor may a `ret` with nobody to return to, which no `.func` meets.
 abbrev pub IsSafe : File → Function → Instruction → Cpu Registers → Type 0
-IsSafe _ f (ld_param w _ from spot) cpu =
-    Fits (kind_of_incoming f from cpu.registers.now) w spot
-    × ((number : ℕ) × (cells_in from cpu.registers.now (offset_of spot) ≡ some (w, number)))
-IsSafe _ _ (ld w _ address offset) cpu =
-    address_in address offset cpu.registers.now % bytes_in w ≡ 0
-IsSafe _ _ (binary o _ _ right) cpu = IsDefined o (get (width_of o) right cpu.registers.now)
-IsSafe _ f (st_param w _ to spot) cpu =
-    Fits (kind_of_outgoing f to cpu.registers.now.passing) w spot
+IsSafe _ f (ld_param item _ from spot) cpu =
+    HasPlace (kind_of_incoming f from cpu.registers.now) item spot
+    × ((number : ℕ) × (cells_in from cpu.registers.now (offset_of spot)
+          ≡ some (unsigned item, number)))
+IsSafe _ _ (ld item _ address offset) cpu =
+    address_in address offset cpu.registers.now % bytes_in item ≡ 0
+IsSafe _ _ (binary o _ left right) cpu =
+    IsDefined o (get (width_of o) left cpu.registers.now)
+      (get (second_of o) right cpu.registers.now)
+IsSafe _ _ (binary_constant o _ left n) cpu =
+    IsDefined o (get (width_of o) left cpu.registers.now) (number_of n)
+IsSafe _ f (st_param item _ to spot) cpu =
+    HasPlace (kind_of_outgoing f to cpu.registers.now.passing) item spot
 IsSafe file _ (call name count) cpu =
     (own : ℕ) × (callee : Function) × (find_function name file ≡ some own)
     × (get_elem? file own ≡ some callee)

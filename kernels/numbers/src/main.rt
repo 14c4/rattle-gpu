@@ -1,0 +1,68 @@
+//! Small map kernels with narrow and signed integers, for the proofs that rattle-ptx writes (refinement/).
+//! They have no branches. Their contracts say nothing of the results: these are about what the PTX does with each type.
+
+/// One field of each size and sign, the largest first.
+#[derive(Clone, Copy)]
+pub struct Sizes {
+    pub far: i64,
+    pub wide: i32,
+    pub half: u16,
+    pub turned: i16,
+    pub byte: u8,
+    pub small: i8,
+}
+
+#[derive(Clone, Copy)]
+pub struct Bytes {
+    pub byte: u8,
+    pub small: i8,
+    pub odd: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Halves {
+    pub half: u16,
+    pub turned: i16,
+}
+
+/// Arithmetic on 8 bits, whose results wrap, in structs that go into a call and come back.
+#[total]
+pub fn bytes(given: Bytes, by: i8) -> Bytes {
+    Bytes {
+        byte: given.byte.wrapping_mul(29) ^ 0x5a,
+        small: given.small.wrapping_sub(by) >> 1,
+        odd: given.byte % 2 == 1,
+    }
+}
+
+/// The same on 16 bits, with a quotient, a remainder and a shift.
+#[total]
+pub fn halves(given: Halves, by: u16) -> Halves {
+    Halves {
+        half: (given.half.wrapping_add(by) / 7) << 3_u32,
+        turned: given.turned.wrapping_mul(1237) % 1000,
+    }
+}
+
+/// Loads, calls, results and casts of every narrow type.
+#[total]
+pub fn narrow(context: &Sizes, index: u32) -> i64 {
+    let low = ((index % 256) as i32 - 128) as i8;
+    let one = bytes(Bytes { byte: context.byte, small: context.small, odd: true }, low);
+    let two = halves(Halves { half: context.half, turned: context.turned }, (index % 65536) as u16);
+    (one.byte as i64 * 0x1_0000_0000 + one.small as i64) ^ (two.half as i64 * 0x1_0000 + two.turned as i64) | one.odd as i64
+}
+
+/// Signed integers of 32 and 64 bits: a quotient toward zero, a remainder with its sign, a shift that keeps the sign, and comparisons.
+#[total]
+pub fn signed(context: &Sizes, index: u32) -> i64 {
+    let wide = context.wide.wrapping_add((index % 65536) as i32 * 30_011);
+    let far = context.far.wrapping_sub(wide as i64);
+    let less = (wide < 1000) as i64 + (far >= wide as i64) as i64 * 2 + (wide != -1) as i64 * 4;
+    (far / 1000 ^ (wide % 77) as i64).wrapping_add((wide >> (index % 32)) as i64 * less)
+}
+
+fn main() -> u8 {
+    let sizes = Sizes { far: -5_000_000, wide: -7, half: 9, turned: -11, byte: 200, small: -3 };
+    if signed(&sizes, 0) != 0 && narrow(&sizes, 1) != 0 { 0 } else { 1 }
+}

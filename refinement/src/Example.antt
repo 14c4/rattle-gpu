@@ -31,15 +31,15 @@ from RattleLanguage.Value use Pointer, Value, byte, from_bits, int, no_provenanc
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use Block, Memory, load_bytes, new_block, pages, pointer_into
 from RattleMemory.Result use done
-from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Abi use Cells, a_pointer, an_integer, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
 from RattlePtx.Machine use Registers, Unknown, Window, execute, given_back, passes_nothing, ptx
 from RattlePtx.Sound use part_found
 from RattlePtx.Statement use Contains, Part, callee_of, file_of
 from RattlePtx.Syntax use
-    Function, Instruction, add_u64, answer, argument, b32, b64, begin_call, binary, cvt_u64_u32,
-    declare_answer, declare_argument, end_call, ld, ld_param, mov, mul_lo_u64, parameter, ret,
+    Function, Instruction, add, answer, argument, arithmetic, b32, b64, begin_call, binary, convert,
+    declare_answer, declare_argument, end_call, integer, ld, ld_param, mov, mul_lo, parameter, ret,
     retval, st_param, trap, whole, word
 use RattleTrees.Node
 from RattleTrees.Node use op
@@ -90,17 +90,21 @@ code = record {
   result = word b64;
   parameters = [ word b64, word b32 ];
   p_count = 0;
+  rs_count = 0;
   r_count = 4;
   rd_count = 15;
   fd_count = 0;
-  body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, ld b32 1 1 0,
-      cvt_u64_u32 4 1, cvt_u64_u32 5 0, binary mul_lo_u64 13 4 5, mov b64 3 13, ld b32 2 1 4,
-      cvt_u64_u32 6 2, binary add_u64 14 3 6, mov b64 2 14, st_param b64 2 retval whole, ret ];
+  body = [ ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u32) 0 (parameter 1) whole, ld (integer u32) 1 1 0, convert u64 u32 4 1,
+      convert u64 u32 5 0, binary (arithmetic mul_lo u64) 13 4 5, mov b64 3 13,
+      ld (integer u32) 2 1 4, convert u64 u32 6 2, binary (arithmetic add u64) 14 3 6, mov b64 2 14,
+      st_param (integer u64) 2 retval whole, ret ];
 }
 
 abbrev places : Places
-places = [ single (b64, 1), single (b32, 0), single (b64, 2), single (b64, 3), single (b64, 4),
-    single (b64, 5), single (b64, 6), single (b32, 1), single (b32, 2) ]
+places = [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2),
+    single (an_integer u64, 3), single (an_integer u64, 4), single (an_integer u64, 5),
+    single (an_integer u64, 6), single (an_integer u32, 1), single (an_integer u32, 2) ]
 
 abbrev outer_mir : Syntax.Function
 outer_mir = record {
@@ -117,14 +121,16 @@ outer_code = record {
   result = word b64;
   parameters = [ word b64, word b32 ];
   p_count = 0;
+  rs_count = 0;
   r_count = 1;
   rd_count = 3;
   fd_count = 0;
-  body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, begin_call,
-      declare_argument 0 (word b64), st_param b64 1 (argument 0) whole,
-      declare_argument 1 (word b32), st_param b32 0 (argument 1) whole, declare_answer (word b64),
-      Instruction.call "line" 2, ld_param b64 2 answer whole, end_call, st_param b64 2 retval whole,
-      ret ];
+  body = [ ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u32) 0 (parameter 1) whole, begin_call, declare_argument 0 (word b64),
+      st_param (integer u64) 1 (argument 0) whole, declare_argument 1 (word b32),
+      st_param (integer u32) 0 (argument 1) whole, declare_answer (word b64),
+      Instruction.call "line" 2, ld_param (integer u64) 2 answer whole, end_call,
+      st_param (integer u64) 2 retval whole, ret ];
 }
 
 abbrev parts : List Part
@@ -134,7 +140,8 @@ parts = [
 ]
 
 abbrev hints : List Places
-hints = [ [ single (b64, 1), single (b32, 0), single (b64, 2) ], places ]
+hints =
+    [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2) ], places ]
 
 -- A program with these two functions, whose numbers are 8 and 7.
 abbrev setting : Setting
@@ -224,6 +231,7 @@ caller = record {
   own = 0;
   pc = 50;
   p = λ _. 0;
+  rs = λ _. 0;
   r = λ _. 0;
   rd = λ _. 0;
   fd = λ _. 0;
@@ -233,8 +241,8 @@ caller = record {
 
 -- What is in each parameter: the context's address, and the index.
 abbrev given : ℕ → Cells
-given zero = stored b64 0 8192 nothing
-given (suc zero) = stored b32 0 21 nothing
+given zero = stored (integer u64) 0 8192 nothing
+given (suc zero) = stored (integer u32) 0 21 nothing
 given (suc (suc _)) = nothing
 
 abbrev start : State (ptx (file_of parts))
@@ -267,8 +275,9 @@ is_an_entry = record {
       | suc _ ↦ λ own _ never _. absurd (none-ne-some own never)
     ];
     passes = (outer_code, [ scalar non_null, scalar (Syntax.int u32) ], refl, refl, refl,
-        ((8192, refl, (omega, refl, (refl, refl))), ((21, refl, (omega, inl refl)), tt)), (caller,
-        [], refl));
+        ((integer u64, refl, refl, (8192, refl, omega, (context, refl, refl, (refl, refl)))),
+          ((integer u32, refl, refl, (21, refl, omega, (pos 21, refl, refl, refl))), tt)),
+        (caller, [], refl));
     stack_is_free = elim [
       | zero ↦ λ own never. absurd (none-ne-some own never)
       | suc _ ↦ λ own never. absurd (none-ne-some own never)
@@ -429,5 +438,5 @@ after (suc count) cpu =
 -- The 13 instructions of each function.
 ptx_gives_43 :
     (after 26 start.cpu).registers
-    ≡ record { now = given_back caller (stored b64 0 43 nothing); callers = [] }
+    ≡ record { now = given_back caller (stored (integer u64) 0 43 nothing); callers = [] }
 ptx_gives_43 = refl

@@ -171,7 +171,9 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
       let b =
         all (λ type. is_some (type_layout (Checker.context types environment) type))
           (part.mir.result ∷ local_types part.mir) in
-      let (two, entering) = both (a && b) _ passes in
+      let c = Checker.are_homes types environment (local_types part.mir) places in
+      let (three, entering) = both (a && b && c) _ passes in
+      let (two, _) = both (a && b) c three in
       let (has_terms, are_laid_out) = both a b two in (has_terms, are_laid_out, entering)
 
   result_found :

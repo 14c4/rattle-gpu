@@ -3,64 +3,73 @@
 -- Trusted, with `Machine`, for the first call, which the `.entry` makes. Of the calls between functions, the
 -- proof shows both that the caller keeps to this and that the callee may rely on it.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Processor use Encoding, Setting
 from RattleIeee.Float use binary64
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use modulo, ℤ
 from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Layout use shape_of
 from RattleLanguage.Layout.Shapes use Field
-from RattleLanguage.Options use bind, pair_up, traverse
-from RattleLanguage.Syntax use Ty, u32, u64
+from RattleLanguage.Options use bind, only_if, pair_up, traverse
+from RattleLanguage.Syntax use IntTy, Ty, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
     Concrete, Declarations, concrete_type, instantiate, scalar, variants_of
+use RattleLanguage.Value
 from RattleLanguage.Value use
-    Callee, Value, Values, aggregate, bool, byte, float, int, next_value, no_values, ptr
-from RattlePtx.Syntax use Kind, Spot, Width, b32, b64, block, f64, field, pred, whole, word
+    Callee, Pointer, Provenance, Value, Values, aggregate, bool, byte, fits, float, int, next_value,
+    no_values, ptr, unsigned_of
+from RattlePtx.Syntax use
+    Item, Kind, Spot, Width, b16, b32, b64, block, f64, field, integer, pred, real, register_for,
+    whole, word
 from native.Bool use eqb, leb
-from std.Bool use Bool, cond, ◌||◌
+from std.Bool use Bool, cond, true, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 abbrev pub bits : Width → ℕ
 bits pred = 1
+bits b16 = 16
 bits b32 = 32
 bits b64 = 64
 bits f64 = 64
 
-abbrev pub bytes_in : Width → ℕ
-bytes_in pred = 1
-bytes_in b32 = 4
-bytes_in b64 = 8
-bytes_in f64 = 8
+abbrev pub bits_in : Item → ℕ
+bits_in (integer type) = Value.width type
+bits_in real = 64
+
+abbrev pub bytes_in : Item → ℕ
+bytes_in item = bits_in item / 8
 
 -- ## A `.param` variable
 
 -- The numbers that were stored in it, by their offsets. What was never stored is unknown, and so is a number that
--- another overlaps. A load finds a number only with the width and the offset that it was stored with. A GPU would give
--- something for the others too, but no theorem says what.
+-- another overlaps. A load finds a number only with the size and the offset that it was stored with, though it may take it as signed. A
+-- GPU would give something for the others too, but no theorem says what.
 abbrev pub Cells : Type 0
-Cells = (offset : ℕ) → Option (Width × ℕ)
+Cells = (offset : ℕ) → Option (Item × ℕ)
 
 abbrev pub nothing : Cells
 nothing _ = none
 
-abbrev pub are_apart : (width : Width) (offset : ℕ) (other : Width) (at : ℕ) → Bool
-are_apart width offset other at =
-    leb (offset + bytes_in width) at || leb (at + bytes_in other) offset
+abbrev pub are_apart : (item : Item) (offset : ℕ) (other : Item) (at : ℕ) → Bool
+are_apart item offset other at = leb (offset + bytes_in item) at || leb (at + bytes_in other) offset
 
-abbrev pub unless_covered :
-    (width : Width) (offset at : ℕ) → Option (Width × ℕ) → Option (Width × ℕ)
+abbrev pub unless_covered : (item : Item) (offset at : ℕ) → Option (Item × ℕ) → Option (Item × ℕ)
 unless_covered _ _ _ none = none
-unless_covered width offset at (some (own, number)) =
-    cond (are_apart width offset own at) (some (own, number)) none
+unless_covered item offset at (some (own, number)) =
+    cond (are_apart item offset own at) (some (own, number)) none
 
-abbrev pub stored : (width : Width) (offset number : ℕ) → Cells → Cells
-stored width offset number cells at =
-    cond (eqb at offset) (some (width, number)) (unless_covered width offset at (cells at))
+-- Its bits are the same with a sign and without.
+abbrev pub unsigned : Item → Item
+unsigned (integer type) = integer (unsigned_of type)
+unsigned real = real
+
+-- `number` has no more bits than the item.
+abbrev pub stored : (item : Item) (offset number : ℕ) → Cells → Cells
+stored item offset number cells at =
+    cond (eqb at offset) (some (unsigned item, number)) (unless_covered item offset at (cells at))
 
 abbrev pub offset_of : Spot → ℕ
 offset_of whole = 0
@@ -68,33 +77,56 @@ offset_of (field offset) = offset
 
 -- ## Values
 
--- How a number stands for a scalar. These are the only kinds that this model knows, so the theorem says nothing of a
--- function that takes or gives another.
-abbrev pub IsWord : Encoding → Width → Value → (number : ℕ) → Type 0
-IsWord _ b32 value number =
-    (number < 2 ^ 32)
-    × ((value ≡ int u32 (pos number)) ⊎ ((b : Bool) × (value ≡ bool b) × (number ≡ cond b 1 0)))
-IsWord encoding b64 (ptr pointer) number =
-    (number < 2 ^ 64) × (number ≡ pointer.address) × encoding (byte 0 pointer.provenance) 0
-IsWord _ b64 value number = (number < 2 ^ 64) × (value ≡ int u64 (pos number))
--- A `float` has every one of these bits. A `maybe_nan` has them too if it is a number, and its NaN may be any.
-IsWord _ f64 value number =
-    (number < 2 ^ 64) × ((value ≡ float binary64 number) ⊎ (value ≡ forget_nan binary64 number))
-IsWord _ pred _ _ = ⊥
+-- The scalars that this model knows, so the theorem says nothing of a function that takes or gives another. The integers have at
+-- most 64 bits.
+pub data Scalar : Type 0 where
+  an_integer : IntTy → Scalar
+  a_bool a_pointer a_float a_maybe_nan : Scalar
 
-abbrev pub Holds : Encoding → Width → Value → Cells → (offset : ℕ) → Type 0
-Holds encoding width value cells offset =
-    (number : ℕ) × (cells offset ≡ some (width, number)) × IsWord encoding width value number
+abbrev pub scalar_of : Concrete → Option Scalar
+scalar_of (scalar (Ty.int type)) = only_if (leb (Value.width type) 64) (an_integer type)
+scalar_of (scalar Ty.bool) = some a_bool
+scalar_of (scalar Ty.raw_pointer) = some a_pointer
+scalar_of (scalar Ty.non_null) = some a_pointer
+scalar_of (scalar (Ty.float binary64)) = some a_float
+scalar_of (scalar (Ty.maybe_nan binary64)) = some a_maybe_nan
+scalar_of _ = none
 
--- The scalars that a struct can have here.
-abbrev pub width_in_struct : Concrete → Option Width
-width_in_struct (scalar (Ty.int u32)) = some b32
-width_in_struct (scalar (Ty.int u64)) = some b64
-width_in_struct (scalar Ty.raw_pointer) = some b64
-width_in_struct (scalar Ty.non_null) = some b64
-width_in_struct (scalar (Ty.float binary64)) = some f64
-width_in_struct (scalar (Ty.maybe_nan binary64)) = some f64
-width_in_struct _ = none
+-- What it is in memory and in a struct.
+abbrev pub item_of : Scalar → Item
+item_of (an_integer type) = integer type
+item_of a_bool = integer u8
+item_of a_pointer = integer u64
+item_of a_float = real
+item_of a_maybe_nan = real
+
+-- How a number of this many bits stands for a value of such a type.
+abbrev pub IsScalar :
+    (IsPublic : Provenance → Type 0) → Scalar → (size : ℕ) → Value → (number : ℕ) → Type 0
+-- Two's complement. If the type has fewer bits, those above it are zeros, or for a signed type copies of its sign.
+IsScalar _ (an_integer type) size value number =
+    (n : ℤ) × (value ≡ int type n) × (fits type n ≡ true) × (number ≡ modulo n (2 ^ size))
+IsScalar _ a_bool _ value number = (b : Bool) × (value ≡ bool b) × (number ≡ cond b 1 0)
+IsScalar IsPublic a_pointer _ value number =
+    (pointer : Pointer) × (value ≡ ptr pointer)
+    × (number ≡ pointer.address)
+    × IsPublic pointer.provenance
+IsScalar _ a_float _ value number = value ≡ float binary64 number
+-- It has these bits if it is a number, and its NaN may be any.
+IsScalar _ a_maybe_nan _ value number = value ≡ forget_nan binary64 number
+
+-- The item that a register's bits are, in a `.param` variable that is one number.
+abbrev pub item_in : Width → Option Item
+item_in b32 = some (integer u32)
+item_in b64 = some (integer u64)
+item_in f64 = some real
+item_in _ = none
+
+abbrev pub Holds : Encoding → Item → Scalar → Value → Cells → (offset : ℕ) → Type 0
+Holds encoding item type value cells offset =
+    (number : ℕ) × (cells offset ≡ some (unsigned item, number))
+    × (number < 2 ^ bits_in item)
+    × IsScalar (λ provenance. encoding (byte 0 provenance) 0) type (bits_in item) value number
 
 -- A struct's fields, each with its offset and its type.
 abbrev pub only_variant : {A : Type 0} → List (List A) → Option (List A)
@@ -115,8 +147,8 @@ mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
       | some fields ↦ (variant ≡ 0) × AllLie fields values offset
       | none ↦ ⊥
     ]
-    Lies type value offset = elim (width_in_struct type) [
-      | some width ↦ Holds encoding width value cells offset
+    Lies type value offset = elim (scalar_of type) [
+      | some found ↦ Holds encoding (item_of found) found value cells offset
       | none ↦ ⊥
     ]
 
@@ -126,8 +158,15 @@ mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
         Lies type value (offset + more) × AllLie fields values offset
     AllLie _ _ _ = ⊥
 
+  -- A scalar by itself has all the bits of the register that it comes from.
   abbrev pub Represents : Kind → Concrete → Value → Type 0
-  Represents (word width) _ value = Holds encoding width value cells 0
+  Represents (word width) type value = elim (scalar_of type) [
+    | some found ↦
+        (item : Item) × (item_in width ≡ some item)
+        × (register_for (item_of found) ≡ width)
+        × Holds encoding item found value cells 0
+    | none ↦ ⊥
+  ]
   Represents (block _ _) type value = Lies type value 0
 
 abbrev pub AreRepresented :

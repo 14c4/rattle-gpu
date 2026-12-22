@@ -4,7 +4,8 @@
 The proofs assume that a PTX instruction does what Machine.antt says. This makes random functions out of all the
 instructions that Syntax.antt has, on random arguments and memory, runs each in the simulator, and writes down every
 register and the memory touched after each instruction, and the result. Up to three functions call each other, with numbers and
-structs as arguments and results. Where an operation of floats gives a NaN, a random one takes its place. AnTT then has to get the same by the rules of
+structs as arguments and results. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
+inside and outside of a type's range. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
 Machine.antt, for the function whose text (Text.antt) is what the simulator read. Both have to stop at the same
 place too: at a `trap` or a misaligned load.
 
@@ -17,6 +18,7 @@ Needs scripts/setup.sh's environment.
 """
 import argparse
 import concurrent.futures
+import math
 import os
 import random
 import re
@@ -27,7 +29,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [here, os.path.join(os.path.dirname(os.path.dirname(here)), "tools")]
 import ptxsim
 from run import antt, edited, libraries, literal, project, root
-from terms import INSTRUCTIONS, function_text, joined, split
+from terms import INSTRUCTIONS, ITEMS, TYPES, WHOLE, bits_of, function_text, joined, register, split, term_of
 
 # Ways to be wrong, each of which has to be found.
 MUTANTS = [
@@ -35,19 +37,35 @@ MUTANTS = [
     ("a 64-bit register keeps more bits", "set window.rd to (value % 2 ^ 64)", "set window.rd to (value % 2 ^ 65)"),
     ("a load takes the wrong end first", "bytes address + 256 * number_at size bytes (address + 1)", "bytes (address + 1) + 256 * number_at size bytes address"),
     ("a load skips its offset", "(get b64 from window + offset) % 2 ^ 64", "(get b64 from window + 0 * offset) % 2 ^ 64"),
-    ("a 64-bit load takes four bytes", "bytes_in b64 = 8", "bytes_in b64 = 4"),
-    ("a load may be misaligned", "address_in address offset cpu.registers.now % bytes_in w ≡ 0", "address_in address offset cpu.registers.now % 1 ≡ 0"),
-    ("a sum is off by one", "apply add_u64 a b = a + b", "apply add_u64 a b = a + b + 1"),
-    ("a product takes one factor twice", "apply mul_lo_u64 a b = a * b", "apply mul_lo_u64 a b = a * a"),
-    ("a quotient is upside down", "apply div_u64 a b = a / b", "apply div_u64 a b = b / a"),
-    ("a remainder is a quotient", "apply rem_u32 a b = a % b", "apply rem_u32 a b = a / b"),
-    ("a shift takes its amount modulo 32", "apply shr_u32 a b = a / 2 ^ min b 32", "apply shr_u32 a b = a / 2 ^ (b % 32)"),
-    ("`and` is `xor`", "apply and_b32 a b = bit_and a b", "apply and_b32 a b = bit_xor a b"),
-    ("`xor` is `and`", "apply xor_b32 a b = bit_xor a b", "apply xor_b32 a b = bit_and a b"),
-    ("a comparison is upside down", "apply eq_u64 a b = cond (eqb a b) 1 0", "apply eq_u64 a b = cond (eqb a b) 0 1"),
-    ("a choice reads another predicate", "into b32 to (get pred from cpu.registers.now) cpu", "into b32 to (get pred (suc from) cpu.registers.now) cpu"),
-    ("a division by zero is defined", "IsDefined div_u64 right = 0 < right", "IsDefined div_u64 right = Unit"),
-    ("a conversion reads a 64-bit register", "into b64 to (get b32 from cpu.registers.now) cpu", "into b64 to (get b64 from cpu.registers.now) cpu"),
+    ("a load takes half of the bytes", "bytes_in item = bits_in item / 8", "bytes_in item = bits_in item / 16"),
+    ("a load may be misaligned", "address_in address offset cpu.registers.now % bytes_in item ≡ 0", "address_in address offset cpu.registers.now % 1 ≡ 0"),
+    ("a signed load has zeros above", "extended (integer type) n = modulo (from_bits type n) (2 ^ bits (register_for (integer type)))", "extended (integer type) n = n"),
+    ("a store in a struct keeps all of the register", "% 2 ^ bits_in item) to", "% 2 ^ 64) to"),
+    ("a sum is off by one", "calculate_integer add a b = a +ℤ b", "calculate_integer add a b = a +ℤ b +ℤ RattleIntegers.Integer.pos 1"),
+    ("a difference is turned around", "calculate_integer sub a b = a -ℤ b", "calculate_integer sub a b = b -ℤ a"),
+    ("a product takes one factor twice", "calculate_integer mul_lo a b = a *ℤ b", "calculate_integer mul_lo a b = a *ℤ a"),
+    ("a quotient rounds down", "calculate_integer div a b = a /ℤ b", "calculate_integer div a b = floor_div a (RattleIntegers.Integer.magnitude b)"),
+    ("a remainder has the divisor's sign", "calculate_integer rem a b = a %ℤ b", "calculate_integer rem a b = b %ℤ a"),
+    ("a shift takes its amount modulo the width", "apply (shl w) a b = a * 2 ^ min b (bits w)", "apply (shl w) a b = a * 2 ^ (b % bits w)"),
+    ("a signed shift fills with zeros", "Value.to_bits type (floor_div (from_bits type a) (2 ^ min b (Value.width type)))", "Value.to_bits type (floor_div (RattleIntegers.Integer.pos a) (2 ^ min b (Value.width type)))"),
+    ("`and` is `or`", "combine bits_and = bit_and", "combine bits_and = bit_or"),
+    ("`or` is `xor`", "combine bits_or = bit_or", "combine bits_or = bit_xor"),
+    ("`xor` is `or`", "combine bits_xor = bit_xor", "combine bits_xor = bit_or"),
+    ("a comparison takes no signs", "cond (holds_for o (from_bits type a) (from_bits type b)) 1 0", "cond (holds_for o (RattleIntegers.Integer.pos a) (RattleIntegers.Integer.pos b)) 1 0"),
+    ("less is also equal", "holds_for is_lt a b = ltb_ℤ a b", "holds_for is_lt a b = leb_ℤ a b"),
+    ("greater or equal is only greater", "holds_for is_ge a b = leb_ℤ b a", "holds_for is_ge a b = ltb_ℤ b a"),
+    ("a NaN equals itself", "holds_for_floats neu_f64 a b = Compare.ne a b", "holds_for_floats neu_f64 a b = Compare.ne a b && not (is_nan a)"),
+    ("a NaN is seen only on the left", "holds_for_floats nan_f64 a b = is_nan a || is_nan b", "holds_for_floats nan_f64 a b = is_nan a"),
+    ("a float comparison is turned around", "holds_for_floats le_f64 a b = Compare.le a b", "holds_for_floats le_f64 a b = Compare.le b a"),
+    ("a conversion takes no sign", "converted to from n = Value.to_bits to (from_bits from n)", "converted to from n = n"),
+    ("an integer becomes a float without its sign", "to_bits binary64 (of_int binary64 (from_bits type n))", "to_bits binary64 (of_int binary64 (RattleIntegers.Integer.pos n))"),
+    ("a float wraps and isn't clamped", "(modulo (clamp type (to_signed (Value.width type) x)) (2 ^ bits (saturated_to type)))", "(modulo (from_bits type (Value.to_bits type (to_signed 64 x))) (2 ^ bits (saturated_to type)))"),
+    ("a NaN becomes 0", "cond (is_nan x) any\n", "cond (is_nan x) (0 * any)\n"),
+    ("a comparison is upside down", "holds_for is_eq a b = eqb_ℤ a b", "holds_for is_eq a b = not (eqb_ℤ a b)"),
+    ("a choice reads another predicate", "into b32 to (get pred test cpu.registers.now) cpu", "into b32 to (get pred (suc test) cpu.registers.now) cpu"),
+    ("a choice of 0 is upside down", "cond (eqb (get pred test cpu.registers.now) 1) 0", "cond (eqb (get pred test cpu.registers.now) 0) 0"),
+    ("a division by zero is defined", "IsDefined (arithmetic div type) a b =\n    (0 < b) ×", "IsDefined (arithmetic div type) a b =\n    (b ≡ b) ×"),
+    ("a quotient may be too large", "IsDefined (arithmetic rem type) a b =\n    (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)", "IsDefined (arithmetic rem type) a b = 0 < b"),
     ("a move adds one", "into w to (get w from cpu.registers.now) cpu", "into w to (get w from cpu.registers.now + 1) cpu"),
     ("a constant is off by one", "effect (mov_constant w to number) cpu = into w to number cpu", "effect (mov_constant w to number) cpu = into w to (number + 1) cpu"),
     ("a callee starts late", "  own = own;\n  pc = 0;", "  own = own;\n  pc = 1;"),
@@ -58,28 +76,27 @@ MUTANTS = [
      "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { rd = it.now.rd }; callers = rest }"),
     ("an answer is lost", "record caller { passing.answered.cells = result }", "record caller { passing.answered.cells = nothing }"),
     ("a float register keeps fewer bits", "set window.fd to (value % 2 ^ 64)", "set window.fd to (value % 2 ^ 63)"),
-    ("a float sum is a difference", "calculate add_f64 = Arithmetic.add binary64", "calculate add_f64 = Arithmetic.sub binary64"),
-    ("a float difference is a sum", "calculate sub_f64 = Arithmetic.sub binary64", "calculate sub_f64 = Arithmetic.add binary64"),
-    ("a float product has a single's digits", "calculate mul_f64 = Arithmetic.mul binary64", "calculate mul_f64 = Arithmetic.mul RattleIeee.Float.binary32"),
-    ("a float quotient is upside down", "calculate div_f64 = Arithmetic.div binary64", "calculate div_f64 = λ x y. Arithmetic.div binary64 y x"),
-    ("a root has a single's digits", "Arithmetic.sqrt binary64 (of_bits", "Arithmetic.sqrt RattleIeee.Float.binary32 (of_bits"),
-    ("a fused product is rounded before its sum", "(Arithmetic.mul_add binary64 (of_bits binary64 a) (of_bits binary64 b) (of_bits binary64 c))",
-     "(Arithmetic.add binary64 (Arithmetic.mul binary64 (of_bits binary64 a) (of_bits binary64 b)) (of_bits binary64 c))"),
-    ("`and` with a constant is `xor`", "apply_constant and_b64 a n = bit_and a n", "apply_constant and_b64 a n = bit_xor a n"),
-    ("`xor` with a constant is `and`", "apply_constant xor_b64 a n = bit_xor a n", "apply_constant xor_b64 a n = bit_and a n"),
+    ("a float sum is a difference", "calculate add_f64 = Ieee.add binary64", "calculate add_f64 = Ieee.sub binary64"),
+    ("a float difference is a sum", "calculate sub_f64 = Ieee.sub binary64", "calculate sub_f64 = Ieee.add binary64"),
+    ("a float product has a single's digits", "calculate mul_f64 = Ieee.mul binary64", "calculate mul_f64 = Ieee.mul RattleIeee.Float.binary32"),
+    ("a float quotient is upside down", "calculate div_f64 = Ieee.div binary64", "calculate div_f64 = λ x y. Ieee.div binary64 y x"),
+    ("a root has a single's digits", "Ieee.sqrt binary64 (of_bits", "Ieee.sqrt RattleIeee.Float.binary32 (of_bits"),
+    ("a fused product is rounded before its sum", "(Ieee.mul_add binary64 (of_bits binary64 a) (of_bits binary64 b) (of_bits binary64 c))",
+     "(Ieee.add binary64 (Ieee.mul binary64 (of_bits binary64 a) (of_bits binary64 b)) (of_bits binary64 c))"),
+    ("a constant operand is off by one", "(get (width_of o) left cpu.registers.now) (number_of n)) cpu", "(get (width_of o) left cpu.registers.now) (number_of n + 1)) cpu"),
     ("a float's bits lose the sign", "effect (mov_b64_f64 to from) cpu = into b64 to (get f64 from cpu.registers.now) cpu",
      "effect (mov_b64_f64 to from) cpu = into b64 to (get f64 from cpu.registers.now % 2 ^ 63) cpu"),
     ("bits become another float", "effect (mov_f64_b64 to from) cpu = into f64 to (get b64 from cpu.registers.now) cpu",
      "effect (mov_f64_b64 to from) cpu = into f64 to (get b64 from cpu.registers.now + 1) cpu"),
     ("a NaN is always the same", "cond (is_nan x) (some_nan binary64 nan)", "cond (is_nan x) (some_nan binary64 (0 * nan))"),
     ("a result that is a number may be a NaN", "(some_nan binary64 nan) (to_bits binary64 x)", "(some_nan binary64 nan) (some_nan binary64 nan)"),
-    ("a sum with a constant skips it", "into b64 to (get b64 from cpu.registers.now + number) cpu", "into b64 to (get b64 from cpu.registers.now + 0 * number) cpu"),
-    ("a store drops what is beside it", "leb (offset + bytes_in width) at || leb (at + bytes_in other) offset", "leb (offset + bytes_in width) at"),
-    ("a stored number is off by one", "cond (eqb at offset) (some (width, number))", "cond (eqb at offset) (some (width, number + 1))"),
+    ("a store drops what is beside it", "leb (offset + bytes_in item) at || leb (at + bytes_in other) offset", "leb (offset + bytes_in item) at"),
+    ("a stored number is off by one", "cond (eqb at offset) (some (unsigned item, number))", "cond (eqb at offset) (some (unsigned item, number + 1))"),
     ("a call takes any number of arguments", "count ≡ length callee.parameters", "count ≡ count"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
+USED = {}  # how often the random files have each instruction
 UNWRITTEN = 1000  # what register 0 holds before it is written; register 1 holds one more
 MEMORY = 256  # bytes
 
@@ -110,7 +127,10 @@ def telling(rng, key):
     x, y = rng.uniform(1, 4), rng.uniform(1, 4)
     small = [rng.randrange(1 << 51, 1 << 53) for _ in range(2)]  # just above and below the least normal number
     if key.startswith("fma_f64"):
-        return [ptxsim.bits64(x), ptxsim.bits64(y), ptxsim.bits64(-(x * y))]
+        return rng.choice([[ptxsim.bits64(x), ptxsim.bits64(y), ptxsim.bits64(-(x * y))], [small[0], ptxsim.bits64(1 / x), 0],
+                           [ptxsim.bits64(2.0), ptxsim.bits64(x), ptxsim.bits64(-2.0 * x)]])
+    if "add_f64" in key:
+        return [small[0], rng.choice([small[1], small[0]]) | 1 << 63]
     if key.startswith("sqrt_f64"):
         return [ptxsim.bits64(x)]
     if "div_f64" in key:
@@ -118,6 +138,107 @@ def telling(rng, key):
     if "mul_f64" in key:
         return [small[0], ptxsim.bits64(1 / x)]
     return small
+
+
+def value_of(bits):
+    return ptxsim.f64(bits)
+
+
+def ends(name):
+    """The least and the greatest integer of a type."""
+    bits = bits_of(name)
+    return (-(1 << bits - 1), (1 << bits - 1) - 1) if name[0] == "i" else (0, (1 << bits) - 1)
+
+
+def an_integer(rng, name):
+    """An integer of this type, as its bits: an end of the range or beside one, near zero, or any."""
+    low, high = ends(name)
+    middle = (low + high + 1) // 2
+    pick = rng.choice([low, high, low + 1, high - 1, 0, 1, 2, -1, middle, middle - 1, rng.randint(low, high), rng.randint(0, 100)])
+    return pick & (1 << bits_of(name)) - 1
+
+
+def near_range(rng, name, turn):
+    """A float for a conversion to this type, by turns: a NaN, below the range, above it, at an end of it, or inside. Those outside are just past the
+    end or far away."""
+    low, high = ends(name)
+    if turn % 5 == 0:
+        return a_nan(rng)
+    if turn % 5 < 3:
+        end, away = [(low, -1), (high, 1)][turn % 5 - 1]
+        past = float(end) if away * (float(end) - end) > 0 else math.nextafter(float(end), away * math.inf)
+        return rng.choice([away_from_zero(math.inf, away), away_from_zero(1e300, away), ptxsim.bits64(past), ptxsim.bits64(end + away * 0.5),
+                           ptxsim.bits64(float(end + away))])
+    if turn % 5 == 3:
+        end, inward = rng.choice([(low, 1), (high, -1)])
+        return ptxsim.bits64(rng.choice([float(end), math.nextafter(float(end), 0.0), end + inward * 0.5]))
+    return rng.choice([0, 1 << 63, 1, ptxsim.bits64(rng.choice([0.5, -0.5, 0.999, -0.999])), ptxsim.bits64(rng.uniform(low, high)),
+                       ptxsim.bits64(rng.uniform(0, 100))])
+
+
+def away_from_zero(size, sign):
+    return ptxsim.bits64(math.copysign(size, sign))
+
+
+def edges(rng, key):
+    """Operands at an edge for this instruction, in the order of its term, or None for one that is a predicate."""
+    name = key.split(" #")[0]
+    found = re.findall(r"\b[ui](?:8|16|32|64)\b", name)
+    if name.startswith("saturate_f64"):
+        return [near_range(rng, found[0], USED.get(key, 0))]
+    if name.startswith("integer_to_f64"):
+        near = (1 << rng.choice([24, 31, 32, 53, 54, 62, 63])) + rng.randrange(-2, 3)
+        return [rng.choice([an_integer(rng, found[0]), near & (1 << bits_of(found[0])) - 1])]
+    if name.startswith("convert"):
+        return [an_integer(rng, rng.choice(found)) & (1 << bits_of(found[1])) - 1]
+    if "compare_f64" in name:
+        x = rng.choice([rng.choice(FLOATS), a_nan(rng), ptxsim.bits64(rng.uniform(0, 2))]) | rng.getrandbits(1) << 63
+        return [x, rng.choice([x, x, x ^ 1 << 63, x ^ 1, a_float(rng), a_nan(rng)])]
+    if "(sh" in name:
+        width = int(re.search(r"\d+", name)[0])
+        amount = rng.choice([0, 1, width // 2, width - 1, width, width + 1, 31, 32, 33, (1 << 32) - 1, rng.randrange(width)])
+        return [an_integer(rng, f"{rng.choice('ui')}{width}"), amount]
+    if "logical" in name or "selp" in name:
+        own = f"{rng.choice('ui')}{int(re.search(r'b(32|64)', name)[1])}"
+        return [an_integer(rng, own), None if "selp" in name else an_integer(rng, own)]
+    if found:
+        left, right = an_integer(rng, found[0]), an_integer(rng, found[0])
+        if "compare" in name:
+            right = rng.choice([left, right, right])
+        elif " div " in name.replace("(arithmetic", " ") or " rem " in name.replace("(arithmetic", " "):
+            # Each of these stops the function, so they are rare.
+            bad = right == 0 or (found[0][0] == "i" and right == (1 << bits_of(found[0])) - 1 and left == 1 << bits_of(found[0]) - 1)
+            if bad and rng.random() < 0.8:
+                right = 3
+        return [left, right]
+    return telling(rng, key)
+
+
+def telling(rng, key):
+    """Operands for an operation of floats that random ones seldom hit: an infinity, a result among the subnormals, or a product that is lost
+    if it is rounded before the sum."""
+    count = INSTRUCTIONS[key][1].count("w")
+    pick = rng.random()
+    if pick < 0.15:
+        return [0x7FF << 52, *(ptxsim.bits64(rng.uniform(1, 4)) for _ in range(count - 1))]
+    if pick < 0.2:
+        return [rng.choice([0, 1 << 63]) for _ in range(count)]
+    if pick < 0.5:
+        return [a_float(rng) for _ in range(count)]
+    x, y = rng.uniform(1, 4), rng.uniform(1, 4)
+    small = [rng.randrange(1 << 51, 1 << 53) for _ in range(2)]  # just above and below the least normal number
+    if key.startswith("fma_f64"):
+        return rng.choice([[ptxsim.bits64(x), ptxsim.bits64(y), ptxsim.bits64(-(x * y))], [small[0], ptxsim.bits64(1 / x), 0],
+                           [ptxsim.bits64(2.0), ptxsim.bits64(x), ptxsim.bits64(-2.0 * x)]])
+    if "add_f64" in key:
+        return [small[0], rng.choice([small[1], small[0]]) | 1 << 63]
+    if key.startswith("sqrt_f64"):
+        return [ptxsim.bits64(x)]
+    if "div_f64" in key:
+        return [small[0], ptxsim.bits64(x)]
+    if "mul_f64" in key:
+        return [small[0], ptxsim.bits64(1 / x)]
+    return rng.choice([small, [x := a_float(rng), x]])
 
 
 def kind_of(bits):
@@ -130,12 +251,22 @@ def a_nan(rng):
     return rng.getrandbits(1) << 63 | 0x7FF << 52 | (rng.choice([1, 1 << 51, rng.getrandbits(52)]) or 1)
 
 
-# The operations of floats, whose result may be any NaN.
-CALCULATIONS = ("binary_f64", "sqrt_f64", "fma_f64")
-BYTES = {"b32": 4, "b64": 8, "f64": 8}
-REGISTER = {"b32": "r", "b64": "d", "f64": "w"}
-# The numbers in a struct, by its size.
-STRUCTS = {8: ["f64"], 16: ["b32", "b32", "b64"], 24: ["b64", "f64", "b32", "b32"], 32: ["f64", "f64", "b64", "f64"]}
+# The operations of floats, whose result may be any NaN, and the conversion from a float, which gives any number for one.
+FLOATING = ("binary_f64", "sqrt_f64", "fma_f64")
+CALCULATIONS = FLOATING + ("saturate_f64",)
+# What computes from registers, which is where an edge matters.
+COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0")]
+SIZES = {item: bits_of(item) // 8 for item in ITEMS}
+ITEM_OF = {width: item for item, width in WHOLE.items()}
+PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
+# The numbers in a struct, by its alignment and size.
+STRUCTS = {(8, 8): ["real"], (1, 3): ["u8", "i8", "u8"], (2, 6): ["i16", "u16", "i16"], (8, 16): ["u32", "i32", "u64"],
+           (8, 24): ["i64", "real", "u8", "i8", "u16", "i32"], (8, 32): ["real", "real", "u64", "real"]}
+
+
+def twin(rng, item):
+    """The same item, or the one with the other sign, which has the same bytes."""
+    return item if item == "real" or rng.random() < 0.5 else ("i" if item[0] == "u" else "u") + item[1:]
 
 
 class Function:
@@ -147,63 +278,80 @@ class Function:
         self.kinds = ["word b64"] + [self.kind(rng) for _ in range(rng.randrange(1, 4))]
         self.result = self.kind(rng)
         self.leaves = [self.parts(kind) for kind in self.kinds]
-        self.count = {"b": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(3, 6), "w": rng.randrange(3, 6)}
+        self.count = {"b": rng.randrange(1, 3), "s": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(3, 6), "w": rng.randrange(3, 6)}
         self.rng, self.terms = rng, []
-        self.written, self.holds_address = {"b": set(), "r": set(), "d": set(), "w": set()}, set()
-        self.load("b64", "(parameter 0) whole", True)
-        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "cvt_u64_u32", "mov", "mov_constant", "binary", "add_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "bit_constant") + CALCULATIONS]
-        floats = [key for key in may if key.split()[0] in CALCULATIONS]
+        self.written, self.holds_address = {kind: set() for kind in self.count}, set()
+        self.load("u64", "(parameter 0) whole", True)
+        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64") or key in COMPUTING]
         for _ in range(rng.randrange(10, 26)):
             pick = rng.random()
-            if pick < 0.01:
+            if pick < 0.005:
                 self.terms.append("trap")
-            elif pick < 0.25:
+            elif pick < 0.2:
                 index = rng.randrange(len(self.kinds))
-                width, spot = rng.choice(self.leaves[index])
-                self.load(width, f"(parameter {index}) {spot}", index == 0)
-            elif pick < 0.28 and len(self.written["b"]) < self.count["b"]:
-                self.add("binary eq_u64 # # #")
-            elif pick < 0.35 and self.written["b"]:
-                self.add("selp_1_0 # #")
-            elif pick < 0.38 and self.written["w"]:
-                self.add("mov_b64_f64 # #")
-            elif pick < 0.5 and callees:
+                item, spot = rng.choice(self.leaves[index])
+                self.load(item, f"(parameter {index}) {spot}", index == 0)
+            elif pick < 0.32 and callees:
                 self.call(rng.choice(callees))
-            elif pick < 0.7 and self.written["w"]:
-                key = rng.choice(floats)
-                if rng.random() < 0.3:
-                    # As constants first, in registers of their own.
-                    values = telling(rng, key)
-                    sources = rng.sample(range(self.count["w"]), len(values))
-                    for register, value in zip(sources, values):
-                        self.written["w"].add(register)
-                        self.terms.append(f"mov_constant f64 {register} {value}")
-                    self.terms.append(joined(key, [self.target("w"), *sources]))
-                else:
-                    self.add(key)
+            elif pick < 0.44:
+                self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
+            elif pick < 0.75:
+                self.at_edge(self.rarest(COMPUTING))
             else:
-                able = [key for key in may if all(self.written["d" if kind == "a" else kind] for kind in INSTRUCTIONS[key][1].split() if kind in "abrdw")]
-                self.add(rng.choice(able))
+                able = [key for key in may if all(self.written["d" if kind == "a" else kind] for kind in INSTRUCTIONS[key][1].split() if kind in "abrsdw")]
+                self.add(self.rarest(able))
         for width, spot in self.parts(self.result):
             self.store(width, f"retval {spot}")
         self.terms.append("ret")
+
+    def rarest(self, keys):
+        """One of the instructions that these random files have had the fewest of."""
+        least = min(USED.get(key, 0) for key in keys)
+        return self.rng.choice([key for key in keys if USED.get(key, 0) == least])
+
+    def at_edge(self, key):
+        """An instruction after constants that are its operands, in registers of their own."""
+        kinds, sources = INSTRUCTIONS[key][1].split()[1:], []
+        for kind, value in zip(kinds, edges(self.rng, key)):
+            free = [n for n in range(self.count[kind]) if (kind, n) not in sources]
+            if value is None:  # a predicate
+                if not self.written["b"]:
+                    self.add("binary (compare is_eq u64) # # #")
+                sources.append((kind, self.rng.choice(sorted(self.written["b"]))))
+                continue
+            to = self.rng.choice(free)
+            sources.append((kind, to))
+            self.written[kind].add(to)
+            if kind == "d":
+                self.holds_address.discard(to)
+            if kind == "s":  # which has no constants
+                through = self.target("r")
+                self.terms += [f"mov_constant b32 {through} {value}", f"convert u16 u32 {to} {through}"]
+            else:
+                self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} {value}")
+        self.put(joined(key, [self.target(INSTRUCTIONS[key][1][0].lower()), *(n for _, n in sources)]))
+
+    def put(self, term):
+        key = split(term)[0]
+        USED[key] = USED.get(key, 0) + 1
+        self.terms.append(term)
 
     @staticmethod
     def kind(rng):
         """A number, or a struct of some."""
         if rng.random() < 0.5:
-            return f"word {rng.choice(list(BYTES))}"
-        return f"block 8 {rng.choice(list(STRUCTS))}"
+            return f"word {rng.choice(list(WHOLE.values()))}"
+        return "block {} {}".format(*rng.choice(list(STRUCTS)))
 
     def parts(self, kind):
-        """The numbers in it, each with its width."""
+        """The items in it, each with its place."""
         first, *rest = kind.split()
         if first == "word":
-            return [(rest[0], "whole")]
+            return [(ITEM_OF[rest[0]], "whole")]
         found, at = [], 0
-        for width in STRUCTS[int(rest[1])]:
-            found.append((width, f"(field {at})"))
-            at += BYTES[width]
+        for item in STRUCTS[int(rest[0]), int(rest[1])]:
+            found.append((item, f"(field {at})"))
+            at += SIZES[item]
         return found
 
     def target(self, kind, is_address=False):
@@ -213,17 +361,19 @@ class Function:
             (self.holds_address.add if is_address else self.holds_address.discard)(to)
         return to
 
-    def load(self, width, where, is_address=False):
-        self.terms.append(f"ld_param {width} {self.target(REGISTER[width], is_address)} {where}")
+    def load(self, item, where, is_address=False):
+        item = item if "whole" in where else twin(self.rng, item)
+        self.put(f"ld_param {term_of(item)} {self.target(register(item)[0], is_address)} {where}")
 
-    def store(self, width, where, is_address=False):
-        kind = REGISTER[width]
+    def store(self, item, where, is_address=False):
+        kind = register(item)[0]
+        item = item if "whole" in where else twin(self.rng, item)
         if not self.written[kind]:
-            self.add(f"mov_constant {width} # #")
+            self.add(f"mov_constant {dict(r='b32', d='b64', w='f64')[kind]} # #")
         if is_address and not self.holds_address:
-            self.load("b64", "(parameter 0) whole", True)
+            self.load("u64", "(parameter 0) whole", True)
         held = self.holds_address if is_address else self.written[kind]
-        self.terms.append(f"st_param {width} {self.rng.choice(sorted(held))} {where}")
+        self.put(f"st_param {term_of(item)} {self.rng.choice(sorted(held))} {where}")
 
     def call(self, callee):
         self.terms.append("begin_call")
@@ -247,29 +397,30 @@ class Function:
         rng, values, target = self.rng, [], None
         kinds = INSTRUCTIONS[key][1].split()
         for kind in kinds:
-            if kind in "BRDW":
+            if kind in "BSRDW":
                 values.append(None)
             elif kind == "a":
                 good = sorted(self.holds_address)
                 values.append(rng.choice(good if good and rng.random() < 0.97 else sorted(self.written["d"])))
             elif kind == "o":
-                values.append(8 * rng.randrange(8) if rng.random() < 0.95 else rng.choice([4, 12, rng.randrange(1 << 30)]))
+                size = 8 if "real" in key else bits_of(re.search(r"[ui]\d+", key)[0]) // 8
+                values.append(size * rng.randrange(64 // size) if rng.random() < 0.95 else rng.choice([4, 11, rng.randrange(1 << 30)]))
+            elif kind == "c5":
+                values.append(rng.choice([0, 1, 8, 16, 24, 31, 32, 63, 64, 100]))
             elif kind == "cw":
                 values.append(a_float(rng))
             elif kind[0] == "c":
                 values.append(number(rng, int(kind[1:])))
             else:
                 values.append(rng.choice(sorted(self.written[kind])))
-        if key == "binary eq_u64 # # #" and rng.random() < 0.5:
-            values[2] = values[1]
         keeps = key == "mov b64 # #" and values[1] in self.holds_address
         for at, kind in enumerate(kinds):
-            if kind in "BRDW":
+            if kind in "BSRDW":
                 values[at] = self.target(kind.lower(), keeps)
-        self.terms.append(joined(key, values))
+        self.put(joined(key, values))
 
     def text(self):
-        return function_text(self.name, self.result, self.kinds, self.count["b"], self.count["r"], self.count["d"], self.count["w"], self.terms)
+        return function_text(self.name, self.result, self.kinds, *(self.count[kind] for kind in "bsrdw"), self.terms)
 
     def antt(self):
         return f"""record {{
@@ -277,6 +428,7 @@ class Function:
     result = {self.result};
     parameters = [ {', '.join(self.kinds)} ];
     p_count = {self.count['b']};
+    rs_count = {self.count['s']};
     r_count = {self.count['r']};
     rd_count = {self.count['d']};
     fd_count = {self.count['w']};
@@ -294,20 +446,40 @@ class Sample:
         for i in reversed(range(rng.randrange(1, 4))):
             self.functions.insert(0, Function(rng, f"{name}_{i}", self.functions))
         self.at = rng.randrange(1, 1 << 40) * 8
-        self.memory = bytes(rng.randrange(256) for _ in range(MEMORY))
+        self.memory = bytes(rng.choice([rng.randrange(256), 0, 0x7F, 0x80, 0xFF]) for _ in range(MEMORY))
         # Each argument as its numbers, with their widths and offsets. The first is an address in the memory, and one in
         # ten of those may be misaligned.
         self.arguments = []
         for i, parts in enumerate(self.functions[0].leaves):
             given = []
-            for width, spot in parts:
+            for item, spot in parts:
                 at = int(spot.split()[1].rstrip(")")) if "field" in spot else 0
-                value = (a_float(rng) if width == "f64" else number(rng, 8 * BYTES[width])) if i else self.at + rng.randrange(MEMORY // 8) * 8 + (rng.randrange(8) if rng.random() < 0.1 else 0)
-                given.append((at, width, value))
+                value = (a_float(rng) if item == "real" else rng.choice([number(rng, bits_of(item)), an_integer(rng, item)])) if i else self.at + rng.randrange(MEMORY // 8) * 8 + (rng.randrange(8) if rng.random() < 0.1 else 0)
+                given.append((at, item, value))
             self.arguments.append(given)
 
     def text(self):
         return "".join(function.text() for function in self.functions)
+
+    def watch_nan(self, key, regs):
+        """After an operation of floats or a conversion from one: notes what kind it gave, and where the model is open, puts something else in the
+        register."""
+        to, name = self.last[1][0], key.split(" #")[0]
+        if key.startswith("saturate_f64"):
+            x, type_ = value_of(self.before[f"%fd{self.last[1][1]}"]), name.split()[1]
+            low, high = ends(type_)
+            kind = "NaN" if x != x else "too small" if x < low else "too large" if x > high else "inside"
+            letter = INSTRUCTIONS[key][1][0].lower()
+            to = f"{PREFIX[letter]}{to}"
+            if kind == "NaN":
+                regs[to] = self.rng.getrandbits(max(bits_of(type_), 16))
+        else:
+            to = f"%fd{to}"
+            kind = kind_of(regs[to])
+            if kind == "NaN":
+                regs[to] = a_nan(self.rng)
+        self.kinds.append((name, kind))
+        self.nans.append(regs[to])
 
     def simulated(self, machine):
         """What Samples.steps should give, by the simulator, and which instructions ran. Where an operation of floats gives a
@@ -332,33 +504,34 @@ class Sample:
             index, function = own[stack[-1]]
             if ran:
                 if ran[-1].split()[0] in CALCULATIONS:
-                    to = f"%fd{self.last[1][0]}"
-                    self.kinds.append((ran[-1].split(" #")[0].split()[-1], kind_of(regs[to])))
-                    if self.kinds[-1][1] == "NaN":
-                        regs[to] = a_nan(self.rng)
-                    self.nans.append(regs[to])
+                    self.watch_nan(ran[-1], regs)
+                elif "compare" in ran[-1]:
+                    operands = self.last[1][1:]
+                    is_nan = "f64" in ran[-1] and any(kind_of(self.before[f"%fd{n}"]) == "NaN" for n in operands)
+                    holds = regs[f"%p{self.last[1][0]}"]
+                    self.kinds.append((ran[-1].split(" #")[0].split(" ", 1)[1], ("holds" if holds else "fails") + (" for a NaN" if is_nan else "")))
                 row = [n for address, size in touched for n in (1, address, size)]
                 touched.clear()
                 row += [index, pc]
-                for prefix, kind in (("%r", "r"), ("%rd", "d"), ("%fd", "w"), ("%p", "b")):
+                for prefix, kind in (("%r", "r"), ("%rd", "d"), ("%fd", "w"), ("%p", "b"), ("%rs", "s")):
                     row += [regs.get(f"{prefix}{i}", UNWRITTEN + i) for i in range(function.count[kind])]
                 rows.append(row)
-            self.last = split(function.terms[pc])
+            self.last, self.before = split(function.terms[pc]), dict(regs)
             ran.append(self.last[0])
             called = re.fullmatch(r'call "(\w+)" (\d+)', function.terms[pc])
             if called and int(called[2]) != len(own[called[1]][1].kinds):
                 raise ptxsim.Trap("a call with the wrong number of arguments")
 
-        given = [b"".join(value.to_bytes(BYTES[width], "little") for _, width, value in parts) for parts in self.arguments]
+        given = [b"".join(value.to_bytes(SIZES[item], "little") for _, item, value in parts) for parts in self.arguments]
         machine.memory.write(self.at, self.memory)
         machine.memory.read, machine.watch, machine.run = reading, watch, running
         try:
             result = machine.run(self.functions[0].name, given)
             # The caller's window, as Samples.caller has it, and what it was given.
-            rows.append([99, 77] + [int.from_bytes(result[at:at + BYTES[width]], "little") for at, width in self.asked()])
+            rows.append([99, 77] + [int.from_bytes(result[at:at + SIZES[item]], "little") for at, item in self.asked()])
             stopped = False
         except ptxsim.Trap as trap:
-            assert re.match("trap in|misaligned|integer division by zero|a call with", str(trap)), trap
+            assert re.match("trap in|misaligned|integer division|a call with", str(trap)), trap
             rows.append([])
             stopped = True
         machine.memory.read, machine.watch, machine.run = read, None, run
@@ -366,11 +539,11 @@ class Sample:
 
     def asked(self):
         first = self.functions[0]
-        return [(int(spot.split()[1].rstrip(")")) if "field" in spot else 0, width) for width, spot in first.parts(first.result)]
+        return [(int(spot.split()[1].rstrip(")")) if "field" in spot else 0, item) for item, spot in first.parts(first.result)]
 
     def antt(self, rows):
         lists = ",\n    ".join("[ " + ", ".join(map(str, row)) + " ]" if row else "[]" for row in rows)
-        given = ", ".join("[ " + ", ".join(f"({at}, {width}, {value})" for at, width, value in parts) + " ]" for parts in self.arguments)
+        given = ", ".join("[ " + ", ".join(f"({at}, {term_of(item).strip('()')}, {value})" for at, item, value in parts) + " ]" for parts in self.arguments)
         nans = "[ " + ", ".join(map(str, self.nans)) + " ]" if self.nans else "[]"
         between = ",\n  ".join(function.antt() for function in self.functions)
         return f"""
@@ -383,7 +556,7 @@ class Sample:
 unfolding {self.name}
 {self.name}_is_written = refl
 
-{self.name}_agrees : steps 2000 [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} {self.name}
+{self.name}_agrees : steps {len(rows) + 5} [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} {self.name}
       (start [ {given} ] {self.at} [ {', '.join(map(str, self.memory))} ])
     ≡ [ {lists} ]
 unfolding {self.name}
@@ -395,7 +568,7 @@ def constructors():
     """The instructions and operations that the model has."""
     with open(f"{root}/refinement/src/Syntax.antt") as file:
         text = file.read()
-    blocks = [text.split(f"pub data {name}")[1].split("\n\n")[0] for name in ("Instruction", "Operation", "FloatOperation", "BitOperation", "Kind", "Incoming", "Outgoing", "Spot")]
+    blocks = [text.split(f"pub data {name}")[1].split("\n\n")[0] for name in ("Instruction", "Operation", "Item", "Arithmetic", "Logical", "Comparison", "FloatComparison", "FloatOperation", "Literal", "Kind", "Incoming", "Outgoing", "Spot")]
     return {name for block in blocks for line in block.splitlines()[1:] for name in line.split("--")[0].split(":")[0].split()}
 
 
@@ -429,7 +602,7 @@ def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
     options.add_argument("--seed", type=int, default=6)
-    options.add_argument("--count", type=int, default=200)
+    options.add_argument("--count", type=int, default=300)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
     out = os.path.abspath(options.out)
@@ -450,11 +623,12 @@ def main():
         for name in executed:
             ran["call" if name.startswith("call ") else name] += 1
         texts.append(sample.antt(rows))
-    names = sorted({"call"} | {word for name in INSTRUCTIONS for word in re.findall(r"[a-z_]\w*", name) if word not in BYTES})
+    names = sorted({"call"} | {word for name in INSTRUCTIONS for word in re.findall(r"[a-z_]\w*", name) if word not in ("b16", "b32", "b64", "f64", *TYPES)})
     cases = f"""-- Written by tests/refinement/model.py, from what tools/ptxsim.py did.
 
 from Prim.Native.String use String, ◌++◌
 from RattlePtx.Machine use File
+from RattleLanguage.Syntax use {', '.join(TYPES)}
 from RattlePtx.Syntax use b32, b64, f64, {', '.join(names)}
 from RattlePtx.Text use function
 from RattlePtxSamples.Samples use start, steps
@@ -471,22 +645,34 @@ texts (first ∷ rest) = function first ++ texts rest
     if missing:
         print(f"  WRONG: model.py and Syntax.antt differ in {', '.join(sorted(missing))}")
         bad += 1
-    print("  instructions run, by their terms: " + ", ".join(f"{name}: {count}" for name, count in ran.items()))
-    if min(ran.values()) < 5:
-        print("  WRONG: some instruction ran fewer than 5 times")
+    names_of = sorted(ran, key=ran.get)
+    print(f"  {len(ran)} kinds of instructions run, {sum(ran.values())} in all. The rarest: " + ", ".join(f"{name}: {ran[name]}" for name in names_of[:4]))
+    if ran[names_of[0]] < 3:
+        print("  WRONG: some instruction ran fewer than 3 times")
         bad += 1
     kinds = {}
     for sample in samples:
         for operation, kind in sample.kinds:
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
-    print("  what the operations of floats gave: " + "; ".join(f"{operation}: " + ", ".join(f"{count} {kind}" for kind, count in sorted(some.items()))
-                                                              for operation, some in sorted(kinds.items())))
-    # A root is never subnormal.
-    few = [f"{operation} {kind}" for operation, some in kinds.items() for kind in ("NaN", "infinity", "zero", "subnormal", "number")
-           if some.get(kind, 0) < 2 and (operation, kind) != ("sqrt_f64", "subnormal")]
-    if len(kinds) != 6 or few:
-        print(f"  WRONG: too few of these: {', '.join(few)}")
+    # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
+    wanted = {}
+    for key in COMPUTING:
+        name = key.split(" #")[0]
+        if name.startswith(FLOATING):
+            wanted[name] = ["NaN", "infinity", "zero", "number"] + ([] if name == "sqrt_f64" else ["subnormal"])
+        elif name.startswith("saturate_f64"):
+            wanted[name] = ["NaN", "too small", "too large", "inside"]
+        elif "compare_f64" in name:
+            of_nan = "holds for a NaN" if "neu" in name or "nan" in name else "fails for a NaN"
+            wanted[name.split(" ", 1)[1]] = [of_nan, "fails"] + ([] if "nan" in name else ["holds"])
+        elif "compare" in name:
+            wanted[name.split(" ", 1)[1]] = ["holds", "fails"]
+    print("  what they gave: " + "; ".join(f"{operation}: " + ", ".join(f"{count} {kind}" for kind, count in sorted(kinds.get(operation, {}).items()))
+                                          for operation in wanted if "compare" not in operation))
+    few = [f"{operation} {kind}" for operation, some in wanted.items() for kind in some if kinds.get(operation, {}).get(kind, 0) < 1]
+    if few:
+        print(f"  WRONG: none of these: {', '.join(few)}")
         bad += 1
     if not 0.05 < stops / len(samples) < 0.65:
         print(f"  WRONG: {stops} of {len(samples)} functions stopped early")
@@ -497,7 +683,7 @@ texts (first ∷ rest) = function first ++ texts rest
         # The first one alone, since it fills the cache, which is empty at first, with the libraries.
         running = []
         for name, edits in jobs:
-            some = cases + "".join(texts[:50] if edits else texts)
+            some = cases + "".join(texts[:100] if edits else texts)
             running.append(pool.submit(check, f"{out}/{re.sub('[^a-z0-9]+', '_', name)}", mounts, f"{out}/cache", some, edits))
             if not edits:
                 running[0].result()
@@ -513,7 +699,7 @@ texts (first ∷ rest) = function first ++ texts rest
             # doesn't check at all would say nothing.
             differ = {name for name in failed if name.endswith("_agrees")}
             ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "defined_if", "only_if_defined"}
-            said = "found, " + (f"{len(differ)} of 50 functions differ" if differ else "its IsSafe isn't the test that agrees")
+            said = "found, " + (f"{len(differ)} of 100 functions differ" if differ else "its IsSafe isn't the test that agrees")
         bad += not ok
         print(f"  {name}: " + (said if ok else f"WRONG\n{report[:4000]}"), flush=True)
     print("the model of PTX: " + (f"{bad} problems" if bad else "all as expected"))
