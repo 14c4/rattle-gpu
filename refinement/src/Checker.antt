@@ -18,16 +18,16 @@ use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, StaticId, Ty,
     TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i16, i32, i64, i8,
-    int, local_types, return, seq, strict, u16, u32, u64, u8, wrapping
+    int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, array_of, compare_numbers, concrete_type, instantiate, lookup,
+    Concrete, Environment, array_of, compare_numbers, concrete_type, instantiate, lookup, scalar,
     variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, is_signed
 from RattlePtx.Abi use
     Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in,
-    fields_of, item_in, item_of, offset_of, scalar_of, unsigned
+    fields_of, is_halved, item_in, item_of, offset_of, scalar_of, unsigned
 from RattlePtx.Machine use
     File, eqb_Width, extended, find_function, has_place, is_declared, same_item
 from RattlePtx.Names use compare_names
@@ -61,6 +61,7 @@ mutual
   pub data Tree (A : Type 0) : Type 0 where
     unknown : Tree A
     single : A → Tree A
+    halves : (low high : A) → Tree A  -- a `u128`, each half as a `u64`
     struct : (variant : ℕ) → Trees A → Tree A
 
   pub data Trees (A : Type 0) : Type 0 where
@@ -297,6 +298,9 @@ name_of (first ∷ rest) id = cond (eqb first.id id) (some first.name) (name_of 
 abbrev pub compare_types : Discrete Ty
 compare_types = hlevel compare_numbers
 
+abbrev pub are_types : (from one to other : Ty) → Bool
+are_types from one to other = same_by compare_types from one && same_by compare_types to other
+
 -- A struct is made as the type of its local. MIR that says otherwise is undefined, so this only refuses what is broken.
 abbrev pub is_made_for : (own : Option Ty) → Rvalue → Bool
 is_made_for (some own) (Syntax.construct type _ _) = same_by compare_types own type
@@ -333,6 +337,8 @@ abbrev mutual
   pub held_in : Tree Home → Tree Sized
   held_in unknown = unknown
   held_in (single (type, register)) = single (type, held (width_for type) register)
+  held_in (halves (one, low) (other, high)) =
+      halves (one, held (width_for one) low) (other, held (width_for other) high)
   held_in (struct variant fields) = struct variant (all_held_in fields)
 
   pub all_held_in : Trees Home → Trees Sized
@@ -529,11 +535,28 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       layout ← layout_of (declaring types) own
       only_if (ltb layout.size (2 ^ 64)) (gives (single (an_integer u64, number layout.size)))
 
+    -- From a `u64` to a `u128`, whose high half is then 0.
+    abbrev pub widened : Operand → Option Goal
+    widened source =
+        bind (read_scalar (an_integer u64) source)
+          λ it. some (gives (halves (an_integer u64, it) (an_integer u64, number 0)))
+
+    -- And back, which leaves the low half. MIR has a cast that may lose the high half, and one that is undefined if it does.
+    abbrev pub low_of : Tree Sized → Option Goal
+    low_of (halves (own, it) _) =
+        bind (only_if (same_scalar own (an_integer u64)) tt) λ _. gives_one (an_integer u64) it
+    low_of _ = none
+
     abbrev pub goal_of : List Table → Rvalue → Option Goal
     goal_of _ (Syntax.operand source) = some (gives (read source))
-    goal_of _ (Syntax.cast from to source) = cast_from from to source
+    goal_of _ (Syntax.cast from to source) =
+        cond (are_types from (int u64) to (int u128)) (widened source) (
+          cond (are_types from (int u128) to (int u64)) (low_of (read source))
+            (cast_from from to source))
     goal_of _ (Syntax.truncating_cast (int from) (int to) source) =
-        cast_from (int from) (int to) source
+        cond (are_types (int from) (int u64) (int to) (int u128)) (widened source) (
+          cond (are_types (int from) (int u128) (int to) (int u64)) (low_of (read source))
+            (cast_from (int from) (int to) source))
     goal_of _ (Syntax.truncating_cast Ty.bool (int to) source) = cast_from Ty.bool (int to) source
     goal_of _ (Syntax.saturating_cast from to source) = do
       own ← scalar_type from
@@ -632,7 +655,8 @@ writes known (fma_f64 to left right addend) = bind (exactly known f64 left) λ a
 writes known (mov_b64_f64 to from) = some ((b64, to), holds known f64 from)
 writes known (mov_f64_b64 to from) = some ((f64, to), holds known b64 from)
 writes known (mov width to from) = some ((width, to), holds known width from)
-writes known (mov_constant width to n) = only_if (ltb n (2 ^ bits width)) ((width, to), number n)
+writes known (mov_constant width to n) =
+    only_if (ltb (number_of n) (2 ^ bits width)) ((width, to), number (number_of n))
 writes known (selp_1_0 to from) = bind (exactly known pred from) λ it. some ((b32, to), it)
 writes known (selp_0 width to other test) =
     bind (exactly known pred test)
@@ -661,19 +685,27 @@ abbrev mutual
   pub has : Tree Home → Register → Bool
   has unknown _ = false
   has (single (type, n)) register = same_register register (width_for type, n)
+  has (halves (one, low) (other, high)) register =
+      same_register register (width_for one, low) || same_register register (width_for other, high)
   has (struct _ fields) register = have fields register
 
   pub have : Trees Home → Register → Bool
   have no_trees _ = false
   have (next_tree first rest) register = has first register || have rest register
 
+abbrev pub target_of :
+    Scalar → (register : ℕ) → Scalar → Expression → Option (List (Register × Expression))
+target_of type register own it = only_if (same_scalar type own) [ ((width_for own, register), it) ]
+
 -- Each register of a local and what it has to hold, if the two have the same scalars. A part of the local that has no
 -- register may be anything.
 abbrev mutual
   pub targets_of : Tree Home → Tree Sized → Option (List (Register × Expression))
   targets_of unknown _ = some []
-  targets_of (single (type, register)) (single (own, it)) =
-      only_if (same_scalar type own) [ ((width_for own, register), it) ]
+  targets_of (single (type, register)) (single (own, it)) = target_of type register own it
+  targets_of (halves (one, low) (other, high)) (halves (first, a) (second, b)) =
+      bind (target_of one low first a)
+        λ here. bind (target_of other high second b) λ there. some (here ++ there)
   targets_of (struct variant fields) (struct own values) =
       bind (only_if (eqb variant own) values) λ found. all_targets_of fields found
   targets_of _ _ = none
@@ -747,15 +779,32 @@ abbrev pub is_scalar : Option Scalar → Scalar → Bool
 is_scalar (some own) type = same_scalar own type
 is_scalar none _ = false
 
+abbrev pub leaf_of : Kind → Concrete → (at : ℕ) → Scalar → Expression → Option (List Leaf)
+leaf_of kind type at own it =
+    let item = unsigned (item_of own) in
+    only_if (is_scalar (scalar_of type) own && has_place kind item (field at))
+      [ (item, field at, it) ]
+
+-- What a scalar gets, if it comes from a `.param` variable.
+abbrev pub received_from : Incoming → Kind → Concrete → (at : ℕ) → Scalar → Option Sized
+received_from from kind type at own =
+    only_if (is_scalar (scalar_of type) own && has_place kind (item_of own) (field at))
+      (own, received (item_of own) from (field at))
+
+-- The type of each half of a `u128`.
+abbrev pub half_type : Concrete
+half_type = scalar (int u64)
+
 mod _ (types : TypeId → Option TypeDefinition) where
   abbrev mutual
     -- The scalars of a struct of this type, from an offset on.
     pub leaves_of : Kind → Concrete → (at : ℕ) → Tree Sized → Option (List Leaf)
     leaves_of _ _ _ unknown = none
-    leaves_of kind type at (single (own, it)) =
-        let item = unsigned (item_of own) in
-        only_if (is_scalar (scalar_of type) own && has_place kind item (field at))
-          [ (item, field at, it) ]
+    leaves_of kind type at (single (own, it)) = leaf_of kind type at own it
+    leaves_of kind type at (halves (one, low) (other, high)) =
+        bind (only_if (is_halved type) tt) λ _.
+          bind (leaf_of kind half_type at one low)
+            λ here. bind (leaf_of kind half_type (at + 8) other high) λ there. some (here ++ there)
     leaves_of kind type at (struct variant trees) =
         bind (only_if (eqb variant 0) tt)
           λ _. bind (fields_of (declaring types) type) λ fields. all_leaves_of kind fields at trees
@@ -790,8 +839,11 @@ mod _ (types : TypeId → Option TypeDefinition) where
     pub received_in : Incoming → Kind → Concrete → (at : ℕ) → Tree Home → Option (Tree Sized)
     received_in _ _ _ _ unknown = some unknown
     received_in from kind type at (single (own, _)) =
-        only_if (is_scalar (scalar_of type) own && has_place kind (item_of own) (field at))
-          (single (own, received (item_of own) from (field at)))
+        bind (received_from from kind type at own) λ it. some (single it)
+    received_in from kind type at (halves (one, _) (other, _)) =
+        bind (only_if (is_halved type) tt) λ _.
+          bind (received_from from kind half_type at one) λ low.
+            bind (received_from from kind half_type (at + 8) other) λ high. some (halves low high)
     received_in from kind type at (struct variant places) = bind (only_if (eqb variant 0) tt) λ _.
         bind (fields_of (declaring types) type) λ fields.
           bind (all_received_in from kind fields at places) λ trees. some (struct variant trees)
@@ -810,7 +862,7 @@ mod _ (types : TypeId → Option TypeDefinition) where
     only_if (is_scalar (scalar_of type) own && eqb_Width (width_for own) width)
         (single (own, received item from whole))
   received_as _ (word _) _ unknown = some unknown
-  received_as _ (word _) _ (struct _ _) = none
+  received_as _ (word _) _ _ = none
   received_as from (block align size) type place = received_in from (block align size) type 0 place
 
 -- The registers of a local are for scalars of its type. If they weren't, MIR would be undefined where the local gets its value, and so this
@@ -820,6 +872,8 @@ mod _ (types : TypeId → Option TypeDefinition) where
     pub is_home : Concrete → Tree Home → Bool
     is_home _ unknown = true
     is_home type (single (own, _)) = is_scalar (scalar_of type) own
+    is_home type (halves (one, _) (other, _)) =
+        is_halved type && same_scalar one (an_integer u64) && same_scalar other (an_integer u64)
     is_home type (struct variant homes) = eqb variant 0 && elim (fields_of (declaring types) type) [
       | some fields ↦ all_homes fields homes
       | none ↦ false

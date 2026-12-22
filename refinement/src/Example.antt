@@ -2,7 +2,7 @@
 -- `line` of kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21. Then it adds the second number
 -- of a table, 100. Its MIR is defined and gives 143, and so does the PTX.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use
     Flow, aborting, and_then, check_result, context_of, finish_with, goes_on, or_fault,
@@ -13,7 +13,7 @@ from RattleFunction.Agreement use Encodes, IsWellFormed, is_real
 from RattleFunction.Frames use call_frame
 from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Operations use resumed
-from RattleFunction.Processor use Cpu, Setting, function, program_in
+from RattleFunction.Processor use Cpu, Encoding, Setting, function, program_in
 from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use State
 from RattleInstances.Program use enter
@@ -24,27 +24,28 @@ from RattleLanguage.Options use bind
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     StaticId, TypeDefinition, TypeId, assign, cast, copy, deref, field_of, generic, non_null,
-    return, skip, strict, u32, u64, ◌⨾◌
+    return, skip, strict, u128, u32, u64, ◌⨾◌
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use instance_of, no_args, scalar
+from RattleLanguage.Types use Declarations, instance_of, no_args, scalar
 from RattleLanguage.Value use Pointer, Value, byte, from_bits, int, no_provenance, ptr, uninit
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use
     Block, Memory, has_address, holds_static, load_bytes, new_block, pages, perform_memory,
     pointer_into, static
 from RattleMemory.Result use done
-from RattlePtx.Abi use Cells, a_pointer, an_integer, nothing, stored
+from RattlePtx.Abi use Cells, Represents, a_pointer, an_integer, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
 from RattlePtx.Machine use
     Globals, Registers, Unknown, Window, execute, generic_address, given_back, passes_nothing, ptx
 from RattlePtx.Sound use part_found
 from RattlePtx.Statement use Contains, Part, Table, callee_of, file_of
+use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
     Function, Instruction, add, address_of_global, answer, argument, arithmetic, b32, b64,
-    begin_call, binary, convert, declare_answer, declare_argument, end_call, global_to_generic,
-    integer, ld, ld_param, mad_lo_u64, mov, mov_constant, mul_lo, parameter, ret, retval, st_param,
-    sub, trap, whole, word
+    begin_call, binary, convert, declare_answer, declare_argument, digits, end_call,
+    global_to_generic, integer, ld, ld_param, mad_lo_u64, mov, mov_constant, mul_lo, parameter, ret,
+    retval, st_param, sub, trap, whole, word
 use RattleTrees.Node
 from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use node-bind, pure-bind
@@ -156,9 +157,10 @@ outer_code = record {
       st_param (integer u64) 1 (argument 0) whole, declare_argument 1 (word b32),
       st_param (integer u32) 0 (argument 1) whole, declare_answer (word b64),
       Instruction.call "line" 2, ld_param (integer u64) 2 answer whole, end_call,
-      mov_constant b64 8 42, binary (arithmetic sub u64) 4 2 8, address_of_global 3 "table",
-      global_to_generic 3 3, mad_lo_u64 6 4 8 3, ld (integer u64) 5 6 0,
-      binary (arithmetic add u64) 7 2 5, st_param (integer u64) 7 retval whole, ret ];
+      mov_constant b64 8 (digits 42), binary (arithmetic sub u64) 4 2 8,
+      address_of_global 3 "table", global_to_generic 3 3, mad_lo_u64 6 4 8 3,
+      ld (integer u64) 5 6 0, binary (arithmetic add u64) 7 2 5,
+      st_param (integer u64) 7 retval whole, ret ];
 }
 
 abbrev parts : List Part
@@ -601,3 +603,13 @@ ptx_gives_143 :
     (after 33 start.cpu).registers
     ≡ record { now = given_back caller (stored (integer u64) 0 143 nothing); callers = [] }
 ptx_gives_143 = refl
+
+-- How a `u128` crosses a call: 3 * 2 ^ 64 + 5 has 5 in its first eight bytes, and 3 in the next.
+pub a_wide_value : (encoding : Encoding) (declarations : Declarations)
+    → Represents encoding declarations
+        (stored (integer u64) 8 3 (stored (integer u64) 0 5 nothing))
+        (Ptx.block 16 16)
+        (scalar (Syntax.int u128))
+        (int u128 (pos (3 * 2 ^ 64 + 5)))
+a_wide_value _ _ = (refl, (pos (3 * 2 ^ 64 + 5), refl, (5, refl, omega, (pos 5, refl, refl, refl)),
+    (3, refl, omega, (pos 3, refl, refl, refl))))

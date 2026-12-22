@@ -1,0 +1,47 @@
+//! A small map kernel with 128-bit integers, for the proofs that rattle-ptx writes (refinement/). It has no branches.
+//! Each `u128` starts as a `u64`, and only its low half is used again, since the proofs have no arithmetic on them yet. Between that it is
+//! copied, crosses calls by itself and in structs, and is a field at another offset than 0.
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub first: u128,
+    pub second: u128,
+    pub tag: u32,
+}
+
+/// Two numbers of 64 bits, one of 128, so that the low half of each has bits everywhere.
+#[total]
+pub fn widened(factor: u64, index: u32) -> u128
+    ensures { result < 2 ^ 64 }
+{
+    factor.wrapping_mul(index as u64) as u128
+}
+
+#[total]
+pub fn low(digits: u128) -> u64
+    requires { digits < 2 ^ 64 }
+{
+    digits as u64
+}
+
+/// The same numbers the other way round.
+#[total]
+pub fn turned(pair: Pair) -> Pair
+    ensures { result.first ≡ pair.second }
+    ensures { result.second ≡ pair.first }
+{
+    let Pair { first, second, tag } = pair;
+    Pair { first: second, second: first, tag: tag.wrapping_add(1) }
+}
+
+#[total]
+pub fn carried(context: &u64, index: u32) -> u64 {
+    let first = widened(*context, index);
+    let second = widened((*context).wrapping_add(0x9e37_79b9_7f4a_7c15), index ^ 5);
+    let Pair { first, second, tag } = turned(Pair { first, second, tag: index });
+    low(first) ^ low(second).wrapping_mul(3) ^ tag as u64
+}
+
+fn main() -> u8 {
+    if carried(&0xfedc_ba98_7654_3211, 1) == carried(&0xfedc_ba98_7654_3211, 2) { 1 } else { 0 }
+}

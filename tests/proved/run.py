@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions and tables, and the ray tracer's pixel kernel in a program of
+Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables and wide, and the ray tracer's pixel kernel in a program of
 its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
@@ -61,6 +61,7 @@ SMALL = {
         "clamped": ("u64", "Pair { far, near }", ["0_i64", "0.4_f64"]),
         "ordered": ("u32", "Pair { far, near }", ["1000_i64", "0.4_f64"]),
     },
+    "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
 COUNT = 1024
@@ -72,7 +73,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "product": "core::num::elementary::exact::product",
           "split_at": "core::slice::impl-RefSlice-a-T::split_at", "color": "plain_gpu::numbers::color", "point": "plain_gpu::numbers::point",
           "develop": "plain_gpu::numbers::develop", "across": "plain_gpu::numbers::across", "dice_line": "plain_gpu::dice::line",
-          "mark": "core::num::elementary::tables::sine::mark", "word": "core::num::elementary::quarter_turns::word"}
+          "mark": "core::num::elementary::tables::sine::mark", "word": "core::num::elementary::quarter_turns::word",
+          "digits": "core::num::elementary::quarter_turns::digits", "part": "core::num::elementary::quarter_turns::part"}
 
 
 def dump_program(kernels):
@@ -174,7 +176,7 @@ def main():
             "integers": [f"integers={root}/kernels/integers"], "structs": [f"structs={root}/kernels/structs"],
             "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"],
             "numbers": [f"numbers={root}/kernels/numbers"], "conversions": [f"conversions={root}/kernels/conversions"],
-            "tables": [f"tables={root}/kernels/tables"]}
+            "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")

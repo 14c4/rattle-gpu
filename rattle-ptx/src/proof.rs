@@ -8,6 +8,8 @@
 pub enum Place {
     Unknown,
     Single(&'static str, u32),
+    /// A `u128`: the registers of its low and its high half.
+    Halves(u32, u32),
     Struct(Vec<Place>),
 }
 
@@ -15,6 +17,7 @@ fn write_place(place: &Place) -> String {
     match place {
         Place::Unknown => String::from("unknown"),
         Place::Single(scalar, number) => format!("single ({}, {})", scalar, number),
+        Place::Halves(low, high) => format!("halves (an_integer u64, {}) (an_integer u64, {})", low, high),
         Place::Struct(fields) => {
             let mut parts: Vec<String> = Vec::new();
             for field in fields {
@@ -68,7 +71,7 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Types use
     a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
 from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
-from RattlePtx.Checker use single, struct, to_trees, unknown
+from RattlePtx.Checker use halves, single, struct, to_trees, unknown
 from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
@@ -450,10 +453,13 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" {
         let (width, to) = register(operands[0])?;
         if operands[1].starts_with("0x") {
-            return Ok(format!("mov_constant {} {} {}", width, to, operands[1]));
+            return Ok(format!("mov_constant {} {} (digits {})", width, to, operands[1]));
         }
         if let Some(bits) = operands[1].strip_prefix("0d") {
-            return Ok(format!("mov_constant {} {} 0x{}", width, to, bits));
+            return Ok(format!("mov_constant {} {} (digits 0x{})", width, to, bits));
+        }
+        if operands[1].starts_with(|it: char| it.is_ascii_digit()) {
+            return Ok(format!("mov_constant {} {} (decimal {})", width, to, operands[1]));
         }
         let (from_width, from) = register(operands[1])?;
         // Between a float and its bits, `mov.b64` has one register of each kind.

@@ -626,3 +626,24 @@ widens_16 i8 n _ small = rw (from_bits-to_bits i16 n grind_qf) (once n)
 widens_16 i16 n _ small = rw (from_bits-to_bits i16 n small) (once n)
 widens_16 u32 _ never _ = absurd (false≢true never)
 widens_16 _ _ never _ = absurd (false≢true never)
+
+-- ## The halves of a `u128`
+
+-- The low one is what a cast to a `u64` leaves.
+pub low_half_is : (n : ℤ) → wrap u64 n ≡ pos (modulo n (2 ^ 64))
+low_half_is n = below (modulo n (2 ^ 64)) (modulo-lt (2 ^ 64) omega n)
+  where
+    below : (m : ℕ) → m < 2 ^ 64 → from_bits u64 m ≡ pos m
+    below m small = let fine : fits u64 (pos m) ≡ true = grind_qf only small in rw fine refl
+
+-- And those of an integer that is a `u64` already.
+pub halves_of : (n : ℤ)
+    → fits u64 n ≡ true
+    → (wrap u128 n ≡ n) × (pos (modulo n (2 ^ 64)) ≡ n) × (floor_div n (2 ^ 64) ≡ pos 0)
+halves_of n fine =
+    let small : fits u128 n ≡ true = grind_qf only fine in
+    (wrap_fits u128 n small, sym (low_half_is n) ∙ wrap_fits u64 n fine, no_high n fine)
+  where
+    no_high : (m : ℤ) → fits u64 m ≡ true → floor_div m (2 ^ 64) ≡ pos 0
+    no_high (pos m) below = ap pos (grind only below)
+    no_high (negsuc k) never = let wrong : ⊥ = grind_qf only never in absurd wrong

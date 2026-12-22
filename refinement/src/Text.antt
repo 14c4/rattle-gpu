@@ -102,13 +102,20 @@ register b32 n = "%r" ++ number n
 register b64 n = "%rd" ++ number n
 register f64 n = "%fd" ++ number n
 
--- A constant has all of its register's digits.
+-- A constant in base 16 has all of its register's digits.
 abbrev pub constant : Width → ℕ → String
 constant pred _ = "?"
 constant b16 _ = "?"
 constant b32 n = "0x" ++ hexadecimal 8 n
 constant b64 n = "0x" ++ hexadecimal 16 n
 constant f64 n = "0d" ++ hexadecimal 16 n  -- a float's bits
+
+-- A constant operand, for a register of this width. A float has only its bits.
+abbrev pub literal : Width → Literal → String
+literal pred _ = "?"
+literal f64 (decimal _) = "?"
+literal _ (decimal n) = number n
+literal w (digits n) = constant w n
 
 abbrev pub place : (address offset : ℕ) → String
 place address zero = "[" ++ register b64 address ++ "]"
@@ -161,11 +168,6 @@ operation (shl w) = "shl." ++ width w
 operation (shr type) = "shr." ++ integer_type type
 operation (compare o type) = "setp." ++ comparison_name o ++ "." ++ integer_type type
 operation (compare_f64 o) = "setp." ++ float_comparison_name o ++ ".f64"
-
--- A constant operand, for a register of this width.
-abbrev pub literal : Width → Literal → String
-literal _ (decimal n) = number n
-literal w (digits n) = constant w n
 
 abbrev pub float_operation : FloatOperation → String
 float_operation add_f64 = "add.rn.f64"
@@ -235,7 +237,7 @@ instruction (convert to_type from_type to from) =
 instruction (mov w to from) =
     "mov." ++ width w ++ " " ++ register w to ++ ", " ++ register w from ++ ";"
 instruction (mov_constant w to n) =
-    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ constant w n ++ ";"
+    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ literal w n ++ ";"
 instruction (binary o to left right) =
     operation o
     ++ " "

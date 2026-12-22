@@ -299,7 +299,7 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
         (converted to_type from_type (get (register_of from_type) from cpu.registers.now)) cpu
   -- mov.b32, mov.b64, mov.f64: a move keeps every bit, of a NaN too
   effect (mov w to from) cpu = into w to (get w from cpu.registers.now) cpu
-  effect (mov_constant w to number) cpu = into w to number cpu
+  effect (mov_constant w to n) cpu = into w to (number_of n) cpu
   -- add, sub, mul.lo, div, rem of .u32, .s32, .u64, .s64; and, or, xor, shl of .b32, .b64; shr of .u32, .s32, .u64, .s64;
   -- setp.eq, .ne, .lt, .le, .gt, .ge of the same four, and setp.eq, .neu, .lt, .le, .gt, .ge, .nan of .f64
   effect (binary o to left right) cpu =
@@ -416,7 +416,8 @@ is_declared f (convert to_type from_type to from) =
     && has_register f (register_of to_type) to
     && has_register f (register_of from_type) from
 is_declared f (mov w to from) = is_number w && has_register f w to && has_register f w from
-is_declared f (mov_constant w to _) = is_number w && has_register f w to
+is_declared f (mov_constant w to n) =
+    is_number w && has_register f w to && ltb (number_of n) (2 ^ bits w)
 is_declared f (binary o to left right) =
     is_number (width_of o)
     && has_register f (result_of o) to

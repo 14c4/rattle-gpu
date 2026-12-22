@@ -299,10 +299,16 @@ impl<'p> Compiler<'p> {
             }
             return Place::Struct(places);
         }
-        // A 128-bit integer has two registers, which the proofs don't have yet.
         let Ok(scalar) = self.scalar(ty) else {
             return Place::Unknown;
         };
+        // An `i128` has two registers too, but the proofs don't have those.
+        if scalar == Scalar::Int(IntTy::U128) {
+            return match (register_at(parts, base), register_at(parts, base + 8)) {
+                (Some(low), Some(high)) => Place::Halves(low, high),
+                _ => Place::Unknown,
+            };
+        }
         for part in parts {
             if part.leaf.offset == base && part.leaf.scalar == scalar {
                 return match self.scalar_name(ty) {
@@ -332,6 +338,15 @@ impl<'p> Compiler<'p> {
             self.line(format!("mov.{} {}, {};", bits_type(kind), to, from).as_str());
         }
     }
+}
+
+fn register_at(parts: &Vec<Part>, offset: u64) -> Option<u32> {
+    for part in parts {
+        if part.leaf.offset == offset {
+            return Some(part.reg);
+        }
+    }
+    None
 }
 
 /// Adds a scalar, unless there are too many, it isn't aligned, or it overlaps another.

@@ -156,9 +156,9 @@ else
 fi
 proofs=$(sed -n '1s/ .*//p' golden/pixel_proofs.txt)
 if [ $proved_status = 0 ]; then
-  pass "the PTX of 17 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  pass "the PTX of 18 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 else
-  fail "the PTX of 17 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  fail "the PTX of 18 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 fi
 if wait "$model"; then
   pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"

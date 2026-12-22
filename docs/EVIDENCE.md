@@ -1396,3 +1396,44 @@ ALL 69 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E39. Proofs with 128-bit values (M8, step 1b)
+
+**57 of the pixel kernel's 88 functions have a proof now, from 55,** and eighteen small kernels, from seventeen. New are `quarter_turns::digits`, which returns a `u128`, `quarter_turns::part`, which takes one, and `carried` of `kernels/wide`.
+AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. This is about values, and not about arithmetic: nothing here adds, shifts or compares 128 bits.
+
+**`carried`** makes two `u128`s from `u64`s, passes both in a struct of 48 bytes to a function that exchanges them, and takes their low halves. So they cross calls by themselves and at the offsets 0 and 16 of a struct. The high halves are
+0 there, as they are in `digits`. The checker doesn't know that, except where a `u64` becomes a `u128`: for a value that comes from a call or a parameter it asks for whichever high half MIR has.
+
+**What a `u128` is in a call** is new in `Abi.antt`, 17 lines (`HoldsHalves`): two `u64` in a `.param` array, the low half first and the high half 8 bytes on. Before, the theorem said nothing of a function that takes or gives one. For the calls between proved
+functions nothing has to be trusted, since the proof shows it of both sides.
+
+**One more form of an instruction is trusted.** rattle-ptx writes the high half as `mov.b64 %rd38, 0`, in decimal, and the model only had constants in base 16. Now a constant that a register gets has either form, as constant operands had before. The PTX ISA 9.5 (4.5.1)
+says that an integer constant is converted to the size of the instruction's type where it is used. The model takes only constants that fit already. It no longer writes a decimal constant for an `f64` or a predicate, where it would mean something else. `golden/pixel.ptx`
+is unchanged. What has to be read grew from 1,566 lines to 1,586. `Statement.antt` is as it was.
+
+**The model against the simulator.** They agree on 300 random programs, which now also have decimal constants, arrays aligned to 16 bytes, and structs with two `u128`s. All 64 broken models are found out, two of them new: a decimal constant that keeps
+only 32 bits, and a struct aligned to 16 bytes that no number can be read from.
+
+**Broken on purpose,** as in E23, with one kind more. A wrong high half makes no difference in the simulator if nobody reads it, but a function has to hand on all of a value. So the test now also changes the halves by name, and the checker has to refuse each, whatever the
+simulator says: the two exchanged, the low half in both places, the high half 8 bytes late or 4 bytes early, for each place where one is stored or loaded, and a high half of 1 or 2⁶³ where a `u64` becomes a `u128`.
+
+| Proof | Changed instructions refused | of these, wrong halves | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `carried` | 1,160 | 58 | 539 | 1,391 | 7 |
+| `digits` | 874 | 6 | 168 | 889 | 5 |
+| `part` | 91 | 4 | 22 | 199 | 2 |
+
+The many changes of `carried` with the same results are, by a sample, of high halves that nothing reads and other ways to write a move. The refused ones include those of the halves, by name. A constant written in the other base is accepted, as it should be.
+
+**A gap of the test, closed.** In `looked_up`, a load of `i16` in place of `u16` gave the same results on the twelve inputs that the test tries, so the test never showed that it is refused (E37). Four more inputs now lead to the table's numbers above 32,767. The change is among
+the refused ones, and the test fails if it isn't.
+
+**What the changed MIR found.** One changed byte turns the cast of a `u64` to a `u128` into MIR's other cast, which gives the same number, and the checker refused that. It now takes both casts in both directions. That is only the checker, which nobody has to trust.
+
+**Left out:** `Iter`'s `drop`, which has no result, and the 30 functions that have a branch or a `.local` frame, or that call one that does. A `u128` that is loaded from memory, a constant of that type, and `i128` have no proof either. No function that is without
+branches and frames needs them.
+
+**For a run on a GPU.** `golden/proved` has `carried`, which hasn't run on one yet. No other PTX in `golden/` has changed. No new kernel was needed in `golden/kernels`: `wide_integers` passes `u128`s with both halves full through calls, and has the decimal constants.
+
+Rerun: `scripts/check.sh --full`
