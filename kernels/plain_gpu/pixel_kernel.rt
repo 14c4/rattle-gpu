@@ -1,7 +1,15 @@
 
-/// The GPU kernel: one pixel, for one thread. No allocation, IO or threads.
-pub fn pixel_kernel(scene: &Scene, at: u32) -> Color
+ghost { from Rattle.plain_gpu.specs.Refines use ε };
+ghost { use Rattle.optics.specs.Picture as spec };
+
+/// The GPU kernel: one pixel, for one thread. No allocation, IO or threads. Its contract is `pixel`'s, which
+/// `render` is proved from: the color is one that the spec allows for this pixel.
+pub fn pixel_kernel<level l>(scene: &Scene, at: u32) -> Color
+where
+    l >= 1,
+    logic l
     requires { at < scene.now.width * scene.now.height }
+    ensures { result ∈ spec.pixel ε scene.now lines.throws at }
 {
     Tracer { scene }.pixel(at)
 }

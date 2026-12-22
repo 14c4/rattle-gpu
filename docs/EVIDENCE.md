@@ -257,7 +257,8 @@ Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)
 of their distance and color difference, in `f32`. It was written as ordinary Rust before trying it. rattle-ptx refused
 three functions of its 102, all for rounding a float to a whole number, in `round` and in the library's `exp`. With
 rounding, `min`, `max` and `copysign` added, nothing is refused (`whole_doubles` and `whole_singles` in `tests/kernels`
-test rounding and `copysign`; the library's `min` and `max` are comparisons, so MIR's own are untested), and ptxas accepts it for sm_75 and sm_89.
+test rounding and `copysign`; the library's `min` and `max` are comparisons, so MIR's own are untested), and ptxas
+accepts it for sm_75 and sm_89.
 
 | Input | Compared with the CPU |
 |---|---|
@@ -507,3 +508,39 @@ ALL 38 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E19. PTX from proved MIR
+
+Until now the kernel's MIR came from `rattle mir`, which proves nothing. `rattle verdict --mir` writes the MIR of a whole
+program that has a verdict, and `rattle-ptx --verdict` reads that file. `scripts/prove.py` runs the steps up to it.
+
+**The toy.** `kernels/double` promises `context * index`. Its verdict has no axioms, and its PTX, simulated, gives that at
+5 indices, with the largest numbers among them.
+
+**The ray tracer.** `pixel_kernel` in upstream's `plain` crate has the contract of upstream's `pixel`:
+`result ∈ spec.pixel ε scene.now lines.throws at`. Upstream's proofs are unchanged but for the crate's name, `plain_gpu`.
+A small program, `kernels/plain_gpu/program`, calls the kernel.
+
+| Step | Result |
+|---|---|
+| `optics`, `lemmas`, `plain_gpu` and the program, 18 steps | a verdict with no axioms, in 34 s on 4 cores |
+| rattle-ptx on the verdict's MIR | 88 functions, nothing refused |
+| that PTX against `golden/pixel.ptx` | **equal, byte for byte** |
+
+`golden/pixel.ptx` is what the GPU ran in E18, so that run was of proved MIR too.
+
+**Broken on purpose**, each at one place:
+
+| Change | Result |
+|---|---|
+| `double` adds 1 | no verdict: `double` has a goal left |
+| `pixel` leaves out its first sample | no verdict: the proof of the loop's start fails |
+| the kernel's contract speaks of pixel `at + 1` | no verdict: `pixel_kernel` has a goal left |
+| unproved MIR given as `--verdict` | rattle-ptx refuses it |
+
+**What this doesn't show.** rattle-ptx is still trusted (C12). So are upstream's front end, which makes MIR from source,
+and that `--mir` writes the MIR of the verdict. The compiler and the checked library are rattleup's unofficial build,
+not bootstrapped here. The verdict is about MIR on x86-64, and a map launch's meaning is still an argument in DESIGN.md
+(section 2), not a theorem (M5, M6). The image filter and the small kernels have no contracts and no proofs.
+
+Rerun: `python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved` (about a minute; part of `scripts/check.sh`)

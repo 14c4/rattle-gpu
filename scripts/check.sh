@@ -9,7 +9,8 @@
 # Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
 # 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
-# the launcher must behave on a fake driver.
+# the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
+# kernels no verdict (tests/proved).
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -104,6 +105,9 @@ else
 fi
 if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
 mkdir -p out/sim
+# Beside the pixels, since each takes a minute or so.
+python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved > out/proved.log 2>&1 &
+proved=$!
 pids=()
 for p in "${pixels[@]}"; do
   python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
@@ -124,6 +128,12 @@ if [ $sim_ok = 1 ]; then
 else
   fail "simulated pixels equal the CPU's bytes (see out/sim/)"
 fi
+if wait "$proved"; then
+  pass "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
+else
+  fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
+fi
+cat out/proved.log
 
 if [ $update = 1 ] && [ $golden_changed = 1 ] && [ $failed = 0 ]; then
   cp out/regen/pixel.ptx golden/pixel.ptx
