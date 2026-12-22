@@ -25,6 +25,23 @@ Map kernels keep Level 2 within reach: each thread is sequential, so the PTX sem
 
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
 
+### Order of work
+
+The numbers are names, not a sequence. After M2 there are two tracks. **Proof** is M8, and **demo** is M5 and then M6.
+We are on the proof track. The order:
+
+| Step | Work | Why there |
+|---|---|---|
+| 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | Decides whether the proof track can scale to the pixel kernel's 88 functions. If it can't, go to step 7 |
+| 2 | M3 | It changes how frames are laid out, so it comes before any proof about them |
+| 3 | M8: `.local` frames | Needs steps 1 and 2 |
+| 4 | M8: calls, branches and loops | Needs step 3: in the pixel kernel, 42 of the 51 functions with calls have a frame, and 16 of the 20 with branches |
+| 5 | M8: floats, then the entry around the function | |
+| 6 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during steps 1 to 5 |
+| 7 | M5 | Needs only M2, so the switch to the demo track is possible at any point |
+| 8 | M6 | Needs M5, whose axioms it replaces |
+| 9 | M7 | Last. Its new kernel needs a proof of its own, and M5's host program to be timed in |
+
 ### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
 - **Done when** all of them print `PASS` on an NVIDIA GPU, `report.txt` is in EVIDENCE.md, and CLAIMS C9 is shown. A mismatch is triaged with the
