@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of ten small kernels and of 38 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of fifteen small kernels and of 50 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -265,7 +265,11 @@ behind it:
 - **A local's value is known only through its register.** The proof never says which number a register holds, only that
   register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
 - **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR
-  faults and nothing is left to prove. So the checker doesn't follow the types of locals or look for overflow.
+  faults and nothing is left to prove. So the checker doesn't look for overflow.
+- **Registers have the types of MIR's scalars.** A small integer in a 32-bit register is its value modulo 2³², so the sign matters, and
+  the width alone doesn't say which numbers may be there. The checker compares each register's type with its local's.
+- **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
+  complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 
 ## 9. References
 

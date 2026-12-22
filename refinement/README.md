@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for ten small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls` and the two of
-`kernels/floats`), and for 38 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30 and E32, has the results.
+there are proofs for fifteen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers` and `kernels/conversions`), and for 50 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32 and E34, has the results.
 
 ## What a proof says
 
@@ -62,29 +62,45 @@ definition would be on both sides, so no proof here can find it. The comparison 
 
 ## What it covers
 
-Functions whose parameters and result are `u32`, `u64`, `f64` of either type, pointers or structs of those, or `bool` by itself, and a body of assignments, calls and a
-`return`: calls of functions by name, generic ones too, moves, `u32` to `u64`, loads of a 32-bit or 64-bit integer, an `f64` or a pointer, through a pointer or of a struct's field, `&*pointer`, `+`, `*`, `/`, `==` on
-`u64`, `%`, `>>`, `&`, `^` on `u32`, and on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, and the way to its bits and back. A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
+Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls and a
+`return`: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field, `&*pointer`, and
+
+- on integers `+`, `-`, `*`, wrapping or not, `/`, `%`, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
+- on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
+- from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
+- a pointer's address as a number, and a pointer from a number, as `core::slice::element` does.
+
+ A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: branches, loops, stores, `.local` frames, `f32`, comparisons and conversions of floats, narrower or signed integers, `u128`, enums, a load of a whole struct, a `bool` in a struct that
-crosses a call, a parameter or result with no size, and a call by way of a trait.
+Not covered: branches, loops, stores, `.local` frames, constant tables, `f32`, `u128`, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
-`Checker`, `Meaning` (one arithmetic lemma, which a tactic has proved so far), and the tables of `rattle-ptx/src/proof.rs` and
+`Checker`, `Meaning` (with a lemma in `Integers` or `Floats`), and the tables of `rattle-ptx/src/proof.rs` and
 `tests/refinement/terms.py`. One that rattle-ptx writes as several instructions needs an expression for all of them.
 
 ## What is trusted
 
-Read these five files, about 1,030 lines:
+Read these five files, about 1,350 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
 | `src/Text.antt` | How they are written in a file |
-| `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
-| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit |
+| `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
+| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers and conversions, see below |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program (`Contains`) |
+
+For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on NVIDIA's site. It assumes that:
+
+- integer operations are those of two's complement, and a small integer loaded into a 32-bit register is extended by its sign;
+- `cvt.rn.f64` of an integer rounds to the nearest, ties to even;
+- `cvt.rzi.sat` drops the fraction and stops at the ends of the range. What it gives for a NaN is left open, so no proof rests on it;
+- a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs;
+- **`rem` of a negative number has the sign of the dividend.** The ISA calls that machine-dependent. The GPU run of `signed_division` shows it for one GPU.
+
+A division by zero, and the least integer by -1, can't be run in the model.
 
 Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
 rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.
@@ -96,7 +112,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 50 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 38 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
@@ -124,6 +140,7 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 | File | What it proves |
 |---|---|
 | `src/Checker.antt` | Nothing. It is the test |
+| `src/Integers.antt` | Two's complement: what a register holds for an integer of each type, and what each operation makes of it |
 | `src/Floats.antt` | What MIR and PTX say of floats is the same, up to which NaN an operation gives |
 | `src/Code.antt` | When the code runs, the registers get what the checker's expressions stand for |
 | `src/Types.antt` | What upstream computes of types and their layouts with the declarations of one file, it computes in every program that has those. So the checker runs upstream's own layout on the file |

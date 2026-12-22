@@ -1189,3 +1189,56 @@ ALL 54 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E34. Proofs with the other integers, comparisons and conversions (M8, step 1a)
+
+**50 of the pixel kernel's 88 functions have a proof now, from 38,** and fifteen small kernels, from ten. AnTT accepts them, with no axioms, and nobody wrote anything for one by
+hand. New are integers of 8 and 16 bits and signed ones, the remaining operations and comparisons on 32 and 64 bits, comparisons of `f64`, conversions between integers and
+`f64`, a `bool` in a struct, and `core::slice::element`, which makes a pointer from an address.
+
+| Proof | What is new in it |
+|---|---|
+| `narrow`, `signed`, of `kernels/numbers` | integers of every size and sign, in structs and calls too |
+| `rounded`, `clamped`, `ordered`, of `kernels/conversions` | integers to `f64`, `f64` to integers, and comparisons |
+| `split_at`, `color`, `point`, `develop`, `across` and `dice::line`, of the pixel kernel | `element`, and what else the twelve new functions need |
+
+**Two of the 52 functions within reach have no proof.** `Iter`'s `drop` has no result, which the PTX model doesn't have. `quarter_turns::part` takes a `u128`, which is in two registers, so it
+belongs to step 1b. `golden/pixel_proofs.txt` has what stops each of the others.
+
+**What is newly trusted.** What has to be read grew from about 1,030 lines to about 1,350. `refinement/README.md` lists what the model now assumes of a GPU (CLAIMS.md, C26). It was read in
+the PTX ISA 9.5 on NVIDIA's site. The ISA leaves the sign of a remainder of negative numbers to the machine, so there the model rests on the GPU's results for `signed_division`. It leaves
+open what `cvt.rzi.sat` gives for a NaN, though the ISA says it. The model of the ABI now goes by the type of each scalar and not only its width. The wording of the theorem hasn't changed.
+The theorem behind the proofs is 805 declarations, from 638.
+
+**The model against the simulator.** They agree on 300 random programs. Operands are often at or beside the ends of their type's range, and each conversion to an integer gets NaNs, values inside the
+range, and values too large and too small. All 57 broken models are found out. `tools/ptxsim.py` now traps when a signed quotient doesn't fit, which the ISA doesn't define.
+
+**Broken on purpose,** as in E23. The changed instructions include wrong widths, wrong signs and other comparisons:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|
+| `narrow` | 2,584 | 477 | 2,371 | 20 |
+| `signed` | 1,371 | 223 | 1,390 | 17 |
+| `rounded` | 783 | 148 | 1,277 | 7 |
+| `clamped` | 1,805 | 350 | 2,549 | 10 |
+| `ordered` | 1,682 | 413 | 2,022 | 12 |
+| `split_at` | 598 | 191 | 699 | 3 |
+| `color` | 198 | 47 | 501 | 0 |
+| `point` | 201 | 44 | 501 | 0 |
+| `develop` | 554 | 126 | 795 | 0 |
+| `across` | 309 | 32 | 693 | 0 |
+| `dice_line` | 777 | 106 | 505 | 5 |
+
+A changed byte may leave the code right, as when a sum that may not wrap becomes one that may. `tests/refinement/Alike.antt` has a rule for these, and the checker accepts exactly those that it
+names, and the few that `tests/refinement/run.py` lists with reasons.
+
+**Checking time.** `tests/refinement/survey.py` tries all 88 functions, each with what it calls, in about 8 s on 4 cores. With 38 proved it took about 5 s. The table of E32, for all functions in one
+theorem, hasn't been measured again.
+
+**For a run on a GPU.** `golden/kernels` has six new kernels: `unsigned_edges` and `signed_edges` (each operation and comparison at each width, on 1,024 pairs), `rounded_edges` (integers to `f64`),
+`clamped_edges` (`f64` to integers, at and beside the ends of each range), `ordered_edges` (comparisons of 1,024 pairs of floats) and `narrow_edges` (loads and calls with small integers). The CPU,
+the interpreter and the simulator agree on them. `golden/proved` has the five new proved kernels. **No GPU has run these eleven yet.**
+
+**Not covered:** constant tables, 128-bit integers, overflow checks, `f32`, branches, loops, frames, stores and the `.entry`. `golden/pixel.ptx` hasn't changed.
+
+Rerun: `scripts/check.sh --full`, whose last lines have these results, or `tests/refinement/survey.py` for the 88 functions alone

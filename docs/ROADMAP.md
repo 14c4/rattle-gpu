@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Ten small kernels and 38 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Fifteen small kernels and 50 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -37,7 +37,7 @@ We are on the proof track. The order:
 | 3 | M8: structs in registers | **Done, E29 and E30.** A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
 | 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
 | 5 | M8: floats | **`f64` arithmetic done, E32 and E33.** 66 of the 88 functions have floats. 40 have no other kind of instruction, and 38 of those have a proof |
-| 6 | M8, step 1a: integers and float conversions that follow the same pattern | 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. **52 within reach** |
+| 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
 | 7 | M8, step 1b: constant tables, then 128-bit arithmetic | The tables bring all six functions. **58 within reach.** Overflow checks come last and are optional, since no function of the pixel kernel has one |
 | 8 | M8, step 2: branches | **68 within reach.** Alone they bring none, because each function that has one also needs step 1a or 1b |
 | 9 | M8, step 3a: `.local` frames, and stores with them | **81 within reach** |
@@ -99,10 +99,10 @@ one. The names 1a to 4 are M8's own steps after `f64`.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no branches or stores, `f64` arithmetic included, with all that they call. Ten small kernels have
-  one, and 38 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: the other
-  integers and the conversions of floats (1a), constant tables and 128-bit arithmetic (1b), branches (2), frames in `.local`
-  memory with stores (3a), loops and recursion (3b), and the entry around the function (4).
+- So far: rattle-ptx writes the proof for functions with no branches or stores, with integers up to 64 bits and `f64`, and with all that they call. Fifteen small kernels have
+  one, and 50 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: constant tables and 128-bit
+  arithmetic (1b), branches (2), frames in `.local` memory with stores (3a), loops and recursion (3b), and the entry
+  around the function (4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 

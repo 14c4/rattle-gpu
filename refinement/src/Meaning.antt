@@ -2249,8 +2249,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     goal_so readable (Syntax.truncating_cast Ty.bool (Ty.int to) source) goal same =
         let value = Syntax.truncating_cast Ty.bool (Ty.int to) source in
         (λ _. refl,
-          given_goal readable value goal
-            (casts_so readable value Operators.truncated_value Ty.bool (Ty.int to) source goal
+          given_goal readable value goal (
+            casts_so readable value Operators.truncated_value Ty.bool (Ty.int to) source goal
               truncating_casts refl same))
     goal_so readable (Syntax.saturating_cast from to source) goal same =
         let (own, is_from, one) = bind_found (scalar_type from) _ same in
