@@ -2,7 +2,7 @@
 --
 -- The code for an integer operation is the same whether it may wrap or not, and so it is for a cast that may lose bits and one that may not. If they
 -- may not and do, MIR is undefined. So code that is right for one is right for the other. A constant's type doesn't matter either where it is
--- how far to shift, nor what the type is of all that a pointer points to, if only its address is taken.
+-- how far to shift, nor what the type is of all that a pointer points to, if only its address is taken, nor for which type MIR makes a block of memory.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Prim.Native.String use String
@@ -95,6 +95,12 @@ is_type _ Ty.raw_pointer = true
 is_type _ Ty.non_null = true
 is_type _ _ = false
 
+-- A block of memory for a value of another type is at the same place. If it is too small for what is stored there, MIR is undefined. One with no bytes
+-- has no place in the frame, so there the checker refuses.
+abbrev is_kept : (terms : ℕ) → Ty → Bool
+is_kept _ Ty.unit = false
+is_kept terms type = is_type terms type
+
 abbrev is_float : Ty → Bool
 is_float (Ty.float binary64) = true
 is_float (Ty.maybe_nan binary64) = true
@@ -165,6 +171,11 @@ some_differs_so terms at_end lasts (seq (Syntax.cond _ one other) rest)
     || some_differs_so terms at_end lasts rest others
 some_differs_so terms at_end lasts (seq (Syntax.block one) rest) (seq (Syntax.block other) others) =
     some_differs_so terms true ((at_end && is_skip rest) ∷ lasts) one other
+    || some_differs_so terms at_end lasts rest others
+some_differs_so terms at_end lasts (seq (Syntax.with_storage to type one) rest)
+      (seq (Syntax.with_storage other_to other_type other) others) =
+    eqb to other_to && not (same_by compare_types type other_type) && is_kept terms other_type
+    || some_differs_so terms (at_end && is_skip rest) lasts one other
     || some_differs_so terms at_end lasts rest others
 some_differs_so terms at_end lasts (seq _ rest) (seq _ others) =
     some_differs_so terms at_end lasts rest others
