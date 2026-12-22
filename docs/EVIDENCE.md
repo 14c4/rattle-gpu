@@ -1238,8 +1238,50 @@ theorem, hasn't been measured again.
 
 **For a run on a GPU.** `golden/kernels` has six new kernels: `unsigned_edges` and `signed_edges` (each operation and comparison at each width, on 1,024 pairs), `rounded_edges` (integers to `f64`),
 `clamped_edges` (`f64` to integers, at and beside the ends of each range), `ordered_edges` (comparisons of 1,024 pairs of floats) and `narrow_edges` (loads and calls with small integers). The CPU,
-the interpreter and the simulator agree on them. `golden/proved` has the five new proved kernels. **No GPU has run these eleven yet.**
+the interpreter and the simulator agree on them. `golden/proved` has the five new proved kernels. They have since run on a GPU (E35).
 
 **Not covered:** constant tables, 128-bit integers, overflow checks, `f32`, branches, loops, frames, stores and the `.entry`. `golden/pixel.ptx` hasn't changed.
 
 Rerun: `scripts/check.sh --full`, whose last lines have these results, or `tests/refinement/survey.py` for the 88 functions alone
+
+## E35. The ninth run on a GPU: all 65 tests pass, with the integer operations, comparisons and conversions by themselves
+
+`scripts/gpu_test.sh` at commit `ce2a492`, on the machine of E16. The project's owner ran it. All 65 tests passed: the 54 of E33, and the eleven that
+E34 added. No other PTX in `golden/` has changed since E33. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T14:42Z
+commit  ce2a492
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  clamped_edges                PASS  0.000 s
+  narrow_edges                 PASS  0.000 s
+  ordered_edges                PASS  0.000 s
+  rounded_edges                PASS  0.000 s
+  signed_edges                 PASS  0.000 s
+  unsigned_edges               PASS  0.000 s
+  clamped, proved              PASS  0.000 s
+  narrow, proved               PASS  0.000 s
+  ordered, proved              PASS  0.000 s
+  rounded, proved              PASS  0.000 s
+  signed, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.252 s
+  ray tracer 320x240           PASS  14.010 s
+  ray tracer 64x48, managed    PASS  2.349 s
+
+ALL 65 PASS
+```
+
+- **The operations do what the PTX model says, on these inputs** (CLAIMS.md, C26): `+`, `-`, `*`, `/`, `&`, `|`, `^` and all comparisons of 1,024 pairs of integers for each of the eight types,
+  40 integers of each type to `f64`, 48 floats to each type at and beside the ends of its range, and every comparison of 1,024 pairs of floats, NaNs and infinities among them.
+- **A signed remainder had the dividend's sign** in `signed_edges`, as in `signed_division`. No proof rests on it.
+- **What it doesn't show.** It is a test on chosen values and one GPU, so C26 is still assumed for all others. The driver compiles the PTX and may choose other instructions, so this is about each kernel
+  as a whole. Shifts by less than the width have no kernel of their own among the new ones: `wrapping_shifts` tests them.
+- `narrow`, `signed`, `rounded`, `clamped` and `ordered` gave the CPU's bytes for one context and 1,024 indices each. The proved functions of the pixel kernel ran only as parts of the ray tracer, whose
+  bytes are all right.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

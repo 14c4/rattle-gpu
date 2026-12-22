@@ -37,7 +37,7 @@ We are on the proof track. The order:
 | 3 | M8: structs in registers | **Done, E29 and E30.** A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
 | 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
 | 5 | M8: floats | **`f64` arithmetic done, E32 and E33.** 66 of the 88 functions have floats. 40 have no other kind of instruction, and 38 of those have a proof |
-| 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
+| 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34 and E35.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
 | 7 | M8, step 1b: constant tables, then 128-bit arithmetic | The tables bring all six functions. **58 within reach.** Overflow checks come last and are optional, since no function of the pixel kernel has one |
 | 8 | M8, step 2: branches | **68 within reach.** Alone they bring none, because each function that has one also needs step 1a or 1b |
 | 9 | M8, step 3a: `.local` frames, and stores with them | **81 within reach** |
