@@ -302,10 +302,14 @@ impl<'p> Compiler<'p> {
         let Ok(scalar) = self.scalar(ty) else {
             return Place::Unknown;
         };
-        // An `i128` has two registers too, but the proofs don't have those.
-        if scalar == Scalar::Int(IntTy::U128) {
+        let high = match scalar {
+            Scalar::Int(IntTy::U128) => Some("an_integer u64"),
+            Scalar::Int(IntTy::I128) => Some("an_integer i64"),
+            _ => None,
+        };
+        if let Some(kind) = high {
             return match (register_at(parts, base), register_at(parts, base + 8)) {
-                (Some(low), Some(high)) => Place::Halves(low, high),
+                (Some(low), Some(high)) => Place::Halves(kind, low, high),
                 _ => Place::Unknown,
             };
         }

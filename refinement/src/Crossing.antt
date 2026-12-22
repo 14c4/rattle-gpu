@@ -32,7 +32,7 @@ from RattlePtx.Checker use
     Expression, Home, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of,
     all_received_in, argument_steps, certainty, compare_scalars, declares, half_type, is_exact,
     is_plain, is_scalar, leaf_apart, leaf_of, leaves_of, next_tree, no_trees, received, received_as,
-    received_from, received_in, sent_as, single, stores_in, struct, unknown, width_for
+    received_from, received_in, same_scalar, sent_as, single, stores_in, struct, unknown, width_for
 use RattlePtx.Code
 from RattlePtx.Code use both, same_is, same_width
 from RattlePtx.Integers use low_bits, size_for
@@ -392,6 +392,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             then in
         (first, rest, halved, is_low, is_high, some-injective (first ++ rest) leaves joined)
 
+    -- Each half that crosses is a `u64`, so the two are a `u128`. An `i128` doesn't cross.
+    half_is_u64 : (kind : Kind) (at : ℕ) (own : Scalar) (it : Expression) (leaves : List Leaf)
+        → leaf_of kind half_type at own it ≡ some leaves
+        → an_integer u64 ≡ own
+    half_is_u64 kind at own it leaves same =
+        let item = unsigned (item_of own) in
+        let (tested, _) =
+          only_if_found (same_scalar (an_integer u64) own && has_place kind item (field at))
+            [ (item, field at, it) ] same in
+        same_is compare_scalars (an_integer u64) own
+          (both (same_scalar (an_integer u64) own) (has_place kind item (field at)) tested).0
+
     -- A struct whose scalars are all in their places lies there.
     mutual
       lies_so :
@@ -410,16 +422,25 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (n, is_value, is_low, is_high) (total_low, total_high) =
           let (first, rest, halved, are_first, are_rest, is_all) =
             two_leaves kind type at one other low high leaves same in
+          let (is_u128, stands_high) =
+            subst
+              (λ own.
+                (value ≡ int (Checker.whole_type own) n)
+                  × Meaning.stands_for Public globals code bytes window own high
+                      (Meaning.upper_half own n)
+                → (value ≡ int u128 n)
+                  × Meaning.stands_for Public globals code bytes window own high (high_half n))
+              (half_is_u64 kind (at + 8) other high rest are_rest) (λ it. it) (is_value, is_high) in
           let (held_low, held_high) =
             parted first rest cells
               (subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_all held) in
-          (subst⁻¹ (λ it. Lies encode here cells type it at) is_value
+          (subst⁻¹ (λ it. Lies encode here cells type it at) is_u128
               (subst⁻¹ (λ found. LiesAs cells type found (int u128 n) at)
                 (halved_is_none type halved) (halved, (n, refl,
                   leaf_lies kind half_type at one low (low_half n) first cells are_first held_low
                     is_low total_low,
                   leaf_lies kind half_type (at + 8) other high (high_half n) rest cells are_rest
-                    held_high is_high total_high))),
+                    held_high stands_high total_high))),
             subst (AllFit kind) is_all (
               both_fit kind first rest (leaf_fits kind half_type at one low first are_first)
                 (leaf_fits kind half_type (at + 8) other high rest are_rest)))
@@ -901,6 +922,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (scalar_arrives own (field at) value fit
               (scalar_in type own value at (has_scalar (scalar_of type) own scalar_is) lies))
 
+      received_is_u64 : (at : ℕ) (own : Scalar) (it : Sized)
+          → received_from from kind half_type at own ≡ some it
+          → an_integer u64 ≡ it.0
+      received_is_u64 at own it same =
+          let item = item_of own in
+          let (tested, is_it) =
+            only_if_found (same_scalar (an_integer u64) own && has_place kind item (field at))
+              (own, received item from (field at)) same in
+          same_is compare_scalars (an_integer u64) own
+            (both (same_scalar (an_integer u64) own) (has_place kind item (field at)) tested).0
+          ∙ ap (λ (sized : Sized). sized.0) is_it
+
       -- A `u128` lies in halves.
       is_wide : (type : Concrete) (value : Value) (at : ℕ)
           → is_halved type ≡ true
@@ -959,8 +992,17 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
               leaf_arrives half_type at one low (low_half n) is_low lies_low in
             let (stands_high, allowed_high) =
               leaf_arrives half_type (at + 8) other high (high_half n) is_high lies_high in
+            let (is_its, stands) =
+              subst
+                (λ own.
+                  (value ≡ int u128 n)
+                    × Meaning.stands_for Public globals code bytes window own high.1 (high_half n)
+                  → (value ≡ int (Checker.whole_type own) n)
+                    × Meaning.stands_for Public globals code bytes window own high.1
+                        (Meaning.upper_half own n))
+                (received_is_u64 (at + 8) other high is_high) (λ it. it) (is_value, stands_high) in
             subst (λ any. Arrives any value) (some-injective (Checker.halves low high) tree is_tree)
-              ((n, is_value, stands_low, stands_high), (allowed_low, allowed_high))
+              ((n, is_its, stands_low, stands), (allowed_low, allowed_high))
         arrives type at (struct variant places) tree value same lies =
             let (_, is_first, one) = bind_found (only_if (eqb variant 0) tt) _ same in
             let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in

@@ -8,8 +8,8 @@
 pub enum Place {
     Unknown,
     Single(&'static str, u32),
-    /// A `u128`: the registers of its low and its high half.
-    Halves(u32, u32),
+    /// An integer of 128 bits: the type of its high half, which has the sign, and the registers of its low and its high half.
+    Halves(&'static str, u32, u32),
     Struct(Vec<Place>),
 }
 
@@ -17,7 +17,7 @@ fn write_place(place: &Place) -> String {
     match place {
         Place::Unknown => String::from("unknown"),
         Place::Single(scalar, number) => format!("single ({}, {})", scalar, number),
-        Place::Halves(low, high) => format!("halves (an_integer u64, {}) (an_integer u64, {})", low, high),
+        Place::Halves(kind, low, high) => format!("halves (an_integer u64, {}) ({}, {})", low, kind, high),
         Place::Struct(fields) => {
             let mut parts: Vec<String> = Vec::new();
             for field in fields {
@@ -75,11 +75,11 @@ from RattlePtx.Checker use halves, single, struct, to_trees, unknown
 from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
-    add, add_f64, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
+    add, add_f64, add_u128, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
     bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
     eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param,
-    le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
-    rem, ret, retval, saturate_f64, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, word
+    le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
+    rem, ret, retval, saturate_f64, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
 use RattlePtxFiles as Given
 from std.List use List, [], ◌∷◌
 from std.Path use refl
@@ -140,6 +140,9 @@ fn operation(op: &str) -> Option<String> {
         if let Some(ty) = op.strip_prefix(prefix).and_then(|it| computed_type(it)) {
             return Some(format!("(arithmetic {} {})", name, ty));
         }
+    }
+    if op == "mul.hi.u64" {
+        return Some(String::from("mul_hi_u64"));
     }
     for (prefix, name) in LOGICAL {
         if let Some(bits) = op.strip_prefix(prefix) {
@@ -234,7 +237,7 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
     for variable in header.trim_end_matches(')').split(".param ") {
         remember(variable.split(")").next().unwrap_or("").trim_end_matches(", "), &mut numbers);
     }
-    for line in lines {
+    while let Some(line) = lines.next() {
         if line == "{" || line == "}" || line.is_empty() {
             continue;
         }
@@ -254,6 +257,10 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             let line = line.trim_end_matches(';');
             if let Some(variable) = line.strip_prefix(".param ") {
                 remember(variable, &mut numbers);
+            }
+            if line.starts_with("add.cc.u64 ") {
+                body.push(sum(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);
+                continue;
             }
             body.push(instruction(line, &numbers)?);
         }
@@ -354,6 +361,20 @@ fn register(text: &str) -> Result<(&'static str, &str), String> {
     }
 }
 
+/// `add.cc.u64` and the line after it, which has to be the `addc.u64` that takes its carry. The model has the two as one.
+fn sum(line: &str, next: &str) -> Result<String, String> {
+    let low: Vec<&str> = line.trim_start_matches("add.cc.u64 ").split(", ").collect();
+    let Some(high) = next.strip_prefix("addc.u64 ") else {
+        return no("a carry that goes anywhere else than into the next line's addc.u64", next);
+    };
+    let high: Vec<&str> = high.split(", ").collect();
+    let mut found: Vec<&str> = Vec::new();
+    for operand in [low[0], high[0], low[1], low[2], high[1], high[2]] {
+        found.push(register(operand)?.1);
+    }
+    Ok(format!("add_u128 {}", found.join(" ")))
+}
+
 fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if line == "ret" || line == "trap" {
         return Ok(String::from(line));
@@ -420,6 +441,13 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         let (width, to) = register(operands[0])?;
         return Ok(format!("selp_0 {} {} {} {}", width, to, register(operands[2])?.1, register(operands[3])?.1));
     }
+    if op == "selp.b64" && operands.len() == 4 && operands[1].starts_with("%") && operands[2].starts_with("%") {
+        let (to, one, other) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1);
+        return Ok(format!("selp_b64 {} {} {} {}", to, one, other, register(operands[3])?.1));
+    }
+    if op == "sub.u32" && operands[1].starts_with(|it: char| it.is_ascii_digit()) && operands[2].starts_with("%") {
+        return Ok(format!("sub_from_u32 {} {} {}", register(operands[0])?.1, operands[1], register(operands[2])?.1));
+    }
     if let Some(item) = op.strip_prefix("ld.").and_then(|it| item(it)) {
         let to = register(operands[0])?.1;
         let place = operands[1].trim_start_matches('[').trim_end_matches(']');
@@ -458,6 +486,10 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if op == "mad.lo.u64" && operands.len() == 4 && operands[2].starts_with(|it: char| it.is_ascii_digit()) {
         let (to, left, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[3])?.1);
         return Ok(format!("mad_lo_u64 {} {} {} {}", to, left, operands[2], addend));
+    }
+    if op == "mad.lo.u64" && operands.len() == 4 && operands[2].starts_with("%") {
+        let (to, left, right, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1, register(operands[3])?.1);
+        return Ok(format!("mad_lo_u64_of {} {} {} {}", to, left, right, addend));
     }
     if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" {
         let (width, to) = register(operands[0])?;

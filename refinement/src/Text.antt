@@ -8,15 +8,16 @@ from Prim.Native.String use String, find, len, slice, ◌++◌
 from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global,
-    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
-    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
-    decimal, declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field,
-    fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le,
-    is_lt, is_ne, label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
-    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
-    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
+    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128,
+    address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
+    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
+    compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
+    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq,
+    is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
+    nan_f64, neu_f64, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
+    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param,
+    sub, sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -163,6 +164,7 @@ float_comparison_name nan_f64 = "nan"
 
 abbrev pub operation : Operation → String
 operation (arithmetic o type) = arithmetic_name o ++ "." ++ integer_type type
+operation mul_hi_u64 = "mul.hi.u64"
 operation (logical o w) = logical_name o ++ "." ++ width w
 operation (shl w) = "shl." ++ width w
 operation (shr type) = "shr." ++ integer_type type
@@ -311,6 +313,32 @@ instruction (mad_lo_u64 to left factor addend) =
     ++ ", "
     ++ register b64 addend
     ++ ";"
+instruction (mad_lo_u64_of to left right addend) =
+    "mad.lo.u64 "
+    ++ register b64 to
+    ++ ", "
+    ++ register b64 left
+    ++ ", "
+    ++ register b64 right
+    ++ ", "
+    ++ register b64 addend
+    ++ ";"
+instruction (sub_from_u32 to n right) =
+    "sub.u32 " ++ register b32 to ++ ", " ++ number n ++ ", " ++ register b32 right ++ ";"
+instruction (add_u128 low high a b c d) =
+    "add.cc.u64 "
+    ++ register b64 low
+    ++ ", "
+    ++ register b64 a
+    ++ ", "
+    ++ register b64 b
+    ++ ";\n    addc.u64 "
+    ++ register b64 high
+    ++ ", "
+    ++ register b64 c
+    ++ ", "
+    ++ register b64 d
+    ++ ";"
 instruction (selp_1_0 to test) =
     "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred test ++ ";"
 instruction (selp_0 w to other test) =
@@ -320,6 +348,16 @@ instruction (selp_0 w to other test) =
     ++ register w to
     ++ ", 0, "
     ++ register w other
+    ++ ", "
+    ++ register pred test
+    ++ ";"
+instruction (selp_b64 to one other test) =
+    "selp.b64 "
+    ++ register b64 to
+    ++ ", "
+    ++ register b64 one
+    ++ ", "
+    ++ register b64 other
     ++ ", "
     ++ register pred test
     ++ ";"

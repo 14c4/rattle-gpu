@@ -14,7 +14,8 @@ from RattleIeee.Bits use nan_bits, of_bits, to_bits
 use RattleIeee.Convert
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use binary32, binary64, is_nan
-from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
+from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Bytes use Bytes, read_digits, read_provenance
 from RattleLanguage.Floats use forget_nan, some_nan
 from RattleLanguage.Layout use Layout, layout_of, layout_within, shape_of
@@ -47,10 +48,11 @@ from RattlePtx.Checker use
     Asked, Certainty, Expression, Goal, Home, Places, Register, Sized, Tree, Trees, all_held_in,
     all_targets_of, are_types, asked_by, but_for_its_nan, calculated, calculates, cast_to,
     certainty, chooses, combines, compare_scalars, compares, computed, converted, every_bit, finds,
-    float_comparison, float_operation, floating, fused, gives, halves, held_in, is_certain,
-    is_exact, is_plain, loads, next_tree, no_trees, normal, number, operation_for, points,
-    result_for, root, same_scalar, saturated, scalar_type, shifts_left, shifts_right, single,
-    struct, target_of, targets_of, tree_at, type_given, unknown, unless_nan, wide, width_for
+    float_comparison, float_operation, floating, fused, gives, halves, held_in, high_type,
+    is_certain, is_exact, is_plain, loads, next_tree, no_trees, normal, number, operation_for,
+    points, result_for, root, same_scalar, saturated, scalar_type, shifts_left, shifts_right,
+    single, struct, target_of, targets_of, tree_at, type_given, unknown, unless_nan, whole_type,
+    wide, width_for
 use RattlePtx.Code
 from RattlePtx.Code use Agrees, both, get_is_small, same_is, same_width
 use RattlePtx.Floats
@@ -64,8 +66,9 @@ use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
     Arithmetic, FloatComparison, FloatOperation, Function, Item, Logical, Operation, Width, add,
     add_f64, arithmetic, b32, b64, bits_and, bits_or, compare_f64, div_f64, f64, integer, logical,
-    mul_f64, nan_f64, real, register_for, result_of, shl, shr, sub_f64
+    mul_f64, mul_lo, nan_f64, real, register_for, result_of, shl, shr, sub_f64
 from RattlePtx.Types use layouts_so, shapes_so, variants_so
+use RattlePtx.Wide
 from RattleTrees.Node use choose, fault, op, ω
 use RattleTrees.Tree
 from RattleTrees.Tree use node, pure, ◌⊕◌
@@ -88,6 +91,11 @@ abbrev pub in_window :
 in_window IsPublic now type register value =
     Is IsPublic type value (get (width_for type) register now)
 
+-- The high half of an `i128` has its sign.
+abbrev pub upper_half : (high : Scalar) → ℤ → Value
+upper_half (an_integer i64) n = int i64 (floor_div n (2 ^ 64))
+upper_half _ n = high_half n
+
 -- What stands for a value: one thing for each of its scalars.
 mod _ {A : Type 0} (StandsFor : Scalar → A → Value → Type 0) where
   abbrev mutual
@@ -95,9 +103,9 @@ mod _ {A : Type 0} (StandsFor : Scalar → A → Value → Type 0) where
     Stands unknown _ = Unit
     Stands (single (type, it)) value = StandsFor type it value
     Stands (halves (one, low) (other, high)) value =
-        (n : ℤ) × (value ≡ int u128 n)
+        (n : ℤ) × (value ≡ int (whole_type other) n)
         × StandsFor one low (low_half n)
-        × StandsFor other high (high_half n)
+        × StandsFor other high (upper_half other n)
     Stands (struct variant fields) (aggregate _ own values) =
         (own ≡ variant) × AllStand fields values
     Stands (struct _ _) _ = ⊥
@@ -137,10 +145,10 @@ mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it �
         (n, same,
           subst⁻¹ (Is Other one (low_half n)) (keeps a low (rw (Code.is_same_register a low) refl))
             (still_is one (low_half n) (get a low before) is_low),
-          subst⁻¹ (Is Other other (high_half n))
+          subst⁻¹ (Is Other other (upper_half other n))
             (keeps b high
               (either (Checker.same_register (b, high) (a, low)) _ (Code.is_same_register b high)))
-            (still_is other (high_half n) (get b high before) is_high))
+            (still_is other (upper_half other n) (get b high before) is_high))
       where
         either : (first second : Bool) → second ≡ true → (first || second) ≡ true
         either true _ _ = refl
@@ -375,16 +383,25 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
     has_value _ unknown _ _ _ _ _ _ = tt
     has_value now (single (type, n)) (single (own, it)) value targets same reached stands =
         has_scalar now type n own it value targets same reached stands
-    has_value now (halves (one, low) (other, high)) (halves (first, a) (second, b)) _ targets same
-          reached (n, is_value, is_low, is_high) =
+    has_value now (halves (one, low) (other, high)) (halves (first, a) (second, b)) value targets
+          same reached (n, is_value, is_low, is_high) =
         let (here, is_here, more) = bind_found (target_of one low first a) _ same in
         let (there, is_there, joined) =
           bind_found (target_of other high second b) (λ there. some (here ++ there)) more in
         let (mine, after) = splits now here there (
           subst⁻¹ (λ all. Code.AreReached globals code bytes window all now)
             (some-injective (here ++ there) targets joined) reached) in
-        (n, is_value, has_scalar now one low first a (low_half n) here is_here mine is_low,
-          has_scalar now other high second b (high_half n) there is_there after is_high)
+        let (alike, _) =
+          only_if_found (same_scalar other second) [ ((width_for second, high), b) ] is_there in
+        let holds =
+          has_scalar now other high second b (upper_half second n) there is_there after is_high in
+        let (whole, high_is) =
+          subst⁻¹
+            (λ type.
+              (value ≡ int (whole_type type) n)
+              × in_window IsPublic now other high (upper_half type n))
+            (same_is compare_scalars other second alike) (is_value, holds) in
+        (n, whole, has_scalar now one low first a (low_half n) here is_here mine is_low, high_is)
     has_value now (struct variant fields) (struct own trees) (aggregate _ actual values) targets
           same reached (is_own, stand) =
         let (found, is_found, are_targets) =
@@ -615,10 +632,42 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     constant_so (Ty.maybe_nan binary32) _ = gives_something _
     constant_so _ _ = gives_something _
 
+    constant_any : (type : Ty) (n : ℕ)
+        → Gives
+            (scalar_value context type n)
+            (Checker.read types environment places (Syntax.constant type n))
+    constant_any type n =
+        by_test (Checker.same_by Checker.compare_types type (Ty.int u128))
+          (λ alike. rw alike (
+            subst⁻¹
+              (λ any.
+                Gives (scalar_value context any n)
+                  (Checker.wide_constant types environment places n))
+              (same_is Checker.compare_types type (Ty.int u128) alike) wide))
+          λ others. rw others (constant_so type n)
+      where
+        wide :
+            Gives
+              (scalar_value context (Ty.int u128) n)
+              (Checker.wide_constant types environment places n)
+        wide =
+            by_test (ltb n (2 ^ 128))
+              (λ small.
+                let below : n < 2 ^ 128 = grind only small in
+                let fine : fits u128 (pos n) ≡ true = grind_qf only small in
+                let one : n % 2 ^ 64 < 2 ^ 64 = omega in
+                let two : n / 2 ^ 64 < 2 ^ 64 = omega below in
+                rw small (
+                  inr (int u128 (pos n), rw (fine, typed u128 (pos n) fine) refl, (pos n, refl,
+                      (pos (n % 2 ^ 64), refl, grind_qf only one, sym (mod-eq_of_lt one)),
+                      (pos (n / 2 ^ 64), refl, grind_qf only two, sym (mod-eq_of_lt two))),
+                    ((one, refl), (two, refl)))))
+              λ large. rw large (gives_something none)
+
     pub read_so : (source : Operand)
         → Gives (read context locals source) (Checker.read types environment places source)
     read_so (Syntax.copy local) = copies local (locals local) refl
-    read_so (Syntax.constant type n) = constant_so type n
+    read_so (Syntax.constant type n) = constant_any type n
 
     pub as_one_so :
         (tree : Tree Sized) (it : Sized) → Checker.as_one tree ≡ some it → tree ≡ single it
@@ -1004,6 +1053,50 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
               (ap run_action (plain_mode operator asked value same)))
           result
 
+    -- A shift's amount, in 32 bits.
+    abbrev Amount : Operand → Expression → Type 0
+    Amount right b =
+        (read context locals right ≡ none)
+        ⊎ ((other : IntTy) × (k : ℤ) × (read context locals right ≡ some (int other k))
+            × (number_of b ≡ modulo k (2 ^ 32)))
+
+    amount_so : (right : Operand) (b : Expression)
+        → Checker.read_amount types environment places right ≡ some b
+        → Amount right b
+    amount_so right b found =
+        let ((kind, it), is_one, rest) =
+          bind_found (Checker.read_one types environment places right)
+            (λ (sized : Sized). Checker.amount_of types environment places sized.0 sized.1) found in
+        by_kind kind it (one_so right kind it is_one) rest
+      where
+        by_kind : (kind : Scalar) (it : Expression)
+            → GivesScalar (read context locals right) kind it
+            → Checker.amount_of types environment places kind it ≡ some b
+            → Amount right b
+        by_kind (an_integer _) _ (inl nothing_there) _ = inl nothing_there
+        by_kind (an_integer other) it (inr (_, is_read, (k, is_value, _, it_is), _, _)) rest =
+            let there = is_read ∙ ap (λ value. some value) is_value in
+            let width = register_for (integer other) in
+            by_test (eqb_Width width b32)
+              (λ short.
+                let is_it = some-injective it b (rw short at rest) in
+                inr (other, k, there,
+                  subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
+                    (it_is ∙ ap (λ w. modulo k (2 ^ bits w)) (same_width width b32 short))))
+              λ long.
+                let (is_64, is_it) =
+                  only_if_found (eqb_Width width b64) (converted u32 u64 it) (rw long at rest) in
+                inr (other, k, there,
+                  subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
+                    (ap (λ m. Machine.converted u32 u64 m % 2 ^ 32) it_is
+                      ∙ sym (mod-eq_of_lt (mod-lt _ omega))
+                      ∙ Integers.narrows other u32 k refl (ap bits (same_width width b64 is_64))
+                          refl))
+        by_kind a_bool _ _ never = absurd (none-ne-some b never)
+        by_kind a_pointer _ _ never = absurd (none-ne-some b never)
+        by_kind a_float _ _ never = absurd (none-ne-some b never)
+        by_kind a_maybe_nan _ _ never = absurd (none-ne-some b never)
+
     integer_binaries :
         (readable : ℕ → Bool) (own : Ty) (type : IntTy) (operator : Syntax.BinaryOp)
         (left right : Operand) (goal : Goal)
@@ -1028,60 +1121,14 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (IntegerGoal asked type a b, some-injective (gives (IntegerGoal asked type a b)) goal three,
           by_left asked a b is_asked closed (typed_so own (an_integer type) left a is_a) (
             by_test (Checker.is_shift asked)
-              (λ shifts. inl (shifts, amount_so b (rw shifts at is_b)))
+              (λ shifts. inl (shifts, amount_so right b (rw shifts at is_b)))
               λ others. inr (others, scalar_so (an_integer type) right b (rw others at is_b))))
       where
-        -- A shift's amount, in 32 bits.
-        Amount : Expression → Type 0
-        Amount b =
-            (read context locals right ≡ none)
-            ⊎ ((other : IntTy) × (k : ℤ) × (read context locals right ≡ some (int other k))
-                × (number_of b ≡ modulo k (2 ^ 32)))
-
-        amount_so : (b : Expression)
-            → Checker.read_amount types environment places right ≡ some b
-            → Amount b
-        amount_so b found =
-            let ((kind, it), is_one, rest) =
-              bind_found (Checker.read_one types environment places right)
-                (λ (sized : Sized). Checker.amount_of types environment places sized.0 sized.1)
-                found in
-            by_kind kind it (one_so right kind it is_one) rest
-          where
-            by_kind : (kind : Scalar) (it : Expression)
-                → GivesScalar (read context locals right) kind it
-                → Checker.amount_of types environment places kind it ≡ some b
-                → Amount b
-            by_kind (an_integer _) _ (inl nothing_there) _ = inl nothing_there
-            by_kind (an_integer other) it (inr (_, is_read, (k, is_value, _, it_is), _, _)) rest =
-                let there = is_read ∙ ap (λ value. some value) is_value in
-                let width = register_for (integer other) in
-                by_test (eqb_Width width b32)
-                  (λ short.
-                    let is_it = some-injective it b (rw short at rest) in
-                    inr (other, k, there,
-                      subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
-                        (it_is ∙ ap (λ w. modulo k (2 ^ bits w)) (same_width width b32 short))))
-                  λ long.
-                    let (is_64, is_it) =
-                      only_if_found (eqb_Width width b64) (converted u32 u64 it)
-                        (rw long at rest) in
-                    inr (other, k, there,
-                      subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
-                        (ap (λ m. Machine.converted u32 u64 m % 2 ^ 32) it_is
-                          ∙ sym (mod-eq_of_lt (mod-lt _ omega))
-                          ∙ Integers.narrows other u32 k refl (ap bits (same_width width b64 is_64))
-                              refl))
-            by_kind a_bool _ _ never = absurd (none-ne-some b never)
-            by_kind a_pointer _ _ never = absurd (none-ne-some b never)
-            by_kind a_float _ _ never = absurd (none-ne-some b never)
-            by_kind a_maybe_nan _ _ never = absurd (none-ne-some b never)
-
         by_left : (asked : Asked) (a b : Expression)
             → asked_by operator ≡ some asked
             → Checker.is_open asked type ≡ false
             → GivesScalar (read_as context locals own left) (an_integer type) a
-            → (Checker.is_shift asked ≡ true) × Amount b
+            → (Checker.is_shift asked ≡ true) × Amount right b
               ⊎ (Checker.is_shift asked ≡ false)
                 × GivesScalar (read context locals right) (an_integer type) b
             → Outcome readable (Syntax.binary operator own left right) (IntegerGoal asked type a b)
@@ -1517,77 +1564,701 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           (widens_so readable value convert source it converts is_cast
             (typed_so (Ty.int u64) (an_integer u64) source it is_read))
 
-    -- A cast that gives the low half of a `u128`, if it gives anything.
-    TakesLow : Rvalue → Operand → Type 0
-    TakesLow value source =
-        let run = run_rvalue x86_64 value (evaluate context locals value) in
-        (read context locals source ≡ none → run ≡ node fault)
-        × ((n : ℤ)
-            → read context locals source ≡ some (int u128 n)
-            → (run ≡ node fault) ⊎ (run ≡ pure (low_half n)))
+    -- ## 128 bits in two registers
 
-    takes_low :
-        (readable : ℕ → Bool) (value : Rvalue) (source : Operand) (tree : Tree Sized) (goal : Goal)
-        → TakesLow value source
-        → Checker.low_of types environment places tree ≡ some goal
-        → Gives (read context locals source) tree
-        → GivesGoal readable value goal
-    unfolding TakesLow
-    takes_low readable value source (halves (own, it) (other, high)) goal (faults, runs) same
-          found =
-        let (_, is_first, is_goal) =
-          bind_found (only_if (same_scalar own (an_integer u64)) tt)
-            (λ _. Checker.gives_one types environment places (an_integer u64) it) same in
-        let (alike, _) = only_if_found (same_scalar own (an_integer u64)) tt is_first in
-        subst (GivesGoal readable value)
-          (some-injective (gives (single (an_integer u64, it))) goal is_goal)
-          (by_read (same_is compare_scalars own (an_integer u64) alike) found)
+    mod-mod : (n : ℤ) → modulo n (2 ^ 64) % 2 ^ 64 ≡ modulo n (2 ^ 64)
+    mod-mod n = mod-eq_of_lt (modulo-lt (2 ^ 64) omega n)
+
+    low_fits : (n : ℤ) → fits u64 (pos (modulo n (2 ^ 64))) ≡ true
+    low_fits n = let small = modulo-lt (2 ^ 64) omega n in grind_qf only small
+
+    -- The types that a high half has here.
+    data IsHigh : Scalar → Type 0 where
+      without_sign : IsHigh (an_integer u64)
+      with_sign : IsHigh (an_integer i64)
+
+    -- An operand of 128 bits: MIR's integer, and its halves in two registers or as two constants.
+    abbrev GivesHalves : Option Value → (high : Scalar) → Expression → Expression → Type 0
+    GivesHalves found high a b =
+        (found ≡ none)
+        ⊎ ((n : ℤ) × (found ≡ some (int (whole_type high) n))
+            × Wide.Halved n (number_of a) (number_of b)
+            × (is_plain a ≡ true)
+            × (is_plain b ≡ true))
+
+    integer_of : Value → ℤ
+    integer_of (int _ n) = n
+    integer_of _ = pos 0
+
+    halves_so : (high : Scalar) (source : Operand) (a b : Expression)
+        → IsHigh high
+        → Checker.read_halves types environment places high source ≡ some (a, b)
+        → GivesHalves (read context locals source) high a b
+    unfolding integer_of
+    halves_so high source a b is_high same =
+        by_tree (Checker.read types environment places source) same (read_so source)
       where
-        by_read :
-            own ≡ an_integer u64
-            → Gives (read context locals source) (halves (own, it) (other, high))
-            → Outcome readable value (single (an_integer u64, it))
-        by_read _ (inl nothing_there) = inl (faults nothing_there)
-        by_read is_own (inr (first, is_read, (n, first_is, is_low, _), ((_, plain), _))) =
-            by_run (runs n (is_read ∙ ap (λ own_value. some own_value) first_is))
+        exact : (type : IntTy) (it : Expression) (n : ℤ)
+            → is_plain it ≡ true
+            → stands_for IsPublic globals code bytes window (an_integer type) it (int type n)
+            → number_of it ≡ modulo n (2 ^ bits (width_for (an_integer type)))
+        exact type it n plain stands =
+            let (k, same_k, _, is_number) =
+              shown IsPublic globals code bytes window (certainty it) (an_integer type) (int type n)
+                (number_of it) (Code.plain_is_exact globals code bytes window it plain) stands in
+            is_number
+            ∙ ap (λ own. modulo (integer_of own) (2 ^ bits (width_for (an_integer type))))
+                (sym same_k)
+
+        settled : {any_high : Scalar} (found : Option Value)
+            → IsHigh any_high
+            → Gives found (halves (an_integer u64, a) (any_high, b))
+            → GivesHalves found any_high a b
+        settled _ _ (inl nothing_there) = inl nothing_there
+        settled _ without_sign
+              (inr (_, is_read, (n, is_value, low, high_is), ((_, one), (_, two)))) =
+            inr (n, is_read ∙ ap (λ own. some own) is_value,
+              (exact u64 a (pos (modulo n (2 ^ 64))) one low ∙ mod-mod n,
+                exact u64 b (floor_div n (2 ^ 64)) two high_is),
+              one, two)
+        settled _ with_sign (inr (_, is_read, (n, is_value, low, high_is), ((_, one), (_, two)))) =
+            inr (n, is_read ∙ ap (λ own. some own) is_value,
+              (exact u64 a (pos (modulo n (2 ^ 64))) one low ∙ mod-mod n,
+                exact i64 b (floor_div n (2 ^ 64)) two high_is),
+              one, two)
+
+        by_tree : (tree : Tree Sized)
+            → Checker.as_halves high tree ≡ some (a, b)
+            → Gives (read context locals source) tree
+            → GivesHalves (read context locals source) high a b
+        by_tree (halves (one, c) (other, d)) found there =
+            let (alike, is_pair) =
+              only_if_found (same_scalar one (an_integer u64) && same_scalar other high) (c, d)
+                found in
+            let (same_one, same_other) =
+              Code.both (same_scalar one (an_integer u64)) (same_scalar other high) alike in
+            let is_a = ap (λ (pair : Expression × Expression). pair.0) is_pair in
+            let is_b = ap (λ (pair : Expression × Expression). pair.1) is_pair in
+            let low_is : (one, c) ≡ (an_integer u64, a) =
+              ap₂ (λ (x : Scalar) (y : Expression). (x, y))
+                (same_is compare_scalars one (an_integer u64) same_one) is_a in
+            let high_is : (other, d) ≡ (high, b) =
+              ap₂ (λ (x : Scalar) (y : Expression). (x, y))
+                (same_is compare_scalars other high same_other) is_b in
+            settled (read context locals source) is_high (
+              subst (Gives (read context locals source))
+                (ap₂ (λ (x : Sized) (y : Sized). halves x y) low_is high_is) there)
+        by_tree unknown never _ = absurd (none-ne-some (a, b) never)
+        by_tree (single _) never _ = absurd (none-ne-some (a, b) never)
+        by_tree (struct _ _) never _ = absurd (none-ne-some (a, b) never)
+
+    -- One that has the type that MIR names, so it isn't too large.
+    abbrev TypedHalves : Option Value → (high : Scalar) → Expression → Expression → Type 0
+    TypedHalves found high a b =
+        (found ≡ none)
+        ⊎ ((n : ℤ) × (found ≡ some (int (whole_type high) n))
+            × (fits (whole_type high) n ≡ true)
+            × Wide.Halved n (number_of a) (number_of b)
+            × (is_plain a ≡ true)
+            × (is_plain b ≡ true))
+
+    typed_halves : (high : Scalar) (source : Operand) (a b : Expression)
+        → IsHigh high
+        → Checker.read_halves types environment places high source ≡ some (a, b)
+        → TypedHalves (read_as context locals (Ty.int (whole_type high)) source) high a b
+    typed_halves high source a b is_high same =
+        settled is_high (halves_so high source a b is_high same)
+      where
+        settled : {any_high : Scalar}
+            → IsHigh any_high
+            → GivesHalves (read context locals source) any_high a b
+            → TypedHalves
+                (read_as context locals (Ty.int (whole_type any_high)) source)
+                any_high a b
+        settled _ (inl nothing_there) = inl (rw nothing_there refl)
+        settled without_sign (inr (n, is_read, halved, one, two)) =
+            by_test (fits u128 n) (λ fine. inr (n, rw (is_read, fine) refl, fine, halved, one, two))
+              λ wrong. inl (rw (is_read, wrong) refl)
+        settled with_sign (inr (n, is_read, halved, one, two)) =
+            by_test (fits i128 n) (λ fine. inr (n, rw (is_read, fine) refl, fine, halved, one, two))
+              λ wrong. inl (rw (is_read, wrong) refl)
+
+    -- An assignment that gives two halves.
+    gives_wide : {high : Scalar} (readable : ℕ → Bool) (value : Rvalue) (r : ℤ) (a b : Expression)
+        → IsHigh high
+        → run_rvalue x86_64 value (evaluate context locals value) ≡ pure (int (whole_type high) r)
+        → fits (whole_type high) r ≡ true
+        → certainty a ≡ every_bit
+        → certainty b ≡ every_bit
+        → Wide.Halved r (number_of a) (number_of b)
+        → Code.AllowedAll globals code bytes window readable a
+        → Code.AllowedAll globals code bytes window readable b
+        → Outcome readable value (halves (an_integer u64, a) (high, b))
+    gives_wide readable value r a b is_high runs fine sure_a sure_b (is_a, is_b) allowed_a
+          allowed_b =
+        by_high is_high runs fine
+      where
+        low : stands_for IsPublic globals code bytes window (an_integer u64) a (low_half r)
+        low =
+            subst⁻¹
+              (λ much.
+                Shows IsPublic globals code bytes window much (an_integer u64) (low_half r)
+                  (number_of a))
+              sure_a (pos (modulo r (2 ^ 64)), refl, low_fits r, is_a ∙ sym (mod-mod r))
+
+        by_high : {any_high : Scalar}
+            → IsHigh any_high
+            → run_rvalue x86_64 value (evaluate context locals value)
+              ≡ pure (int (whole_type any_high) r)
+            → fits (whole_type any_high) r ≡ true
+            → Outcome readable value (halves (an_integer u64, a) (any_high, b))
+        by_high without_sign ran small = inr (int u128 r, ran, (r, refl, low,
+              subst⁻¹
+                (λ much.
+                  Shows IsPublic globals code bytes window much (an_integer u64) (high_half r)
+                    (number_of b))
+                sure_b (floor_div r (2 ^ 64), refl, Wide.high_fits r small, is_b)),
+            (allowed_a, allowed_b))
+        by_high with_sign ran small = inr (int i128 r, ran, (r, refl, low,
+              subst⁻¹
+                (λ much.
+                  Shows IsPublic globals code bytes window much (an_integer i64)
+                    (int i64 (floor_div r (2 ^ 64))) (number_of b))
+                sure_b (floor_div r (2 ^ 64), refl, Wide.high_fits_signed r small, is_b)),
+            (allowed_a, allowed_b))
+
+    -- What a cast of these two types is.
+    abbrev IsCast :
+        (value : Rvalue) (convert : Ty → Value → Option Value) (from to : IntTy) → Operand → Type 0
+    IsCast value convert from to source =
+        run_rvalue x86_64 value (evaluate context locals value)
+        ≡ run_action (
+            bind (cast_by context locals convert (Ty.int from) (Ty.int to) source)
+              RattleDenotation.Context.gives)
+
+    abbrev own_type : Scalar → IntTy
+    own_type (an_integer i64) = i64
+    own_type _ = u64
+
+    -- The low half by itself, whether the cast may lose the high one or not.
+    lows_so :
+        (readable : ℕ → Bool) (value : Rvalue) (convert : Ty → Value → Option Value) (high : Scalar)
+        (source : Operand) (goal : Goal)
+        → Converts convert
+        → IsHigh high
+        → IsCast value convert (whole_type high) (own_type high) source
+        → Checker.low_of types environment places (own_type high) high source ≡ some goal
+        → GivesGoal readable value goal
+    lows_so readable value convert high source goal converts is_high is_cast same =
+        let ((a, b), is_read, is_goal) =
+          bind_found (Checker.read_halves types environment places high source)
+            (λ (pair : Expression × Expression).
+              Checker.gives_one types environment places (an_integer (own_type high)) pair.0)
+            same in
+        subst (GivesGoal readable value)
+          (some-injective (gives (single (an_integer (own_type high), a))) goal is_goal)
+          (by_high is_high is_cast (typed_halves high source a b is_high is_read))
+      where
+        by_high : {any_high : Scalar} {a b : Expression}
+            → IsHigh any_high
+            → IsCast value convert (whole_type any_high) (own_type any_high) source
+            → TypedHalves
+                (read_as context locals (Ty.int (whole_type any_high)) source)
+                any_high a b
+            → Outcome readable value (single (an_integer (own_type any_high), a))
+        by_high {a = a} without_sign cast (inl nothing_there) = inl (cast ∙ rw nothing_there refl)
+        by_high {a = a} without_sign cast (inr (n, is_read, _, halved, plain, _)) =
+            by_cast (converts.of_integer u64 u128 n)
           where
-            by_run :
-                (run_rvalue x86_64 value (evaluate context locals value) ≡ node fault)
-                  ⊎ (run_rvalue x86_64 value (evaluate context locals value) ≡ pure (low_half n))
-                → Outcome readable value (single (an_integer u64, it))
-            by_run (inl is_fault) = inl is_fault
-            by_run (inr is_pure) = inr (low_half n, is_pure,
-                subst
-                  (λ any_own. stands_for IsPublic globals code bytes window any_own it (low_half n))
-                  is_own is_low,
-                Code.plain_is_allowed globals code bytes window readable it plain)
-    takes_low _ _ _ unknown goal _ never _ = absurd (none-ne-some goal never)
-    takes_low _ _ _ (single _) goal _ never _ = absurd (none-ne-some goal never)
-    takes_low _ _ _ (struct _ _) goal _ never _ = absurd (none-ne-some goal never)
+            by_cast :
+                OrNone (convert (Ty.int u64) (int u128 n)) (some (int u64 (Operators.wrap u64 n)))
+                → Outcome readable value (single (an_integer u64, a))
+            by_cast (inl is_none) = inl (cast ∙ rw (is_read, is_none) refl)
+            by_cast (inr is_some) =
+                gives_so readable value (an_integer u64) a (int u64 (Operators.wrap u64 n))
+                  (cast ∙ rw (is_read, is_some) refl)
+                  (Code.plain_is_certain globals code bytes window a plain) (Operators.wrap u64 n,
+                    refl, Integers.wrapped_fits u64 n,
+                    halved.0 ∙ sym (Integers.wrapped_in_64 u64 n refl))
+                  (Code.plain_is_allowed globals code bytes window readable a plain)
+        by_high {a = a} with_sign cast (inl nothing_there) = inl (cast ∙ rw nothing_there refl)
+        by_high {a = a} with_sign cast (inr (n, is_read, _, halved, plain, _)) =
+            by_cast (converts.of_integer i64 i128 n)
+          where
+            by_cast :
+                OrNone (convert (Ty.int i64) (int i128 n)) (some (int i64 (Operators.wrap i64 n)))
+                → Outcome readable value (single (an_integer i64, a))
+            by_cast (inl is_none) = inl (cast ∙ rw (is_read, is_none) refl)
+            by_cast (inr is_some) =
+                gives_so readable value (an_integer i64) a (int i64 (Operators.wrap i64 n))
+                  (cast ∙ rw (is_read, is_some) refl)
+                  (Code.plain_is_certain globals code bytes window a plain) (Operators.wrap i64 n,
+                    refl, Integers.wrapped_fits i64 n,
+                    halved.0 ∙ sym (Integers.wrapped_in_64 i64 n refl))
+                  (Code.plain_is_allowed globals code bytes window readable a plain)
 
-    truncates_so : (source : Operand)
-        → TakesLow (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source) source
-    unfolding TakesLow
-    truncates_so source = (λ nothing_there. rw nothing_there refl,
-        λ n is_read.
-          by_test (fits u128 n)
-            (λ fine. inr (rw (is_read, fine) (ap (λ i. pure (int u64 i)) (Integers.low_half_is n))))
-            λ wrong. inl (rw (is_read, wrong) refl))
+    -- A `u128` as an `i128` has the same halves.
+    adds_sign :
+        (readable : ℕ → Bool) (value : Rvalue) (convert : Ty → Value → Option Value)
+        (source : Operand) (goal : Goal)
+        → Converts convert
+        → IsCast value convert u128 i128 source
+        → Checker.with_sign types environment places source ≡ some goal
+        → GivesGoal readable value goal
+    adds_sign readable value convert source goal converts is_cast same =
+        let ((a, b), is_read, is_goal) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) source)
+            (Checker.gives_halves types environment places (an_integer i64)) same in
+        subst (GivesGoal readable value)
+          (some-injective (gives (halves (an_integer u64, a) (an_integer i64, b))) goal is_goal)
+          (by_read a b (typed_halves (an_integer u64) source a b without_sign is_read))
+      where
+        by_read : (a b : Expression)
+            → TypedHalves (read_as context locals (Ty.int u128) source) (an_integer u64) a b
+            → Outcome readable value (halves (an_integer u64, a) (an_integer i64, b))
+        by_read _ _ (inl nothing_there) = inl (is_cast ∙ rw nothing_there refl)
+        by_read a b (inr (n, is_read, _, halved, one, two)) =
+            by_cast (converts.of_integer i128 u128 n)
+          where
+            by_cast :
+                OrNone
+                  (convert (Ty.int i128) (int u128 n))
+                  (some (int i128 (Operators.wrap i128 n)))
+                → Outcome readable value (halves (an_integer u64, a) (an_integer i64, b))
+            by_cast (inl is_none) = inl (is_cast ∙ rw (is_read, is_none) refl)
+            by_cast (inr is_some) =
+                gives_wide readable value (Operators.wrap i128 n) a b with_sign
+                  (is_cast ∙ rw (is_read, is_some) refl) (Integers.wrapped_fits i128 n)
+                  (Code.plain_is_certain globals code bytes window a one)
+                  (Code.plain_is_certain globals code bytes window b two)
+                  (Wide.same_halves n (Operators.wrap i128 n) (number_of a) (number_of b)
+                    (sym (Wide.wraps_signed n)) halved)
+                  (Code.plain_is_allowed globals code bytes window readable a one)
+                  (Code.plain_is_allowed globals code bytes window readable b two)
 
-    -- This one is undefined if the integer has a high half.
-    casts_low_so :
-        (source : Operand) → TakesLow (Syntax.cast (Ty.int u128) (Ty.int u64) source) source
-    unfolding TakesLow
-    casts_low_so source = (λ nothing_there. rw nothing_there refl,
-        λ n is_read.
-          by_test (fits u128 n)
-            (λ fine.
-              by_test (fits u64 n)
-                (λ small.
-                  let (_, is_low, _) = Integers.halves_of n small in
-                  inr (rw (is_read, fine, small) (ap (λ i. pure (int u64 i)) (sym is_low))))
-                λ large. inl (rw (is_read, fine, large) refl))
-            λ wrong. inl (rw (is_read, wrong) refl))
+    -- Which operation of MIR the checker takes for each of these.
+    asks_sum : Option Asked → Bool
+    asks_sum (some (calculates add)) = true
+    asks_sum _ = false
+
+    asks_product : Option Asked → Bool
+    asks_product (some (calculates mul_lo)) = true
+    asks_product _ = false
+
+    asks_left : Option Asked → Bool
+    asks_left (some shifts_left) = true
+    asks_left _ = false
+
+    asks_right : Option Asked → Bool
+    asks_right (some shifts_right) = true
+    asks_right _ = false
+
+    -- MIR's exact result, or it modulo 2 ^ 128, or none.
+    abbrev Keeps128 : Option Value → ℤ → Type 0
+    Keeps128 found exact =
+        (found ≡ none)
+        ⊎ ((r : ℤ) × (found ≡ some (int u128 r))
+            × (fits u128 r ≡ true)
+            × (modulo r (2 ^ 128) ≡ modulo exact (2 ^ 128)))
+
+    strictly : (n : ℤ) → Keeps128 (Operators.exact u128 n) n
+    strictly n =
+        by_test (fits u128 n) (λ fine. inr (n, rw fine refl, fine, refl))
+          λ large. inl (rw large refl)
+
+    wrapping_so : (n : ℤ) → Keeps128 (some (int u128 (Operators.wrap u128 n))) n
+    wrapping_so n = inr (Operators.wrap u128 n, refl, Integers.wrapped_fits u128 n, Wide.wraps n)
+
+    sum_of : (operator : Syntax.BinaryOp) (i j : ℤ)
+        → asked_by operator ≡ some (calculates add)
+        → Keeps128 (Operators.binary_value operator (int u128 i) (int u128 j)) (i +ℤ j)
+    unfolding asks_sum
+    sum_of (Syntax.add strict) i j _ = strictly (i +ℤ j)
+    sum_of (Syntax.add Syntax.wrapping) i j _ = wrapping_so (i +ℤ j)
+    sum_of (Syntax.sub strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of (Syntax.mul strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of (Syntax.div strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of (Syntax.rem strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of (Syntax.shl strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of (Syntax.shr strict) _ _ same = absurd (false≢true (ap asks_sum same))
+    sum_of _ _ _ same = absurd (false≢true (ap asks_sum same))
+
+    product_of : (operator : Syntax.BinaryOp) (i j : ℤ)
+        → asked_by operator ≡ some (calculates mul_lo)
+        → Keeps128 (Operators.binary_value operator (int u128 i) (int u128 j)) (i *ℤ j)
+    unfolding asks_product
+    product_of (Syntax.mul strict) i j _ = strictly (i *ℤ j)
+    product_of (Syntax.mul Syntax.wrapping) i j _ = wrapping_so (i *ℤ j)
+    product_of (Syntax.add strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of (Syntax.sub strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of (Syntax.div strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of (Syntax.rem strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of (Syntax.shl strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of (Syntax.shr strict) _ _ same = absurd (false≢true (ap asks_product same))
+    product_of _ _ _ same = absurd (false≢true (ap asks_product same))
+
+    -- A shift by 128 or more, or by a negative number, is undefined.
+    abbrev Shifted : Option Value → (type : IntTy) (by : ℤ) → (ℕ → ℤ) → Type 0
+    Shifted found type by result =
+        (found ≡ none) ⊎ ((m : ℕ) × (by ≡ pos m) × (m < 128) × (found ≡ some (int type (result m))))
+
+    left_of : (operator : Syntax.BinaryOp) (i : ℤ) (other : IntTy) (by : ℤ)
+        → asked_by operator ≡ some shifts_left
+        → Shifted
+            (Operators.binary_value operator (int u128 i) (int other by))
+            u128 by
+            λ m. Operators.wrap u128 (i *ℤ pos (2 ^ m))
+    unfolding asks_left
+    left_of (Syntax.shl strict) i _ (pos m) _ =
+        by_test (ltb m 128) (λ less. inr (m, refl, grind only less, rw less refl))
+          λ more. inl (rw more refl)
+    left_of (Syntax.shl strict) _ _ (negsuc _) _ = inl refl
+    left_of (Syntax.add strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of (Syntax.sub strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of (Syntax.mul strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of (Syntax.div strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of (Syntax.rem strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of (Syntax.shr strict) _ _ _ same = absurd (false≢true (ap asks_left same))
+    left_of _ _ _ _ same = absurd (false≢true (ap asks_left same))
+
+    right_of : (operator : Syntax.BinaryOp) (i : ℤ) (other : IntTy) (by : ℤ)
+        → asked_by operator ≡ some shifts_right
+        → Shifted
+            (Operators.binary_value operator (int u128 i) (int other by))
+            u128 by
+            (λ m. floor_div i (2 ^ m))
+          × Shifted
+              (Operators.binary_value operator (int i128 i) (int other by))
+              i128 by
+              λ m. floor_div i (2 ^ m)
+    unfolding asks_right
+    right_of (Syntax.shr strict) i _ (pos m) _ =
+        by_test (ltb m 128)
+          (λ less. (inr (m, refl, grind only less, rw less refl),
+            inr (m, refl, grind only less, rw less refl)))
+          λ more. (inl (rw more refl), inl (rw more refl))
+    right_of (Syntax.shr strict) _ _ (negsuc _) _ = (inl refl, inl refl)
+    right_of (Syntax.add strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of (Syntax.sub strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of (Syntax.mul strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of (Syntax.div strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of (Syntax.rem strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of (Syntax.shl strict) _ _ _ same = absurd (false≢true (ap asks_right same))
+    right_of _ _ _ _ same = absurd (false≢true (ap asks_right same))
+
+    -- MIR's assignment, once its operation has a value or none.
+    binary_faults : (operator : Syntax.BinaryOp) (own : Ty) (left right : Operand) (one two : Value)
+        → read_as context locals own left ≡ some one
+        → read context locals right ≡ some two
+        → Operators.binary_value operator one two ≡ none
+        → run_rvalue x86_64
+            (Syntax.binary operator own left right)
+            (evaluate context locals (Syntax.binary operator own left right))
+          ≡ node fault
+    binary_faults operator own left right one two is_one is_two is_none =
+        rw (is_one, is_two, is_none) refl
+
+    binary_runs :
+        (operator : Syntax.BinaryOp) (asked : Asked) (own : Ty) (left right : Operand)
+        (one two result : Value)
+        → asked_by operator ≡ some asked
+        → read_as context locals own left ≡ some one
+        → read context locals right ≡ some two
+        → Operators.binary_value operator one two ≡ some result
+        → run_rvalue x86_64
+            (Syntax.binary operator own left right)
+            (evaluate context locals (Syntax.binary operator own left right))
+          ≡ pure result
+    binary_runs operator asked own left right one two result is_asked is_one is_two is_some =
+        rw (is_one, is_two, is_some) (ap run_action (plain_mode operator asked result is_asked))
+
+    binary_faults_left : (operator : Syntax.BinaryOp) (own : Ty) (left right : Operand)
+        → read_as context locals own left ≡ none
+        → run_rvalue x86_64
+            (Syntax.binary operator own left right)
+            (evaluate context locals (Syntax.binary operator own left right))
+          ≡ node fault
+    binary_faults_left operator own left right is_none = rw is_none refl
+
+    binary_faults_right :
+        (operator : Syntax.BinaryOp) (own : Ty) (left right : Operand) (one : Value)
+        → read_as context locals own left ≡ some one
+        → read context locals right ≡ none
+        → run_rvalue x86_64
+            (Syntax.binary operator own left right)
+            (evaluate context locals (Syntax.binary operator own left right))
+          ≡ node fault
+    binary_faults_right operator own left right one is_one is_none = rw (is_one, is_none) refl
+
+    -- What an amount that is below 128 has in its 32 bits.
+    same_amount : (m k : ℕ) → m < 128 → k ≡ modulo (pos m) (2 ^ 32) → k ≡ m
+    same_amount m k small same = same ∙ mod-eq_of_lt omega
+
+    mod _ (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (left right : Operand) where
+      wide_sums : (a b c d : Expression)
+          → asked_by operator ≡ some (calculates add)
+          → TypedHalves (read_as context locals (Ty.int u128) left) (an_integer u64) a b
+          → GivesHalves (read context locals right) (an_integer u64) c d
+          → let sum = Checker.wide_sum a b c d in
+            Outcome readable
+              (Syntax.binary operator (Ty.int u128) left right)
+              (halves (an_integer u64, sum.0) (an_integer u64, sum.1))
+      wide_sums _ _ _ _ _ (inl no_left) _ =
+          inl (binary_faults_left operator (Ty.int u128) left right no_left)
+      wide_sums _ _ _ _ _ (inr (i, is_left, _, _, _, _)) (inl no_right) =
+          inl (binary_faults_right operator (Ty.int u128) left right (int u128 i) is_left no_right)
+      wide_sums a b c d is_asked (inr (i, is_left, _, one, plain_a, _))
+            (inr (j, is_right, two, _, _)) =
+          elim (sum_of operator i j is_asked) [
+            | inl is_none ↦ inl (
+                binary_faults operator (Ty.int u128) left right (int u128 i) (int u128 j) is_left
+                  is_right is_none)
+            | inr (r, is_some, fine, same) ↦
+                gives_wide readable (Syntax.binary operator (Ty.int u128) left right) r
+                  (Checker.wide_sum a b c d).0 (Checker.wide_sum a b c d).1 without_sign
+                  (binary_runs operator (calculates add) (Ty.int u128) left right (int u128 i)
+                    (int u128 j) (int u128 r) is_asked is_left is_right is_some)
+                  fine refl refl
+                  (Wide.sums i j r (number_of a) (number_of b) (number_of c) (number_of d) one two
+                    same)
+                  (tt, Code.plain_is_allowed globals code bytes window readable a plain_a) tt
+          ]
+
+      wide_products : (a b c d : Expression)
+          → asked_by operator ≡ some (calculates mul_lo)
+          → TypedHalves (read_as context locals (Ty.int u128) left) (an_integer u64) a b
+          → GivesHalves (read context locals right) (an_integer u64) c d
+          → let product = Checker.wide_product a b c d in
+            Outcome readable
+              (Syntax.binary operator (Ty.int u128) left right)
+              (halves (an_integer u64, product.0) (an_integer u64, product.1))
+      wide_products _ _ _ _ _ (inl no_left) _ =
+          inl (binary_faults_left operator (Ty.int u128) left right no_left)
+      wide_products _ _ _ _ _ (inr (i, is_left, _, _, _, _)) (inl no_right) =
+          inl (binary_faults_right operator (Ty.int u128) left right (int u128 i) is_left no_right)
+      wide_products a b c d is_asked (inr (i, is_left, _, one, plain_a, plain_b))
+            (inr (j, is_right, two, _, _)) =
+          elim (product_of operator i j is_asked) [
+            | inl is_none ↦ inl (
+                binary_faults operator (Ty.int u128) left right (int u128 i) (int u128 j) is_left
+                  is_right is_none)
+            | inr (r, is_some, fine, same) ↦
+                gives_wide readable (Syntax.binary operator (Ty.int u128) left right) r
+                  (Checker.wide_product a b c d).0 (Checker.wide_product a b c d).1 without_sign
+                  (binary_runs operator (calculates mul_lo) (Ty.int u128) left right (int u128 i)
+                    (int u128 j) (int u128 r) is_asked is_left is_right is_some)
+                  fine refl refl
+                  (Wide.products i j r (number_of a) (number_of b) (number_of c) (number_of d) one
+                    two same)
+                  (tt, Code.plain_is_allowed globals code bytes window readable a plain_a)
+                  (tt, (tt, Code.plain_is_allowed globals code bytes window readable b plain_b))
+          ]
+
+      wide_lefts : (a b amount : Expression)
+          → asked_by operator ≡ some shifts_left
+          → TypedHalves (read_as context locals (Ty.int u128) left) (an_integer u64) a b
+          → Amount right amount
+          → let shifted = Checker.wide_left a b amount in
+            Outcome readable
+              (Syntax.binary operator (Ty.int u128) left right)
+              (halves (an_integer u64, shifted.0) (an_integer u64, shifted.1))
+      wide_lefts _ _ _ _ (inl no_left) _ =
+          inl (binary_faults_left operator (Ty.int u128) left right no_left)
+      wide_lefts _ _ _ _ (inr (i, is_left, _, _, _, _)) (inl no_right) =
+          inl (binary_faults_right operator (Ty.int u128) left right (int u128 i) is_left no_right)
+      wide_lefts a b amount is_asked (inr (i, is_left, _, one, plain_a, plain_b))
+            (inr (other, by, is_right, is_amount)) =
+          elim (left_of operator i other by is_asked) [
+            | inl is_none ↦ inl (
+                binary_faults operator (Ty.int u128) left right (int u128 i) (int other by) is_left
+                  is_right is_none)
+            | inr (m, is_m, small, is_some) ↦
+                let exact = i *ℤ pos (2 ^ m) in
+                let r = Operators.wrap u128 exact in
+                let shifted = Checker.wide_left a b amount in
+                let same_m =
+                  same_amount m (number_of amount) small
+                    (is_amount ∙ ap (λ n. modulo n (2 ^ 32)) is_m) in
+                gives_wide readable (Syntax.binary operator (Ty.int u128) left right) r shifted.0
+                  shifted.1 without_sign
+                  (binary_runs operator shifts_left (Ty.int u128) left right (int u128 i)
+                    (int other by) (int u128 r) is_asked is_left is_right is_some)
+                  (Integers.wrapped_fits u128 exact) refl refl
+                  (Wide.shifts_left i r (number_of a) (number_of b) (number_of amount) one
+                    (subst (λ k. k < 128) (sym same_m) small)
+                    (Wide.wraps exact ∙ ap (λ k. modulo (i *ℤ pos (2 ^ k)) (2 ^ 128)) (sym same_m)))
+                  (tt, Code.plain_is_allowed globals code bytes window readable a plain_a) (tt, (tt,
+                    (tt, Code.plain_is_allowed globals code bytes window readable b plain_b)))
+          ]
+
+      wide_rights : (a b amount : Expression)
+          → asked_by operator ≡ some shifts_right
+          → TypedHalves (read_as context locals (Ty.int u128) left) (an_integer u64) a b
+          → Amount right amount
+          → let shifted = Checker.wide_right a b amount in
+            Outcome readable
+              (Syntax.binary operator (Ty.int u128) left right)
+              (halves (an_integer u64, shifted.0) (an_integer u64, shifted.1))
+      wide_rights _ _ _ _ (inl no_left) _ =
+          inl (binary_faults_left operator (Ty.int u128) left right no_left)
+      wide_rights _ _ _ _ (inr (i, is_left, _, _, _, _)) (inl no_right) =
+          inl (binary_faults_right operator (Ty.int u128) left right (int u128 i) is_left no_right)
+      wide_rights a b amount is_asked (inr (i, is_left, fine, one, plain_a, plain_b))
+            (inr (other, by, is_right, is_amount)) =
+          elim ((right_of operator i other by is_asked).0) [
+            | inl is_none ↦ inl (
+                binary_faults operator (Ty.int u128) left right (int u128 i) (int other by) is_left
+                  is_right is_none)
+            | inr (m, is_m, small, is_some) ↦
+                let r = floor_div i (2 ^ m) in
+                let shifted = Checker.wide_right a b amount in
+                let same_m =
+                  same_amount m (number_of amount) small
+                    (is_amount ∙ ap (λ n. modulo n (2 ^ 32)) is_m) in
+                gives_wide readable (Syntax.binary operator (Ty.int u128) left right) r shifted.0
+                  shifted.1 without_sign
+                  (binary_runs operator shifts_right (Ty.int u128) left right (int u128 i)
+                    (int other by) (int u128 r) is_asked is_left is_right is_some)
+                  (Integers.divided_fits u128 i (2 ^ m) fine) refl refl
+                  (subst
+                    (λ k.
+                      Wide.Halved (floor_div i (2 ^ k)) (number_of shifted.0) (number_of shifted.1))
+                    same_m
+                    (Wide.shifts_right i (number_of a) (number_of b) (number_of amount) fine one
+                      (subst (λ k. k < 128) (sym same_m) small)))
+                  (tt, (tt, (tt,
+                    Code.plain_is_allowed globals code bytes window readable a plain_a)))
+                  (tt, Code.plain_is_allowed globals code bytes window readable b plain_b)
+          ]
+
+      signed_rights : (a b amount : Expression)
+          → asked_by operator ≡ some shifts_right
+          → TypedHalves (read_as context locals (Ty.int i128) left) (an_integer i64) a b
+          → Amount right amount
+          → let shifted = Checker.signed_right a b amount in
+            Outcome readable
+              (Syntax.binary operator (Ty.int i128) left right)
+              (halves (an_integer u64, shifted.0) (an_integer i64, shifted.1))
+      signed_rights _ _ _ _ (inl no_left) _ =
+          inl (binary_faults_left operator (Ty.int i128) left right no_left)
+      signed_rights _ _ _ _ (inr (i, is_left, _, _, _, _)) (inl no_right) =
+          inl (binary_faults_right operator (Ty.int i128) left right (int i128 i) is_left no_right)
+      signed_rights a b amount is_asked (inr (i, is_left, fine, one, plain_a, plain_b))
+            (inr (other, by, is_right, is_amount)) =
+          elim ((right_of operator i other by is_asked).1) [
+            | inl is_none ↦ inl (
+                binary_faults operator (Ty.int i128) left right (int i128 i) (int other by) is_left
+                  is_right is_none)
+            | inr (m, is_m, small, is_some) ↦
+                let r = floor_div i (2 ^ m) in
+                let shifted = Checker.signed_right a b amount in
+                let same_m =
+                  same_amount m (number_of amount) small
+                    (is_amount ∙ ap (λ n. modulo n (2 ^ 32)) is_m) in
+                gives_wide readable (Syntax.binary operator (Ty.int i128) left right) r shifted.0
+                  shifted.1 with_sign
+                  (binary_runs operator shifts_right (Ty.int i128) left right (int i128 i)
+                    (int other by) (int i128 r) is_asked is_left is_right is_some)
+                  (Integers.divided_fits i128 i (2 ^ m) fine) refl refl
+                  (subst
+                    (λ k.
+                      Wide.Halved (floor_div i (2 ^ k)) (number_of shifted.0) (number_of shifted.1))
+                    same_m
+                    (Wide.shifts_right_signed i (number_of a) (number_of b) (number_of amount)
+                      (Wide.high_fits_signed i fine) one (subst (λ k. k < 128) (sym same_m) small)))
+                  tt (tt, Code.plain_is_allowed globals code bytes window readable b plain_b)
+          ]
+
+    names_wide : (own : Ty) (high : Scalar)
+        → high_type own ≡ some high
+        → IsHigh high × (own ≡ Ty.int (whole_type high))
+    names_wide (Ty.int u128) high same =
+        subst (λ any. IsHigh any × (Ty.int u128 ≡ Ty.int (whole_type any)))
+          (some-injective (an_integer u64) high same) (without_sign, refl)
+    names_wide (Ty.int i128) high same =
+        subst (λ any. IsHigh any × (Ty.int i128 ≡ Ty.int (whole_type any)))
+          (some-injective (an_integer i64) high same) (with_sign, refl)
+    names_wide _ high never = absurd (none-ne-some high never)
+
+    wide_binaries :
+        {high : Scalar} (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (asked : Asked)
+        (left right : Operand) (goal : Goal)
+        → IsHigh high
+        → asked_by operator ≡ some asked
+        → Checker.wide_binary types environment places high asked left right ≡ some goal
+        → GivesGoal readable (Syntax.binary operator (Ty.int (whole_type high)) left right) goal
+    wide_binaries readable operator (calculates add) left right goal without_sign is_asked same =
+        let ((a, b), is_first, more) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) left) _ same in
+        let ((c, d), is_second, is_goal) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) right)
+            (λ (pair : Expression × Expression).
+              Checker.gives_halves types environment places (an_integer u64)
+                (Checker.wide_sum a b pair.0 pair.1))
+            more in
+        subst (GivesGoal readable (Syntax.binary operator (Ty.int u128) left right))
+          (some-injective _ goal is_goal)
+          (wide_sums readable operator left right a b c d is_asked
+            (typed_halves (an_integer u64) left a b without_sign is_first)
+            (halves_so (an_integer u64) right c d without_sign is_second))
+    wide_binaries readable operator (calculates mul_lo) left right goal without_sign is_asked same =
+        let ((a, b), is_first, more) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) left) _ same in
+        let ((c, d), is_second, is_goal) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) right)
+            (λ (pair : Expression × Expression).
+              Checker.gives_halves types environment places (an_integer u64)
+                (Checker.wide_product a b pair.0 pair.1))
+            more in
+        subst (GivesGoal readable (Syntax.binary operator (Ty.int u128) left right))
+          (some-injective _ goal is_goal)
+          (wide_products readable operator left right a b c d is_asked
+            (typed_halves (an_integer u64) left a b without_sign is_first)
+            (halves_so (an_integer u64) right c d without_sign is_second))
+    wide_binaries readable operator shifts_left left right goal without_sign is_asked same =
+        let ((a, b), is_first, more) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) left) _ same in
+        let (amount, is_amount, is_goal) =
+          bind_found (Checker.read_amount types environment places right)
+            (λ (it : Expression).
+              Checker.gives_halves types environment places (an_integer u64)
+                (Checker.wide_left a b it))
+            more in
+        subst (GivesGoal readable (Syntax.binary operator (Ty.int u128) left right))
+          (some-injective _ goal is_goal)
+          (wide_lefts readable operator left right a b amount is_asked
+            (typed_halves (an_integer u64) left a b without_sign is_first)
+            (amount_so right amount is_amount))
+    wide_binaries readable operator shifts_right left right goal without_sign is_asked same =
+        let ((a, b), is_first, more) =
+          bind_found (Checker.read_halves types environment places (an_integer u64) left) _ same in
+        let (amount, is_amount, is_goal) =
+          bind_found (Checker.read_amount types environment places right)
+            (λ (it : Expression).
+              Checker.gives_halves types environment places (an_integer u64)
+                (Checker.wide_right a b it))
+            more in
+        subst (GivesGoal readable (Syntax.binary operator (Ty.int u128) left right))
+          (some-injective _ goal is_goal)
+          (wide_rights readable operator left right a b amount is_asked
+            (typed_halves (an_integer u64) left a b without_sign is_first)
+            (amount_so right amount is_amount))
+    wide_binaries readable operator shifts_right left right goal with_sign is_asked same =
+        let ((a, b), is_first, more) =
+          bind_found (Checker.read_halves types environment places (an_integer i64) left) _ same in
+        let (amount, is_amount, is_goal) =
+          bind_found (Checker.read_amount types environment places right)
+            (λ (it : Expression).
+              Checker.gives_halves types environment places (an_integer i64)
+                (Checker.signed_right a b it))
+            more in
+        subst (GivesGoal readable (Syntax.binary operator (Ty.int i128) left right))
+          (some-injective _ goal is_goal)
+          (signed_rights readable operator left right a b amount is_asked
+            (typed_halves (an_integer i64) left a b with_sign is_first)
+            (amount_so right amount is_amount))
+    wide_binaries _ _ _ _ _ goal without_sign _ never = absurd (none-ne-some goal never)
+    wide_binaries _ _ _ _ _ goal with_sign _ never = absurd (none-ne-some goal never)
 
     -- ## Floats
 
@@ -2643,6 +3314,57 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (same_is Checker.compare_types from one first,
           same_is Checker.compare_types to other second)
 
+    -- Either cast of integers, by the types that it names.
+    by_cast :
+        (readable : ℕ → Bool) (made : Ty → Ty → Operand → Rvalue)
+        (convert : Ty → Value → Option Value) (from to : Ty) (source : Operand) (goal : Goal)
+        → Converts convert
+        → ((one other : Ty)
+            → run_rvalue x86_64
+                (made one other source)
+                (evaluate context locals (made one other source))
+              ≡ run_action (
+                  bind
+                    (cast_by context locals convert one other source)
+                    RattleDenotation.Context.gives))
+        → Checker.cast_any types environment places from to source ≡ some goal
+        → Does readable (made from to source) goal
+    by_cast readable made convert from to source goal converts is_cast same =
+        let named : (one other : Ty)
+            → are_types from one to other ≡ true
+            → GivesGoal readable (made one other source) goal
+            → Does readable (made from to source) goal =
+          λ one other alike given.
+            let (is_from, is_to) = types_are from one to other alike in
+            as_types readable made from to source goal is_from is_to
+              (given_goal readable (made one other source) goal given) in
+        by_test (are_types from (Ty.int u64) to (Ty.int u128))
+          (λ one. named (Ty.int u64) (Ty.int u128) one (
+            widening readable (made (Ty.int u64) (Ty.int u128) source) convert source goal converts
+              (is_cast (Ty.int u64) (Ty.int u128)) (rw one at same)))
+          λ not_one.
+            by_test (are_types from (Ty.int u128) to (Ty.int u64))
+              (λ two. named (Ty.int u128) (Ty.int u64) two (
+                lows_so readable (made (Ty.int u128) (Ty.int u64) source) convert (an_integer u64)
+                  source goal converts without_sign (is_cast (Ty.int u128) (Ty.int u64))
+                  (rw (not_one, two) at same)))
+              λ not_two.
+                by_test (are_types from (Ty.int u128) to (Ty.int i128))
+                  (λ three. named (Ty.int u128) (Ty.int i128) three (
+                    adds_sign readable (made (Ty.int u128) (Ty.int i128) source) convert source goal
+                      converts (is_cast (Ty.int u128) (Ty.int i128))
+                      (rw (not_one, not_two, three) at same)))
+                  λ not_three.
+                    by_test (are_types from (Ty.int i128) to (Ty.int i64))
+                      (λ four. named (Ty.int i128) (Ty.int i64) four (
+                        lows_so readable (made (Ty.int i128) (Ty.int i64) source) convert
+                          (an_integer i64) source goal converts with_sign
+                          (is_cast (Ty.int i128) (Ty.int i64))
+                          (rw (not_one, not_two, not_three, four) at same)))
+                      λ others. given_goal readable (made from to source) goal (
+                        casts_so readable (made from to source) convert from to source goal converts
+                          (is_cast from to) (rw (not_one, not_two, not_three, others) at same))
+
     -- The checker's goal is what the assignment does.
     pub goal_so : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
         → Checker.goal_of types environment places tables value ≡ some goal
@@ -2666,54 +3388,12 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (some-injective (gives it) goal is_goal)
             (extracts readable source variant index tree it is_field (read_so source)))
     goal_so readable (Syntax.cast from to source) goal same = (λ _. refl,
-        by_test (are_types from (Ty.int u64) to (Ty.int u128))
-          (λ alike.
-            let (is_from, is_to) = types_are from (Ty.int u64) to (Ty.int u128) alike in
-            as_types readable Syntax.cast from to source goal is_from is_to (
-              given_goal readable (Syntax.cast (Ty.int u64) (Ty.int u128) source) goal (
-                widening readable (Syntax.cast (Ty.int u64) (Ty.int u128) source)
-                  Operators.cast_value source goal plain_casts refl (rw alike at same))))
-          λ no_widening.
-            by_test (are_types from (Ty.int u128) to (Ty.int u64))
-              (λ alike.
-                let (is_from, is_to) = types_are from (Ty.int u128) to (Ty.int u64) alike in
-                as_types readable Syntax.cast from to source goal is_from is_to (
-                  given_goal readable (Syntax.cast (Ty.int u128) (Ty.int u64) source) goal (
-                    takes_low readable (Syntax.cast (Ty.int u128) (Ty.int u64) source) source
-                      (Checker.read types environment places source) goal (casts_low_so source)
-                      (rw (no_widening, alike) at same) (read_so source))))
-              λ others. given_goal readable (Syntax.cast from to source) goal (
-                casts_so readable (Syntax.cast from to source) Operators.cast_value from to source
-                  goal plain_casts refl (rw (no_widening, others) at same)))
+        by_cast readable Syntax.cast Operators.cast_value from to source goal plain_casts
+          (λ _ _. refl) same)
     goal_so readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source) goal same =
         (λ _. refl,
-          by_test (are_types (Ty.int from) (Ty.int u64) (Ty.int to) (Ty.int u128))
-            (λ alike.
-              let (is_from, is_to) =
-                types_are (Ty.int from) (Ty.int u64) (Ty.int to) (Ty.int u128) alike in
-              as_types readable Syntax.truncating_cast (Ty.int from) (Ty.int to) source goal is_from
-                is_to
-                (given_goal readable (Syntax.truncating_cast (Ty.int u64) (Ty.int u128) source) goal
-                  (widening readable (Syntax.truncating_cast (Ty.int u64) (Ty.int u128) source)
-                    Operators.truncated_value source goal truncating_casts refl
-                    (rw alike at same))))
-            λ no_widening.
-              by_test (are_types (Ty.int from) (Ty.int u128) (Ty.int to) (Ty.int u64))
-                (λ alike.
-                  let (is_from, is_to) =
-                    types_are (Ty.int from) (Ty.int u128) (Ty.int to) (Ty.int u64) alike in
-                  as_types readable Syntax.truncating_cast (Ty.int from) (Ty.int to) source goal
-                    is_from is_to
-                    (given_goal readable (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source)
-                      goal
-                      (takes_low readable (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source)
-                        source (Checker.read types environment places source) goal
-                        (truncates_so source) (rw (no_widening, alike) at same) (read_so source))))
-                λ others.
-                  given_goal readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source) goal
-                    (casts_so readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source)
-                      Operators.truncated_value (Ty.int from) (Ty.int to) source goal
-                      truncating_casts refl (rw (no_widening, others) at same)))
+          by_cast readable Syntax.truncating_cast Operators.truncated_value (Ty.int from)
+            (Ty.int to) source goal truncating_casts (λ _ _. refl) same)
     goal_so readable (Syntax.truncating_cast Ty.bool (Ty.int to) source) goal same =
         let value = Syntax.truncating_cast Ty.bool (Ty.int to) source in
         (λ _. refl,
@@ -2738,7 +3418,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         by_type (some type) is_goal = unaries readable own type operator source goal is_goal
         by_type none never = absurd (none-ne-some goal never)
     goal_so readable (Syntax.binary operator own left right) goal same =
-        (λ _. refl, by_type (scalar_type own) refl same)
+        (λ _. refl, by_width (high_type own) refl same)
       where
         by_type : (found : Option Scalar)
             → scalar_type own ≡ found
@@ -2747,6 +3427,34 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         by_type (some type) is_type is_goal =
             binaries readable own type operator left right goal (resolves own type is_type) is_goal
         by_type none _ never = absurd (none-ne-some goal never)
+
+        by_high : {any_high : Scalar} (asked : Asked)
+            → asked_by operator ≡ some asked
+            → IsHigh any_high × (own ≡ Ty.int (whole_type any_high))
+            → Checker.wide_binary types environment places any_high asked left right ≡ some goal
+            → Does readable (Syntax.binary operator own left right) goal
+        by_high {any_high} asked is_asked (is_high, is_own) is_goal =
+            subst⁻¹ (λ any. Does readable (Syntax.binary operator any left right) goal) is_own
+              (given_goal readable
+                (Syntax.binary operator (Ty.int (whole_type any_high)) left right) goal
+                (wide_binaries readable operator asked left right goal is_high is_asked is_goal))
+
+        by_width : (found : Option Scalar)
+            → high_type own ≡ found
+            → (elim found [
+              | some high ↦
+                  bind
+                    (asked_by operator)
+                    λ asked. Checker.wide_binary types environment places high asked left right
+              | none ↦
+                  Checker.binary_of types environment places (scalar_type own) operator left right
+            ])
+              ≡ some goal
+            → Does readable (Syntax.binary operator own left right) goal
+        by_width (some high) is_high is_goal =
+            let (asked, is_asked, more) = bind_found (asked_by operator) _ is_goal in
+            by_high asked is_asked (names_wide own high is_high) more
+        by_width none _ is_goal = by_type (scalar_type own) refl is_goal
     goal_so readable (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend) goal
           same =
         let (a, is_left, one) =
