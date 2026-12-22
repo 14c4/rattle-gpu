@@ -1,0 +1,62 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+
+.func (.param .b32 retval) f_integers__mask_0(.param .b64 p0, .param .b32 p1);
+
+// integers::mask
+.func (.param .b32 retval) f_integers__mask_0(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    ld.u32 %r3, [%rd1];
+    mov.b32 %r5, 0x0000ffff;
+    and.b32 %r6, %r3, %r5;
+    mov.b32 %r2, %r6;
+    xor.b32 %r7, %r2, %r0;
+    mov.b32 %r1, %r7;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry mask(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 4, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b32 ret;
+    call (ret), f_integers__mask_0, (a0, a1);
+    ld.param.b32 %r6, [ret];
+    st.global.u32 [%rd4], %r6;
+    }
+$DONE:
+    ret;
+}

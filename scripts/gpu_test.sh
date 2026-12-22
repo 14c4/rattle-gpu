@@ -66,6 +66,11 @@ for ptx in golden/kernels/*.ptx; do
   one "$name" "$ptx" "$name" "golden/kernels/$name.dump"
 done
 keep=1
+# Functions with a proof from MIR to PTX (refinement/), which assumes that a GPU does what its model says.
+for ptx in golden/proved/*.ptx; do
+  name=$(basename "$ptx" .ptx)
+  one "$name, proved" "$ptx" "$name" "golden/proved/$name.dump"
+done
 one "a kernel that panics" golden/panics/index_out_of_bounds.ptx index_out_of_bounds golden/panics/index_out_of_bounds.dump
 one "a write to the context" golden/panics/write_cell.ptx write_cell golden/panics/write_cell.dump
 one "filter 64x48" golden/filter/filter.ptx filter golden/filter/filter_64x48.dump

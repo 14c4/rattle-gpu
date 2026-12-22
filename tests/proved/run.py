@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves kernels/double, and the ray tracer's pixel kernel in a program of its own, by way of scripts/prove.py. Then:
-  - rattle-ptx compiles both from the verdicts' MIR
+Proves kernels/double and kernels/integers, and the ray tracer's pixel kernel in a program of its own, by way of
+scripts/prove.py. Then:
+  - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
-  - `double`'s PTX is simulated, and has to give context * index
+  - rattle-ptx writes a proof for each small kernel, which tests/refinement/run.py checks. The small kernels' PTX is
+    assembled and simulated, and has to give the CPU's bytes for 1,024 indices. Both have to be what golden/proved holds for the GPU
+    (scripts/gpu_test.sh)
   - with a wrong body or a false clause, neither may get a verdict
   - rattle-ptx has to refuse a crate's unproved MIR in place of a verdict's
 
-usage: run.py PIXEL.ptx OUT_DIR        (after scripts/make_kernel.sh; about a minute)
+usage: run.py PIXEL.ptx OUT_DIR [--update-golden]        (after scripts/make_kernel.sh; about a minute)
 
 Needs scripts/setup.sh's environment, and build/rattle-ptx (or RATTLE_PTX).
 """
@@ -16,7 +19,6 @@ import concurrent.futures
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 
@@ -26,6 +28,66 @@ import ptxsim
 
 upstream = os.path.join(os.environ.get("RATTLE_SRC", os.path.expanduser("~/rattle-gpu-env/rattle/rattle")), "examples", "ray_tracer")
 rattle_ptx = os.environ.get("RATTLE_PTX", os.path.join(root, "build", "rattle-ptx"))
+
+
+LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
+# Kernels whose PTX gets a proof (tests/refinement): the crate, and for each kernel its result and a context, whose type
+# and fields come first. They are for golden/proved.
+SMALL = {
+    "double": {"double": ("u64", "u32", ["0xfffffffe_u32"])},
+    "integers": {
+        "add": ("u64", "u32", ["0xffffffff_u32"]),
+        "shift": ("u32", "u32", ["0x89abcdef_u32"]),
+        "line": ("u64", "Line { slope, start }", ["0xfffffffd_u32", "0x80000001_u32"]),
+        "mask": ("u32", "u32", ["0xfedcba98_u32"]),
+        "half": ("u64", "u64", ["0xfffffffffffffc03_u64"]),
+    },
+}
+COUNT = 1024
+
+
+def dump_program(kernels):
+    """A `main` that prints a dump (tools/ptxsim.py, class Dump) of what this machine gives for each kernel."""
+    text = "fn main() {\n"
+    for name, (result, kind, fields) in kernels.items():
+        names = kind[kind.index("{") + 1:-1].split(",") if "{" in kind else ["context"]
+        size = sum(int(field[-2:]) // 8 for field in fields)
+        text += "    {\n"
+        for field, value in zip(names, fields):
+            text += f"        let {field.strip()} = {value};\n"
+        text += f'        print!("kernel {name} {COUNT} {result}\\ncontext 10000 {size}\\n");\n'
+        for field in names:
+            text += f'        for byte in {field.strip()}.to_le_bytes() {{\n            print!("{{:02x}}", byte);\n        }}\n'
+        if "{" in kind:
+            text += f"        let context = {kind};\n"
+        text += f"""        print!("\\nresults ");
+        for index in 0..{COUNT} {{
+            for byte in {name}(&context, index).to_le_bytes() {{
+                print!("{{:02x}}", byte);
+            }}
+        }}
+        println!();
+    }}
+"""
+    return text + "}\n"
+
+
+def on_cpu(crate, folder):
+    """Each kernel's dump, from this machine: the crate with another `main`."""
+    shutil.copytree(f"{root}/kernels/{crate}", folder)
+    path = f"{folder}/src/main.rt"
+    text = open(path).read()
+    with open(path, "w") as file:
+        file.write(text[:text.index("fn main()")] + dump_program(SMALL[crate]))
+    home = os.environ.get("RATTLE_HOME", os.path.expanduser("~/.rattle"))
+    library = [f"{c}={home}/lib/{c}.rti" for c in LIBRARIES]
+    built = subprocess.run([f"{home}/bin/rattle", "build", "--unproved", "--crate-name", crate, "--output", f"{folder}/cpu",
+                            "--library-crates", ",".join(LIBRARIES), *library, f"{crate}=src/main.rt,core,std"],
+                           cwd=folder, capture_output=True, text=True)
+    if built.returncode:
+        sys.exit(built.stdout + built.stderr)
+    said = subprocess.run([f"{folder}/cpu"], capture_output=True, text=True, check=True).stdout
+    return {part.split(" ", 2)[1]: part for part in re.split(r"(?m)^(?=kernel )", said) if part}
 
 
 def edit(path, old, new):
@@ -57,6 +119,9 @@ def prove(out, words):
 
 
 def main():
+    update = "--update-golden" in sys.argv
+    if update:
+        sys.argv.remove("--update-golden")
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     given, out = sys.argv[1], os.path.abspath(sys.argv[2])
@@ -69,12 +134,14 @@ def main():
         bad += not ok
         print(f"  {what}: " + ("ok" if ok else f"WRONG\n{more}"), flush=True)
 
-    def compile_verdict(kernel, entry, mir):
+    def compile_verdict(kernel, entry, mir, proof=False):
         done = subprocess.run([rattle_ptx, "--kernel", kernel, "--entry", entry, "--output", f"{out}/{entry}.ptx",
-                               "--verdict", mir], capture_output=True, text=True)
+                               *(["--proof", f"{out}/{entry}.antt"] if proof else []), "--verdict", mir],
+                              capture_output=True, text=True)
         return done.returncode == 0, done.stdout + done.stderr
 
-    jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"]}
+    jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"],
+            "integers": [f"integers={root}/kernels/integers"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -87,7 +154,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", "double"):
+    for name in ("pixel", "double", "integers"):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),
@@ -102,16 +169,44 @@ def main():
     say("pixel: rattle-ptx compiles the verdict's MIR", right, report)
     say(f"pixel: its PTX equals {given}", right and open(f"{out}/pixel.ptx").read() == open(given).read())
 
-    right, report = compile_verdict("double::double", "double", f"{out}/double/double.mir")
-    say("double: rattle-ptx compiles the verdict's MIR", right, report)
-    if right:
-        factor, indices = 0xFFFFFFFE, [0, 1, 21, 0x7FFFFFFF, 0xFFFFFFFE]
-        machine = ptxsim.Machine(*ptxsim.parse(f"{out}/double.ptx"))
-        dump = ptxsim.Dump()
-        dump.count, dump.scalars, dump.regions = 0xFFFFFFFF, "u64", [(0x10000, struct.pack("<I", factor))]
-        machine.memory.write(*dump.regions[0])
-        got = struct.unpack(f"<{len(indices)}Q", ptxsim.run_entry(machine, dump, indices))
-        say("double: simulated, it gives context * index", list(got) == [factor * i for i in indices], str(got))
+    # A kernel that is too much for a proof is refused one, and gets its PTX all the same.
+    _, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof=True)
+    say("pixel: no proof, since it has calls", "no proof of plain_gpu::pixel_kernel" in report, report)
+
+    files = {}
+    for crate, kernels in SMALL.items():
+        dumps = on_cpu(crate, f"{out}/crates/{crate}_cpu")
+        for name in kernels:
+            right, report = compile_verdict(f"{crate}::{name}", name, f"{out}/{crate}/{crate}.mir", proof=True)
+            say(f"{name}: rattle-ptx compiles the verdict's MIR, and writes a proof", right, report)
+            if not right:
+                continue
+            files[f"{name}.ptx"], files[f"{name}.dump"] = open(f"{out}/{name}.ptx").read(), dumps[name]
+            assembled = [subprocess.run(["ptxas", f"-arch={arch}", f"{out}/{name}.ptx", "-o", f"{out}/{name}.cubin"],
+                                        capture_output=True, text=True) for arch in ("sm_75", "sm_89")]
+            report = "".join(done.stdout + done.stderr for done in assembled)
+            say(f"{name}: ptxas accepts it with no warnings", not any(done.returncode for done in assembled) and not report, report)
+            machine = ptxsim.Machine(*ptxsim.parse(f"{out}/{name}.ptx"))
+            dump = ptxsim.read_dump(dumps[name])
+            machine.memory.write(*dump.regions[0])
+            same = ptxsim.run_entry(machine, dump, range(dump.count)) == dump.results
+            say(f"{name}: simulated, it gives the CPU's bytes for {dump.count} indices", same)
+            if name == "double":
+                dump.count, large = 0xFFFFFFFF, [0x7FFFFFFF, 0xFFFFFFFE]
+                got = ptxsim.run_entry(machine, dump, large)
+                want = b"".join((0xFFFFFFFE * i).to_bytes(8, "little") for i in large)
+                say("double: simulated, it gives context * index for large ones", got == want, got.hex())
+    golden = f"{root}/golden/proved"
+    os.makedirs(golden, exist_ok=True)
+    if update and not bad:
+        for name in set(os.listdir(golden)) - files.keys():
+            os.remove(f"{golden}/{name}")
+        for name, text in files.items():
+            with open(f"{golden}/{name}", "w") as file:
+                file.write(text)
+    current = {name: open(f"{golden}/{name}").read() for name in os.listdir(golden)}
+    differing = sorted(name for name in files.keys() | current.keys() if files.get(name) != current.get(name))
+    say("golden/proved is current", not differing, f"{', '.join(differing)}; if intended, --update-golden")
 
     unproved = f"{os.path.dirname(os.path.abspath(given))}/mir/plain_gpu.rtm"
     right, report = compile_verdict("plain_gpu::pixel_kernel", "unproved", unproved)

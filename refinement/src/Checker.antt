@@ -1,0 +1,304 @@
+-- Whether some PTX does what some MIR says, as a test that a computer can run. `Sound` proves that what passes does,
+-- so nothing here has to be trusted.
+--
+-- It runs the PTX with unknown numbers. Each MIR statement asks for one expression over the registers
+-- that hold its operands, and the code has to put that same expression in the register of the local
+-- that it assigns. It may get there by any moves, constants and unused registers.
+
+from Prim.Native.Nat use suc, ℕ, ◌^◌
+from RattleLanguage.Layout use layout_of, shape_of
+from RattleLanguage.Options use all, bind, is_some, only_if, ◌>>=◌
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use
+    BinaryOp, Body, Local, Operand, Place, Rvalue, Term, TermIndex, Ty, TypeDefinition, TypeId,
+    assign, constant, copy, deref, field_of, generic, int, local_types, named_term, operand, return,
+    seq, strict, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Declarations, compare_numbers, instance_of, no_args
+from RattlePtx.Machine use bits, eqb_Width, is_declared
+from RattlePtx.Syntax use
+    Function, Instruction, Operation, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32,
+    div_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, width_of,
+    xor_b32
+from native.Bool use all_below, eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub same_by : {A : Type 0} → Discrete A → A → A → Bool
+same_by compare a b = elim (compare a b) [ yes _ ↦ true | no _ ↦ false ]
+
+-- ## Expressions
+
+pub data Expression : Type 0 where
+  held : Width → (register : ℕ) → Expression  -- what it held when the statement began
+  number : ℕ → Expression
+  computed : Operation → (left right : Expression) → Expression
+  loaded : Width → (address : Expression) (offset : ℕ) → Expression
+
+abbrev pub compare_expressions : Discrete Expression
+compare_expressions = hlevel compare_numbers
+
+-- An expression with its width.
+abbrev pub Sized : Type 0
+Sized = Width × Expression
+
+-- What PTX leaves undefined for some registers. The code may do it only where MIR did the same.
+abbrev pub is_total : Expression → Bool
+is_total (computed div_u64 _ _) = false
+is_total (computed rem_u32 _ _) = false
+is_total (loaded _ _ _) = false
+is_total _ = true
+
+-- ## What MIR asks for
+
+-- The MIR operation that each instruction is for.
+abbrev pub meant_by : Operation → BinaryOp × Ty
+meant_by add_u64 = (Syntax.add strict, int u64)
+meant_by mul_lo_u64 = (Syntax.mul strict, int u64)
+meant_by div_u64 = (Syntax.div strict, int u64)
+meant_by rem_u32 = (Syntax.rem strict, int u32)
+meant_by shr_u32 = (Syntax.shr strict, int u32)
+meant_by and_b32 = (Syntax.bit_and, int u32)
+meant_by xor_b32 = (Syntax.bit_xor, int u32)
+
+abbrev pub compare_operators : Discrete (BinaryOp × Ty)
+compare_operators = hlevel compare_numbers
+
+abbrev pub compare_types : Discrete Ty
+compare_types = hlevel compare_numbers
+
+abbrev pub find_operation : List Operation → BinaryOp × Ty → Option Operation
+find_operation [] _ = none
+find_operation (first ∷ rest) wanted =
+    cond (same_by compare_operators (meant_by first) wanted) (some first)
+      (find_operation rest wanted)
+
+abbrev pub operations : List Operation
+operations = [ add_u64, mul_lo_u64, div_u64, rem_u32, shr_u32, and_b32, xor_b32 ]
+
+-- The types whose values this can load or have as constants.
+abbrev pub width_of_type : Ty → Option Width
+width_of_type (int u32) = some b32
+width_of_type (int u64) = some b64
+width_of_type _ = none
+
+-- A type that has a layout in every program.
+abbrev pub is_scalar : Ty → Bool
+is_scalar (Syntax.array _ _) = false
+is_scalar (Syntax.simd _ _) = false
+is_scalar (Syntax.named _) = false
+is_scalar (Syntax.maybe_uninit _) = false
+is_scalar (generic _) = false
+is_scalar _ = true
+
+-- A program in which every type is this one.
+abbrev pub only : TypeDefinition → Declarations
+only definition = record {
+  target = x86_64;
+  limits = record { max_type_depth = 1 };
+  types = λ _. some definition;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+abbrev pub is_plain : TypeDefinition → Bool
+is_plain definition =
+    eqb definition.generics.parameter_count 0
+    && eqb (length definition.generics.terms) 0
+    && all (all is_scalar) definition.variants
+    && is_some (layout_of (only definition) (instance_of 0 no_args))
+
+-- Where a field is, and how wide.
+abbrev pub find_field : TypeDefinition → (variant index : ℕ) → Option (Width × ℕ)
+find_field definition variant index = do
+  shape ← shape_of (only definition) (instance_of 0 no_args)
+  field ← bind (get_elem? shape.variants variant) λ fields. get_elem? fields index
+  type ← bind (get_elem? definition.variants variant) λ types. get_elem? types index
+  width ← width_of_type type
+  only_if (is_plain definition) (width, field.offset)
+
+-- What an assignment puts in its local.
+pub data Goal : Type 0 where
+  gives : Sized → Goal
+  loads : Width → (address : Expression) (offset : ℕ) → Goal
+
+abbrev pub expression_of : Goal → Sized
+expression_of (gives it) = it
+expression_of (loads width address offset) = (width, loaded width address offset)
+
+-- The register of each local, if it has one.
+abbrev pub Places : Type 0
+Places = List (Option (Width × ℕ))
+
+abbrev pub is_named : Term → Bool
+is_named (named_term _ []) = true
+is_named _ = false
+
+-- A term that is a struct with no generic arguments.
+abbrev pub struct_in : (types : TypeId → Option TypeDefinition) → Term → Option TypeDefinition
+struct_in types (named_term id []) = types id
+struct_in _ _ = none
+
+mod _ (types : TypeId → Option TypeDefinition) (terms : List Term) (places : Places) where
+  abbrev pub place_of : Local → Option (Width × ℕ)
+  place_of local = get_or places local none
+
+  abbrev pub read : Operand → Option Sized
+  read (copy local) = bind (place_of local) λ (width, register). some (width, held width register)
+  read (constant type n) =
+      bind (width_of_type type) λ width. only_if (ltb n (2 ^ bits width)) (width, number n)
+
+  abbrev pub struct_at : TermIndex → Option TypeDefinition
+  struct_at index = bind (get_elem? terms index) (struct_in types)
+
+  abbrev pub read_address : Operand → Option Expression
+  read_address source = bind (read source) λ (width, address). only_if (eqb_Width width b64) address
+
+  abbrev pub load_of : Place → Option Goal
+  load_of (deref source type) = do
+    address ← read_address source
+    width ← width_of_type type
+    some (loads width address 0)
+  load_of (field_of (deref source (generic index)) variant field) = do
+    address ← read_address source
+    definition ← struct_at index
+    (width, offset) ← find_field definition variant field
+    some (loads width address offset)
+  load_of _ = none
+
+  abbrev pub goal_of : Rvalue → Option Goal
+  goal_of (Syntax.operand source) = bind (read source) λ it. some (gives it)
+  goal_of (Syntax.cast from to source) = do
+    (width, it) ← read source
+    only_if
+        (eqb_Width width b32
+          && same_by compare_types from (int u32)
+          && same_by compare_types to (int u64))
+        (gives (b64, it))
+  goal_of (Syntax.binary operator type left right) = do
+    o ← find_operation operations (operator, type)
+    (one, a) ← read left
+    (two, b) ← read right
+    only_if (eqb_Width one (width_of o) && eqb_Width two (width_of o))
+        (gives (width_of o, computed o a b))
+  goal_of (Syntax.load place) = load_of place
+  goal_of _ = none
+
+-- ## What the PTX does
+
+-- What registers hold now, the latest first. Any other holds what it did.
+abbrev pub Known : Type 0
+Known = List ((Width × ℕ) × Expression)
+
+abbrev pub same_register : (one other : Width × ℕ) → Bool
+same_register (one, m) (other, n) = eqb_Width one other && eqb n m
+
+abbrev pub holds : Known → Width → ℕ → Expression
+holds [] width register = held width register
+holds ((place, it) ∷ rest) width register =
+    cond (same_register place (width, register)) it (holds rest width register)
+
+-- The register that an instruction writes, and what it writes there.
+abbrev pub writes : Known → Instruction → Option ((Width × ℕ) × Expression)
+writes known (ld width to address offset) =
+    some ((width, to), loaded width (holds known b64 address) offset)
+writes known (cvt_u64_u32 to from) = some ((b64, to), holds known b32 from)
+writes known (mov width to from) = some ((width, to), holds known width from)
+writes known (mov_constant width to n) = only_if (ltb n (2 ^ bits width)) ((width, to), number n)
+writes known (binary o to left right) =
+    some ((width_of o, to),
+      computed o (holds known (width_of o) left) (holds known (width_of o) right))
+writes _ _ = none
+
+abbrev pub is_place : Option (Width × ℕ) → Width × ℕ → Bool
+is_place (some place) other = same_register other place
+is_place none _ = false
+
+abbrev pub is_ret : Instruction → Bool
+is_ret ret = true
+is_ret _ = false
+
+mod _ (code : Function) (places : Places) where
+  -- No local but this one has this register.
+  abbrev pub is_free : (own : Local) → Width × ℕ → Bool
+  is_free own register =
+      all_below (length places)
+        λ local. eqb local own || not (is_place (get_or places local none) register)
+
+  -- The code gets the expression into the register, and disturbs no other local. `next` checks the
+  -- instructions after that.
+  abbrev pub reaches :
+      (to : Local) (target : Width × ℕ) (goal : Expression) (next : List Instruction → Bool)
+      → Known
+      → List Instruction
+      → Bool
+  reaches _ _ _ _ _ [] = false
+  reaches to target goal next known (first ∷ rest) =
+      is_declared code first && elim (writes known first) [
+        | none ↦ false
+        | some (place, it) ↦
+            let is_goal = same_by compare_expressions it goal in
+            is_free to place
+            && cond (same_register place target && is_goal) (next rest)
+                ((is_total it || is_goal) && reaches to target goal next ((place, it) ∷ known) rest)
+      ]
+
+  -- The code returns the expression.
+  abbrev pub ends : Expression → Known → Instruction → List Instruction → Bool
+  ends goal known (st_param width from) (then ∷ _) =
+      is_ret then
+      && is_declared code (st_param width from)
+      && same_by compare_expressions (holds known width from) goal
+  ends _ _ _ _ = false
+
+  abbrev pub returns : Expression → Known → List Instruction → Bool
+  returns _ _ [] = false
+  returns goal known (first ∷ rest) = elim (writes known first) [
+    | none ↦ ends goal known first rest
+    | some (place, it) ↦
+        is_declared code first && is_total it && returns goal ((place, it) ∷ known) rest
+  ]
+
+  -- The code loads the parameters into their locals' registers, from this one on.
+  abbrev pub enters :
+      (index : ℕ) → List Width → (next : List Instruction → Bool) → List Instruction → Bool
+  enters _ [] next rest = next rest
+  enters index (width ∷ widths) next (ld_param own to parameter ∷ rest) =
+      is_declared code (ld_param own to parameter)
+      && eqb_Width own width
+      && eqb parameter index
+      && is_place (get_or places index none) (own, to)
+      && is_free index (own, to)
+      && enters (suc index) widths next rest
+  enters _ _ _ _ = false
+
+mod _ (types : TypeId → Option TypeDefinition) (mir : Syntax.Function) (code : Function)
+    (places : Places) where
+  abbrev pub runs : Body → List Instruction → Bool
+  runs (seq (assign to value) rest) instructions =
+      elim (goal_of types mir.generics.terms places value) [
+        | none ↦ false
+        | some goal ↦ elim (place_of types mir.generics.terms places to) [
+          | none ↦ false
+          | some target ↦
+              eqb_Width target.0 (expression_of goal).0
+              && reaches code places to target (expression_of goal).1 (runs rest) [] instructions
+        ]
+      ]
+  runs (seq (return source) _) instructions = elim (read types mir.generics.terms places source) [
+    | none ↦ false
+    | some (width, it) ↦ eqb_Width width code.result && returns code places it [] instructions
+  ]
+  runs _ _ = false
+
+  -- `places` has a register for each local of MIR that the code uses.
+  abbrev pub accepts : Bool
+  accepts =
+      eqb mir.generics.parameter_count 0
+      && all is_named mir.generics.terms
+      && all is_scalar (mir.result ∷ local_types mir)
+      && enters code places 0 code.parameters (runs mir.body) code.body

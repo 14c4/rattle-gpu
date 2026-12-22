@@ -1,0 +1,643 @@
+-- What the checker finds about code holds when it runs: the registers get the numbers that the
+-- expressions stand for, no other local changes, and nothing undefined happens.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Operations use is_readable
+from RattleFunction.Processor use Setting
+from RattleFunction.Proofs.Blocks use by_equality, by_test
+from RattleFunction.Simulation use Reaches, State, after_instruction, by_instruction, plain_rights
+from RattleLanguage.Options use only_if
+from RattleLanguage.Syntax use Local
+from RattlePtx.Checker use
+    Expression, Known, Places, compare_expressions, computed, ends, enters, held, holds, is_free,
+    is_place, is_ret, is_total, loaded, number, reaches, returns, same_by, same_register, writes
+from RattlePtx.Machine use
+    IsDefined, IsSafe, Permits, Window, access_of, address_in, apply, bits, bytes_in, eqb_Width,
+    execute, get, is_declared, number_at, ptx, put, returned_to
+from RattlePtx.Syntax use
+    Function, Instruction, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32, div_u64, ld,
+    ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, trap, width_of,
+    xor_b32
+from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
+from native.List use drop, get_elem?, get_or, get_or-eq_default, length
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.HLevel use Discrete
+from std.List use List, [], cons≢nil, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Tests
+
+pub both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true _ = (refl, refl)
+both true false never = absurd (false≢true never)
+both false _ never = absurd (false≢true never)
+
+pub same_is : {A : Type 0} (compare : Discrete A) (a b : A) → same_by compare a b ≡ true → a ≡ b
+same_is compare a b = decided (compare a b)
+  where
+    decided : (answer : Dec (a ≡ b)) → (elim answer [ yes _ ↦ true | no _ ↦ false ]) ≡ true → a ≡ b
+    decided (yes same) _ = same
+    decided (no _) never = absurd (false≢true never)
+
+pub same_width : (a b : Width) → eqb_Width a b ≡ true → a ≡ b
+same_width b32 b32 _ = refl
+same_width b64 b64 _ = refl
+same_width b32 b64 never = absurd (false≢true never)
+same_width b64 b32 never = absurd (false≢true never)
+
+-- ## Numbers in registers
+
+pub get_put : (width own : Width) (n to value : ℕ) (window : Window)
+    → get width n (put own to value window)
+      ≡ cond (same_register (own, to) (width, n)) (value % 2 ^ bits own) (get width n window)
+get_put b32 b32 n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
+get_put b64 b64 n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
+get_put b32 b64 _ _ _ _ = refl
+get_put b64 b32 _ _ _ _ = refl
+
+pub get_is_small : (width : Width) (n : ℕ) (window : Window) → get width n window < 2 ^ bits width
+get_is_small b32 _ _ = omega
+get_is_small b64 _ _ = omega
+
+get_at : (width : Width) (n pc : ℕ) (window : Window)
+    → get width n (record window { pc = pc }) ≡ get width n window
+get_at b32 _ _ _ = refl
+get_at b64 _ _ _ = refl
+
+put_pc :
+    (width : Width) (to value : ℕ) (window : Window) → (put width to value window).pc ≡ window.pc
+put_pc b32 _ _ _ = refl
+put_pc b64 _ _ _ = refl
+
+put_parameters : (width : Width) (to value : ℕ) (window : Window)
+    → (put width to value window).parameters ≡ window.parameters
+put_parameters b32 _ _ _ = refl
+put_parameters b64 _ _ _ = refl
+
+pub same_register_is : (one other : Width) (m n : ℕ)
+    → same_register (one, m) (other, n) ≡ true
+    → (one ≡ other) × (m ≡ n)
+same_register_is one other m n same =
+    let (widths, numbers) = both (eqb_Width one other) (eqb n m) same in
+    (same_width one other widths, grind only numbers)
+
+is_ret_so : (instruction : Instruction) → is_ret instruction ≡ true → instruction ≡ ret
+is_ret_so ret _ = refl
+is_ret_so (ld_param _ _ _) never = absurd (false≢true never)
+is_ret_so (ld _ _ _ _) never = absurd (false≢true never)
+is_ret_so (cvt_u64_u32 _ _) never = absurd (false≢true never)
+is_ret_so (mov _ _ _) never = absurd (false≢true never)
+is_ret_so (mov_constant _ _ _) never = absurd (false≢true never)
+is_ret_so (binary _ _ _ _) never = absurd (false≢true never)
+is_ret_so (st_param _ _) never = absurd (false≢true never)
+is_ret_so trap never = absurd (false≢true never)
+
+mod _ (bytes : ℕ → ℕ) (window : Window) where
+  -- What an expression stands for, by the registers at the start of its statement.
+  abbrev pub evaluate : Expression → ℕ
+  evaluate (held width n) = get width n window
+  evaluate (number n) = n
+  evaluate (computed o left right) =
+      apply o (evaluate left) (evaluate right) % 2 ^ bits (width_of o)
+  evaluate (loaded width address offset) =
+      number_at (bytes_in width) bytes ((evaluate address + offset) % 2 ^ 64) % 2 ^ bits width
+
+  -- What has to hold for the code to compute it.
+  abbrev pub Allowed : (readable : ℕ → Bool) → Expression → Type 0
+  Allowed _ (computed o _ right) = IsDefined o (evaluate right)
+  Allowed readable (loaded width address offset) =
+      let at = (evaluate address + offset) % 2 ^ 64 in
+      (at % bytes_in width ≡ 0) × ((i : ℕ) → i < bytes_in width → readable (at + i) ≡ true)
+  Allowed _ _ = Unit
+
+  pub total_is_allowed :
+      (readable : ℕ → Bool) (it : Expression) → is_total it ≡ true → Allowed readable it
+  total_is_allowed _ (held _ _) _ = tt
+  total_is_allowed _ (number _) _ = tt
+  total_is_allowed _ (loaded _ _ _) never = absurd (false≢true never)
+  total_is_allowed _ (computed add_u64 _ _) _ = tt
+  total_is_allowed _ (computed mul_lo_u64 _ _) _ = tt
+  total_is_allowed _ (computed div_u64 _ _) never = absurd (false≢true never)
+  total_is_allowed _ (computed rem_u32 _ _) never = absurd (false≢true never)
+  total_is_allowed _ (computed shr_u32 _ _) _ = tt
+  total_is_allowed _ (computed and_b32 _ _) _ = tt
+  total_is_allowed _ (computed xor_b32 _ _) _ = tt
+
+  -- The registers now hold what `known` says.
+  abbrev pub Knows : Known → (now : Window) → Type 0
+  Knows known now = (width : Width) (n : ℕ) → get width n now ≡ evaluate (holds known width n)
+
+  knows_more : (known : Known) (now : Window) (own : Width) (to value : ℕ) (it : Expression)
+      → Knows known now
+      → value % 2 ^ bits own ≡ evaluate it
+      → Knows (((own, to), it) ∷ known) (put own to value now)
+  knows_more known now own to value it knows is_it width n =
+      get_put width own n to value now
+      ∙ by_test (same_register (own, to) (width, n)) (λ same. rw same is_it)
+          λ differs. rw differs (knows width n)
+
+-- ## Where the code is
+
+drops : {A : Type 0} (list : List A) (at : ℕ) (first : A) (rest : List A)
+    → drop at list ≡ first ∷ rest
+    → (get_elem? list at ≡ some first) × (drop (suc at) list ≡ rest)
+drops [] zero first rest never = absurd (cons≢nil (sym never))
+drops [] (suc _) first rest never = absurd (cons≢nil (sym never))
+drops {A} (own ∷ others) zero first rest same = (ap head same, ap tail same)
+  where
+    head : List A → Option A
+    head [] = none
+    head (it ∷ _) = some it
+
+    tail : List A → List A
+    tail [] = []
+    tail (_ ∷ after) = after
+drops (_ ∷ others) (suc at) first rest same = drops others at first rest same
+
+-- A free register isn't that of another local.
+free_is_apart : (code : Function) (places : Places) (to local : Local) (own width : Width) (n m : ℕ)
+    → is_free code places to (own, n) ≡ true
+    → ¬ (local ≡ to)
+    → get_or places local none ≡ some (width, m)
+    → same_register (own, n) (width, m) ≡ false
+free_is_apart code places to local own width n m free differs has_place =
+    is_apart (ltb local (length places)) refl
+  where
+    is_apart : (inside : Bool)
+        → ltb local (length places) ≡ inside
+        → same_register (own, n) (width, m) ≡ false
+    is_apart true inside =
+        let tested : (eqb local to || not (is_place (get_or places local none) (own, n))) ≡ true =
+          of_all_below (length places)
+            (λ it. eqb it to || not (is_place (get_or places it none) (own, n))) free local
+            (grind only inside) in
+        let not_own : eqb local to ≡ false =
+          by_test (eqb local to) (λ same. absurd (differs (grind only same))) λ other. other in
+        grind_qf only (rw (has_place, not_own) at tested)
+    is_apart false outside = absurd (
+        none-ne-some (width, m)
+          (sym (get_or-eq_default places none (grind only outside)) ∙ has_place))
+
+past : {A : Type 0} (list : List A) (from at : ℕ)
+    → drop from list ≡ []
+    → from ≤ at
+    → get_elem? list at ≡ none
+past [] _ _ _ _ = refl
+past (own ∷ others) zero _ never _ = absurd (cons≢nil never)
+past (_ ∷ _) (suc _) zero _ never = absurd omega
+past (_ ∷ others) (suc from) (suc at) no_more less = past others from at no_more (omega less)
+
+-- ## Running
+
+mod _ {code : Function} {setting : Setting} {Goal : State (ptx code) → Type 0} where
+  -- The code makes one move.
+  pub executes : (now : State (ptx code)) (instruction : Instruction)
+      → get_elem? code.body now.cpu.registers.now.pc ≡ some instruction
+      → is_declared code instruction ≡ true
+      → IsSafe instruction now.cpu
+      → Permits (plain_rights (ptx code) setting now) (access_of instruction now.cpu)
+      → Reaches
+          (ptx code)
+          setting Goal
+          (after_instruction (ptx code) setting now (execute instruction now.cpu))
+      → Reaches (ptx code) setting Goal now
+  executes now instruction is_next declared safe permitted rest =
+      by_instruction
+        (record {
+          instruction = instruction;
+          is_next = is_next;
+          is_declared = declared;
+          is_safe = safe;
+          is_permitted = permitted;
+        })
+        λ cpu (own, is_own, went).
+          subst
+            (λ after.
+              Reaches (ptx code) setting Goal (after_instruction (ptx code) setting now after))
+            (ap (λ it. execute it now.cpu) (some-injective instruction own (sym is_next ∙ is_own))
+              ∙ went)
+            rest
+
+  -- One statement's code starts in this state.
+  mod _ (start : State (ptx code)) where
+    abbrev began : Window
+    began = start.cpu.registers.now
+
+    abbrev pub at : (now : Window) (instructions : ℕ) → State (ptx code)
+    at now instructions = record start { cpu.registers.now = now; instructions = instructions }
+
+    abbrev readable : ℕ → Bool
+    readable = is_readable setting start.memory start.touched
+
+    abbrev stands_for : Expression → ℕ
+    stands_for = evaluate start.cpu.bytes began
+
+    -- An instruction that `writes` allows only writes its register.
+    abbrev Writes : Known → Window → Instruction → Option ((Width × ℕ) × Expression) → Type 0
+    Writes known now first (some ((own, to), it)) =
+        (value : ℕ) × (value % 2 ^ bits own ≡ stands_for it)
+        × ((instructions : ℕ)
+            → Allowed start.cpu.bytes began readable it
+            → is_declared code first ≡ true
+            → get_elem? code.body now.pc ≡ some first
+            → Reaches (ptx code) setting Goal
+                (at (put own to value (record now { pc = suc now.pc })) (suc instructions))
+            → Reaches (ptx code) setting Goal (at now instructions))
+    Writes _ _ _ none = Unit
+
+    writes_so : (known : Known) (now : Window) (first : Instruction)
+        → Knows start.cpu.bytes began known now
+        → Writes known now first (writes known first)
+    writes_so known now (cvt_u64_u32 to from) knows = (get b32 from now, omega (knows b32 from),
+        λ instructions _ declared is_next rest.
+          executes (at now instructions) (cvt_u64_u32 to from) is_next declared tt tt rest)
+    writes_so known now (mov width to from) knows =
+        (get width from (record now { pc = suc now.pc }),
+          keeps width (get_at width from (suc now.pc) now ∙ knows width from),
+          λ instructions _ declared is_next rest.
+            executes (at now instructions) (mov width to from) is_next declared tt tt rest)
+      where
+        keeps : (own : Width) {it : ℕ}
+            → get own from (record now { pc = suc now.pc }) ≡ it
+            → get own from (record now { pc = suc now.pc }) % 2 ^ bits own ≡ it
+        keeps b32 same = omega same
+        keeps b64 same = omega same
+    writes_so known now (mov_constant width to n) knows =
+        by_test (ltb n (2 ^ bits width))
+          (λ small.
+            subst⁻¹
+              (λ test.
+                Writes known now (mov_constant width to n) (only_if test ((width, to), number n)))
+              small (n, mod_small width small,
+                λ instructions _ declared is_next rest.
+                  executes (at now instructions) (mov_constant width to n) is_next declared tt tt
+                    rest))
+          λ large.
+            subst⁻¹
+              (λ test.
+                Writes known now (mov_constant width to n) (only_if test ((width, to), number n)))
+              large tt
+      where
+        mod_small : (own : Width) → ltb n (2 ^ bits own) ≡ true → n % 2 ^ bits own ≡ n
+        mod_small b32 small = grind only small
+        mod_small b64 small = grind only small
+    writes_so known now (binary o to left right) knows =
+        let width = width_of o in
+        let after : Window = record now { pc = suc now.pc } in
+        let same_left : get width left after ≡ stands_for (holds known width left) =
+          get_at width left (suc now.pc) now ∙ knows width left in
+        let same_right : get width right after ≡ stands_for (holds known width right) =
+          get_at width right (suc now.pc) now ∙ knows width right in
+        (apply o (get width left after) (get width right after),
+          ap₂ (λ a b. apply o a b % 2 ^ bits width) same_left same_right,
+          λ instructions allowed declared is_next rest.
+            executes (at now instructions) (binary o to left right) is_next declared
+              (subst⁻¹ (IsDefined o) (knows width right) allowed) tt rest)
+    writes_so known now (ld width to address offset) knows =
+        let same_address : address_in address offset now
+            ≡ (stands_for (holds known b64 address) + offset) % 2 ^ 64 =
+          ap (λ it. (it + offset) % 2 ^ 64) (knows b64 address) in
+        (number_at (bytes_in width) start.cpu.bytes (address_in address offset now),
+          ap (λ it. number_at (bytes_in width) start.cpu.bytes it % 2 ^ bits width) same_address,
+          λ instructions (aligned, may_read) declared is_next rest.
+            executes (at now instructions) (ld width to address offset) is_next declared
+              (ap (λ it. it % bytes_in width) same_address ∙ aligned)
+              (λ i inside.
+                grind_qf only (ap (λ it. readable (it + i)) same_address ∙ may_read i inside))
+              rest)
+    writes_so _ _ (ld_param _ _ _) _ = tt
+    writes_so _ _ (st_param _ _) _ = tt
+    writes_so _ _ ret _ = tt
+    writes_so _ _ trap _ = tt
+
+    -- ## Code for one assignment
+
+    -- No other local changes.
+    abbrev pub Keeps : Places → Local → (now : Window) → Type 0
+    Keeps places to now =
+        (local : Local)
+        → ¬ (local ≡ to)
+        → (width : Width) (n : ℕ) → get_or places local none ≡ some (width, n)
+        → get width n now ≡ get width n began
+
+    keeps_on : (places : Places) (to : Local) (now : Window) (own : Width) (n value pc : ℕ)
+        → is_free code places to (own, n) ≡ true
+        → Keeps places to now
+        → Keeps places to (put own n value (record now { pc = pc }))
+    keeps_on places to now own n value pc free keeps local differs width m has_place =
+        get_put width own m n value (record now { pc = pc })
+        ∙ rw (free_is_apart code places to local own width n m free differs has_place)
+            (get_at width m pc now)
+        ∙ keeps local differs width m has_place
+
+    -- The code after this puts the goal in its place, and then goes on.
+    pub reaches_so :
+        (places : Places) (to : Local) (width : Width) (n : ℕ) (goal : Expression)
+        (next : List Instruction → Bool) (known : Known) (rest : List Instruction) (now : Window)
+        (instructions : ℕ)
+        → reaches code places to (width, n) goal next known rest ≡ true
+        → Knows start.cpu.bytes began known now
+        → Keeps places to now
+        → drop now.pc code.body ≡ rest
+        → Allowed start.cpu.bytes began readable goal
+        → ((later : Window) (after : List Instruction) (count : ℕ)
+            → next after ≡ true
+            → drop later.pc code.body ≡ after
+            → get width n later ≡ stands_for goal
+            → Keeps places to later
+            → Reaches (ptx code) setting Goal (at later count))
+        → Reaches (ptx code) setting Goal (at now instructions)
+    reaches_so _ _ _ _ _ _ _ [] _ _ never _ _ _ _ _ = absurd (false≢true never)
+    reaches_so places to width n goal next known (first ∷ rest) now instructions passes knows keeps
+          is_here allowed go_on =
+        let (declared, wrote) = both (is_declared code first) _ passes in
+        let (is_next, is_after) = drops code.body now.pc first rest is_here in
+        by_write (writes known first) (writes_so known now first knows) wrote declared is_next
+          is_after
+          λ more later count again knows_later keeps_later is_there.
+            reaches_so places to width n goal next more rest later count again knows_later
+              keeps_later is_there allowed go_on
+      where
+        by_write : (write : Option ((Width × ℕ) × Expression))
+            → Writes known now first write
+            → (elim write [
+              | none ↦ false
+              | some (place, it) ↦
+                  let is_goal = same_by compare_expressions it goal in
+                  is_free code places to place
+                  && cond (same_register place (width, n) && is_goal) (next rest) (
+                      (is_total it || is_goal)
+                      && reaches code places to (width, n) goal next ((place, it) ∷ known) rest)
+            ])
+              ≡ true
+            → is_declared code first ≡ true
+            → get_elem? code.body now.pc ≡ some first
+            → drop (suc now.pc) code.body ≡ rest
+            → ((more : Known) (later : Window) (count : ℕ)
+                → reaches code places to (width, n) goal next more rest ≡ true
+                → Knows start.cpu.bytes began more later
+                → Keeps places to later
+                → drop later.pc code.body ≡ rest
+                → Reaches (ptx code) setting Goal (at later count))
+            → Reaches (ptx code) setting Goal (at now instructions)
+        by_write none _ never _ _ _ _ = absurd (false≢true never)
+        by_write (some ((own, m), it)) (value, is_it, runs) passes' declared is_next is_after
+              again =
+            let next_one : Window = record now { pc = suc now.pc } in
+            let later : Window = put own m value next_one in
+            let is_goal = same_by compare_expressions it goal in
+            let (free, tested) = both (is_free code places to (own, m)) _ passes' in
+            let is_there : drop later.pc code.body ≡ rest =
+              ap (λ pc. drop pc code.body) (put_pc own m value next_one) ∙ is_after in
+            let keeps_later = keeps_on places to now own m value (suc now.pc) free keeps in
+            let knows_next : Knows start.cpu.bytes began known next_one =
+              λ w k. get_at w k (suc now.pc) now ∙ knows w k in
+            let knows_later =
+              knows_more start.cpu.bytes began known next_one own m value it knows_next is_it in
+            let go_again : ((is_total it || is_goal)
+                    && reaches code places to (width, n) goal next (((own, m), it) ∷ known) rest)
+                  ≡ true
+                → Reaches (ptx code) setting Goal (at now instructions) =
+              λ passed.
+                let (may, more) = both (is_total it || is_goal) _ passed in
+                runs instructions
+                  (by_test (is_total it) (total_is_allowed start.cpu.bytes began readable it)
+                    λ partial.
+                      subst⁻¹ (Allowed start.cpu.bytes began readable)
+                        (same_is compare_expressions it goal (grind_qf only (may, partial)))
+                        allowed)
+                  declared is_next
+                  (again (((own, m), it) ∷ known) later (suc instructions) more knows_later
+                    keeps_later is_there) in
+            by_test (same_register (own, m) (width, n) && is_goal)
+              (λ done.
+                let (there, equal) = both (same_register (own, m) (width, n)) is_goal done in
+                let same_it = same_is compare_expressions it goal equal in
+                runs instructions (subst⁻¹ (Allowed start.cpu.bytes began readable) same_it allowed)
+                  declared is_next
+                  (go_on later rest (suc instructions) (rw done at tested) is_there
+                    (get_put width own n m value next_one
+                      ∙ rw there (is_it ∙ ap stands_for same_it))
+                    keeps_later))
+              λ not_done. go_again (rw not_done at tested)
+
+    -- ## Code for a return
+
+    -- The code gives its caller the goal.
+    pub returns_so :
+        (caller : Window) (callers : List Window) (places : Places) (goal : Expression)
+        (known : Known) (rest : List Instruction) (now : Window) (instructions : ℕ)
+        → start.cpu.registers.callers ≡ caller ∷ callers
+        → returns code places goal known rest ≡ true
+        → Knows start.cpu.bytes began known now
+        → drop now.pc code.body ≡ rest
+        → ((count : ℕ)
+            → Reaches (ptx code) setting Goal (record start {
+              cpu.registers = record {
+                now = caller;
+                callers = callers;
+                returned = stands_for goal;
+              };
+              instructions = count;
+            }))
+        → Reaches (ptx code) setting Goal (at now instructions)
+    returns_so _ _ _ _ _ [] _ _ _ never _ _ _ = absurd (false≢true never)
+    returns_so caller callers places goal known (first ∷ rest) now instructions has_caller passes
+          knows is_here go_on =
+        let (is_next, is_after) = drops code.body now.pc first rest is_here in
+        by_write (writes known first) (writes_so known now first knows) passes is_next is_after
+          λ more later count again knows_later is_there.
+            returns_so caller callers places goal more rest later count has_caller again knows_later
+              is_there go_on
+      where
+        finishes : (last : Instruction) (others : List Instruction)
+            → ends code places goal known last others ≡ true
+            → get_elem? code.body now.pc ≡ some last
+            → drop (suc now.pc) code.body ≡ others
+            → Reaches (ptx code) setting Goal (at now instructions)
+        finishes (st_param width from) (then ∷ more) tested is_next is_after =
+            let (first_two, equal) =
+              both (is_ret then && is_declared code (st_param width from))
+                (same_by compare_expressions (holds known width from) goal) tested in
+            let (is_return, declared) =
+              both (is_ret then) (is_declared code (st_param width from)) first_two in
+            let next_one : Window = record now { pc = suc now.pc } in
+            let stored : Window = record next_one { retval = get width from next_one } in
+            let (is_second, _) = drops code.body (suc now.pc) then more is_after in
+            let word_is : get width from next_one ≡ stands_for goal =
+              get_at width from (suc now.pc) now
+              ∙ knows width from
+              ∙ ap stands_for (same_is compare_expressions (holds known width from) goal equal) in
+            executes (at now instructions) (st_param width from) is_next declared tt tt (
+              executes (at stored (suc instructions)) ret
+                (is_second ∙ ap some (is_ret_so then is_return)) refl (caller, callers, has_caller)
+                tt
+                (subst⁻¹
+                  (λ registers. Reaches (ptx code) setting Goal (record start {
+                    cpu.registers = registers;
+                    instructions = suc (suc instructions);
+                  }))
+                  (ap
+                      (λ all.
+                        returned_to all (get width from next_one) (record start.cpu.registers {
+                          now = record stored { pc = suc stored.pc };
+                        }))
+                      has_caller
+                    ∙ ap (λ word. record { now = caller; callers = callers; returned = word })
+                        word_is)
+                  (go_on (suc (suc instructions)))))
+        finishes (st_param _ _) [] never _ _ = absurd (false≢true never)
+        finishes (ld_param _ _ _) _ never _ _ = absurd (false≢true never)
+        finishes (ld _ _ _ _) _ never _ _ = absurd (false≢true never)
+        finishes (cvt_u64_u32 _ _) _ never _ _ = absurd (false≢true never)
+        finishes (mov _ _ _) _ never _ _ = absurd (false≢true never)
+        finishes (mov_constant _ _ _) _ never _ _ = absurd (false≢true never)
+        finishes (binary _ _ _ _) _ never _ _ = absurd (false≢true never)
+        finishes ret _ never _ _ = absurd (false≢true never)
+        finishes trap _ never _ _ = absurd (false≢true never)
+
+        by_write : (write : Option ((Width × ℕ) × Expression))
+            → Writes known now first write
+            → (elim write [
+              | none ↦ ends code places goal known first rest
+              | some (place, it) ↦
+                  is_declared code first
+                  && is_total it
+                  && returns code places goal ((place, it) ∷ known) rest
+            ])
+              ≡ true
+            → get_elem? code.body now.pc ≡ some first
+            → drop (suc now.pc) code.body ≡ rest
+            → ((more : Known) (later : Window) (count : ℕ)
+                → returns code places goal more rest ≡ true
+                → Knows start.cpu.bytes began more later
+                → drop later.pc code.body ≡ rest
+                → Reaches (ptx code) setting Goal (at later count))
+            → Reaches (ptx code) setting Goal (at now instructions)
+        by_write none _ passes is_next is_after _ = finishes first rest passes is_next is_after
+        by_write (some ((own, m), it)) (value, is_it, runs) passes' is_next is_after again =
+            let next_one : Window = record now { pc = suc now.pc } in
+            let (first_two, more) =
+              both (is_declared code first && is_total it)
+                (returns code places goal (((own, m), it) ∷ known) rest) passes' in
+            let (declared, total) = both (is_declared code first) (is_total it) first_two in
+            runs instructions (total_is_allowed start.cpu.bytes began readable it total) declared
+              is_next
+              (again (((own, m), it) ∷ known) (put own m value next_one) (suc instructions) more
+                (knows_more start.cpu.bytes began known next_one own m value it
+                  (λ w k. get_at w k (suc now.pc) now ∙ knows w k) is_it)
+                (ap (λ pc. drop pc code.body) (put_pc own m value next_one) ∙ is_after))
+
+    -- ## Code for the parameters
+
+    -- The locals before this one have their parameters.
+    abbrev HasLoaded : Places → (index : ℕ) (now : Window) → Type 0
+    HasLoaded places index now =
+        (local : ℕ)
+        → local < index
+        → (width own : Width) (n : ℕ) → get_elem? code.parameters local ≡ some width
+        → get_or places local none ≡ some (own, n)
+        → (own ≡ width) × (get own n now ≡ began.parameters local % 2 ^ bits own)
+
+    pub enters_so :
+        (places : Places) (next : List Instruction → Bool) (index : ℕ) (widths : List Width)
+        (rest : List Instruction) (now : Window) (instructions : ℕ)
+        → enters code places index widths next rest ≡ true
+        → drop index code.parameters ≡ widths
+        → now.parameters ≡ began.parameters
+        → HasLoaded places index now
+        → drop now.pc code.body ≡ rest
+        → ((later : Window) (after : List Instruction) (count : ℕ)
+            → next after ≡ true
+            → drop later.pc code.body ≡ after
+            → HasLoaded places (length code.parameters) later
+            → Reaches (ptx code) setting Goal (at later count))
+        → Reaches (ptx code) setting Goal (at now instructions)
+    enters_so places next index [] rest now instructions passes no_more same has_loaded is_here
+          go_on =
+        go_on now rest instructions passes is_here λ local inside width own n has_width has_place.
+          has_loaded local
+            (by_test (ltb local index) (λ less. grind only less)
+              λ more. absurd (
+                none-ne-some width
+                  (sym (past code.parameters index local no_more (grind only more)) ∙ has_width)))
+            width own n has_width has_place
+    enters_so places next index (width ∷ widths) rest now instructions passes are_left same
+          has_loaded is_here go_on =
+        by_first rest passes is_here λ later rest' passes' same' loaded_more is_there.
+          enters_so places next (suc index) widths rest' later (suc instructions) passes'
+            (drops code.parameters index width widths are_left).1 same' loaded_more is_there go_on
+      where
+        by_first : (rest' : List Instruction)
+            → enters code places index (width ∷ widths) next rest' ≡ true
+            → drop now.pc code.body ≡ rest'
+            → ((later : Window) (rest' : List Instruction)
+                → enters code places (suc index) widths next rest' ≡ true
+                → later.parameters ≡ began.parameters
+                → HasLoaded places (suc index) later
+                → drop later.pc code.body ≡ rest'
+                → Reaches (ptx code) setting Goal (at later (suc instructions)))
+            → Reaches (ptx code) setting Goal (at now instructions)
+        by_first [] never _ _ = absurd (false≢true never)
+        by_first (ld_param own to parameter ∷ rest') passes' is_here' again =
+            let first = ld_param own to parameter in
+            let value = now.parameters parameter in
+            let next_one : Window = record now { pc = suc now.pc } in
+            let later : Window = put own to value next_one in
+            let e : Bool = enters code places (suc index) widths next rest' in
+            let d : Bool = is_free code places index (own, to) in
+            let c : Bool = is_place (get_or places index none) (own, to) in
+            let a : Bool = is_declared code first in
+            let b : Bool = eqb_Width own width in
+            let (five, more) = both (a && b && eqb parameter index && c && d) e passes' in
+            let (four, free) = both (a && b && eqb parameter index && c) d five in
+            let (three, is_there) = both (a && b && eqb parameter index) c four in
+            let (two, right_index) = both (a && b) (eqb parameter index) three in
+            let (declared, right_width) = both a b two in
+            let (is_next, is_after) = drops code.body now.pc first rest' is_here' in
+            executes (at now instructions) first is_next declared tt tt (
+              again later rest' more (put_parameters own to value next_one ∙ same)
+                (λ local inside width' own' n has_width has_place.
+                  by_equality local index
+                    (λ is_this.
+                      let there : same_register (own, to) (own', n) ≡ true =
+                        sym (
+                          ap (λ it. is_place it (own, to))
+                            (ap (λ at. get_or places at none) (sym is_this) ∙ has_place))
+                        ∙ is_there in
+                      let same_own = (same_register_is own own' to n there).0 in
+                      let at_index : get_elem? code.parameters index ≡ some width =
+                        (drops code.parameters index width widths are_left).0 in
+                      let same_widths : width ≡ width' =
+                        some-injective width width' (
+                          sym at_index
+                          ∙ ap (get_elem? code.parameters) (sym is_this)
+                          ∙ has_width) in
+                      let is_parameter : parameter ≡ local =
+                        omega (is_this, (eqb-eq-true_iff parameter index).0 right_index) in
+                      (sym same_own ∙ same_width own width right_width ∙ same_widths,
+                        get_put own' own n to value next_one
+                          ∙ rw there refl
+                          ∙ ap₂ (λ number own_width. number % 2 ^ bits own_width)
+                              (ap (λ all. all parameter) same ∙ ap began.parameters is_parameter)
+                              same_own))
+                    λ is_other.
+                      let (same_width', same_value) =
+                        has_loaded local omega width' own' n has_width has_place in
+                      (same_width',
+                        get_put own' own n to value next_one
+                          ∙ rw
+                              (free_is_apart code places index local own own' to n free is_other
+                                has_place)
+                              (get_at own' n (suc now.pc) now)
+                          ∙ same_value))
+                (ap (λ pc. drop pc code.body) (put_pc own to value next_one) ∙ is_after))
+        by_first (ld _ _ _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (cvt_u64_u32 _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (mov _ _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (mov_constant _ _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (binary _ _ _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (st_param _ _ ∷ _) never _ _ = absurd (false≢true never)
+        by_first (ret ∷ _) never _ _ = absurd (false≢true never)
+        by_first (trap ∷ _) never _ _ = absurd (false≢true never)

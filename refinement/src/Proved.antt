@@ -1,0 +1,47 @@
+-- What the files that rattle-ptx writes end with: the two hints of the checker, and that it accepts.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String, ◌++◌
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattlePtx.Accepted use implements
+from RattlePtx.Checker use Places, accepts
+from RattlePtx.Statement use Refines, decode, decode_types
+from RattlePtx.Syntax use Function
+use RattlePtx.Text
+from std.Bool use Bool, false, false≢true, true
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- What a file of PTX, one of MIR and the checker's two hints come to. rattle-ptx writes the hints: `code`,
+-- which is the function's text as a term, and `places`.
+abbrev pub accepts_decoded :
+    Option Syntax.Function → (TypeId → Option TypeDefinition) → Function → Places → Bool
+accepts_decoded (some mir) types code places = accepts types mir code places
+accepts_decoded none _ _ _ = false
+
+pub refines :
+    {ptx_file before after : String} {mir_bytes : List ℕ} {type_bytes : List (ℕ × List ℕ)}
+    (code : Function) (places : Places)
+    → ptx_file ≡ before ++ Text.function code ++ after
+    → accepts_decoded (decode mir_bytes) (decode_types type_bytes) code places ≡ true
+    → Refines ptx_file mir_bytes type_bytes
+refines {ptx_file} {before} {after} {mir_bytes} {type_bytes} code places has_code accepted =
+    by_mir (decode mir_bytes) refl accepted
+  where
+    by_mir : (found : Option Syntax.Function)
+        → decode mir_bytes ≡ found
+        → accepts_decoded found (decode_types type_bytes) code places ≡ true
+        → Refines ptx_file mir_bytes type_bytes
+    by_mir none _ never = absurd (false≢true never)
+    by_mir (some mir) has_mir passes = record {
+      code = code;
+      before = before;
+      after = after;
+      has_code = has_code;
+      mir = mir;
+      has_mir = has_mir;
+      implements =
+          λ _ _ contains. implements mir code places (decode_types type_bytes) passes contains;
+    }

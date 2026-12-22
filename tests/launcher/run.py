@@ -73,7 +73,7 @@ check("a panic where none has to be", "filter/filter.ptx", name, "filter/filter_
 # The whole script, on a folder with every kernel's results, and then with one of them wrong.
 answers = f"{work}/answers"
 os.makedirs(answers, exist_ok=True)
-for folder in ("golden", "golden/kernels", "golden/filter"):
+for folder in ("golden", "golden/kernels", "golden/filter", "golden/proved"):
     for file in os.listdir(f"{root}/{folder}"):
         if file.endswith(".dump"):
             dump = ptxsim.read_dump(open(f"{root}/{folder}/{file}").read())

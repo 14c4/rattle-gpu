@@ -19,11 +19,28 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). One toy function has a Level 2 proof (C20).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Six small kernels have a Level 2 proof (C20).
 
 ## Milestones
 
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
+
+### Order of work
+
+The numbers are names, not a sequence. After M2 there are two tracks. **Proof** is M8, and **demo** is M5 and then M6.
+We are on the proof track. The order:
+
+| Step | Work | Why there |
+|---|---|---|
+| 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
+| 2 | M3 | It changes how frames are laid out, so it comes before any proof about them |
+| 3 | M8: `.local` frames | Needs steps 1 and 2. The next test of whether the proof track scales, since 60 of the pixel kernel's 88 functions have a frame. If it doesn't, go to step 7 |
+| 4 | M8: calls, branches and loops | Needs step 3: in the pixel kernel, 42 of the 51 functions with calls have a frame, and 16 of the 20 with branches |
+| 5 | M8: floats, then the entry around the function | |
+| 6 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during steps 1 to 5 |
+| 7 | M5 | Needs only M2, so the switch to the demo track is possible at any point |
+| 8 | M6 | Needs M5, whose axioms it replaces |
+| 9 | M7 | Last. Its new kernel needs a proof of its own, and M5's host program to be timed in |
 
 ### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
@@ -67,14 +84,15 @@ Each milestone ends on its completion criterion. Record what it shows in CLAIMS.
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (research, begun: E20)
+### M8. Level 2: translation validation (research, begun: E20, E23)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: a proof by hand for the toy `double`, whose PTX has no calls, branches, stores or floats (`refinement/`). What
-  the pixel kernel needs beyond it, roughly in order: a proof that rattle-ptx writes, so that nobody does it by hand;
-  frames in `.local` memory; calls and recursion; branches and loops; floats; and the entry around the function.
+- So far: rattle-ptx writes the proof for functions with no calls, branches, stores or floats, and six small kernels have
+  one (`refinement/`). What the pixel kernel needs beyond it, roughly in order: frames in `.local` memory; calls and
+  recursion; branches and loops; floats; and the entry around the function. Each also needs its operations in the
+  checker, and signed and narrower integers.
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 

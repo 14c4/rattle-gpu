@@ -10,8 +10,9 @@
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
 # 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
 # the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
-# kernels no verdict (tests/proved); and AnTT must prove that the toy kernel's PTX does what its MIR says, and
-# refuse that of changed ones (tests/refinement).
+# kernels no verdict (tests/proved); and AnTT must accept the proofs that rattle-ptx writes for the small
+# kernels there, and refuse changed ones (tests/refinement/run.py); and the proof's model of PTX must agree with
+# the simulator (tests/refinement/model.py).
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -109,10 +110,14 @@ mkdir -p out/sim
 # Beside the pixels, since each takes a minute or so.
 rm -f out/refinement.log
 (
-  python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved > out/proved.log 2>&1 || exit 1
-  python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement > out/refinement.log 2>&1 || exit 2
+  golden=()
+  [ $update = 1 ] && golden+=(--update-golden)
+  python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1 || exit 1
+  python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1 || exit 2
 ) &
 proved=$!
+python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
+model=$!
 pids=()
 for p in "${pixels[@]}"; do
   python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
@@ -141,11 +146,16 @@ else
   fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
 fi
 if [ $proved_status = 0 ]; then
-  pass "the PTX of \`double\` is proved to do what its MIR says, and changed ones aren't"
+  pass "the PTX of 6 small kernels does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 else
-  fail "the PTX of \`double\` is proved to do what its MIR says, and changed ones aren't"
+  fail "the PTX of 6 small kernels does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 fi
-cat out/proved.log
+if wait "$model"; then
+  pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
+else
+  fail "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
+fi
+cat out/proved.log out/model.log
 [ ! -f out/refinement.log ] || cat out/refinement.log
 
 if [ $update = 1 ] && [ $golden_changed = 1 ] && [ $failed = 0 ]; then

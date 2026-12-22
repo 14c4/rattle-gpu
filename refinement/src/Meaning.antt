@@ -1,0 +1,472 @@
+-- What the checker finds about MIR is what upstream's semantics says: an assignment either is undefined,
+-- or gives the number that the checker's expression stands for.
+
+use Prim.Native.Nat
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use Action, Context, has_type, performs, with_layout
+from RattleDenotation.Denotation use or_fault, run_action, run_rvalue
+from RattleDenotation.Expressions use
+    Locals, evaluate, gives_in, offset_by, read, read_as, scalar_value
+from RattleDenotation.Operations use on_memory
+from RattleDenotation.Tables use late_method
+from RattleFunction.Proofs.Blocks use by_test
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, read_digits
+from RattleLanguage.MemoryOp use load
+use RattleLanguage.Operators
+from RattleLanguage.Options use bind, is_some, only_if
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use Local, Operand, Rvalue, Term, Ty, TypeDefinition, TypeId, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, Environment, instance_of, lookup, no_args, scalar
+from RattleLanguage.Value use Pointer, Provenance, Value, eqb_IntTy, from_bits, int, ptr
+use RattlePtx.Checker
+from RattlePtx.Checker use
+    Expression, Goal, Places, Sized, computed, find_field, gives, held, loads, meant_by, number,
+    width_of_type
+use RattlePtx.Code
+from RattlePtx.Code use both, get_is_small, same_is, same_width
+from RattlePtx.Machine use IsDefined, Window, apply, bits, bytes_in, eqb_Width, get
+from RattlePtx.Structs use field_is_plain, finds_field, int_type, sized_type
+from RattlePtx.Syntax use
+    Operation, Width, add_u64, and_b32, b32, b64, div_u64, mul_lo_u64, rem_u32, shr_u32, width_of,
+    xor_b32
+from RattleTrees.Node use fault, op
+from RattleTrees.Tree use node, pure
+from native.Bits use bit_and-le_left, bit_xor-lt-two-pow
+from native.Bool use ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- How a register holds a value. The locals that the checker follows have no others.
+abbrev pub Is : (IsPublic : Provenance → Type 0) → Width → Value → ℕ → Type 0
+Is _ b32 value n = value ≡ int u32 (pos n)
+Is IsPublic b64 value n =
+    (value ≡ int u64 (pos n))
+    ⊎ ((pointer : Pointer) × (value ≡ ptr pointer)
+        × (pointer.address ≡ n)
+        × IsPublic pointer.provenance)
+
+-- ## Arithmetic
+
+and_is_small : (m n : ℕ) → m < 2 ^ 32 → Nat.bit_and m n < 2 ^ 32
+and_is_small m n small = omega (small, bit_and-le_left m n)
+
+abbrev pub type_of : Width → Syntax.IntTy
+type_of b32 = u32
+type_of b64 = u64
+
+-- Each instruction gives what MIR's operation does, or MIR's is undefined.
+pub operates : (o : Operation) (m n : ℕ)
+    → m < 2 ^ bits (width_of o)
+    → n < 2 ^ bits (width_of o)
+    → (Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n) ≡ none)
+      ⊎ ((Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n)
+            ≡ some (int (type_of (width_of o)) (pos (apply o m n % 2 ^ bits (width_of o)))))
+          × IsDefined o n)
+operates add_u64 m n one two = grind_qf
+operates mul_lo_u64 m n one two = grind_qf
+operates div_u64 m n one two = grind_qf
+operates rem_u32 m n one two = grind_qf
+operates shr_u32 m n one two = grind_qf
+operates and_b32 m n one two = grind_qf only (and_is_small m n one, one, two)
+operates xor_b32 m n one two = grind_qf only (bit_xor-lt-two-pow 32 m n one two, one, two)
+
+is_like_operand : (o : Operation)
+    → let ty = type_of (width_of o) in (Operators.is_shift (meant_by o).0 || eqb_IntTy ty ty) ≡ true
+is_like_operand add_u64 = refl
+is_like_operand mul_lo_u64 = refl
+is_like_operand div_u64 = refl
+is_like_operand rem_u32 = refl
+is_like_operand shr_u32 = refl
+is_like_operand and_b32 = refl
+is_like_operand xor_b32 = refl
+
+is_strict : (o : Operation) → Operators.binary_mode (meant_by o).0 ≡ Syntax.strict
+is_strict add_u64 = refl
+is_strict mul_lo_u64 = refl
+is_strict div_u64 = refl
+is_strict rem_u32 = refl
+is_strict shr_u32 = refl
+is_strict and_b32 = refl
+is_strict xor_b32 = refl
+
+has_operand_type : (o : Operation) → (meant_by o).1 ≡ Ty.int (type_of (width_of o))
+has_operand_type add_u64 = refl
+has_operand_type mul_lo_u64 = refl
+has_operand_type div_u64 = refl
+has_operand_type rem_u32 = refl
+has_operand_type shr_u32 = refl
+has_operand_type and_b32 = refl
+has_operand_type xor_b32 = refl
+
+nothing : {A B : Type 0} (first : Option A) → bind {B = B} first (λ _. none) ≡ none
+nothing (some _) = refl
+nothing none = refl
+
+-- ## Operands and pure assignments
+
+mod _ (declarations : Declarations) (environment : Environment)
+    (IsPublic : Provenance → Type 0) where
+  abbrev pub context : Context
+  context = record {
+    declarations = record declarations { target = x86_64 };
+    environment = environment;
+  }
+
+  typed : (width : Width) (n : ℕ)
+      → n < 2 ^ bits width
+      → has_type context (int (type_of width) (pos n)) (Ty.int (type_of width)) ≡ true
+  typed b32 n small = grind_qf only small
+  typed b64 n small = grind_qf only small
+
+  -- Each local with a register has its value there.
+  abbrev pub Holds : Places → Locals → Window → Type 0
+  Holds places locals window =
+      (local : Local) (value : Value)
+      → locals local ≡ some value
+      → (width : Width) (n : ℕ) → get_or places local none ≡ some (width, n)
+      → Is IsPublic width value (get width n window)
+
+  mod _ (types : TypeId → Option TypeDefinition) (terms : List Term) (places : Places)
+      (locals : Locals) (bytes : ℕ → ℕ) (window : Window) (holding : Holds places locals window)
+      (knows_types : (id : TypeId) (definition : TypeDefinition)
+        → types id ≡ some definition
+        → declarations.types id ≡ some definition)
+      (depth : ℕ) (has_depth : declarations.limits.max_type_depth ≡ suc depth)
+      (knows_terms : (index : ℕ) (id : TypeId)
+        → get_elem? terms index ≡ some (Syntax.named_term id [])
+        → lookup environment index ≡ some (instance_of id no_args)) where
+    abbrev stands_for : Expression → ℕ
+    stands_for = Code.evaluate bytes window
+
+    abbrev pub Gives : Option Value → Width → Expression → Type 0
+    Gives found width it =
+        (found ≡ none)
+        ⊎ ((value : Value) × (found ≡ some value)
+            × Is IsPublic width value (stands_for it)
+            × (stands_for it < 2 ^ bits width)
+            × (Checker.is_total it ≡ true))
+
+    copies : (local : Local) (width : Width) (n : ℕ) (found : Option Value)
+        → locals local ≡ found
+        → get_or places local none ≡ some (width, n)
+        → Gives found width (held width n)
+    copies _ _ _ none _ _ = inl refl
+    copies local width n (some value) is_found has_place = inr (value, refl,
+        holding local value is_found width n has_place, get_is_small width n window, refl)
+
+    abbrev IsConstant : Ty → ℕ → Option Width → Type 0
+    IsConstant type n (some width) =
+        ltb n (2 ^ bits width) ≡ true → Gives (scalar_value context type n) width (number n)
+    IsConstant _ _ none = Unit
+
+    constant_so : (type : Ty) (n : ℕ) → IsConstant type n (width_of_type type)
+    constant_so (Ty.int u32) n =
+        λ small. inr (int u32 (pos n), grind_qf only small, refl, grind only small, refl)
+    constant_so (Ty.int u64) n =
+        λ small. inr (int u64 (pos n), grind_qf only small, inl refl, grind only small, refl)
+    constant_so _ _ = tt
+
+    pub read_so : (source : Operand) (width : Width) (it : Expression)
+        → Checker.read types terms places source ≡ some (width, it)
+        → Gives (read context locals source) width it
+    read_so (Syntax.copy local) width it same =
+        let ((own, n), has_place, is_it) =
+          bind_found (get_or places local none)
+            (λ (place : Width × ℕ). some (place.0, held place.0 place.1)) same in
+        subst (λ (sized : Sized). Gives (locals local) sized.0 sized.1)
+          (some-injective (own, held own n) (width, it) is_it)
+          (copies local own n (locals local) refl has_place)
+    read_so (Syntax.constant type n) width it same =
+        let (own, has_width, rest) =
+          bind_found (width_of_type type)
+            (λ (own : Width). only_if (ltb n (2 ^ bits own)) (own, number n)) same in
+        let (small, is_it) = only_if_found (ltb n (2 ^ bits own)) (own, number n) rest in
+        subst (λ (sized : Sized). Gives (scalar_value context type n) sized.0 sized.1)
+          (some-injective (own, number n) (width, it) (ap some is_it))
+          (subst (IsConstant type n) has_width (constant_so type n) small)
+
+    -- What an assignment gives, if it touches no memory.
+    abbrev pub Outcome : (readable : ℕ → Bool) → Rvalue → Width → Expression → Type 0
+    Outcome readable value width it =
+        let run = run_rvalue x86_64 value (evaluate context locals value) in
+        (run ≡ node fault)
+        ⊎ ((result : Value) × (run ≡ pure result)
+            × Is IsPublic width result (stands_for it)
+            × Code.Allowed bytes window readable it)
+
+    -- Both operands have values. If one is a pointer, MIR's operation is undefined.
+    computes :
+        (width : Width) (operator : Syntax.BinaryOp) (left right : Value) (m n result : ℕ)
+        (Fine : Type 0)
+        → let ty = type_of width in
+          let run = run_action (
+            bind
+              (only_if (has_type context left (Ty.int ty)) left)
+              λ a. bind (Operators.binary_value operator a right) (gives_in Syntax.strict)) in
+          (Operators.is_shift operator || eqb_IntTy ty ty) ≡ true
+          → Is IsPublic width left m
+          → Is IsPublic width right n
+          → m < 2 ^ bits width
+          → (Operators.int_binary operator ty (pos m) (pos n) ≡ none)
+            ⊎ ((Operators.int_binary operator ty (pos m) (pos n) ≡ some (int ty (pos result)))
+                × Fine)
+          → (run ≡ node fault)
+            ⊎ ((value : Value) × (run ≡ pure value) × Is IsPublic width value result × Fine)
+    computes b32 _ _ _ m _ _ _ alike is_left is_right small (inl undefined) =
+        inl (rw (is_left, is_right, typed b32 m small, alike, undefined) refl)
+    computes b32 _ _ _ m _ result _ alike is_left is_right small (inr (same, fine)) =
+        inr (int u32 (pos result), rw (is_left, is_right, typed b32 m small, alike, same) refl,
+          refl, fine)
+    computes b64 _ _ _ m _ _ _ alike (inl is_left) (inl is_right) small (inl undefined) =
+        inl (rw (is_left, is_right, typed b64 m small, alike, undefined) refl)
+    computes b64 _ _ _ m _ result _ alike (inl is_left) (inl is_right) small (inr (same, fine)) =
+        inr (int u64 (pos result), rw (is_left, is_right, typed b64 m small, alike, same) refl,
+          inl refl, fine)
+    computes b64 _ _ _ m _ _ _ _ (inl is_left) (inr (_, is_right, _, _)) small _ =
+        inl (rw (is_left, is_right, typed b64 m small) refl)
+    computes b64 _ _ _ _ _ _ _ _ (inr (_, is_left, _, _)) _ _ _ = inl (rw is_left refl)
+
+    binary_so : (readable : ℕ → Bool) (o : Operation) (left right : Operand) (a b : Expression)
+        → Gives (read context locals left) (width_of o) a
+        → Gives (read context locals right) (width_of o) b
+        → Outcome readable
+            (Syntax.binary (meant_by o).0 (meant_by o).1 left right)
+            (width_of o)
+            (computed o a b)
+    binary_so readable o left right a b (inl no_left) _ = inl (rw no_left refl)
+    binary_so readable o left right a b (inr one) (inl no_right) =
+        inl (rw no_right (ap run_action (nothing (read_as context locals (meant_by o).1 left))))
+    binary_so readable o left right a b (inr (one, is_one, holds_one, small_one, _))
+          (inr (two, is_two, holds_two, small_two, _)) =
+        let m = stands_for a in
+        let n = stands_for b in
+        rw (is_one, is_two, has_operand_type o, is_strict o)
+          (computes (width_of o) (meant_by o).0 one two m n (apply o m n % 2 ^ bits (width_of o))
+            (IsDefined o n) (is_like_operand o) holds_one holds_two small_one
+            (operates o m n small_one small_two))
+
+    abbrev loaded_value : Width → Bytes → Option Value
+    loaded_value width loaded =
+        bind (read_digits (bytes_in width) loaded)
+          λ n. some (int (type_of width) (from_bits (type_of width) n))
+
+    -- What an assignment does, if it loads.
+    abbrev pub Loads : Rvalue → Width → (address : Expression) (offset : ℕ) → Type 0
+    Loads value width address offset =
+        let run = run_rvalue x86_64 value (evaluate context locals value) in
+        (run ≡ node fault)
+        ⊎ ((pointer : Pointer) × (run ≡ node (
+                op (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
+                  λ loaded. or_fault (loaded_value width loaded)))
+            × (pointer.address ≡ stands_for address + offset)
+            × IsPublic pointer.provenance)
+
+    deref_so : (source : Operand) (width : Width) (address : Expression)
+        → Gives (read context locals source) b64 address
+        → Loads (Syntax.load (Syntax.deref source (int_type width))) width address 0
+    deref_so source width address (inl nothing_there) = inl (rw nothing_there refl)
+    deref_so source width address (inr (_, is_read, inl is_number, _, _)) =
+        inl (rw (is_read, is_number) refl)
+    deref_so source b32 address (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
+        inr (pointer, rw (is_read, is_pointer) refl, omega same, public)
+    deref_so source b64 address (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
+        inr (pointer, rw (is_read, is_pointer) refl, omega same, public)
+
+    struct_term : (term : Term) (definition : TypeDefinition)
+        → Checker.struct_in types term ≡ some definition
+        → (id : TypeId) × (term ≡ Syntax.named_term id []) × (types id ≡ some definition)
+    struct_term (Syntax.named_term id []) _ same = (id, refl, same)
+    struct_term _ definition never = absurd (none-ne-some definition never)
+
+    loads_scalar : (width : Width) (pointer : Pointer)
+        → run_action (
+            with_layout context
+              (scalar (int_type width))
+              λ layout. performs (on_memory (load pointer layout.size layout.align)) layout.decode)
+          ≡ node (
+              op
+                (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
+                λ loaded. or_fault (loaded_value width loaded))
+    loads_scalar b32 _ = refl
+    loads_scalar b64 _ = refl
+
+    field_so :
+        (source : Operand) (index variant field : ℕ) (definition : TypeDefinition) (width : Width)
+        (address : Expression) (offset : ℕ)
+        → Checker.struct_at types terms places index ≡ some definition
+        → find_field definition variant field ≡ some (width, offset)
+        → Gives (read context locals source) b64 address
+        → Loads
+            (Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field))
+            width address offset
+    field_so source index variant field definition width address offset is_struct found
+          (inl nothing_there) =
+        inl (rw nothing_there refl)
+    field_so source index variant field definition width address offset is_struct found
+          (inr (_, is_read, inl is_number, _, _)) =
+        inl (rw (is_read, is_number) refl)
+    field_so source index variant field definition width address offset is_struct found
+          (inr (_, is_read, inr (pointer, is_pointer, same, public), _, _)) =
+        let (term, is_term, declares) =
+          bind_found (get_elem? terms index) (Checker.struct_in types) is_struct in
+        let (id, is_named, has_definition) = struct_term term definition declares in
+        let next : Pointer → Concrete → Option Action = λ at type.
+          with_layout context type
+            λ layout. performs (on_memory (load at layout.size layout.align)) layout.decode in
+        inr (offset_by pointer offset,
+          rw (is_read, is_pointer, knows_terms index id (is_term ∙ ap some is_named))
+            (ap run_action (
+                finds_field declarations id definition depth
+                  (knows_types id definition has_definition) has_depth
+                  (field_is_plain definition variant field width offset found) variant field width
+                  offset found environment locals next pointer)
+              ∙ loads_scalar width (offset_by pointer offset)),
+          ap (λ at. at + offset) same, public)
+
+    abbrev pub Does : (readable : ℕ → Bool) → Rvalue → Goal → Type 0
+    Does readable value (gives (width, it)) = Outcome readable value width it
+    Does _ value (loads width address offset) = Loads value width address offset
+
+    abbrev Plain : Rvalue → Type 0
+    Plain value = (to : Local) → is_some (late_method (Syntax.assign to value)) ≡ false
+
+    address_of_read : (source : Operand) (address : Expression)
+        → Checker.read_address types terms places source ≡ some address
+        → Gives (read context locals source) b64 address
+    address_of_read source address same =
+        let ((own, it), is_read, rest) =
+          bind_found (Checker.read types terms places source)
+            (λ (sized : Sized). only_if (eqb_Width sized.0 b64) sized.1) same in
+        let (wide, is_it) = only_if_found (eqb_Width own b64) it rest in
+        read_so source b64 address
+          (is_read ∙ ap₂ (λ a b. some (a, b)) (same_width own b64 wide) is_it)
+
+    find_so : (list : List Operation) (wanted : Syntax.BinaryOp × Ty) (o : Operation)
+        → Checker.find_operation list wanted ≡ some o
+        → meant_by o ≡ wanted
+    find_so [] _ o never = absurd (none-ne-some o never)
+    find_so (first ∷ rest) wanted o same =
+        by_test (Checker.same_by Checker.compare_operators (meant_by first) wanted)
+          (λ here.
+            ap meant_by (sym (some-injective first o (rw here at same)))
+            ∙ same_is Checker.compare_operators (meant_by first) wanted here)
+          λ later. find_so rest wanted o (rw later at same)
+
+    casts : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → Gives (read context locals source) b32 it
+        → Outcome readable (Syntax.cast (Ty.int u32) (Ty.int u64) source) b64 it
+    casts _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    casts readable source it (inr (_, is_read, is_number, small, total)) =
+        let n = stands_for it in
+        inr (int u64 (pos n), rw (is_read, is_number, typed b32 n small) (grind_qf only small),
+          inl refl, Code.total_is_allowed bytes window readable it total)
+
+    -- The checker's goal is what the assignment does.
+    pub goal_so : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
+        → Checker.goal_of types terms places value ≡ some goal
+        → Plain value × Does readable value goal
+    goal_so readable (Syntax.operand source) goal same =
+        let ((width, it), is_read, is_goal) =
+          bind_found (Checker.read types terms places source) (λ it. some (gives it)) same in
+        (λ _. refl,
+          subst (Does readable (Syntax.operand source))
+            (some-injective (gives (width, it)) goal is_goal)
+            (moves (read_so source width it is_read)))
+      where
+        moves : {width : Width} {it : Expression}
+            → Gives (read context locals source) width it
+            → Outcome readable (Syntax.operand source) width it
+        moves (inl nothing_there) = inl (rw nothing_there refl)
+        moves {it} (inr (value, is_read, holds, _, total)) =
+            inr
+              (value, rw is_read refl, holds, Code.total_is_allowed bytes window readable it total)
+    goal_so readable (Syntax.cast from to source) goal same =
+        let ((width, it), is_read, rest) =
+          bind_found (Checker.read types terms places source)
+            (λ (sized : Sized).
+              only_if
+                (eqb_Width sized.0 b32
+                  && Checker.same_by Checker.compare_types from (Ty.int u32)
+                  && Checker.same_by Checker.compare_types to (Ty.int u64))
+                (gives (b64, sized.1)))
+            same in
+        let (tests, is_goal) = only_if_found _ (gives (b64, it)) rest in
+        let (two, is_to) =
+          both (eqb_Width width b32 && Checker.same_by Checker.compare_types from (Ty.int u32))
+            (Checker.same_by Checker.compare_types to (Ty.int u64)) tests in
+        let (narrow, is_from) =
+          both (eqb_Width width b32) (Checker.same_by Checker.compare_types from (Ty.int u32))
+            two in
+        let same_from = same_is Checker.compare_types from (Ty.int u32) is_from in
+        let same_to = same_is Checker.compare_types to (Ty.int u64) is_to in
+        (λ _. refl,
+          subst (Does readable (Syntax.cast from to source)) is_goal (
+            subst⁻¹ (λ one. Outcome readable (Syntax.cast one to source) b64 it) same_from
+              (subst⁻¹ (λ one. Outcome readable (Syntax.cast (Ty.int u32) one source) b64 it)
+                same_to
+                (casts readable source it (
+                  subst (λ own. Gives (read context locals source) own it)
+                    (same_width width b32 narrow) (read_so source width it is_read))))))
+    goal_so readable (Syntax.binary operator type left right) goal same =
+        let (o, is_found, after_found) =
+          bind_found (Checker.find_operation Checker.operations (operator, type)) _ same in
+        let ((one, a), is_left, after_left) =
+          bind_found (Checker.read types terms places left) _ after_found in
+        let ((two, b), is_right, rest) =
+          bind_found (Checker.read types terms places right)
+            (λ (sized : Sized).
+              only_if (eqb_Width one (width_of o) && eqb_Width sized.0 (width_of o))
+                (gives (width_of o, computed o a sized.1)))
+            after_left in
+        let (tests, is_goal) = only_if_found _ (gives (width_of o, computed o a b)) rest in
+        let (is_one, is_two) =
+          both (eqb_Width one (width_of o)) (eqb_Width two (width_of o)) tests in
+        (λ _. refl,
+          subst (Does readable (Syntax.binary operator type left right)) is_goal (
+            subst
+              (λ (wanted : Syntax.BinaryOp × Ty).
+                Outcome readable (Syntax.binary wanted.0 wanted.1 left right) (width_of o)
+                  (computed o a b))
+              (find_so Checker.operations (operator, type) o is_found)
+              (binary_so readable o left right a b
+                (subst (λ own. Gives (read context locals left) own a)
+                  (same_width one (width_of o) is_one) (read_so left one a is_left))
+                (subst (λ own. Gives (read context locals right) own b)
+                  (same_width two (width_of o) is_two) (read_so right two b is_right)))))
+    goal_so readable (Syntax.load (Syntax.deref source type)) goal same =
+        let (address, is_address, rest) =
+          bind_found (Checker.read_address types terms places source) _ same in
+        let (width, has_width, is_goal) =
+          bind_found (width_of_type type) (λ own. some (loads own address 0)) rest in
+        (λ _. refl,
+          subst (Does readable (Syntax.load (Syntax.deref source type)))
+            (some-injective (loads width address 0) goal is_goal)
+            (subst⁻¹ (λ own. Loads (Syntax.load (Syntax.deref source own)) width address 0)
+              (sized_type type width has_width)
+              (deref_so source width address (address_of_read source address is_address))))
+    goal_so readable
+          (Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field))
+          goal same =
+        let (address, is_address, after_address) =
+          bind_found (Checker.read_address types terms places source) _ same in
+        let (definition, is_struct, after_struct) =
+          bind_found (Checker.struct_at types terms places index) _ after_address in
+        let ((width, offset), found, is_goal) =
+          bind_found (find_field definition variant field)
+            (λ (it : Width × ℕ). some (loads it.0 address it.1)) after_struct in
+        (λ _. refl,
+          subst
+            (Does readable (
+              Syntax.load (Syntax.field_of (Syntax.deref source (Ty.generic index)) variant field)))
+            (some-injective (loads width address offset) goal is_goal)
+            (field_so source index variant field definition width address offset is_struct found
+              (address_of_read source address is_address)))
+    goal_so _ _ goal never = absurd (none-ne-some goal never)
