@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of eight small kernels and of 8 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of ten small kernels and of 38 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -242,6 +242,12 @@ behind it:
   need no arithmetic on bytes.
 - **A new call's registers hold anything.** The model takes them from a window that nothing is known of, so no proof can rest on what a
   register held before.
+- **A NaN may be any NaN.** PTX doesn't say which one an operation gives, so the model leaves it open, as it does a new call's registers.
+  Assuming one fixed NaN would be another claim about hardware, for nothing.
+- **Both sides use upstream's IEEE 754.** So no proof is about rounding. The price is that a mistake there can't be found by a proof, only by the
+  tests against Python's floats and a GPU.
+- **A float's result may only be moved in its own statement.** Two runs of one operation may give two NaNs, so an expression no longer
+  says what a register holds. Each statement starts afresh from the registers, and there every bit is known again.
 - **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
   `trap` have no meaning in the model, so the proof has to rule them out.
 - **The files are tied by AnTT.** It prints the instructions and compares them with the `.ptx` file's text, and decodes

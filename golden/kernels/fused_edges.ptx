@@ -1,0 +1,269 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_kernels__file_path_0_0[256] = {
+    7, 109, 97, 105, 110, 46, 114, 115, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .f64 retval) f_kernels__fused_edges_0(.param .b64 p0, .param .b32 p1);
+.func (.param .f64 retval) f_kernels__edge_1(.param .b64 p0, .param .b32 p1);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__mul_add_2(.param .f64 p0, .param .f64 p1, .param .f64 p2);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_3(.param .b64 p0, .param .b64 p1);
+.func (.param .f64 retval) f_core__num__floats__impl_f64__or_nan_4(.param .f64 p0);
+.func (.param .f64 retval) f_core__num__impl_MaybeNan_f64__mul_add_5(.param .f64 p0, .param .f64 p1, .param .f64 p2);
+
+// kernels::fused_edges
+.func (.param .f64 retval) f_kernels__fused_edges_0(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<14>;
+    .reg .b64 %rd<10>;
+    .reg .f64 %fd<4>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd9, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd9, %rd9;
+    mov.b64 %rd2, %rd9;
+    mov.b32 %r6, 0x00000010;
+    rem.u32 %r7, %r0, %r6;
+    mov.b32 %r1, %r7;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r1;
+    .param .f64 r;
+    call (r), f_kernels__edge_1, (a0, a1);
+    ld.param.f64 %fd1, [r];
+    }
+    mov.b32 %r8, 0x00000010;
+    div.u32 %r9, %r0, %r8;
+    mov.b32 %r3, %r9;
+    mov.b32 %r10, 0x00000010;
+    rem.u32 %r11, %r3, %r10;
+    mov.b32 %r2, %r11;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r2;
+    .param .f64 r;
+    call (r), f_kernels__edge_1, (a0, a1);
+    ld.param.f64 %fd2, [r];
+    }
+    mov.b32 %r12, 0x00000100;
+    div.u32 %r13, %r0, %r12;
+    mov.b32 %r4, %r13;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r4;
+    .param .f64 r;
+    call (r), f_kernels__edge_1, (a0, a1);
+    ld.param.f64 %fd3, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd1;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd2;
+    .param .f64 a2;
+    st.param.f64 [a2], %fd3;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__mul_add_2, (a0, a1, a2);
+    ld.param.f64 %fd0, [r];
+    }
+    st.param.f64 [retval], %fd0;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::edge
+.func (.param .f64 retval) f_kernels__edge_1(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<20>;
+    .reg .f64 %fd<1>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd15, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd15, %rd15;
+    mov.b64 %rd2, %rd15;
+    add.u64 %rd16, %rd1, 0;
+    mov.b64 %rd6, %rd16;
+    add.u64 %rd17, %rd6, 0;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    cvt.u64.u32 %rd8, %r0;
+    mov.b64 %rd18, 0x0000000000000020;
+    rem.u64 %rd19, %rd8, %rd18;
+    mov.b64 %rd7, %rd19;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd4;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd7;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_3, (a0, a1);
+    ld.param.b64 %rd3, [r];
+    }
+    ld.f64 %fd0, [%rd3];
+    st.param.f64 [retval], %fd0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::mul_add
+.func (.param .f64 retval) f_core__num__floats__impl_f64__mul_add_2(.param .f64 p0, .param .f64 p1, .param .f64 p2)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<8>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p1];
+    ld.param.f64 %fd2, [p2];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_4, (a0);
+    ld.param.f64 %fd5, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd1;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_4, (a0);
+    ld.param.f64 %fd6, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd2;
+    .param .f64 r;
+    call (r), f_core__num__floats__impl_f64__or_nan_4, (a0);
+    ld.param.f64 %fd7, [r];
+    }
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd5;
+    .param .f64 a1;
+    st.param.f64 [a1], %fd6;
+    .param .f64 a2;
+    st.param.f64 [a2], %fd7;
+    .param .f64 r;
+    call (r), f_core__num__impl_MaybeNan_f64__mul_add_5, (a0, a1, a2);
+    ld.param.f64 %fd4, [r];
+    }
+    mov.f64 %fd3, %fd4;
+    st.param.f64 [retval], %fd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_3(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000008;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::floats::impl-f64::or_nan
+.func (.param .f64 retval) f_core__num__floats__impl_f64__or_nan_4(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<2>;
+    ld.param.f64 %fd0, [p0];
+    mov.f64 %fd1, %fd0;
+    st.param.f64 [retval], %fd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::impl-MaybeNan-f64::mul_add
+.func (.param .f64 retval) f_core__num__impl_MaybeNan_f64__mul_add_5(.param .f64 p0, .param .f64 p1, .param .f64 p2)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<7>;
+    .reg .f64 %fd<5>;
+    ld.param.f64 %fd0, [p0];
+    ld.param.f64 %fd1, [p1];
+    ld.param.f64 %fd2, [p2];
+    fma.rn.f64 %fd4, %fd0, %fd1, %fd2;
+    mov.f64 %fd3, %fd4;
+    st.param.f64 [retval], %fd3;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry fused_edges(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 8, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .f64 ret;
+    call (ret), f_kernels__fused_edges_0, (a0, a1);
+    ld.param.f64 %fd1, [ret];
+    st.global.f64 [%rd4], %fd1;
+    }
+$DONE:
+    ret;
+}

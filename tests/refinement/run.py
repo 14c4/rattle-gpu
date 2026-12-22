@@ -175,7 +175,9 @@ MOUNTS = {}
 # What tests/proved/run.py wrote a proof of: its name, the verdict's file of MIR and the .ptx file.
 PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", name) for name in ("add", "shift", "line", "mask", "half")] + [
     ("mirror", "structs/structs", "mirror"), ("walk", "calls/calls", "walk"), ("is_empty", "pixel/pixel_program", "pixel"),
-    ("into_iter", "pixel/pixel_program", "pixel"), ("deref", "pixel/pixel_program", "pixel")]
+    ("into_iter", "pixel/pixel_program", "pixel"), ("deref", "pixel/pixel_program", "pixel"), ("blend", "floats/floats", "blend"),
+    ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
+    ("product", "pixel/pixel_program", "pixel")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -184,6 +186,10 @@ SAME_MEANING = {
     ("into_iter", 1, 159, 1), ("into_iter", 1, 159, 3), ("into_iter", 1, 159, 255),
     # Another way to write the constant 0. It decodes to the same MIR.
     ("into_iter", 2, 13, 1),
+    # `context.up` is read as the second field of a `Step` and not of a `Point`. Both have an `f64` there.
+    ("blend", 0, 42, 255),
+    # The constant 3.0 is an `f64` and not a `MaybeNan<f64>`. MIR takes both as a product's second factor, and it isn't a NaN.
+    ("blend", 3, 77, 255),
 }
 
 
@@ -197,9 +203,9 @@ class Function:
         self.result = re.search(r"result = (.*);", text)[1]
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
-        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "r", "rd")]
+        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "r", "rd", "fd")]
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
-        self.places = {(int(width), int(n)) for width, n in re.findall(r"single \(b(\d+), (\d+)\)", text)}
+        self.places = {(width, int(n)) for width, n in re.findall(r"single \((\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
         return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms)
@@ -244,12 +250,12 @@ class Proof:
 
 # ---- Changes to the code
 
-WRITES = {"B": "b", "R": "r", "D": "d"}
+WRITES = {"B": "b", "R": "r", "D": "d", "W": "w"}
 
 
 def changes(proof, function):
     """The function's instructions with one thing changed, up to its `ret`."""
-    written = {"b": set(), "r": set(), "d": set()}
+    written = {"b": set(), "r": set(), "d": set(), "w": set()}
     for at, term in enumerate(function.terms[:function.end()]):
         name, values = split(term)
 
@@ -277,7 +283,7 @@ def changes(proof, function):
             elif kind == "n":
                 news = range(3)
             elif kind in WRITES:
-                news = range(min(3, function.counts["BRD".index(kind)]))
+                news = range(min(3, function.counts["BRDW".index(kind)]))
             else:
                 news = sorted(written["d" if kind == "a" else kind])
             for new in news:
@@ -293,9 +299,9 @@ def renumbered(function):
     """The same code with two registers exchanged that hold no local of MIR, or None if there aren't two."""
     split_terms = [split(term) for term in function.terms]
     kinds = [INSTRUCTIONS[name][1].split() if name in INSTRUCTIONS else [] for name, _ in split_terms]
-    for written, bits, count in (("R", 32, function.counts[1]), ("D", 64, function.counts[2])):
+    for written, width, count in (("R", "b32", function.counts[1]), ("D", "b64", function.counts[2]), ("W", "f64", function.counts[3])):
         own = {written, written.lower()} | ({"a"} if written == "D" else set())
-        free = [n for n in range(count) if (bits, n) not in function.places]
+        free = [n for n in range(count) if (width, n) not in function.places]
         used = {v for (_, values), each in zip(split_terms, kinds) for v, kind in zip(values, each) if kind in own} & set(free)
         if used and len(free) > 1:
             one = min(used)
@@ -335,12 +341,20 @@ def parse_function(text):
 AT = 0x10000
 
 
+def some_float(rng):
+    return ptxsim.bits64(rng.choice([rng.uniform(-3, 3), rng.uniform(0.1, 1e3), 1.0, 0.0])).to_bytes(8, "little")
+
+
 def random_argument(kind, rng):
-    """A pointer to the memory for a 64-bit number, any 32-bit number, or a struct of two 64-bit ones."""
+    """A pointer to the memory for a 64-bit number, any 32-bit number or float, two 64-bit numbers, or three floats."""
     if kind == "word b64":
         return AT.to_bytes(8, "little")
     if kind == "word b32":
         return rng.getrandbits(rng.choice([3, 8, 32])).to_bytes(4, "little")
+    if kind == "word f64":
+        return some_float(rng)
+    if kind == "block 8 24":
+        return b"".join(some_float(rng) for _ in range(3))
     assert kind == "block 8 16", kind
     return b"".join(rng.choice([0, rng.getrandbits(3), rng.getrandbits(64)]).to_bytes(8, "little") for _ in range(2))
 
@@ -359,7 +373,9 @@ def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    inputs = [(rng.randbytes(64), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    # The kernels with floats read them from memory.
+    memory = (lambda: b"".join(some_float(rng) for _ in range(8))) if proof.name in ("blend", "slope") else lambda: rng.randbytes(64)
+    inputs = [(memory(), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
     right = results(proof, inputs)
     assert None not in right
 

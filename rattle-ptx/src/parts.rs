@@ -235,8 +235,9 @@ impl<'p> Compiler<'p> {
     /// Where a local is, for a proof.
     pub fn place_of(&mut self, slot: Slot) -> Place {
         match slot.kind {
-            Kind::B32 => Place::Single(false, slot.reg),
-            Kind::B64 => Place::Single(true, slot.reg),
+            Kind::B32 => Place::Single("b32", slot.reg),
+            Kind::B64 => Place::Single("b64", slot.reg),
+            Kind::F64 => Place::Single("f64", slot.reg),
             Kind::Mem => match self.parts(slot) {
                 Some(parts) => self.place_in(&parts, 0, slot.ty),
                 None => Place::Unknown,
@@ -277,8 +278,9 @@ impl<'p> Compiler<'p> {
         for part in parts {
             if part.leaf.offset == base && part.leaf.scalar == scalar {
                 return match kind_of(scalar) {
-                    Kind::B32 => Place::Single(false, part.reg),
-                    Kind::B64 => Place::Single(true, part.reg),
+                    Kind::B32 => Place::Single("b32", part.reg),
+                    Kind::B64 => Place::Single("b64", part.reg),
+                    Kind::F64 => Place::Single("f64", part.reg),
                     _ => Place::Unknown,
                 };
             }

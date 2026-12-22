@@ -12,7 +12,8 @@
 # ptxas must not keep the counter of a loop with a call in a uniform register (tools/uniform.py);
 # the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
 # kernels no verdict (tests/proved); and AnTT must accept the proofs that rattle-ptx writes for the small
-# kernels there, and refuse changed ones (tests/refinement/run.py); and the proof's model of PTX must agree with
+# kernels there, and refuse changed ones (tests/refinement/run.py); and as many of the pixel kernel's functions as
+# golden/pixel_proofs.txt says must have one (tests/refinement/survey.py); and the proof's model of PTX must agree with
 # the simulator (tests/refinement/model.py).
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
@@ -121,6 +122,7 @@ rm -f out/refinement.log
   [ $update = 1 ] && golden+=(--update-golden)
   python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1 || exit 1
   python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1 || exit 2
+  python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1 || exit 2
 ) &
 proved=$!
 python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
@@ -152,10 +154,11 @@ if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
 else
   fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
 fi
+proofs=$(sed -n '1s/ .*//p' golden/pixel_proofs.txt)
 if [ $proved_status = 0 ]; then
-  pass "the PTX of 8 small kernels and of 8 functions of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  pass "the PTX of 10 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 else
-  fail "the PTX of 8 small kernels and of 8 functions of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  fail "the PTX of 10 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 fi
 if wait "$model"; then
   pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"

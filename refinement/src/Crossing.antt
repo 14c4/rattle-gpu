@@ -18,8 +18,8 @@ from RattlePtx.Abi use
     offset_of, only_variant, stored, width_in_struct
 from RattlePtx.Checker use
     Expression, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
-    argument_steps, declares, is_width, leaf_apart, leaves_of, next_tree, no_trees, received,
-    received_as, received_in, sent_as, single, stores_in, struct, unknown
+    argument_steps, declares, is_exact, is_width, leaf_apart, leaves_of, next_tree, no_trees,
+    received, received_as, received_in, sent_as, single, stores_in, struct, unknown
 use RattlePtx.Code
 from RattlePtx.Code use both, same_width
 from RattlePtx.Machine use
@@ -29,8 +29,8 @@ use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Is, Stands
 from RattlePtx.Statement use depth
 from RattlePtx.Syntax use
-    Function, Incoming, Kind, Outgoing, Spot, Width, argument, b32, b64, block, field, pred, retval,
-    whole, word
+    Function, Incoming, Kind, Outgoing, Spot, Width, argument, b32, b64, block, f64, field, pred,
+    retval, whole, word
 from RattlePtx.Types use Below, binds, declaring, itself, shapes_so, variants_so
 from native.Bool use eqb, eqb-eq-true_iff
 from std.Bool use Bool, false, false≢true, true, ◌&&◌
@@ -64,6 +64,13 @@ stays_stored width offset n cells own at m apart found =
     differs b64 pred test = grind_qf only test
     differs b64 b32 test = grind_qf only test
     differs b64 b64 test = grind_qf only test
+    differs pred f64 test = grind_qf only test
+    differs b32 f64 test = grind_qf only test
+    differs b64 f64 test = grind_qf only test
+    differs f64 pred test = grind_qf only test
+    differs f64 b32 test = grind_qf only test
+    differs f64 b64 test = grind_qf only test
+    differs f64 f64 test = grind_qf only test
 
 -- ## Types
 
@@ -127,6 +134,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   is_a_word b64 value n (inl same) small = subst⁻¹ (λ it. IsWord encode b64 it n) same (small, refl)
   is_a_word b64 value n (inr (pointer, same, address, public)) small =
       subst⁻¹ (λ it. IsWord encode b64 it n) same (small, sym address, (refl, public))
+  is_a_word f64 _ _ is_value small = (small, is_value)
 
   from_word : (width : Width) (value : Value) (n : ℕ)
       → IsWord encode width value n
@@ -142,16 +150,17 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   from_word b64 (Value.maybe_nan _ _) _ (small, same) = (small, inl same)
   from_word b64 (Value.any_bytes _ _) _ (small, same) = (small, inl same)
   from_word b64 (aggregate _ _ _) _ (small, same) = (small, inl same)
+  from_word f64 _ _ (small, is_value) = (small, is_value)
 
   mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
     abbrev number_of : Expression → ℕ
     number_of = Code.evaluate code bytes window
 
     abbrev StandsFor : Tree Sized → Value → Type 0
-    StandsFor = Stands Public (Meaning.stands_for Public code bytes window)
+    StandsFor = Stands (Meaning.stands_for Public code bytes window)
 
     abbrev AllStandFor : Trees Sized → Values → Type 0
-    AllStandFor = AllStand Public (Meaning.stands_for Public code bytes window)
+    AllStandFor = AllStand (Meaning.stands_for Public code bytes window)
 
     abbrev AreTotal : Tree Sized → Type 0
     AreTotal = Meaning.AreTotal Public code bytes window
@@ -208,6 +217,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         not_aggregate b32 _ _ _ (inr (_, never, _)) = absurd (cc only never)
         not_aggregate b64 _ _ _ (inl never) = absurd (cc only never)
         not_aggregate b64 _ _ _ (inr (_, never, _, _)) = absurd (cc only never)
+        not_aggregate f64 _ _ _ (inl never) = absurd (cc only never)
+        not_aggregate f64 _ _ _ (inr never) = absurd (cc only never)
 
         by_value : (it : Value) → Is Public width it n → Lies encode here cells type it at
         by_value (aggregate concrete variant values) is_it =
@@ -231,14 +242,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → AreTotal tree
           → Lies encode here cells type value at × AllFit kind leaves
       lies_so _ _ _ unknown _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
-      lies_so kind type at (single (width, it)) value leaves cells same held stands (small, _) =
+      lies_so kind type at (single (width, it)) value leaves cells same held stands
+            (small, _, exact) =
           let a = is_width (width_in_struct type) width in
           let b = fits kind width (field at) in
           let (tested, is_leaves) = only_if_found (a && b) [ (width, field at, it) ] same in
           let (is_scalar, fit) = both a b tested in
           let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
           (scalar_lies width type value (number_of it) at cells
-              (has_width (width_in_struct type) width is_scalar) is_there stands small,
+              (has_width (width_in_struct type) width is_scalar) is_there
+              (Meaning.shown Public code bytes window (is_exact it) width value (number_of it) exact
+                stands)
+              small,
             subst (AllFit kind) is_leaves (fit, tt))
       lies_so kind type at (struct variant trees) (aggregate concrete own values) leaves cells same
             held (is_own, stand) total =
@@ -409,7 +424,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → AllFit kind leaves
           × (all_apart leaves ≡ true)
           × ((cells : Cells) → AreHeld leaves cells → Represents encode here cells kind type value)
-    sent_so (word width) type (single (own, it)) value leaves same stands (small, _) =
+    sent_so (word width) type (single (own, it)) value leaves same stands (small, _, exact) =
         let a = eqb_Width width own in
         let (tested, is_leaves) =
           only_if_found (a && is_number width) [ (width, whole, it) ] same in
@@ -421,13 +436,16 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
             (number_of it, is_there,
               is_a_word width value (number_of it)
-                (subst⁻¹ (λ w. Is Public w value (number_of it)) same_own stands)
+                (subst⁻¹ (λ w. Is Public w value (number_of it)) same_own
+                  (Meaning.shown Public code bytes window (is_exact it) own value (number_of it)
+                    exact stands))
                 (subst⁻¹ (λ w. number_of it < 2 ^ bits w) same_own small)))
       where
         itself_alike : (any_width : Width) → eqb_Width any_width any_width ≡ true
         itself_alike pred = refl
         itself_alike b32 = refl
         itself_alike b64 = refl
+        itself_alike f64 = refl
     sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (block align size) type tree value leaves same stands total =
@@ -611,6 +629,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           stays_small pred m less = omega less
           stays_small b32 m less = omega less
           stays_small b64 m less = omega less
+          stays_small f64 m less = omega less
 
       scalar_in : (type : Concrete) (width : Width) (value : Value) (at : ℕ)
           → width_in_struct type ≡ some width
@@ -772,6 +791,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         itself_alike pred = refl
         itself_alike b32 = refl
         itself_alike b64 = refl
+        itself_alike f64 = refl
     received_so readable from (word _) _ unknown tree value _ same _ =
         subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
           (some-injective unknown tree same) (tt, tt)

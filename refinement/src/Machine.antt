@@ -12,18 +12,24 @@ from Prim.Native.String use String, compare
 from RattleFunction.Cache use Cache
 from RattleFunction.Processor use
     Access, Cpu, Processor, Rights, atomic, function, plain, reads, updates, writes
+use RattleIeee.Arithmetic
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use Float, binary64, is_nan
 from RattleLanguage.Bytes use range
+from RattleLanguage.Floats use some_nan
 from RattleLanguage.Options use bind
 from RattleLanguage.Types use Concrete
 from RattlePtx.Abi use
     AreRepresented, Cells, Represents, bytes_in, declarations_in, nothing, offset_of,
     parameter_types, stored
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot, Width, add_constant, add_u64,
-    and_b32, answer, argument, b32, b64, begin_call, binary, block, call, cvt_u64_u32,
-    declare_answer, declare_argument, div_u64, end_call, eq_u64, field, ld, ld_param, mov,
-    mov_constant, mul_lo_u64, parameter, pred, rem_u32, result_of, ret, retval, selp_1_0, shr_u32,
-    st_param, trap, whole, width_of, word, xor_b32
+    BitOperation, FloatOperation, Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot,
+    Width, add_constant, add_f64, add_u64, and_b32, and_b64, answer, argument, b32, b64, begin_call,
+    binary, binary_f64, bit_constant, block, call, cvt_u64_u32, declare_answer, declare_argument,
+    div_f64, div_u64, end_call, eq_u64, f64, field, fma_f64, ld, ld_param, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
+    retval, selp_1_0, shr_u32, sqrt_f64, st_param, sub_f64, trap, whole, width_of, word, xor_b32,
+    xor_b64
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -59,6 +65,7 @@ pub record Window : Type 0 where
   pub p : ℕ → ℕ
   pub r : ℕ → ℕ
   pub rd : ℕ → ℕ
+  pub fd : ℕ → ℕ  -- a float's bits
   pub parameters : ℕ → Cells
   pub passing : Passing
 
@@ -76,11 +83,13 @@ abbrev pub get : Width → (from : ℕ) → Window → ℕ
 get pred from window = window.p from % 2 ^ 1
 get b32 from window = window.r from % 2 ^ 32
 get b64 from window = window.rd from % 2 ^ 64
+get f64 from window = window.fd from % 2 ^ 64
 
 abbrev pub put : Width → (to value : ℕ) → Window → Window
 put pred to value window = record window { p = set window.p to (value % 2 ^ 1) }
 put b32 to value window = record window { r = set window.r to (value % 2 ^ 32) }
 put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64) }
+put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64) }
 
 -- ## Instructions
 
@@ -100,7 +109,34 @@ apply and_b32 a b = bit_and a b
 apply xor_b32 a b = bit_xor a b
 apply eq_u64 a b = cond (eqb a b) 1 0
 
--- PTX leaves a division by zero open.
+-- The bits that an operation of floats leaves. Of a number, IEEE 754 fixes each. A NaN may be any, which `nan` picks.
+abbrev pub float_bits : (nan : ℕ) → Float → ℕ
+float_bits nan x = cond (is_nan x) (some_nan binary64 nan) (to_bits binary64 x)
+
+-- What it gives, by the definitions of IEEE 754 that MIR's semantics uses too.
+abbrev pub calculate : FloatOperation → (left right : Float) → Float
+calculate add_f64 = Arithmetic.add binary64
+calculate sub_f64 = Arithmetic.sub binary64
+calculate mul_f64 = Arithmetic.mul binary64
+calculate div_f64 = Arithmetic.div binary64
+
+abbrev pub apply_f64 : (nan : ℕ) → FloatOperation → (left right : ℕ) → ℕ
+apply_f64 nan o a b = float_bits nan (calculate o (of_bits binary64 a) (of_bits binary64 b))
+
+abbrev pub sqrt_bits : (nan from : ℕ) → ℕ
+sqrt_bits nan a = float_bits nan (Arithmetic.sqrt binary64 (of_bits binary64 a))
+
+-- The product isn't rounded before the sum.
+abbrev pub fma_bits : (nan left right addend : ℕ) → ℕ
+fma_bits nan a b c =
+    float_bits nan
+      (Arithmetic.mul_add binary64 (of_bits binary64 a) (of_bits binary64 b) (of_bits binary64 c))
+
+abbrev pub apply_constant : BitOperation → (from number : ℕ) → ℕ
+apply_constant and_b64 a n = bit_and a n
+apply_constant xor_b64 a n = bit_xor a n
+
+-- PTX leaves a division of integers by zero open.
 abbrev pub IsDefined : Operation → (right : ℕ) → Type 0
 IsDefined div_u64 right = 0 < right
 IsDefined rem_u32 right = 0 < right
@@ -144,6 +180,11 @@ find_function name (first ∷ rest) =
 abbrev pub passes_nothing : Passing
 passes_nothing = record { arguments = λ _. undeclared; answered = undeclared; result = nothing }
 
+-- What the model leaves open at each instruction. A proof has to hold for any.
+pub record Unknown : Type 0 where
+  pub window : Window  -- what a callee's registers hold when it starts
+  pub nan : ℕ  -- which NaN an operation of floats gives, if it gives one
+
 -- A callee starts with its arguments, and with registers that hold anything, which `unknown` stands for.
 abbrev pub entered : (own : ℕ) (unknown caller : Window) → Window
 entered own unknown caller = record unknown {
@@ -161,24 +202,24 @@ abbrev pub returned_to : List Window → (result : Cells) → Registers → Regi
 returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }
 returned_to [] _ registers = registers
 
-abbrev pub called : Option ℕ → (unknown : Window) → Registers → Registers
+abbrev pub called : Option ℕ → Unknown → Registers → Registers
 called (some own) unknown registers = record {
-  now = entered own unknown registers.now;
+  now = entered own unknown.window registers.now;
   callers = registers.now ∷ registers.callers;
 }
 called none _ registers = registers
 
-mod _ (file : File) (unknown : Window) where
+mod _ (file : File) (unknown : Unknown) where
   abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
-  -- ld.param.b32, ld.param.b64, ld.param.u32, ld.param.u64
+  -- ld.param.b32, ld.param.b64, ld.param.u32, ld.param.u64, ld.param.f64
   effect (ld_param w to from spot) cpu =
       into w to (number_in (cells_in from cpu.registers.now (offset_of spot))) cpu
-  -- ld.u32, ld.u64: a load from a generic address
+  -- ld.u32, ld.u64, ld.f64: a load from a generic address
   effect (ld w to address offset) cpu =
       into w to (number_at (bytes_in w) cpu.bytes (address_in address offset cpu.registers.now)) cpu
   -- cvt.u64.u32: zero-extends
   effect (cvt_u64_u32 to from) cpu = into b64 to (get b32 from cpu.registers.now) cpu
-  -- mov.b32, mov.b64
+  -- mov.b32, mov.b64, mov.f64: a move keeps every bit, of a NaN too
   effect (mov w to from) cpu = into w to (get w from cpu.registers.now) cpu
   effect (mov_constant w to number) cpu = into w to number cpu
   effect (binary o to left right) cpu =
@@ -186,12 +227,32 @@ mod _ (file : File) (unknown : Window) where
         (apply o (get (width_of o) left cpu.registers.now)
           (get (width_of o) right cpu.registers.now))
         cpu
+  -- add.rn.f64, sub.rn.f64, mul.rn.f64, div.rn.f64
+  effect (binary_f64 o to left right) cpu =
+      into f64 to
+        (apply_f64 unknown.nan o (get f64 left cpu.registers.now) (get f64 right cpu.registers.now))
+        cpu
+  -- sqrt.rn.f64
+  effect (sqrt_f64 to from) cpu =
+      into f64 to (sqrt_bits unknown.nan (get f64 from cpu.registers.now)) cpu
+  -- fma.rn.f64
+  effect (fma_f64 to left right addend) cpu =
+      into f64 to
+        (fma_bits unknown.nan (get f64 left cpu.registers.now) (get f64 right cpu.registers.now)
+          (get f64 addend cpu.registers.now))
+        cpu
+  -- mov.b64, between a float and its bits
+  effect (mov_b64_f64 to from) cpu = into b64 to (get f64 from cpu.registers.now) cpu
+  effect (mov_f64_b64 to from) cpu = into f64 to (get b64 from cpu.registers.now) cpu
+  -- and.b64, xor.b64, with a constant
+  effect (bit_constant o to from number) cpu =
+      into b64 to (apply_constant o (get b64 from cpu.registers.now) number) cpu
   -- add.u64, with a constant
   effect (add_constant to from number) cpu =
       into b64 to (get b64 from cpu.registers.now + number) cpu
   -- selp.b32, of 1 and 0
   effect (selp_1_0 to from) cpu = into b32 to (get pred from cpu.registers.now) cpu
-  -- st.param.b32, st.param.b64, st.param.u32, st.param.u64
+  -- st.param.b32, st.param.b64, st.param.u32, st.param.u64, st.param.f64
   effect (st_param w from to spot) cpu = record cpu {
     registers.now.passing =
         passes_on w (offset_of spot) (get w from cpu.registers.now) to cpu.registers.now.passing;
@@ -229,6 +290,7 @@ abbrev pub eqb_Width : Width → Width → Bool
 eqb_Width pred pred = true
 eqb_Width b32 b32 = true
 eqb_Width b64 b64 = true
+eqb_Width f64 f64 = true
 eqb_Width _ _ = false
 
 abbrev pub is_number : Width → Bool
@@ -239,6 +301,7 @@ abbrev pub has_register : Function → Width → ℕ → Bool
 has_register f pred n = ltb n f.p_count
 has_register f b32 n = ltb n f.r_count
 has_register f b64 n = ltb n f.rd_count
+has_register f f64 n = ltb n f.fd_count
 
 -- It names only registers that the function declares, and `ld` and `mov` have no form for a predicate.
 abbrev pub is_declared : Function → Instruction → Bool
@@ -251,6 +314,17 @@ is_declared f (binary o to left right) =
     has_register f (result_of o) to
     && has_register f (width_of o) left
     && has_register f (width_of o) right
+is_declared f (binary_f64 _ to left right) =
+    has_register f f64 to && has_register f f64 left && has_register f f64 right
+is_declared f (sqrt_f64 to from) = has_register f f64 to && has_register f f64 from
+is_declared f (fma_f64 to left right addend) =
+    has_register f f64 to
+    && has_register f f64 left
+    && has_register f f64 right
+    && has_register f f64 addend
+is_declared f (mov_b64_f64 to from) = has_register f b64 to && has_register f f64 from
+is_declared f (mov_f64_b64 to from) = has_register f f64 to && has_register f b64 from
+is_declared f (bit_constant _ to from _) = has_register f b64 to && has_register f b64 from
 is_declared f (add_constant to from _) = has_register f b64 to && has_register f b64 from
 is_declared f (selp_1_0 to from) = has_register f b32 to && has_register f pred from
 is_declared f (st_param w from _ _) = is_number w && has_register f w from
@@ -350,7 +424,7 @@ ptx file = record {
   MayRun = λ _ rights cpu. Runs file rights cpu;
   Step = λ _ _ before after.
       (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
-      × (unknown : Window) × (execute file unknown instruction before ≡ after);
+      × (unknown : Unknown) × (execute file unknown instruction before ≡ after);
   Tables = Unit;
   cache = λ _ _. no_cache;
   Passes = λ setting _ encoding _. elim [

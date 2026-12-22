@@ -1,0 +1,468 @@
+-- What MIR and PTX say of floats is the same, up to which NaN an operation gives.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Proofs.Blocks use by_test
+use RattleIeee.Arithmetic
+from RattleIeee.Arithmetic use mul_add, sqrt
+from RattleIeee.Bits use hid, nan_bits, of_bits, of_fields, to_bits
+from RattleIeee.Convert use rounded
+from RattleIeee.Float use
+    Float, binary64, canonical_nan, canonicalize, fin, inf, is_nan, low, nan, neg, prec, with_sign
+from RattleIeee.Round use odd
+from RattleLanguage.Floats use FloatTy, as_float, forget_nan, some_nan
+from RattleLanguage.Operators use binary_value, mul_add_value, unary_mode, unary_value
+from RattleLanguage.Options use only_if
+from RattleLanguage.Proofs.Floats use choices_are_nans
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use BinaryOp, UnaryOp, strict
+from RattleLanguage.Value use Value, float, maybe_nan
+from RattlePtx.Checker use sign_operation
+from RattlePtx.Machine use apply_constant, apply_f64, calculate, float_bits, fma_bits, sqrt_bits
+from RattlePtx.Syntax use
+    BitOperation, FloatOperation, add_f64, and_b64, div_f64, mul_f64, sub_f64, xor_b64
+from RattleSep.Proofs.Floats use rounded_same
+from RattleSep.Proofs.Ieee.Bits use
+    nan_bits_is, of_bits-fits, of_bits-to_bits, to_bits-lt, to_bits-of_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleSep.Proofs.Ieee.Fits use add-fits, div-fits, mul-fits, mul_add-fits, sqrt-fits, sub-fits
+from RattleTriples.Tests use T
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_xor-lt-two-pow, bit_xor_cancel_right, bit_xor_comm,
+    mul-two-pow-bit_xor
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two registers hold the same number, or a NaN each.
+abbrev pub SameNumber : (m n : ℕ) → Type 0
+SameNumber m n = forget_nan binary64 m ≡ forget_nan binary64 n
+
+-- The `maybe_nan` that MIR has for a float.
+abbrev pub number_or_nan : Float → Value
+number_or_nan x = maybe_nan binary64 (only_if (not (is_nan x)) (to_bits binary64 x))
+
+nan_is_small : (choice : ℕ) → some_nan binary64 choice < 2 ^ 64
+nan_is_small choice = either (nan_bits binary64 (choice % 2 ^ 64))
+  where
+    either : (b : Bool) → cond b (choice % 2 ^ 64) (to_bits binary64 canonical_nan) < 2 ^ 64
+    either true = omega
+    either false = omega
+
+-- Whichever NaN an operation leaves in a register, MIR has the same of it.
+pub leaves : (choice : ℕ) (x : Float)
+    → T (fits binary64 x)
+    → number_or_nan x ≡ forget_nan binary64 (float_bits choice x % 2 ^ 64)
+leaves choice x it = by_nan (is_nan x) refl
+  where
+    stays : (n : ℕ) → n < 2 ^ 64 → n % 2 ^ 64 ≡ n
+    stays n small = omega small
+
+    by_nan : (b : Bool)
+        → is_nan x ≡ b
+        → maybe_nan binary64 (only_if (not b) (to_bits binary64 x))
+          ≡ forget_nan binary64 (cond b (some_nan binary64 choice) (to_bits binary64 x) % 2 ^ 64)
+    by_nan true _ =
+        rw
+          (stays (some_nan binary64 choice) (nan_is_small choice), choices_are_nans binary64 choice)
+          refl
+    by_nan false is_number =
+        rw (stays (to_bits binary64 x) (to_bits-lt binary64 x it),
+            nan_bits_is binary64 (to_bits binary64 x), of_bits-to_bits binary64 x it, is_number)
+          refl
+
+pub calculate-fits : (o : FloatOperation) (x y : Float) → T (fits binary64 (calculate o x y))
+calculate-fits add_f64 = add-fits binary64
+calculate-fits sub_f64 = sub-fits binary64
+calculate-fits mul_f64 = mul-fits binary64
+calculate-fits div_f64 = div-fits binary64
+
+same_float : (one other : ℕ) (x : Float)
+    → T (fits binary64 x)
+    → SameNumber (float_bits one x % 2 ^ 64) (float_bits other x % 2 ^ 64)
+same_float one other x it = sym (leaves one x it) ∙ leaves other x it
+
+-- So two runs of one operation leave the same number, or a NaN each.
+pub same_result : (one other : ℕ) (o : FloatOperation) (m n : ℕ)
+    → SameNumber (apply_f64 one o m n % 2 ^ 64) (apply_f64 other o m n % 2 ^ 64)
+same_result one other o m n =
+    same_float one other (calculate o (of_bits binary64 m) (of_bits binary64 n))
+      (calculate-fits o (of_bits binary64 m) (of_bits binary64 n))
+
+pub same_root :
+    (one other m : ℕ) → SameNumber (sqrt_bits one m % 2 ^ 64) (sqrt_bits other m % 2 ^ 64)
+same_root one other m =
+    same_float one other (sqrt binary64 (of_bits binary64 m))
+      (sqrt-fits binary64 (of_bits binary64 m))
+
+pub same_fma :
+    (one other m n k : ℕ) → SameNumber (fma_bits one m n k % 2 ^ 64) (fma_bits other m n k % 2 ^ 64)
+same_fma one other m n k =
+    let x = of_bits binary64 m in
+    let y = of_bits binary64 n in
+    let z = of_bits binary64 k in
+    same_float one other (mul_add binary64 x y z) (mul_add-fits binary64 x y z)
+
+-- ## Operands
+
+-- What an operation of MIR takes for such a value.
+abbrev taken : ℕ → Float
+taken n = elim (only_if (not (nan_bits binary64 n)) n) [
+  | some bits ↦ of_bits binary64 bits
+  | none ↦ canonical_nan
+]
+
+taken_is : (n : ℕ) → taken n ≡ canonicalize (of_bits binary64 n)
+taken_is n = rw (nan_bits_is binary64 n) (by_float (of_bits binary64 n) refl)
+  where
+    by_float : (x : Float)
+        → of_bits binary64 n ≡ x
+        → (elim (only_if (not (is_nan x)) n) [
+          | some bits ↦ of_bits binary64 bits
+          | none ↦ canonical_nan
+        ])
+          ≡ canonicalize x
+    by_float (nan _ _ _) _ = refl
+    by_float (inf _) same = same
+    by_float (fin _ _ _) same = same
+
+-- No operation looks at which NaN it takes.
+any_nan_will_do : (o : FloatOperation) (x y : Float)
+    → calculate o (canonicalize x) (canonicalize y) ≡ calculate o x y
+any_nan_will_do add_f64 (nan _ _ _) _ = refl
+any_nan_will_do add_f64 (inf _) (nan _ _ _) = refl
+any_nan_will_do add_f64 (inf _) (inf _) = refl
+any_nan_will_do add_f64 (inf _) (fin _ _ _) = refl
+any_nan_will_do add_f64 (fin _ _ _) (nan _ _ _) = refl
+any_nan_will_do add_f64 (fin _ _ _) (inf _) = refl
+any_nan_will_do add_f64 (fin _ _ _) (fin _ _ _) = refl
+any_nan_will_do sub_f64 (nan _ _ _) _ = refl
+any_nan_will_do sub_f64 (inf _) (nan _ _ _) = refl
+any_nan_will_do sub_f64 (inf _) (inf _) = refl
+any_nan_will_do sub_f64 (inf _) (fin _ _ _) = refl
+any_nan_will_do sub_f64 (fin _ _ _) (nan _ _ _) = refl
+any_nan_will_do sub_f64 (fin _ _ _) (inf _) = refl
+any_nan_will_do sub_f64 (fin _ _ _) (fin _ _ _) = refl
+any_nan_will_do mul_f64 (nan _ _ _) _ = refl
+any_nan_will_do mul_f64 (inf _) (nan _ _ _) = refl
+any_nan_will_do mul_f64 (inf _) (inf _) = refl
+any_nan_will_do mul_f64 (inf _) (fin _ _ _) = refl
+any_nan_will_do mul_f64 (fin _ _ _) (nan _ _ _) = refl
+any_nan_will_do mul_f64 (fin _ _ _) (inf _) = refl
+any_nan_will_do mul_f64 (fin _ _ _) (fin _ _ _) = refl
+any_nan_will_do div_f64 (nan _ _ _) _ = refl
+any_nan_will_do div_f64 (inf _) (nan _ _ _) = refl
+any_nan_will_do div_f64 (inf _) (inf _) = refl
+any_nan_will_do div_f64 (inf _) (fin _ _ _) = refl
+any_nan_will_do div_f64 (fin _ _ _) (nan _ _ _) = refl
+any_nan_will_do div_f64 (fin _ _ _) (inf _) = refl
+any_nan_will_do div_f64 (fin _ _ _) (fin _ _ _) = refl
+
+-- ## What MIR says
+
+abbrev pub meant_by : FloatOperation → BinaryOp
+meant_by add_f64 = Syntax.add strict
+meant_by sub_f64 = Syntax.sub strict
+meant_by mul_f64 = Syntax.mul strict
+meant_by div_f64 = Syntax.div strict
+
+canonical_once : (x : Float) → canonicalize (canonicalize x) ≡ canonicalize x
+canonical_once (nan _ _ _) = refl
+canonical_once (inf _) = refl
+canonical_once (fin _ _ _) = refl
+
+-- MIR's operation gives what the register holds. Its right operand may be a `float` too.
+pub calculates : (o : FloatOperation) (m n : ℕ) (right : Value)
+    → (right ≡ float binary64 n) ⊎ (right ≡ forget_nan binary64 n)
+    → binary_value (meant_by o) (forget_nan binary64 m) right
+      ≡ some (forget_nan binary64 (apply_f64 0 o m n % 2 ^ 64))
+calculates o m n right is_right =
+    by_right is_right
+    ∙ ap some (
+        leaves 0 (calculate o (of_bits binary64 m) (of_bits binary64 n))
+          (calculate-fits o (of_bits binary64 m) (of_bits binary64 n)))
+  where
+    with_taken : (any_o : FloatOperation)
+        → binary_value (meant_by any_o) (forget_nan binary64 m) (forget_nan binary64 n)
+          ≡ some (number_or_nan (calculate any_o (taken m) (taken n)))
+    with_taken add_f64 = refl
+    with_taken sub_f64 = refl
+    with_taken mul_f64 = refl
+    with_taken div_f64 = refl
+
+    with_float : (any_o : FloatOperation)
+        → binary_value (meant_by any_o) (forget_nan binary64 m) (float binary64 n)
+          ≡ some (number_or_nan (calculate any_o (taken m) (of_bits binary64 n)))
+    with_float add_f64 = refl
+    with_float sub_f64 = refl
+    with_float mul_f64 = refl
+    with_float div_f64 = refl
+
+    by_right :
+        (right ≡ float binary64 n) ⊎ (right ≡ forget_nan binary64 n)
+        → binary_value (meant_by o) (forget_nan binary64 m) right
+          ≡ some (number_or_nan (calculate o (of_bits binary64 m) (of_bits binary64 n)))
+    by_right (inl same) =
+        let x = of_bits binary64 m in
+        let y = of_bits binary64 n in
+        ap (binary_value (meant_by o) (forget_nan binary64 m)) same
+        ∙ with_float o
+        ∙ ap (λ z. some (number_or_nan z))
+            (ap (λ z. calculate o z y) (taken_is m)
+              ∙ sym (any_nan_will_do o (canonicalize x) y)
+              ∙ ap (λ z. calculate o z (canonicalize y)) (canonical_once x)
+              ∙ any_nan_will_do o x y)
+    by_right (inr same) =
+        ap (binary_value (meant_by o) (forget_nan binary64 m)) same
+        ∙ with_taken o
+        ∙ ap (λ z. some (number_or_nan z))
+            (ap₂ (calculate o) (taken_is m) (taken_is n)
+              ∙ any_nan_will_do o (of_bits binary64 m) (of_bits binary64 n))
+
+-- ### One operand
+
+-- The number in a register, as the `maybe_nan` that it stands for.
+read_as_number : (n : ℕ) → n < 2 ^ 64 → number_or_nan (of_bits binary64 n) ≡ forget_nan binary64 n
+read_as_number n small = rw (nan_bits_is binary64 n, to_bits-of_bits binary64 n small) refl
+
+without_nan : (x : Float) → number_or_nan (canonicalize x) ≡ number_or_nan x
+without_nan (nan _ _ _) = refl
+without_nan (inf _) = refl
+without_nan (fin _ _ _) = refl
+
+-- The cast from `float` to `maybe_nan` forgets a NaN's bits, and changes nothing else.
+pub forgets : (n : ℕ)
+    → n < 2 ^ 64
+    → number_or_nan (rounded binary64 (of_bits binary64 n)) ≡ forget_nan binary64 n
+forgets n small =
+    ap number_or_nan (rounded_same binary64 (of_bits binary64 n) (of_bits-fits binary64 n))
+    ∙ without_nan (of_bits binary64 n)
+    ∙ read_as_number n small
+
+root_of_nan : (x : Float) → sqrt binary64 (canonicalize x) ≡ sqrt binary64 x
+root_of_nan (nan _ _ _) = refl
+root_of_nan (inf _) = refl
+root_of_nan (fin _ _ _) = refl
+
+pub takes_root : (n : ℕ)
+    → unary_value (Syntax.sqrt strict) (forget_nan binary64 n)
+      ≡ some (forget_nan binary64 (sqrt_bits 0 n % 2 ^ 64))
+takes_root n =
+    let x = of_bits binary64 n in
+    ap (λ z. some (number_or_nan (sqrt binary64 z))) (taken_is n)
+    ∙ ap (λ z. some (number_or_nan z)) (root_of_nan x)
+    ∙ ap some (leaves 0 (sqrt binary64 x) (sqrt-fits binary64 x))
+
+-- ### Three operands
+
+abbrev type_with : (is_maybe_nan : Bool) → FloatTy
+type_with b = record { format = binary64; is_maybe_nan = b }
+
+-- What an operation takes for a value that a register has.
+abbrev pub Taken : Value → ℕ → Type 0
+Taken value n =
+    (b : Bool) × (y : Float) × (as_float value ≡ some (type_with b, y))
+    × (canonicalize y ≡ canonicalize (of_bits binary64 n))
+
+is_taken : (value : Value) (n : ℕ)
+    → (value ≡ float binary64 n) ⊎ (value ≡ forget_nan binary64 n)
+    → Taken value n
+is_taken value n (inl same) = (false, of_bits binary64 n, ap as_float same, refl)
+is_taken value n (inr same) = (true, taken n, ap as_float same,
+    ap canonicalize (taken_is n) ∙ canonical_once (of_bits binary64 n))
+
+no_sum_with_nan : (x : Float) (s q : Bool) (p : ℕ)
+    → RattleIeee.Arithmetic.add binary64 x canonical_nan
+      ≡ RattleIeee.Arithmetic.add binary64 x (nan s q p)
+no_sum_with_nan (nan _ _ _) _ _ _ = refl
+no_sum_with_nan (inf _) _ _ _ = refl
+no_sum_with_nan (fin _ _ _) _ _ _ = refl
+
+any_nan_fuses : (x y z : Float)
+    → mul_add binary64 (canonicalize x) (canonicalize y) (canonicalize z) ≡ mul_add binary64 x y z
+any_nan_fuses (nan _ _ _) _ _ = refl
+any_nan_fuses (inf _) (nan _ _ _) _ = refl
+any_nan_fuses (inf _) (inf _) (nan _ _ _) = refl
+any_nan_fuses (inf _) (inf _) (inf _) = refl
+any_nan_fuses (inf _) (inf _) (fin _ _ _) = refl
+any_nan_fuses (inf s) (fin t n d) (nan _ _ _) =
+    no_sum_with_nan (RattleIeee.Arithmetic.mul binary64 (inf s) (fin t n d)) _ _ _
+any_nan_fuses (inf _) (fin _ _ _) (inf _) = refl
+any_nan_fuses (inf _) (fin _ _ _) (fin _ _ _) = refl
+any_nan_fuses (fin _ _ _) (nan _ _ _) _ = refl
+any_nan_fuses (fin s m e) (inf t) (nan _ _ _) =
+    no_sum_with_nan (RattleIeee.Arithmetic.mul binary64 (fin s m e) (inf t)) _ _ _
+any_nan_fuses (fin _ _ _) (inf _) (inf _) = refl
+any_nan_fuses (fin _ _ _) (inf _) (fin _ _ _) = refl
+any_nan_fuses (fin _ _ _) (fin _ _ _) (nan _ _ _) = refl
+any_nan_fuses (fin _ _ _) (fin _ _ _) (inf _) = refl
+any_nan_fuses (fin _ _ _) (fin _ _ _) (fin _ _ _) = refl
+
+pub fuses : (m n k : ℕ) (right addend : Value)
+    → (right ≡ float binary64 n) ⊎ (right ≡ forget_nan binary64 n)
+    → (addend ≡ float binary64 k) ⊎ (addend ≡ forget_nan binary64 k)
+    → mul_add_value strict (forget_nan binary64 m) right addend
+      ≡ some (forget_nan binary64 (fma_bits 0 m n k % 2 ^ 64))
+fuses m n k right addend is_right is_addend =
+    by_types (is_taken right n is_right) (is_taken addend k is_addend)
+  where
+    each : (b c : Bool) (y z : Float)
+        → as_float right ≡ some (type_with b, y)
+        → as_float addend ≡ some (type_with c, z)
+        → mul_add_value strict (forget_nan binary64 m) right addend
+          ≡ some (number_or_nan (mul_add binary64 (taken m) y z))
+    each true true _ _ one two = rw (one, two) refl
+    each true false _ _ one two = rw (one, two) refl
+    each false true _ _ one two = rw (one, two) refl
+    each false false _ _ one two = rw (one, two) refl
+
+    by_types :
+        Taken right n
+        → Taken addend k
+        → mul_add_value strict (forget_nan binary64 m) right addend
+          ≡ some (forget_nan binary64 (fma_bits 0 m n k % 2 ^ 64))
+    by_types (b, y, is_y, same_y) (c, z, is_z, same_z) =
+        let own_x = of_bits binary64 m in
+        let own_y = of_bits binary64 n in
+        let own_z = of_bits binary64 k in
+        each b c y z is_y is_z
+        ∙ ap (λ it. some (number_or_nan it))
+            (sym (any_nan_fuses (taken m) y z)
+              ∙ ap (λ it. mul_add binary64 it (canonicalize y) (canonicalize z))
+                  (ap canonicalize (taken_is m) ∙ canonical_once own_x)
+              ∙ ap₂ (mul_add binary64 (canonicalize own_x)) same_y same_z
+              ∙ any_nan_fuses own_x own_y own_z)
+        ∙ ap some (
+            leaves 0 (mul_add binary64 own_x own_y own_z) (mul_add-fits binary64 own_x own_y own_z))
+
+-- ## The sign
+
+sign-odd : (s t : Bool) (d q k l : ℕ) → with_sign s (odd d t q k l) ≡ odd d s q k l
+sign-odd _ _ _ zero _ _ = refl
+sign-odd _ _ _ (suc _) _ _ = refl
+
+neg-odd : (t : Bool) (d q k l : ℕ) → neg (odd d t q k l) ≡ odd d (not t) q k l
+neg-odd _ _ zero _ _ = refl
+neg-odd _ _ (suc _) _ _ = refl
+
+sign-fields :
+    (s t : Bool) (x y : ℕ) → with_sign s (of_fields binary64 t x y) ≡ of_fields binary64 s x y
+sign-fields s t zero y = sign-odd s t (prec binary64) y 0 (low binary64)
+sign-fields s t (suc x) y =
+    by_test (eqb (suc x) 2047)
+      (λ top. by_test (eqb y 0) (λ whole. rw (top, whole) refl) λ others. rw (top, others) refl)
+      λ below. rw below (sign-odd s t (prec binary64) (hid binary64 + y) x (low binary64))
+
+neg-fields : (t : Bool) (x y : ℕ) → neg (of_fields binary64 t x y) ≡ of_fields binary64 (not t) x y
+neg-fields t zero y = neg-odd t (prec binary64) y 0 (low binary64)
+neg-fields t (suc x) y =
+    by_test (eqb (suc x) 2047)
+      (λ top. by_test (eqb y 0) (λ whole. rw (top, whole) refl) λ others. rw (top, others) refl)
+      λ below. rw below (neg-odd t (prec binary64) (hid binary64 + y) x (low binary64))
+
+-- The number without its highest bit, and with the other one.
+lowered : (n : ℕ) → of_bits binary64 (n % 2 ^ 63) ≡ with_sign false (of_bits binary64 n)
+lowered n =
+    let below : leb (2 ^ 63) (n % 2 ^ 63) ≡ false = grind in
+    let digits : n % 2 ^ 63 % 2 ^ 52 ≡ n % 2 ^ 52 = omega in
+    let rest : n % 2 ^ 63 % 2 ^ 63 ≡ n % 2 ^ 63 = omega in
+    rw (below, digits, rest)
+      (sym (sign-fields false (leb (2 ^ 63) n) (n % 2 ^ 63 / hid binary64) (n % 2 ^ 52)))
+
+flipped : (n : ℕ)
+    → n < 2 ^ 64
+    → (n < 2 ^ 63) × (bit_xor n (2 ^ 63) ≡ 2 ^ 63 + n)
+      ⊎ (2 ^ 63 ≤ n) × (bit_xor n (2 ^ 63) ≡ n - 2 ^ 63)
+flipped n small =
+    by_test (leb (2 ^ 63) n)
+      (λ above.
+        let least : 2 ^ 63 ≤ n = grind only above in
+        let joined : bit_xor (2 ^ 63) (n - 2 ^ 63) ≡ n =
+          mul-two-pow-bit_xor 63 1 (n - 2 ^ 63) (omega small) ∙ omega least in
+        inr (least,
+          ap (λ it. bit_xor it (2 ^ 63)) (sym joined ∙ bit_xor_comm (2 ^ 63) (n - 2 ^ 63))
+            ∙ bit_xor_cancel_right (n - 2 ^ 63) (2 ^ 63)))
+      λ below.
+        let less : n < 2 ^ 63 = grind only below in
+        inl (less, bit_xor_comm n (2 ^ 63) ∙ mul-two-pow-bit_xor 63 1 n less ∙ omega)
+
+negated : (n : ℕ) → n < 2 ^ 64 → of_bits binary64 (bit_xor n (2 ^ 63)) ≡ neg (of_bits binary64 n)
+negated n small = by_sign (flipped n small)
+  where
+    by_sign :
+        (n < 2 ^ 63) × (bit_xor n (2 ^ 63) ≡ 2 ^ 63 + n)
+          ⊎ (2 ^ 63 ≤ n) × (bit_xor n (2 ^ 63) ≡ n - 2 ^ 63)
+        → of_bits binary64 (bit_xor n (2 ^ 63)) ≡ neg (of_bits binary64 n)
+    by_sign (inl (less, same)) =
+        let was : leb (2 ^ 63) n ≡ false = grind only less in
+        let is : leb (2 ^ 63) (2 ^ 63 + n) ≡ true = grind only in
+        let digits : (2 ^ 63 + n) % 2 ^ 52 ≡ n % 2 ^ 52 = omega in
+        let rest : (2 ^ 63 + n) % 2 ^ 63 ≡ n % 2 ^ 63 = omega in
+        rw (same, was, is, digits, rest)
+          (sym (neg-fields false (n % 2 ^ 63 / hid binary64) (n % 2 ^ 52)))
+    by_sign (inr (least, same)) =
+        let was : leb (2 ^ 63) n ≡ true = grind only least in
+        let is : leb (2 ^ 63) (n - 2 ^ 63) ≡ false = grind only (least, small) in
+        let digits : (n - 2 ^ 63) % 2 ^ 52 ≡ n % 2 ^ 52 = omega least in
+        let rest : (n - 2 ^ 63) % 2 ^ 63 ≡ n % 2 ^ 63 = omega least in
+        rw (same, was, is, digits, rest)
+          (sym (neg-fields true (n % 2 ^ 63 / hid binary64) (n % 2 ^ 52)))
+
+-- What an instruction on the sign has to give, for either type of float.
+abbrev pub Signs : UnaryOp → BitOperation × ℕ → (n : ℕ) → Type 0
+Signs operator (o, number) n =
+    let after = apply_constant o n number % 2 ^ 64 in
+    (unary_value operator (float binary64 n) ≡ some (float binary64 after))
+    × (unary_value operator (forget_nan binary64 n) ≡ some (forget_nan binary64 after))
+    × (unary_mode operator ≡ strict)
+
+-- If the bits are those of the float with another sign, a NaN's too.
+by_bits : (change : Float → Float) (n m : ℕ)
+    → ((x : Float) → number_or_nan (change (canonicalize x)) ≡ number_or_nan (change x))
+    → of_bits binary64 m ≡ change (of_bits binary64 n)
+    → m < 2 ^ 64
+    → (some (float binary64 (to_bits binary64 (change (of_bits binary64 n))))
+        ≡ some (float binary64 (m % 2 ^ 64)))
+      × (some (number_or_nan (change (taken n))) ≡ some (forget_nan binary64 (m % 2 ^ 64)))
+by_bits change n m any_nan same small =
+    let stays : m % 2 ^ 64 ≡ m = omega small in
+    (ap (λ bits. some (float binary64 bits))
+        (ap (to_bits binary64) (sym same) ∙ to_bits-of_bits binary64 m small ∙ sym stays),
+      ap some (
+        ap (λ x. number_or_nan (change x)) (taken_is n)
+        ∙ any_nan (of_bits binary64 n)
+        ∙ ap number_or_nan (sym same)
+        ∙ read_as_number m small
+        ∙ ap (forget_nan binary64) (sym stays)))
+
+pub signs : (operator : UnaryOp) (it : BitOperation × ℕ) (n : ℕ)
+    → sign_operation operator ≡ some it
+    → n < 2 ^ 64
+    → Signs operator it n
+signs Syntax.neg it n same small =
+    subst (λ own. Signs Syntax.neg own n) (some-injective (xor_b64, 0x8000_0000_0000_0000) it same)
+      let (one, two) =
+          by_bits neg n (bit_xor n (2 ^ 63)) any_nan (negated n small)
+            (bit_xor-lt-two-pow 64 n (2 ^ 63) small omega) in
+        (one, two, refl)
+  where
+    any_nan : (x : Float) → number_or_nan (neg (canonicalize x)) ≡ number_or_nan (neg x)
+    any_nan (nan _ _ _) = refl
+    any_nan (inf _) = refl
+    any_nan (fin _ _ _) = refl
+signs (Syntax.abs Syntax.strict) it n same small =
+    subst (λ own. Signs (Syntax.abs strict) own n)
+      (some-injective (and_b64, 0x7fff_ffff_ffff_ffff) it same)
+      let is_rest : bit_and n 0x7fff_ffff_ffff_ffff ≡ n % 2 ^ 63 = bit_and-two-pow-sub-one 63 n in
+        let (one, two) =
+          by_bits (with_sign false) n (bit_and n 0x7fff_ffff_ffff_ffff) any_nan
+            (ap (of_bits binary64) is_rest ∙ lowered n) (omega is_rest) in
+        (one, two, refl)
+  where
+    any_nan : (x : Float)
+        → number_or_nan (with_sign false (canonicalize x)) ≡ number_or_nan (with_sign false x)
+    any_nan (nan _ _ _) = refl
+    any_nan (inf _) = refl
+    any_nan (fin _ _ _) = refl
+signs _ it _ never _ = absurd (none-ne-some it never)

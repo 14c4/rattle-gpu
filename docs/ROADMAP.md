@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Eight small kernels and 8 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Ten small kernels and 38 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -36,7 +36,7 @@ We are on the proof track. The order:
 | 2 | M3 | **Done, E26 to E28.** It changed how frames are laid out, so it came before any proof about them |
 | 3 | M8: structs in registers | **Done, E29 and E30.** A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
 | 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
-| 5 | M8: floats | 66 of the 88 functions. With these three, up to 65 are within reach |
+| 5 | M8: floats | **`f64` arithmetic done, E32**: 38 of the 88 functions have a proof, from 8. 66 of them have floats. Comparisons and conversions of floats, and integers narrower than 32 bits, are left, and most of those functions need a branch too |
 | 6 | M8: branches and loops, and recursion with them | A recursion needs a branch to end. Up to 73 functions |
 | 7 | M8: `.local` frames, and memory writes with them | The other 15 functions. Since M3 the last feature that a function needs, and no longer the first |
 | 8 | M8: the entry around the function | |
@@ -96,10 +96,10 @@ checker.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no branches, stores or floats, with all that they call. Eight small kernels have
-  one, and 8 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: floats; branches and
+- So far: rattle-ptx writes the proof for functions with no branches or stores, `f64` arithmetic included, with all that they call. Ten small kernels have
+  one, and 38 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: branches and
   loops, with recursion; frames in `.local` memory, with writes; and the entry around the function. Each also needs its
-  operations in the checker, and signed and narrower integers.
+  operations in the checker, comparisons and conversions of floats, and signed and narrower integers.
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 
