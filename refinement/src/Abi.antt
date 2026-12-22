@@ -6,12 +6,12 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Processor use Encoding, Setting
 from RattleIeee.Float use binary64
-from RattleIntegers.Integer use modulo, ℤ
+from RattleIntegers.Integer use floor_div, modulo, pos, ℤ
 from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Layout use shape_of
 from RattleLanguage.Layout.Shapes use Field
 from RattleLanguage.Options use bind, only_if, pair_up, traverse
-from RattleLanguage.Syntax use IntTy, Ty, u32, u64, u8
+from RattleLanguage.Syntax use IntTy, Ty, u128, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
     Concrete, Declarations, concrete_type, instantiate, scalar, variants_of
@@ -23,7 +23,7 @@ from RattlePtx.Syntax use
     Item, Kind, Spot, Width, b16, b32, b64, block, f64, field, integer, pred, real, register_for,
     whole, word
 from native.Bool use eqb, leb
-from std.Bool use Bool, cond, true, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -77,8 +77,8 @@ offset_of (field offset) = offset
 
 -- ## Values
 
--- The scalars that this model knows, so the theorem says nothing of a function that takes or gives another. The integers have at
--- most 64 bits.
+-- The scalars that have a register. With a `u128`, which has two and comes below, they are all that this model knows, so the theorem says
+-- nothing of a function that takes or gives another. The integers here have at most 64 bits.
 pub data Scalar : Type 0 where
   an_integer : IntTy → Scalar
   a_bool a_pointer a_float a_maybe_nan : Scalar
@@ -128,6 +128,23 @@ Holds encoding item type value cells offset =
     × (number < 2 ^ bits_in item)
     × IsScalar (λ provenance. encoding (byte 0 provenance) 0) type (bits_in item) value number
 
+-- A `u128` crosses a call as two numbers of 64 bits, the low half first, as it is in memory. It is `low_half n + 2 ^ 64 * high_half n`.
+abbrev pub is_halved : Concrete → Bool
+is_halved (scalar (Ty.int u128)) = true
+is_halved _ = false
+
+abbrev pub low_half : ℤ → Value
+low_half n = int u64 (pos (modulo n (2 ^ 64)))
+
+abbrev pub high_half : ℤ → Value
+high_half n = int u64 (floor_div n (2 ^ 64))
+
+abbrev pub HoldsHalves : Encoding → Value → Cells → (offset : ℕ) → Type 0
+HoldsHalves encoding value cells offset =
+    (n : ℤ) × (value ≡ int u128 n)
+    × Holds encoding (integer u64) (an_integer u64) (low_half n) cells offset
+    × Holds encoding (integer u64) (an_integer u64) (high_half n) cells (offset + 8)
+
 -- A struct's fields, each with its offset and its type.
 abbrev pub only_variant : {A : Type 0} → List (List A) → Option (List A)
 only_variant [ fields ] = some fields
@@ -140,7 +157,7 @@ fields_of declarations type =
         λ types. some (pair_up (λ (it : Field) own. (it.offset, own)) places types)
 
 mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
-  -- A struct's scalars are where they would be in memory.
+  -- A struct's scalars are where they would be in memory. A `u128` by itself crosses in the same way.
   abbrev mutual
     pub Lies : Concrete → Value → (offset : ℕ) → Type 0
     Lies type (aggregate _ variant values) offset = elim (fields_of declarations type) [
@@ -149,7 +166,7 @@ mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
     ]
     Lies type value offset = elim (scalar_of type) [
       | some found ↦ Holds encoding (item_of found) found value cells offset
-      | none ↦ ⊥
+      | none ↦ (is_halved type ≡ true) × HoldsHalves encoding value cells offset
     ]
 
     pub AllLie : List (ℕ × Concrete) → Values → (offset : ℕ) → Type 0

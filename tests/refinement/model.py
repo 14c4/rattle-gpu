@@ -68,7 +68,10 @@ MUTANTS = [
     ("a quotient may be too large", "IsDefined (arithmetic div type) a b =\n    (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)", "IsDefined (arithmetic div type) a b = 0 < b"),
     ("a remainder by zero is defined", "(is_signed type ≡ false) × (0 < b)", "(is_signed type ≡ false) × (b ≡ b)"),
     ("a move adds one", "into w to (get w from cpu.registers.now) cpu", "into w to (get w from cpu.registers.now + 1) cpu"),
-    ("a constant is off by one", "effect (mov_constant w to number) cpu = into w to number cpu", "effect (mov_constant w to number) cpu = into w to (number + 1) cpu"),
+    ("a constant is off by one", "effect (mov_constant w to n) cpu = into w to (number_of n) cpu", "effect (mov_constant w to n) cpu = into w to (number_of n + 1) cpu"),
+    ("a constant in decimal keeps 32 bits", "  effect (mov_constant w to n) cpu = into w to (number_of n) cpu",
+     "  effect (mov_constant w to (RattlePtx.Syntax.decimal n)) cpu = into w to (n % 2 ^ 32) cpu\n  effect (mov_constant w to n) cpu = into w to (number_of n) cpu"),
+    ("a struct aligned to 16 bytes has no numbers", "eqb (align % bytes_in item) 0\n", "eqb (align % bytes_in item) 0 && not (eqb align 16)\n"),
     ("a callee starts late", "  own = own;\n  pc = 0;", "  own = own;\n  pc = 1;"),
     ("a callee gets the next argument", "parameters = λ n. (caller.passing.arguments n).cells", "parameters = λ n. (caller.passing.arguments (suc n)).cells"),
     ("a callee has its caller's registers", "entered own unknown caller = record unknown {", "entered own unknown caller = record caller {"),
@@ -199,6 +202,11 @@ def edges(rng, key):
     if name.startswith("convert"):
         return [an_integer(rng, rng.choice(found)) & (1 << bits_of(found[1])) - 1]
     if "compare_f64" in name:
+        # By turns a NaN on one side only, and then any two. The broken models run on the first 100 functions, and chance may leave those without one.
+        turn = USED.get(key, 0) % 4
+        if turn < 2:
+            sides = [a_nan(rng), ptxsim.bits64(rng.uniform(-2, 2))]
+            return sides if turn == 0 else sides[::-1]
         x = rng.choice([rng.choice(FLOATS), a_nan(rng), ptxsim.bits64(rng.uniform(0, 2))]) | rng.getrandbits(1) << 63
         return [x, rng.choice([x, x, x ^ 1 << 63, x ^ 1, a_float(rng), a_nan(rng)])]
     if "(sh" in name:
@@ -268,7 +276,9 @@ ITEM_OF = {width: item for item, width in WHOLE.items()}
 PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
 # The numbers in a struct, by its alignment and size.
 STRUCTS = {(8, 8): ["real"], (1, 3): ["u8", "i8", "u8"], (2, 6): ["i16", "u16", "i16"], (8, 16): ["u32", "i32", "u64"],
-           (8, 24): ["i64", "real", "u8", "i8", "u16", "i32"], (8, 32): ["real", "real", "u64", "real"]}
+           (8, 24): ["i64", "real", "u8", "i8", "u16", "i32"], (8, 32): ["real", "real", "u64", "real"],
+           # A `u128`, and a struct with two of them.
+           (16, 16): ["u64", "u64"], (16, 48): ["u64", "u64", "u64", "u64", "u32"]}
 
 
 def twin(rng, item):
@@ -334,9 +344,10 @@ class Function:
                 self.holds_address.discard(to)
             if kind == "s":  # which has no constants
                 through = self.target("r")
-                self.terms += [f"mov_constant b32 {through} {value}", f"convert u16 u32 {to} {through}"]
+                self.terms += [f"mov_constant b32 {through} (digits {value})", f"convert u16 u32 {to} {through}"]
             else:
-                self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} {value}")
+                form = "digits" if kind == "w" else self.rng.choice(["digits", "decimal"])
+                self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} ({form} {value})")
         self.put(joined(key, [self.target(INSTRUCTIONS[key][1][0].lower()), *(n for _, n in sources)]))
 
     def put(self, term):
@@ -377,7 +388,7 @@ class Function:
         kind = register(item)[0]
         item = item if "whole" in where else twin(self.rng, item)
         if not self.written[kind]:
-            self.add(f"mov_constant {dict(r='b32', d='b64', w='f64')[kind]} # #")
+            self.add(f"mov_constant {dict(r='b32', d='b64', w='f64')[kind]} # (digits #)")
         if is_address and not self.holds_address:
             self.load("u64", "(parameter 0) whole", True)
         held = self.holds_address if is_address else self.written[kind]

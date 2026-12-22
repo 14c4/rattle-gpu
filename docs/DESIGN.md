@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of seventeen small kernels and of 55 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of eighteen small kernels and of 57 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -259,6 +259,9 @@ behind it:
   temporaries and where constants are loaded don't matter. rattle-ptx gives it only the registers of each local.
 - **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
   such as a field with no size, is `unknown`, and then nothing is claimed of it.
+- **A `u128` is two `u64`s, and nothing more.** The ABI, the checker and the proof take its low and its high half as two scalars, each with its own register and its own place in a
+  `.param` variable. So every lemma about a `u64` serves for them, and only the step between MIR's one number and its halves needed new ones. Arithmetic on both halves
+  at once, with a carry, will need more.
 - **Types are computed, not described.** The checker runs upstream's own layout functions on the types that the file
   declares. One lemma says that whatever they give there, they give in every program that has those declarations. So
   generic and nested structs need no proof of their own.

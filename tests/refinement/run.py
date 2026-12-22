@@ -181,8 +181,8 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
-    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word")]
+    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [("carried", "wide/wide", "carried")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -218,7 +218,7 @@ class Function:
         self.parameters = listed.split(", ") if listed else []
         self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
-        self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"single \(([\w ]+), (\d+)\)", text)}
+        self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"\((an_integer \w+|a_\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
         return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms)
@@ -393,7 +393,7 @@ def changes(proof, function):
             continue
         kinds = INSTRUCTIONS[name][1].split()
         for other, (_, others) in INSTRUCTIONS.items():
-            if other != name and others.split() == kinds and kinds:
+            if other != name and others.split() == kinds and kinds and other != otherwise(name):
                 yield f"`{joined(other, values)}` for `{term}`", with_term([joined(other, values)])
         for k, kind in enumerate(kinds):
             if kind[0] in "cofk":
@@ -415,6 +415,55 @@ def changes(proof, function):
         for kind, value in zip(kinds, values):
             if kind in WRITES:
                 written[WRITES[kind]].add(value)
+
+
+def otherwise(name):
+    """A move of a constant that has it in decimal in place of base 16, or the other way round, which is no change."""
+    if name.startswith("mov_constant") and "f64" not in name:
+        return name.replace("digits", "decimal") if "digits" in name else name.replace("decimal", "digits")
+    return None
+
+
+def respelled(function):
+    """The same code with each constant that a register gets written the other way, or None if there are none."""
+    terms = [joined(otherwise(split(term)[0]), split(term)[1]) if otherwise(split(term)[0]) else term for term in function.terms]
+    return terms if terms != function.terms else None
+
+
+def broken_halves(function):
+    """The function's instructions with something wrong with the halves of a `u128`. The simulator sees no difference where nothing reads the
+    high half, but the checker has to refuse each: a function has to hand on all of a value."""
+    def with_terms(changed):
+        return [changed.get(at, term) for at, term in enumerate(function.terms)]
+
+    # Two numbers of 64 bits beside each other in a variable that is aligned to 16 bytes: which instructions, with their registers and offset.
+    terms = function.terms[:function.end() + 1]
+    kinds = {f"(parameter {i})": kind for i, kind in enumerate(function.parameters)} | {"retval": function.result}
+    found = []
+    for at, term in enumerate(terms):
+        if declares := re.fullmatch(r"declare_(answer|argument)( \d+)? \((.*)\)", term):
+            kinds["answer" if declares[1] == "answer" else f"(argument{declares[2]})"] = declares[3]
+        if moved := re.fullmatch(r"(?:ld|st)_param \(integer u64\) (\d+) (.*) \(field (\d+)\)", term):
+            if kinds[moved[2]].startswith("block 16 "):
+                found.append((at, int(moved[1]), moved[2], int(moved[3])))
+    for (one, low, place, offset), (other, high, where, next_offset) in zip(found, found[1:]):
+        if other != one + 1 or place != where or offset % 16 != 0 or next_offset != offset + 8:
+            continue
+        what = f"at {offset} in {place}"
+
+        def moving(at, register, spot):
+            return re.sub(r"\d+ (\S+|\(\w+ \d+\)) \(field \d+\)$", rf"{register} \1 (field {spot})", function.terms[at])
+
+        yield f"the halves {what} exchanged", with_terms({one: moving(one, high, offset), other: moving(other, low, next_offset)})
+        is_store = function.terms[one].startswith("st_param")
+        yield f"the low half {what} in both", with_terms({other: moving(other, low, next_offset) if is_store else moving(other, high, offset)})
+        yield f"the high half {what} 8 bytes late", with_terms({other: moving(other, high, next_offset + 8)})
+        yield f"the high half {what} 4 bytes early", with_terms({other: moving(other, high, next_offset - 4)})
+    for at, term in enumerate(terms):
+        # Only the high half of a `u64` as a `u128` is a constant in decimal.
+        if zero := re.fullmatch(r"mov_constant b64 (\d+) \(decimal 0\)", term):
+            for wrong in (1, 1 << 63):
+                yield f"a high half of {wrong}", with_terms({at: f"mov_constant b64 {zero[1]} (decimal {wrong})"})
 
 
 def renumbered(function):
@@ -463,7 +512,10 @@ def parse_function(text):
 
 AT = 0x10000
 # Functions that take an index into a table, and what it is below.
-WITHIN_TABLES = {"mark": 1 << 64, "word": 21}
+WITHIN_TABLES = {"mark": 1 << 64, "word": 21, "digits": 1280}
+# Arguments of `looked_up` that lead to a number of 16 bits with the highest one set: with a context of 1, these indices do. It is the only
+# way to see whether the load extends it with a sign.
+CHOSEN = {"looked_up": [((1).to_bytes(64, "little"), [index]) for index in (1, 6, 7, 19)]}
 
 
 def some_float(rng):
@@ -491,7 +543,7 @@ def random_argument(proof, kind, rng):
         return b"".join(some_float(rng) for _ in range(3))
     if kind in ("block 1 3", "block 2 6"):
         return rng.randbytes(int(kind.split()[2]))
-    assert kind == "block 8 16", kind
+    assert kind in ("block 8 16", "block 16 16"), kind
     return b"".join(rng.choice([0, rng.getrandbits(3), rng.getrandbits(64)]).to_bytes(8, "little") for _ in range(2))
 
 
@@ -519,6 +571,7 @@ def claims(proof, rng):
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
     inputs = [(random_memory(proof, rng), [random_argument(proof, kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    inputs += [(memory, [AT.to_bytes(8, "little"), index.to_bytes(4, "little")]) for memory, (index,) in CHOSEN.get(proof.name, [])]
     right = results(proof, inputs)
     assert None not in right
 
@@ -526,17 +579,22 @@ def claims(proof, rng):
         listed = [f"record {f.claim} {{ code.body = [ {', '.join(terms)} ] }}" if f is changed else f.claim for f in proof.functions]
         return f"[ {', '.join(listed)} ]"
 
-    same, wrong, moved = 0, [], []
+    same, wrong, moved, halved = 0, [], [], 0
     for function in proof.functions:
         for what, terms in changes(proof, function):
             if results(proof, inputs, function, terms) == right:
                 same += 1
             else:
                 wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
-        terms = renumbered(function)
-        if terms:
+        for what, terms in broken_halves(function):
+            assert terms != function.terms
+            halved += 1
+            wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
+        for terms in filter(None, (renumbered(function), respelled(function))):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
             moved.append(with_code(function, terms))
+    # The chosen arguments are there for this one.
+    assert proof.name not in CHOSEN or any(re.search(r"`ld \(integer i16\)[^`]*` for `ld \(integer u16\)", each.splitlines()[0]) for each in wrong)
     # A changed type in the function's header can leave the theorem true: a value of another type than its local's is
     # undefined in MIR. So this changes only the statements, which come last, after their count and size.
     bodies = []
@@ -613,7 +671,7 @@ refuses_mir = refl
 fine : ℕ
 {decoder_names()}
 fine = count (map is_fine bodies)
-""", len(wrong), same, len(bodies), len(moved)
+""", len(wrong), same, len(bodies), len(moved), halved
 
 
 def check(proof, out, cache):
@@ -656,7 +714,7 @@ def check(proof, out, cache):
 
     if proof.first is None:
         return said, bad
-    text, codes, same, bodies, moved = claims(proof, random.Random(6))
+    text, codes, same, bodies, moved, halved = claims(proof, random.Random(6))
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
@@ -666,9 +724,11 @@ def check(proof, out, cache):
     found = subprocess.run(["antt", "nf", f"{folder}/refused/src/Lib.antt", "fine"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
     fine = int(found.stdout) if found.stdout.strip().isdigit() else 0
     say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
-        "Accepted: other registers for what is in between",
+        "Accepted: other registers for what is in between, and constants written the other way"
+        + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
-        accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0, report)
+        accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0
+        and (halved > 3) == any("halves (" in line for line in proof.text.splitlines()), report)
     return said, bad
 
 

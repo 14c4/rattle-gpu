@@ -824,23 +824,25 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
         keeps b64 = omega
         keeps f64 = omega
     writes_so known now (mov_constant width to n) knows same_own _ _ =
-        by_test (ltb n (2 ^ bits width))
+        let m = number_of n in
+        by_test (ltb m (2 ^ bits width))
           (λ small.
             subst⁻¹
               (λ test.
-                Writes known now (mov_constant width to n) (only_if test ((width, to), number n)))
-              small (λ _. n, λ _. mod_small width small,
+                Writes known now (mov_constant width to n) (only_if test ((width, to), number m)))
+              small (λ _. m, λ _. mod_small width small,
                 λ instructions _ is_known is_next rest.
                   executes (at now instructions) (mov_constant width to n) same_own is_next is_known
                     tt tt rest))
           λ large.
             subst⁻¹
               (λ test.
-                Writes known now (mov_constant width to n) (only_if test ((width, to), number n)))
+                Writes known now (mov_constant width to n) (only_if test ((width, to), number m)))
               large tt
       where
-        mod_small :
-            (any_width : Width) → ltb n (2 ^ bits any_width) ≡ true → n % 2 ^ bits any_width ≡ n
+        mod_small : (any_width : Width)
+            → ltb (number_of n) (2 ^ bits any_width) ≡ true
+            → number_of n % 2 ^ bits any_width ≡ number_of n
         mod_small pred small = grind only small
         mod_small b16 small = grind only small
         mod_small b32 small = grind only small

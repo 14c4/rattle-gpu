@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for seventeen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions` and `kernels/tables`), and for 55 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36 and E37, has the results.
+there are proofs for eighteen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables` and `kernels/wide`), and for 57 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37 and E39, has the results.
 
 ## What a proof says
 
@@ -61,6 +61,14 @@ different ways from there, and MIR allows both. Rattle's contracts hold for both
 `src/Floats.antt` has the lemmas. None is about how rounding works, since both sides round by the same definition. A mistake in that
 definition would be on both sides, so no proof here can find it. The comparison with the simulator can, since that uses Python's floats, and so can the GPU.
 
+## 128-bit integers
+
+A `u128` has two registers, one for each half. It crosses a call in a `.param` array of 16 bytes that is aligned to 16, as two `.u64`: the low half at 0 and the high half at 8. In a struct both
+are further on by the field's offset. `Abi.antt` says so (`HoldsHalves`), and each half has to be there as a `u64` by itself would be.
+
+The proof needs nothing else of it. A `u64` as a `u128` is itself and a high half of 0, and a `u128` as a `u64` is its low half. The two halves are never computed with together, so
+there is no lemma yet about a carry, a shift or a comparison of 128 bits. A load of a `u128` from memory, a constant, and an `i128` aren't covered either.
+
 ## Tables
 
 MIR has a static for a table of constants, and finds its address with `static_pointer`. The PTX has a `.global` variable, whose name gives its address in the `.global` space (`mov.u64`), and
@@ -77,18 +85,19 @@ MIR has a static for a table of constants, and finds its address with `static_po
 
 ## What it covers
 
-Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls and a
+Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `u128`, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls and a
 `return`: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field or an array's element, the addresses of those, constant tables, and
 
 - on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
 - on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
 - from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
-- a pointer's address as a number, and a pointer from a number, as `core::slice::element` does.
+- a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
+- on `u128` only moves, calls, fields of structs in registers, and the casts from `u64` and to it.
 
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: branches, loops, stores, `.local` frames, elements of a slice (`further`), `f32`, `u128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: branches, loops, stores, `.local` frames, elements of a slice (`further`), `f32`, arithmetic on `u128`, `i128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -97,13 +106,13 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,570 lines:
+Read these five files, about 1,590 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
 | `src/Text.antt` | How they, and tables, are written in a file, and what a name is |
-| `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
+| `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits, and a `u128` is two `u64`, the low half first. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
 | `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program and of the tables' addresses (`Contains`) |
 
@@ -112,6 +121,7 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 - integer operations are those of two's complement, and a small integer loaded into a 32-bit register is extended by its sign;
 - `cvt.rn.f64` of an integer rounds to the nearest, ties to even;
 - `cvt.rzi.sat` drops the fraction and stops at the ends of the range. What it gives for a NaN is left open, so no proof rests on it;
+- a constant in an instruction stands for its number, in decimal as in base 16;
 - a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs;
 
 A division by zero, and the least integer by -1, can't be run in the model. Nor can a signed `rem`: the ISA leaves the sign of a negative number's remainder to the
@@ -135,7 +145,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 33 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 31 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.

@@ -41,16 +41,16 @@ from RattleLanguage.Value use
     from_values, int, next_value, no_values, ptr, to_values
 from RattlePtx.Abi use
     IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits, bits_in, bytes_in,
-    item_of, scalar_of
+    high_half, item_of, low_half, scalar_of
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Asked, Certainty, Expression, Goal, Home, Places, Register, Sized, Tree, Trees, all_held_in,
-    all_targets_of, asked_by, but_for_its_nan, calculated, calculates, cast_to, certainty, chooses,
-    combines, compare_scalars, compares, computed, converted, every_bit, finds, float_comparison,
-    float_operation, floating, fused, gives, held_in, is_certain, is_exact, is_plain, loads,
-    next_tree, no_trees, normal, number, operation_for, points, result_for, root, same_scalar,
-    saturated, scalar_type, shifts_left, shifts_right, single, struct, targets_of, tree_at,
-    type_given, unknown, unless_nan, wide, width_for
+    all_targets_of, are_types, asked_by, but_for_its_nan, calculated, calculates, cast_to,
+    certainty, chooses, combines, compare_scalars, compares, computed, converted, every_bit, finds,
+    float_comparison, float_operation, floating, fused, gives, halves, held_in, is_certain,
+    is_exact, is_plain, loads, next_tree, no_trees, normal, number, operation_for, points,
+    result_for, root, same_scalar, saturated, scalar_type, shifts_left, shifts_right, single,
+    struct, target_of, targets_of, tree_at, type_given, unknown, unless_nan, wide, width_for
 use RattlePtx.Code
 from RattlePtx.Code use Agrees, both, get_is_small, same_is, same_width
 use RattlePtx.Floats
@@ -94,6 +94,10 @@ mod _ {A : Type 0} (StandsFor : Scalar → A → Value → Type 0) where
     pub Stands : Tree (Scalar × A) → Value → Type 0
     Stands unknown _ = Unit
     Stands (single (type, it)) value = StandsFor type it value
+    Stands (halves (one, low) (other, high)) value =
+        (n : ℤ) × (value ≡ int u128 n)
+        × StandsFor one low (low_half n)
+        × StandsFor other high (high_half n)
     Stands (struct variant fields) (aggregate _ own values) =
         (own ≡ variant) × AllStand fields values
     Stands (struct _ _) _ = ⊥
@@ -127,6 +131,20 @@ mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it �
         let width = width_for type in
         subst⁻¹ (Is Other type value) (keeps width n (Code.is_same_register width n))
           (still_is type value (get width n before) stands)
+    still_has (halves (one, low) (other, high)) _ keeps (n, same, is_low, is_high) =
+        let a = width_for one in
+        let b = width_for other in
+        (n, same,
+          subst⁻¹ (Is Other one (low_half n)) (keeps a low (rw (Code.is_same_register a low) refl))
+            (still_is one (low_half n) (get a low before) is_low),
+          subst⁻¹ (Is Other other (high_half n))
+            (keeps b high
+              (either (Checker.same_register (b, high) (a, low)) _ (Code.is_same_register b high)))
+            (still_is other (high_half n) (get b high before) is_high))
+      where
+        either : (first second : Bool) → second ≡ true → (first || second) ≡ true
+        either true _ _ = refl
+        either false _ yes_it = yes_it
     still_has (struct _ fields) (aggregate _ _ values) keeps (same, stand) =
         (same, still_have fields values keeps stand)
     still_has (struct _ _) Value.unit _ never = absurd never
@@ -200,11 +218,15 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
       subst⁻¹ (λ type. Is IsPublic type value actual) is_float (is_value ∙ sym alike)
   settles (unless_nan _) _ _ _ _ _ never = absurd never
 
-  -- Each expression has a number of its width and all of its bits, and code may always compute it.
+  -- An expression has a number of its width and all of its bits, and code may always compute it.
+  abbrev pub IsTotal : Scalar → Expression → Type 0
+  IsTotal type it = (evaluated it < 2 ^ bits (width_for type)) × (is_plain it ≡ true)
+
   abbrev mutual
     pub AreTotal : Tree Sized → Type 0
     AreTotal unknown = Unit
-    AreTotal (single (type, it)) = (evaluated it < 2 ^ bits (width_for type)) × (is_plain it ≡ true)
+    AreTotal (single (type, it)) = IsTotal type it
+    AreTotal (halves (one, low) (other, high)) = IsTotal one low × IsTotal other high
     AreTotal (struct _ fields) = AllTotal fields
 
     pub AllTotal : Trees Sized → Type 0
@@ -216,6 +238,9 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
       pub AreAllowed : Tree Sized → Type 0
       AreAllowed unknown = Unit
       AreAllowed (single (_, it)) = Code.AllowedAll globals code bytes window readable it
+      AreAllowed (halves (_, low) (_, high)) =
+          Code.AllowedAll globals code bytes window readable low
+          × Code.AllowedAll globals code bytes window readable high
       AreAllowed (struct _ fields) = AllAllowed fields
 
       pub AllAllowed : Trees Sized → Type 0
@@ -227,6 +252,9 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
       total_so unknown _ = tt
       total_so (single (_, it)) (_, plain) =
           Code.plain_is_allowed globals code bytes window readable it plain
+      total_so (halves (_, low) (_, high)) ((_, plain_low), (_, plain_high)) =
+          (Code.plain_is_allowed globals code bytes window readable low plain_low,
+            Code.plain_is_allowed globals code bytes window readable high plain_high)
       total_so (struct _ fields) total = all_total_so fields total
 
       all_total_so : (trees : Trees Sized) → AllTotal trees → AllAllowed trees
@@ -241,6 +269,16 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
     joins [] _ _ rest = rest
     joins (_ ∷ others) rest (here, there) after = (here, joins others rest there after)
 
+    target_allowed :
+        (type : Scalar) (n : ℕ) (own : Scalar) (it : Expression)
+        (targets : List (Register × Expression))
+        → target_of type n own it ≡ some targets
+        → Code.AllowedAll globals code bytes window readable it
+        → Code.AreAllowed globals code bytes window readable targets
+    target_allowed type n own it targets same allowed =
+        subst (Code.AreAllowed globals code bytes window readable)
+          (only_if_found (same_scalar type own) [ ((width_for own, n), it) ] same).1 (allowed, tt)
+
     mutual
       pub targets_allowed :
           (place : Tree Home) (tree : Tree Sized) (targets : List (Register × Expression))
@@ -251,8 +289,16 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
           subst (Code.AreAllowed globals code bytes window readable)
             (some-injective [] targets same) tt
       targets_allowed (single (type, n)) (single (own, it)) targets same allowed =
+          target_allowed type n own it targets same allowed
+      targets_allowed (halves (one, low) (other, high)) (halves (first, a) (second, b)) targets same
+            (allowed_low, allowed_high) =
+          let (here, is_here, more) = bind_found (target_of one low first a) _ same in
+          let (there, is_there, joined) =
+            bind_found (target_of other high second b) (λ there. some (here ++ there)) more in
           subst (Code.AreAllowed globals code bytes window readable)
-            (only_if_found (same_scalar type own) [ ((width_for own, n), it) ] same).1 (allowed, tt)
+            (some-injective (here ++ there) targets joined)
+            (joins here there (target_allowed one low first a here is_here allowed_low)
+              (target_allowed other high second b there is_there allowed_high))
       targets_allowed (struct variant fields) (struct own values) targets same allowed =
           let (found, is_found, are_targets) =
             bind_found (only_if (eqb variant own) values) (all_targets_of fields) same in
@@ -262,6 +308,13 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
       targets_allowed (single _) unknown targets never _ = absurd (none-ne-some targets never)
       targets_allowed (single _) (struct _ _) targets never _ = absurd (none-ne-some targets never)
       targets_allowed (struct _ _) unknown targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (single _) (halves _ _) targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (struct _ _) (halves _ _) targets never _ =
+          absurd (none-ne-some targets never)
+      targets_allowed (halves _ _) unknown targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (halves _ _) (single _) targets never _ = absurd (none-ne-some targets never)
+      targets_allowed (halves _ _) (struct _ _) targets never _ =
+          absurd (none-ne-some targets never)
       targets_allowed (struct _ _) (single _) targets never _ = absurd (none-ne-some targets never)
 
       all_targets_allowed :
@@ -293,7 +346,24 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
   splits now (_ ∷ others) rest (here, there) =
       let (mine, after) = splits now others rest there in ((here, mine), after)
 
-  -- Once its registers hold the expressions, a local has the value that these stand for.
+  -- Once its register holds the expression, it has the value that this stands for.
+  has_scalar :
+      (now : Window) (type : Scalar) (n : ℕ) (own : Scalar) (it : Expression) (value : Value)
+      (targets : List (Register × Expression))
+      → target_of type n own it ≡ some targets
+      → Code.AreReached globals code bytes window targets now
+      → stands_for own it value
+      → in_window IsPublic now type n value
+  has_scalar now type n own it value targets same reached stands =
+      let width = width_for own in
+      let (alike, is_it) = only_if_found (same_scalar type own) [ ((width, n), it) ] same in
+      let (holds, _) =
+        subst⁻¹ (λ all. Code.AreReached globals code bytes window all now) is_it reached in
+      subst⁻¹ (λ any_type. Is IsPublic any_type value (get (width_for any_type) n now))
+        (same_is compare_scalars type own alike)
+        (settles (certainty it) own value (get width n now) (evaluated it) holds stands)
+
+  -- And a local, once all of its registers do.
   mutual
     pub has_value :
         (now : Window) (place : Tree Home) (tree : Tree Sized) (value : Value)
@@ -304,13 +374,17 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
         → Stands (in_window IsPublic now) place value
     has_value _ unknown _ _ _ _ _ _ = tt
     has_value now (single (type, n)) (single (own, it)) value targets same reached stands =
-        let width = width_for own in
-        let (alike, is_it) = only_if_found (same_scalar type own) [ ((width, n), it) ] same in
-        let (holds, _) =
-          subst⁻¹ (λ all. Code.AreReached globals code bytes window all now) is_it reached in
-        subst⁻¹ (λ any_type. Is IsPublic any_type value (get (width_for any_type) n now))
-          (same_is compare_scalars type own alike)
-          (settles (certainty it) own value (get width n now) (evaluated it) holds stands)
+        has_scalar now type n own it value targets same reached stands
+    has_value now (halves (one, low) (other, high)) (halves (first, a) (second, b)) _ targets same
+          reached (n, is_value, is_low, is_high) =
+        let (here, is_here, more) = bind_found (target_of one low first a) _ same in
+        let (there, is_there, joined) =
+          bind_found (target_of other high second b) (λ there. some (here ++ there)) more in
+        let (mine, after) = splits now here there (
+          subst⁻¹ (λ all. Code.AreReached globals code bytes window all now)
+            (some-injective (here ++ there) targets joined) reached) in
+        (n, is_value, has_scalar now one low first a (low_half n) here is_here mine is_low,
+          has_scalar now other high second b (high_half n) there is_there after is_high)
     has_value now (struct variant fields) (struct own trees) (aggregate _ actual values) targets
           same reached (is_own, stand) =
         let (found, is_found, are_targets) =
@@ -330,6 +404,11 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
     has_value _ (single _) (struct _ _) _ targets never _ _ = absurd (none-ne-some targets never)
     has_value _ (struct _ _) unknown _ targets never _ _ = absurd (none-ne-some targets never)
     has_value _ (struct _ _) (single _) _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (single _) (halves _ _) _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (struct _ _) (halves _ _) _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (halves _ _) unknown _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (halves _ _) (single _) _ targets never _ _ = absurd (none-ne-some targets never)
+    has_value _ (halves _ _) (struct _ _) _ targets never _ _ = absurd (none-ne-some targets never)
 
     have_values :
         (now : Window) (places : Trees Home) (trees : Trees Sized) (values : Values)
@@ -360,6 +439,7 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
         → Stands stands_for (held_in place) value
     was_held unknown _ _ = tt
     was_held (single _) _ stands = stands
+    was_held (halves _ _) _ stands = stands
     was_held (struct _ fields) (aggregate _ _ values) (same, stand) =
         (same, were_held fields values stand)
     was_held (struct _ _) Value.unit never = absurd never
@@ -383,6 +463,9 @@ mod _ (IsPublic : Provenance → Type 0) (globals : Globals) (code : Function) (
     held_is_total : (place : Tree Home) → AreTotal (held_in place)
     held_is_total unknown = tt
     held_is_total (single (type, n)) = (get_is_small (width_for type) n window, refl)
+    held_is_total (halves (one, low) (other, high)) = ((get_is_small (width_for one) low window,
+          refl),
+        (get_is_small (width_for other) high window, refl))
     held_is_total (struct _ fields) = held_are_total fields
 
     held_are_total : (places : Trees Home) → AllTotal (all_held_in places)
@@ -542,6 +625,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     as_one_so (single own) it same = ap single (some-injective own it same)
     as_one_so unknown it never = absurd (none-ne-some it never)
     as_one_so (struct _ _) it never = absurd (none-ne-some it never)
+    as_one_so (halves _ _) it never = absurd (none-ne-some it never)
 
     -- An operand that is a scalar, of whichever type its register has.
     one_so : (source : Operand) (type : Scalar) (it : Expression)
@@ -696,6 +780,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     extracts _ _ _ _ (struct _ _) _ _ (inr (Value.any_bytes _ _, _, never, _)) = absurd never
     extracts _ _ _ _ unknown it never _ = absurd (none-ne-some it never)
     extracts _ _ _ _ (single _) it never _ = absurd (none-ne-some it never)
+    extracts _ _ _ _ (halves _ _) it never _ = absurd (none-ne-some it never)
 
     -- ## Integers
 
@@ -1379,6 +1464,130 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                 (is_read ∙ ap (λ own. some own) first_is) is_type (converts.to_maybe_nan f n) made
                 refl)
         by_scalars _ _ _ _ _ _ never = absurd (none-ne-some goal never)
+
+    -- From a `u64` to a `u128`, by either cast, and back.
+    widens_so :
+        (readable : ℕ → Bool) (value : Rvalue) (convert : Ty → Value → Option Value)
+        (source : Operand) (it : Expression)
+        → Converts convert
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ run_action (
+              bind
+                (cast_by context locals convert (Ty.int u64) (Ty.int u128) source)
+                RattleDenotation.Context.gives)
+        → GivesScalar (read_as context locals (Ty.int u64) source) (an_integer u64) it
+        → Outcome readable value (halves (an_integer u64, it) (an_integer u64, number 0))
+    widens_so _ _ _ _ _ _ is_cast (inl nothing_there) = inl (is_cast ∙ rw nothing_there refl)
+    widens_so readable value convert source it converts is_cast
+          (inr (first, is_read, (n, first_is, fine, it_is), _, plain)) =
+        by_cast (converts.of_integer u128 u64 n)
+      where
+        by_cast :
+            OrNone (convert (Ty.int u128) (int u64 n)) (some (int u128 (Operators.wrap u128 n)))
+            → Outcome readable value (halves (an_integer u64, it) (an_integer u64, number 0))
+        by_cast (inl is_none) = inl (is_cast ∙ rw (is_read, first_is, is_none) refl)
+        by_cast (inr is_some) =
+            let (stays, is_low, is_high) = Integers.halves_of n fine in
+            inr (int u128 n, is_cast ∙ rw (is_read, first_is, is_some, stays) refl, (n, refl,
+                shows IsPublic globals code bytes window (certainty it) (an_integer u64)
+                  (low_half n) (number_of it)
+                  (Code.plain_is_exact globals code bytes window it plain)
+                  (n, ap (int u64) is_low, fine, it_is),
+                (pos 0, ap (int u64) is_high, refl, refl)),
+              (Code.plain_is_allowed globals code bytes window readable it plain, tt))
+
+    widening :
+        (readable : ℕ → Bool) (value : Rvalue) (convert : Ty → Value → Option Value)
+        (source : Operand) (goal : Goal)
+        → Converts convert
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ run_action (
+              bind
+                (cast_by context locals convert (Ty.int u64) (Ty.int u128) source)
+                RattleDenotation.Context.gives)
+        → Checker.widened types environment places source ≡ some goal
+        → GivesGoal readable value goal
+    widening readable value convert source goal converts is_cast same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places (an_integer u64) source)
+            (λ it. some (gives (halves (an_integer u64, it) (an_integer u64, number 0)))) same in
+        subst (GivesGoal readable value)
+          (some-injective (gives (halves (an_integer u64, it) (an_integer u64, number 0))) goal
+            is_goal)
+          (widens_so readable value convert source it converts is_cast
+            (typed_so (Ty.int u64) (an_integer u64) source it is_read))
+
+    -- A cast that gives the low half of a `u128`, if it gives anything.
+    TakesLow : Rvalue → Operand → Type 0
+    TakesLow value source =
+        let run = run_rvalue x86_64 value (evaluate context locals value) in
+        (read context locals source ≡ none → run ≡ node fault)
+        × ((n : ℤ)
+            → read context locals source ≡ some (int u128 n)
+            → (run ≡ node fault) ⊎ (run ≡ pure (low_half n)))
+
+    takes_low :
+        (readable : ℕ → Bool) (value : Rvalue) (source : Operand) (tree : Tree Sized) (goal : Goal)
+        → TakesLow value source
+        → Checker.low_of types environment places tree ≡ some goal
+        → Gives (read context locals source) tree
+        → GivesGoal readable value goal
+    unfolding TakesLow
+    takes_low readable value source (halves (own, it) (other, high)) goal (faults, runs) same
+          found =
+        let (_, is_first, is_goal) =
+          bind_found (only_if (same_scalar own (an_integer u64)) tt)
+            (λ _. Checker.gives_one types environment places (an_integer u64) it) same in
+        let (alike, _) = only_if_found (same_scalar own (an_integer u64)) tt is_first in
+        subst (GivesGoal readable value)
+          (some-injective (gives (single (an_integer u64, it))) goal is_goal)
+          (by_read (same_is compare_scalars own (an_integer u64) alike) found)
+      where
+        by_read :
+            own ≡ an_integer u64
+            → Gives (read context locals source) (halves (own, it) (other, high))
+            → Outcome readable value (single (an_integer u64, it))
+        by_read _ (inl nothing_there) = inl (faults nothing_there)
+        by_read is_own (inr (first, is_read, (n, first_is, is_low, _), ((_, plain), _))) =
+            by_run (runs n (is_read ∙ ap (λ own_value. some own_value) first_is))
+          where
+            by_run :
+                (run_rvalue x86_64 value (evaluate context locals value) ≡ node fault)
+                  ⊎ (run_rvalue x86_64 value (evaluate context locals value) ≡ pure (low_half n))
+                → Outcome readable value (single (an_integer u64, it))
+            by_run (inl is_fault) = inl is_fault
+            by_run (inr is_pure) = inr (low_half n, is_pure,
+                subst
+                  (λ any_own. stands_for IsPublic globals code bytes window any_own it (low_half n))
+                  is_own is_low,
+                Code.plain_is_allowed globals code bytes window readable it plain)
+    takes_low _ _ _ unknown goal _ never _ = absurd (none-ne-some goal never)
+    takes_low _ _ _ (single _) goal _ never _ = absurd (none-ne-some goal never)
+    takes_low _ _ _ (struct _ _) goal _ never _ = absurd (none-ne-some goal never)
+
+    truncates_so : (source : Operand)
+        → TakesLow (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source) source
+    unfolding TakesLow
+    truncates_so source = (λ nothing_there. rw nothing_there refl,
+        λ n is_read.
+          by_test (fits u128 n)
+            (λ fine. inr (rw (is_read, fine) (ap (λ i. pure (int u64 i)) (Integers.low_half_is n))))
+            λ wrong. inl (rw (is_read, wrong) refl))
+
+    -- This one is undefined if the integer has a high half.
+    casts_low_so :
+        (source : Operand) → TakesLow (Syntax.cast (Ty.int u128) (Ty.int u64) source) source
+    unfolding TakesLow
+    casts_low_so source = (λ nothing_there. rw nothing_there refl,
+        λ n is_read.
+          by_test (fits u128 n)
+            (λ fine.
+              by_test (fits u64 n)
+                (λ small.
+                  let (_, is_low, _) = Integers.halves_of n small in
+                  inr (rw (is_read, fine, small) (ap (λ i. pure (int u64 i)) (sym is_low))))
+                λ large. inl (rw (is_read, fine, large) refl))
+            λ wrong. inl (rw (is_read, wrong) refl))
 
     -- ## Floats
 
@@ -2376,6 +2585,26 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (rw (is_type, layouts_so types given knows_types is_deeper own layout is_layout) refl)
             refl (pos layout.size, refl, grind_qf only less, sym (mod-eq_of_lt less)) tt)
 
+    as_types :
+        (readable : ℕ → Bool) (made : Ty → Ty → Operand → Rvalue) (from to : Ty) (source : Operand)
+        (goal : Goal) {one other : Ty}
+        → from ≡ one
+        → to ≡ other
+        → Does readable (made one other source) goal
+        → Does readable (made from to source) goal
+    as_types readable made from to source goal {one} is_from is_to does =
+        subst⁻¹ (λ any. Does readable (made any to source) goal) is_from
+          (subst⁻¹ (λ any. Does readable (made one any source) goal) is_to does)
+
+    types_are :
+        (from one to other : Ty) → are_types from one to other ≡ true → (from ≡ one) × (to ≡ other)
+    types_are from one to other alike =
+        let (first, second) =
+          both (Checker.same_by Checker.compare_types from one)
+            (Checker.same_by Checker.compare_types to other) alike in
+        (same_is Checker.compare_types from one first,
+          same_is Checker.compare_types to other second)
+
     -- The checker's goal is what the assignment does.
     pub goal_so : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
         → Checker.goal_of types environment places tables value ≡ some goal
@@ -2399,15 +2628,54 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (some-injective (gives it) goal is_goal)
             (extracts readable source variant index tree it is_field (read_so source)))
     goal_so readable (Syntax.cast from to source) goal same = (λ _. refl,
-        given_goal readable (Syntax.cast from to source) goal (
-          casts_so readable (Syntax.cast from to source) Operators.cast_value from to source goal
-            plain_casts refl same))
+        by_test (are_types from (Ty.int u64) to (Ty.int u128))
+          (λ alike.
+            let (is_from, is_to) = types_are from (Ty.int u64) to (Ty.int u128) alike in
+            as_types readable Syntax.cast from to source goal is_from is_to (
+              given_goal readable (Syntax.cast (Ty.int u64) (Ty.int u128) source) goal (
+                widening readable (Syntax.cast (Ty.int u64) (Ty.int u128) source)
+                  Operators.cast_value source goal plain_casts refl (rw alike at same))))
+          λ no_widening.
+            by_test (are_types from (Ty.int u128) to (Ty.int u64))
+              (λ alike.
+                let (is_from, is_to) = types_are from (Ty.int u128) to (Ty.int u64) alike in
+                as_types readable Syntax.cast from to source goal is_from is_to (
+                  given_goal readable (Syntax.cast (Ty.int u128) (Ty.int u64) source) goal (
+                    takes_low readable (Syntax.cast (Ty.int u128) (Ty.int u64) source) source
+                      (Checker.read types environment places source) goal (casts_low_so source)
+                      (rw (no_widening, alike) at same) (read_so source))))
+              λ others. given_goal readable (Syntax.cast from to source) goal (
+                casts_so readable (Syntax.cast from to source) Operators.cast_value from to source
+                  goal plain_casts refl (rw (no_widening, others) at same)))
     goal_so readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source) goal same =
-        let value = Syntax.truncating_cast (Ty.int from) (Ty.int to) source in
         (λ _. refl,
-          given_goal readable value goal (
-            casts_so readable value Operators.truncated_value (Ty.int from) (Ty.int to) source goal
-              truncating_casts refl same))
+          by_test (are_types (Ty.int from) (Ty.int u64) (Ty.int to) (Ty.int u128))
+            (λ alike.
+              let (is_from, is_to) =
+                types_are (Ty.int from) (Ty.int u64) (Ty.int to) (Ty.int u128) alike in
+              as_types readable Syntax.truncating_cast (Ty.int from) (Ty.int to) source goal is_from
+                is_to
+                (given_goal readable (Syntax.truncating_cast (Ty.int u64) (Ty.int u128) source) goal
+                  (widening readable (Syntax.truncating_cast (Ty.int u64) (Ty.int u128) source)
+                    Operators.truncated_value source goal truncating_casts refl
+                    (rw alike at same))))
+            λ no_widening.
+              by_test (are_types (Ty.int from) (Ty.int u128) (Ty.int to) (Ty.int u64))
+                (λ alike.
+                  let (is_from, is_to) =
+                    types_are (Ty.int from) (Ty.int u128) (Ty.int to) (Ty.int u64) alike in
+                  as_types readable Syntax.truncating_cast (Ty.int from) (Ty.int to) source goal
+                    is_from is_to
+                    (given_goal readable (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source)
+                      goal
+                      (takes_low readable (Syntax.truncating_cast (Ty.int u128) (Ty.int u64) source)
+                        source (Checker.read types environment places source) goal
+                        (truncates_so source) (rw (no_widening, alike) at same) (read_so source))))
+                λ others.
+                  given_goal readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source) goal
+                    (casts_so readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source)
+                      Operators.truncated_value (Ty.int from) (Ty.int to) source goal
+                      truncating_casts refl (rw (no_widening, others) at same)))
     goal_so readable (Syntax.truncating_cast Ty.bool (Ty.int to) source) goal same =
         let value = Syntax.truncating_cast Ty.bool (Ty.int to) source in
         (λ _. refl,
