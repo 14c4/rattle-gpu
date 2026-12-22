@@ -181,15 +181,20 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
-    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [("carried", "wide/wide", "carried")] + [
+    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min")]
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce")]
+
+# The proof whose functions aren't all broken on purpose, but only these. It has 21 functions, and each broken version has the text of all. `turns_of`
+# is broken in a proof of its own.
+BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_")}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
 SAME_MEANING = {
     # Another way to write the constant 0. It decodes to the same MIR.
     ("into_iter", 2, 13, 1),
+    ("turns_of", 0, 206, 1),
     # `context.up` is read as the second field of a `Step` and not of a `Point`. Both have an `f64` there.
     ("blend", 0, 42, 255),
     # `with_addr` takes the address from its second operand, and from the first only which memory the pointer may reach. In PTX a pointer is only
@@ -306,6 +311,14 @@ def failed_part(text, report):
     assert len(at) == len(PARTS), line
     where = re.search(rf"Lib\.antt:{last}:(\d+): TypeMismatch: in `theorem`", report)
     return PARTS[max((k for k in range(len(at)) if at[k] <= int(where[1])), default=0)] if where else None
+
+
+def refusal(proof):
+    """The same file, with a theorem that the checker refuses it."""
+    head, theorem = proof.split("pub theorem : ")
+    unfolding = theorem[theorem.index("unfolding "):theorem.index("\ntheorem = ")]
+    return (head + "refused : Proved.accepts_claims Given.functions Given.types tables claims ≡ Bool.false\n" + unfolding + "\nrefused = refl\n").replace(
+        "from std.List use", "use RattlePtx.Proved\nuse std.Bool\nfrom std.List use").replace("from std.Path use refl", "from std.Path use refl, ◌≡◌")
 
 
 def changed_tables(proof):
@@ -488,6 +501,25 @@ def broken_branches(function):
         yield f"the test of `{written_as(term)}` turned round", with_term(comparison, [function.terms[comparison].replace("is_ne", "is_eq")])
 
 
+def broken_carries(function):
+    """The function's instructions with something wrong with a sum or a product of 128 bits. The checker has to refuse each, also where the inputs
+    here have no carry, or lose it."""
+    for at, term in enumerate(function.terms):
+        def with_term(*new):
+            return function.terms[:at] + list(new) + function.terms[at + 1:]
+
+        if term.startswith("add_u128 "):
+            low, high, a, b, c, d = split(term)[1]
+            one, other = f"binary (arithmetic add u64) {low} {a} {b}", f"binary (arithmetic add u64) {high} {c} {d}"
+            what = f"the sum in %rd{low} and %rd{high}"
+            yield f"{what} without its carry", with_term(one, other)
+            yield f"{what} with a carry each time", with_term(one, other, f"binary_constant (arithmetic add u64) {high} {high} (decimal 1)")
+            yield f"{what} with the halves of the result exchanged", with_term(f"add_u128 {high} {low} {a} {b} {c} {d}")
+            yield f"{what} with the high halves added first", with_term(f"add_u128 {low} {high} {c} {d} {a} {b}")
+        if term.startswith("binary mul_hi_u64 "):
+            yield f"the low half of `{written_as(term)}`", with_term(term.replace("mul_hi_u64", "(arithmetic mul_lo u64)"))
+
+
 def renumbered(function):
     """The same code with two registers exchanged that hold no local of MIR, or None if there aren't two."""
     split_terms = [split(term) for term in function.terms]
@@ -534,8 +566,8 @@ def parse_function(text):
 
 
 AT = 0x10000
-# Functions that take an index into a table, and what it is below.
-WITHIN_TABLES = {"mark": 1 << 64, "word": 21, "digits": 1280}
+# Functions that take an index into a table, or the bits of a positive float, and what these are below.
+WITHIN_TABLES = {"mark": 1 << 64, "word": 21, "digits": 1280, "turns_of": 2047 << 52}
 # Arguments of `looked_up` that lead to a number of 16 bits with the highest one set: with a context of 1, these indices do. It is the only
 # way to see whether the load extends it with a sign. Those of `graded` are floats that its tests tell apart, NaNs among them. Those of `limited` make
 # neither, one, the other and both of its two `bool`s true, and then give it a NaN on the left, on the right and on both sides.
@@ -559,6 +591,8 @@ def random_argument(proof, kind, rng):
     integers."""
     if proof.name in WITHIN_TABLES:
         return rng.randrange(WITHIN_TABLES[proof.name]).to_bytes(8, "little")
+    if proof.name == "reduce":  # an angle, most of the time one that needs 128 bits
+        return ptxsim.bits64(10.0 ** rng.uniform(-3, 300)).to_bytes(8, "little")
     if kind == "word b64":
         return AT.to_bytes(8, "little")
     if kind == "word b32":
@@ -601,24 +635,31 @@ def claims(proof, rng):
     right = results(proof, inputs)
     assert None not in right
 
+    def one_line(what):
+        return re.sub(r"\s+", " ", what)  # an `add_u128` is two lines
+
     def with_code(changed, terms):
         listed = [f"record {f.claim} {{ code.body = [ {', '.join(terms)} ] }}" if f is changed else f.claim for f in proof.functions]
         return f"[ {', '.join(listed)} ]"
 
-    same, wrong, moved, halved, branched = 0, [], [], 0, 0
-    for function in proof.functions:
+    same, wrong, moved, halved, branched, carries = 0, [], [], 0, 0, 0
+    broken = [function for function in proof.functions if re.search("|".join(rf"{name}\d+$" for name in BROKEN_ONLY.get(proof.name, ())), function.name)]
+    for function in broken:
         for what, terms in changes(proof, function):
             if results(proof, inputs, function, terms) == right:
                 same += 1
             else:
-                wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
+                wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
         for what, terms in broken_halves(function):
             assert terms != function.terms
             halved += 1
-            wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
         for what, terms in broken_branches(function):
             branched += 1
-            wrong.append(f"-- in {function.name}, {what}\n    (\"{function.name}\", {with_code(function, terms)})")
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
+        for what, terms in broken_carries(function):
+            carries += 1
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
         for terms in filter(None, (renumbered(function), respelled(function))):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
             moved.append(with_code(function, terms))
@@ -631,6 +672,8 @@ def claims(proof, rng):
     # undefined in MIR. So this changes only the statements, which come last, after their count and size.
     bodies = []
     for k, (id, body) in enumerate(proof.mir):
+        if id not in [function.id for function in broken]:
+            continue
         size = next(n for n in range(len(body)) if body[-n - 4:-n or None][:4] == n.to_bytes(4, "little"))
         for at in range(len(body) - size - 5, len(body)):
             for more in (1, 3, 255):
@@ -703,7 +746,7 @@ refuses_mir = refl
 fine : ℕ
 {decoder_names()}
 fine = count (map is_fine bodies)
-""", len(wrong), same, len(bodies), len(moved), halved, branched
+""", len(wrong), same, len(bodies), len(moved), halved, branched, carries
 
 
 def check(proof, out, cache):
@@ -737,7 +780,13 @@ def check(proof, out, cache):
     for number, (what, (ptx, types, text), part) in enumerate(changed_tables(proof)):
         place = proof.lay_out(f"{out}/{proof.name}_table_{number}", ptx, None, types, text)
         code, report = antt(f"{place}/src", cache)
-        right = accepted(code, report, "Proof") if part is None else code == 1 and (failed_part(text or proof.text, report) or "nothing") in part
+        if part == "the code":
+            # AnTT may name only later parts, where a mistake shows too, so this asks the checker by itself.
+            place = proof.lay_out(f"{place}_code", ptx, None, types, refusal(text or proof.text))
+            said_no, answer = antt(f"{place}/src", cache)
+            right = code == 1 and accepted(said_no, answer, "Proof")
+        else:
+            right = accepted(code, report, "Proof") if part is None else code == 1 and (failed_part(text or proof.text, report) or "nothing") in part
         refused, taken = refused + (part is not None), taken + (part is None)
         if not right:
             say(f"a table with {what}: refused by {part}" if part else f"a table with {what}: accepted", False, report[:1500])
@@ -746,7 +795,7 @@ def check(proof, out, cache):
 
     if proof.first is None:
         return said, bad
-    text, codes, same, bodies, moved, halved, branched = claims(proof, random.Random(6))
+    text, codes, same, bodies, moved, halved, branched, carries = claims(proof, random.Random(6))
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
@@ -758,10 +807,12 @@ def check(proof, out, cache):
     say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
         "Accepted: other registers for what is in between, and constants written the other way"
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
+        + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
         + (f". {branched} have a branch without its label, with two, or with a wrong test" if branched else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
+        and (carries > 3) == any("add_u128 " in line for function in proof.functions for line in function.terms)
         and (branched > 2) == any("bra_unless " in line for function in proof.functions for line in function.terms), report)
     return said, bad
 

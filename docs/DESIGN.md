@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty-one small kernels and of 64 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of twenty-three small kernels and of 67 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -259,9 +259,14 @@ behind it:
   temporaries and where constants are loaded don't matter. rattle-ptx gives it only the registers of each local.
 - **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
   such as a field with no size, is `unknown`, and then nothing is claimed of it.
-- **A `u128` is two `u64`s, and nothing more.** The ABI, the checker and the proof take its low and its high half as two scalars, each with its own register and its own place in a
-  `.param` variable. So every lemma about a `u64` serves for them, and only the step between MIR's one number and its halves needed new ones. Arithmetic on both halves
-  at once, with a carry, will need more.
+- **A `u128` is two `u64`s.** The ABI, the checker and the proof take its low and its high half as two scalars, each with its own register and its own place in a
+  `.param` variable. So every lemma about a `u64` serves for them. Arithmetic on both halves at once has its own lemmas (`Wide.antt`), and each says the same: if the registers hold the halves of the operands, they hold those of
+  MIR's result afterwards. An `i128` is the same with an `i64` as its high half, and only inside a function, since the ABI here has none.
+- **`add.cc` and `addc` are one instruction.** The carry is in no register. PTX has it in a condition code that nothing else reads and that a call may lose. A model with that would need it in each call's state, and a return would have to lose
+  it. rattle-ptx always writes the `addc.u64` on the next line, so the model has the two lines as one step that writes two registers, and prints them as those two lines. Nothing can stand between them in a proved function. A sum that also asks for its last
+  carry (`addc.cc`), as an overflow check does, isn't in the model, and has no proof.
+- **A shift of 128 bits is checked as rattle-ptx writes it,** without a branch: with amounts of `n`, `64 - n` and `n - 64`, one of which wraps to a large number. That works because a shift by more than the width counts as one by the width, which the
+  PTX ISA says and the model has. The lemma holds for every amount below 128, so an amount needn't be a constant. MIR leaves larger ones undefined.
 - **`|` on `bool` is `or.b32` of two registers.** Each holds 0 or 1, as the ABI and every comparison leave it, so there are four cases, and the proof looks at each. `&` and `^` would go the same way. No
   function of the pixel kernel has them on `bool`, so the checker still refuses those.
 - **What follows a join is checked once, and proved once.** The checker says where in the code each arm of an `if` goes on. The two have to agree, and the rest is

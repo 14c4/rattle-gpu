@@ -1545,3 +1545,52 @@ In `max` and `min` alone, `xor.b32` for `or.b32` gives the same results: `x > y`
 **For a run on a GPU.** `golden/proved` has `limited`, which hasn't run on one yet, and neither have `sorted` and `graded` of E41. No other PTX in `golden/` has changed, and `golden/pixel.ptx` hasn't.
 
 Rerun: `scripts/check.sh --full`
+
+## E43. Proofs with 128-bit arithmetic (M8, step 2, the third part)
+
+**67 of the pixel kernel's 88 functions have a proof now, from 64,** and twenty-three small kernels, from twenty-one. New are `quarter_turns::turns_of`, `reduce_large` and `reduce`, and `added` and `shifted` of `kernels/wide`. AnTT accepts them, with no axioms, and nobody wrote
+anything for one by hand. The theorem now covers `+`, `*`, `<<` and `>>` on `u128`, `>>` on `i128`, the casts between them, and constants of type `u128`. `Statement.antt` and `Abi.antt` are as they were, and so is `golden/pixel.ptx`.
+
+**The carry.** `add.cc.u64` leaves a carry in a condition code, and `addc.u64` adds it. In the model the two are one instruction, `add_u128`, which prints as those two lines, so nothing can stand between them in a proved function. rattle-ptx writes no other sum of 128 bits in the pixel kernel. For
+one that asks whether it overflowed it writes `addc.cc.u64`, which the model doesn't have, so such a function has no proof.
+
+**What is newly trusted,** each from the PTX ISA 9.5:
+
+- `add.cc` and `addc` (9.7.2): "Performs integer addition and writes the carry-out value into the condition code register", and `d = a + b + CC.CF`. "No other instructions access the condition code". It is "not preserved across calls", and here no call can come between.
+- `mul.hi.u64` (9.7.1.3): the upper half of the product. `mad.lo.u64` with a register as its factor, too, where only a constant was in the model before.
+- `sub.u32` with the constant first, and `selp.b64` of two registers: `d = (c == 1) ? a : b`.
+- Shifts by more than the width count as shifts by the width (9.7.9.8). That was in the model already, but now proofs rest on it: a shift of 128 bits uses it for one of its three amounts.
+
+What has to be read grew from 1,630 lines to 1,718, more than the 50 lines that were planned. Half of the new ones are how the instructions are written.
+
+**The proof.** `src/Wide.antt` has a lemma for each operation, of the same form: if the registers hold the halves of the operands, they hold those of MIR's result afterwards. The one for shifts holds for every amount below 128. An `i128` has an `i64` as its high half. It can't
+cross a call, since the ABI here doesn't say how.
+
+**It is about as fast as before.** From a cache with the theorem, AnTT checks the proof of `digits` in 0.48 s, that of `turns_of` with all that it calls in 0.53 s, and that of `reduce`, with 21 functions, in 0.66 s. The whole of `scripts/check.sh --full` took 22 minutes on 4 cores, from 15, most of it for the
+broken versions of the new proofs.
+
+**The model against the simulator.** They agree on 300 random programs, which now have the new instructions, with sums whose low halves add up to 2⁶⁴, to one less, and to anything. All 81 broken models are found out, twelve of them new: a carry that is lost, always there or one too early, an `addc` that reads a
+source before the `add.cc` has written it, for each of its two sources, a low half in the high one's register, a `mul.hi` that gives the low half or takes its operands as signed, a `mad.lo` with a wrong factor or without its addend, a constant less a register the wrong way round, and a `selp` that is upside down.
+The early carry wasn't found at first. It shows only if the low halves add up to exactly 2⁶⁴ - 1, and the first 100 programs never did that. Now these cases come by turns.
+
+**Broken on purpose,** as in E41, with one kind more: each sum without its carry, with one each time, with the halves of its result exchanged, or with the high halves added first, and each product with the low half in place of the high one. The checker has to refuse those, whatever the simulator says.
+
+| Proof | Changed instructions refused | of these, a carry or a half by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `added` | 3,105 | 5 | 1,028 | 2,273 | 10 |
+| `shifted` | 2,880 | 4 | 957 | 1,858 | 11 |
+| `turns_of` | 4,289 | 11 | 1,499 | 1,993 | 20 |
+| `reduce` | 2,918 | 4 | 1,660 | 1,714 | 17 |
+
+One reason why so many changes give the same results is that a shift has three parts, and one of them is 0 for every amount but 64. The proof of `reduce` has 21 functions, and here only `reduce` and `reduce_large` are broken. `turns_of` is broken in its own proof. Some of the others, such as `reduce_small`, aren't broken in any.
+
+**Two corrections to the test.** For the number 0, MIR's two kinds of constant are written alike but for one byte, so a changed byte in `turns_of` decodes to the same MIR. The checker was right to accept it, and the test's list of such bytes now has it, as it had one for `into_iter`. And for a table that a proof
+gives the wrong static, AnTT named another part of the theorem for `reduce` than the code, though the checker refuses it. The test now asks the checker by itself.
+
+**What is tested, but not proved:** `golden/kernels` has two new kernels in ordinary Rust, `wide_edges` with sums and products of 4,096 pairs of edge values, and `wide_shift_edges` with all 128 amounts on 32 numbers, with a sign and without. The CPU, the interpreter and the simulator agree on them.
+
+**Left out:** `Iter`'s `drop`, which has no result, and the 20 functions that have a `.local` frame or call one that does. Of 128 bits, differences, comparisons, quotients, negation, `&`, `|`, `^`, and sums that ask whether they overflowed. The pixel kernel has none of these.
+
+**For a run on a GPU.** `wide_edges` and `wide_shift_edges` in `golden/kernels`, and `added` and `shifted` in `golden/proved`, haven't run on one yet. Neither have `sorted` and `graded` of E41 and `limited` of E42. No other PTX in `golden/` has changed. That makes 77 tests.
+
+Rerun: `scripts/check.sh --full`
