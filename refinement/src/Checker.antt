@@ -29,22 +29,23 @@ from RattlePtx.Abi use
     Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in,
     fields_of, is_halved, item_in, item_of, offset_of, scalar_of, unsigned
 from RattlePtx.Machine use
-    File, eqb_Width, extended, find_function, has_place, is_declared, same_item
+    File, eqb_Width, extended, find_function, find_label, has_place, is_declared, same_item,
+    times_label
 from RattlePtx.Names use compare_names
 from RattlePtx.Statement use Part, Table, declaring, depth, file_of
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
     argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
-    bits_or, bits_xor, block, call, compare, compare_f64, convert, declare_answer, declare_argument,
-    div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
-    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
-    mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64,
-    number_of, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
-    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub,
-    sub_f64, whole, width_of, word
+    bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, declare_answer,
+    declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
+    global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
+    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
+    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, whole, width_of, word
 from native.Bool use all_below, eqb, leb, ltb
-from native.List use get_elem?, get_or, length
+from native.List use drop, get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -897,55 +898,155 @@ is_free places own register =
     all_below (length places)
       λ local. eqb local own || not (has (get_or places local unknown) register)
 
-mod _ (code : Function) (places : Places) where
-  -- The code gets the expressions into the registers, and disturbs no other local. `next` checks the
+-- `next` says what the code after that is good for, and `bad` is the answer if it isn't right. That is `true` and `false` where only the
+-- answer matters, and `Left` below where it matters too where the code goes on.
+mod _ {A : Type 0} (bad : A) (code : Function) (places : Places) where
+  -- The code gets the expressions into the registers, and disturbs bad other local. `next` checks the
   -- instructions after that.
   abbrev pub reaches :
-      (to : Local) (targets : List (Register × Expression)) (next : List Instruction → Bool)
+      (to : Local) (targets : List (Register × Expression)) (next : List Instruction → A)
       → Known
       → List Instruction
-      → Bool
-  reaches _ targets next known [] = all (is_reached known) targets && next []
+      → A
+  reaches _ targets next known [] = cond (all (is_reached known) targets) (next []) bad
   reaches to targets next known (first ∷ rest) =
       cond (all (is_reached known) targets) (next (first ∷ rest)) (
-        is_declared code first && elim (writes known first) [
-          | none ↦ false
-          | some (place, it) ↦
-              is_free places to place
-              && (is_total it || any (is_for it) targets)
-              && reaches to targets next ((place, it) ∷ known) rest
-        ])
+        cond (is_declared code first)
+          (elim (writes known first) [
+            | none ↦ bad
+            | some (place, it) ↦
+                cond (is_free places to place && (is_total it || any (is_for it) targets))
+                  (reaches to targets next ((place, it) ∷ known) rest) bad
+          ])
+          bad)
 
   -- The code takes these steps for a call or a return, in this order. What it writes in between disturbs no local.
   abbrev pub sends :
-      (steps : List Step) (next : List Instruction → Bool) → Known → List Instruction → Bool
+      (steps : List Step) (next : List Instruction → A) → Known → List Instruction → A
   sends [] next _ rest = next rest
-  sends (_ ∷ _) _ _ [] = false
+  sends (_ ∷ _) _ _ [] = bad
   sends (step ∷ steps) next known (first ∷ rest) =
-      is_declared code first
-      && cond (is_step known step first) (sends steps next known rest) (elim (writes known first) [
-        | none ↦ false
-        | some (place, it) ↦
-            is_free places (length places) place
-            && is_total it
-            && sends (step ∷ steps) next ((place, it) ∷ known) rest
-      ])
+      cond (is_declared code first)
+        (cond (is_step known step first) (sends steps next known rest) (elim (writes known first) [
+          | none ↦ bad
+          | some (place, it) ↦
+              cond (is_free places (length places) place && is_total it)
+                (sends (step ∷ steps) next ((place, it) ∷ known) rest) bad
+        ]))
+        bad
 
 abbrev pub returns : List Instruction → Bool
 returns (ret ∷ _) = true
 returns _ = false
 
 -- The code calls the function with this number.
-abbrev pub calls : File → (own count : ℕ) (next : List Instruction → Bool) → List Instruction → Bool
-calls file own count next (call name given ∷ rest) =
-    elim (find_function name file) [ some found ↦ eqb found own | none ↦ false ]
-    && eqb given count
-    && next rest
-calls _ _ _ _ _ = false
+abbrev pub calls : {A : Type 0} (bad : A)
+    → File
+    → (own count : ℕ) (next : List Instruction → A) → List Instruction
+    → A
+calls bad file own count next (call name given ∷ rest) =
+    cond
+      (elim (find_function name file) [ some found ↦ eqb found own | none ↦ false ]
+        && eqb given count)
+      (next rest) bad
+calls bad _ _ _ _ _ = bad
 
-abbrev pub ends_call : (next : List Instruction → Bool) → List Instruction → Bool
-ends_call next (end_call ∷ rest) = next rest
-ends_call _ _ = false
+abbrev pub ends_call : {A : Type 0} (bad : A) (next : List Instruction → A) → List Instruction → A
+ends_call _ next (end_call ∷ rest) = next rest
+ends_call bad _ _ = bad
+
+-- ## Branches
+
+-- Where the code goes on after some of MIR: at its end, and for each `block` around it, at the end of that one, from the inside out. A place is a
+-- position in the function's code. None if it never gets there, as after a return.
+pub data Left : Type 0 where
+  refused : Left
+  leads : (normally : Option ℕ) (exits : List (Option ℕ)) → Left
+
+-- Every path of a function has to return. MIR is undefined where one runs off its end, so the theorem would hold and say nothing.
+abbrev pub always_returns : Left → Bool
+always_returns (leads none exits) = all (λ exit. not (is_some exit)) exits
+always_returns _ = false
+
+-- Two paths that meet have to go on at one place.
+abbrev pub meet : Option ℕ → Option ℕ → Option (Option ℕ)
+meet none other = some other
+meet (some one) none = some (some one)
+meet (some one) (some other) = only_if (eqb one other) (some one)
+
+abbrev pub meets : List (Option ℕ) → List (Option ℕ) → Option (List (Option ℕ))
+meets [] others = some others
+meets (one ∷ ones) [] = some (one ∷ ones)
+meets (one ∷ ones) (other ∷ others) =
+    bind (meet one other) λ here. bind (meets ones others) λ there. some (here ∷ there)
+
+abbrev pub exits_at : (depth place : ℕ) → List (Option ℕ)
+exits_at zero place = [ some place ]
+exits_at (suc depth) place = none ∷ exits_at depth place
+
+-- What comes after a statement is looked at once, however many paths lead there.
+abbrev pub goes_on : (rest : ℕ → Left) → Option ℕ → List (Option ℕ) → Left
+goes_on _ none exits = leads none exits
+goes_on rest (some place) exits = elim (rest place) [
+  | refused ↦ refused
+  | leads end more ↦ elim (meets exits more) [
+    | some all_exits ↦ leads end all_exits
+    | none ↦ refused
+  ]
+]
+
+abbrev pub join : (rest : ℕ → Left) → Left → Left → Left
+join _ refused _ = refused
+join _ (leads _ _) refused = refused
+join rest (leads one ones) (leads other others) = elim (meet one other) [
+  | none ↦ refused
+  | some end ↦ elim (meets ones others) [ none ↦ refused | some exits ↦ goes_on rest end exits ]
+]
+
+abbrev pub enclose : (rest : ℕ → Left) → Left → Left
+enclose _ refused = refused
+enclose rest (leads end []) = goes_on rest end []
+enclose rest (leads end (own ∷ exits)) = elim (meet end own) [
+  | none ↦ refused
+  | some either ↦ goes_on rest either exits
+]
+
+mod _ (body : List Instruction) where
+  -- Where a jump to this label goes.
+  abbrev pub target : ℕ → Option ℕ
+  target n = bind (only_if (eqb (times_label n body) 1) tt) λ _. find_label n body
+
+  -- Past labels and jumps, but not without end.
+  abbrev pub settled : (steps place : ℕ) → ℕ
+  settled zero place = place
+  settled (suc steps) place = elim (get_elem? body place) [
+    | some (label _) ↦ settled steps (suc place)
+    | some (bra n) ↦ elim (target n) [ some at ↦ settled steps at | none ↦ place ]
+    | _ ↦ place
+  ]
+
+  -- The place of these instructions, which are the last ones of the function.
+  abbrev pub place_of_rest : List Instruction → Option ℕ
+  place_of_rest [] = none
+  place_of_rest (first ∷ rest) = some (settled 16 (length body - length (first ∷ rest)))
+
+-- Which predicate the next branch tests.
+abbrev pub next_test : List Instruction → Option ℕ
+next_test [] = none
+next_test (bra_unless test _ ∷ _) = some test
+next_test (_ ∷ rest) = next_test rest
+
+-- The code branches on this predicate. `next` gets what follows and what comes after the label.
+abbrev pub splits :
+    Function → (test : ℕ) (next : (one other : List Instruction) → Left) → List Instruction → Left
+splits code test next (bra_unless p n ∷ rest) =
+    cond (eqb p test && is_declared code (bra_unless p n))
+      (elim (target code.body n) [
+        | some place ↦ next rest (drop (settled code.body 16 place) code.body)
+        | none ↦ refused
+      ])
+      refused
+splits _ _ _ _ = refused
 
 abbrev pub compare_parts : Discrete (FunctionId × List Concrete)
 compare_parts = hlevel compare_numbers
@@ -1004,32 +1105,74 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       leaves ← sent_as types part.code.result type (read types environment places source)
       some (stores_in retval leaves)
 
-    abbrev pub runs : Environment → Body → List Instruction → Bool
-    runs environment (seq (assign to value) rest) instructions =
-        is_made_for (get_elem? (local_types part.mir) to) value
-        && elim (goal_of types environment places tables value) [
-          | none ↦ false
-          | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
-            | none ↦ false
-            | some targets ↦
-                reaches part.code places to targets (runs environment rest) [] instructions
+    -- A `bool` holds if its register isn't 0.
+    abbrev pub branches :
+        Environment
+        → Operand
+        → (next : (one other : List Instruction) → Left) → List Instruction
+        → Left
+    branches environment source next instructions =
+        elim (read_scalar types environment places a_bool source) [
+          | none ↦ refused
+          | some it ↦ elim (next_test instructions) [
+            | none ↦ refused
+            | some test ↦
+                reaches refused part.code places (length places)
+                  [ ((pred, test), computed (compare is_ne u32) it (number 0)) ]
+                  (splits part.code test next) [] instructions
           ]
         ]
+
+    -- Says where the code goes on after this body.
+    abbrev pub runs : Environment → Body → List Instruction → Left
+    runs _ Syntax.skip instructions = elim (place_of_rest part.code.body instructions) [
+      | none ↦ refused
+      | some place ↦ leads (some place) []
+    ]
+    runs environment (seq (assign to value) rest) instructions =
+        cond (is_made_for (get_elem? (local_types part.mir) to) value)
+          (elim (goal_of types environment places tables value) [
+            | none ↦ refused
+            | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
+              | none ↦ refused
+              | some targets ↦
+                  reaches refused part.code places to targets (runs environment rest) []
+                    instructions
+            ]
+          ])
+          refused
     runs environment (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
           instructions =
         elim (plan_of environment to id arguments sources) [
-          | none ↦ false
+          | none ↦ refused
           | some plan ↦
-              sends part.code places plan.steps
-                (calls (file_of parts) plan.own plan.count
-                  (reaches part.code places to plan.targets (ends_call (runs environment rest)) []))
+              sends refused part.code places plan.steps
+                (calls refused (file_of parts) plan.own plan.count (
+                  reaches refused part.code places to plan.targets
+                    (ends_call refused (runs environment rest)) []))
                 [] instructions
         ]
     runs environment (seq (return source) _) instructions = elim (result_steps environment source) [
-      | none ↦ false
-      | some steps ↦ sends part.code places steps returns [] instructions
+      | none ↦ refused
+      | some steps ↦
+          sends refused part.code places steps (λ rest. cond (returns rest) (leads none []) refused)
+            [] instructions
     ]
-    runs _ _ _ = false
+    runs _ (seq (Syntax.exit depth) _) instructions =
+        elim (place_of_rest part.code.body instructions) [
+          | none ↦ refused
+          | some place ↦ leads none (exits_at depth place)
+        ]
+    runs environment (seq (Syntax.cond source on_true on_false) rest) instructions =
+        branches environment source
+          (λ one other.
+            join (λ place. runs environment rest (drop place part.code.body))
+              (runs environment on_true one) (runs environment on_false other))
+          instructions
+    runs environment (seq (Syntax.block body) rest) instructions =
+        enclose (λ place. runs environment rest (drop place part.code.body))
+          (runs environment body instructions)
+    runs _ _ _ = refused
 
     -- The code loads the parameters into their locals' registers, from this one on.
     abbrev pub enters : (index : ℕ)
@@ -1043,7 +1186,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         elim (bind (received_as types (parameter index) kind type place) (targets_of place)) [
           | none ↦ false
           | some targets ↦
-              reaches part.code places index targets (enters (suc index) kinds others next) []
+              reaches false part.code places index targets (enters (suc index) kinds others next) []
                 instructions
         ]
     enters _ _ _ _ _ = false
@@ -1055,7 +1198,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         && all (λ type. is_some (type_layout (context types environment) type))
             (part.mir.result ∷ local_types part.mir)
         && are_homes types environment (local_types part.mir) places
-        && enters 0 part.code.parameters parameters (runs environment part.mir.body) part.code.body
+        && enters 0 part.code.parameters parameters
+            (λ instructions. always_returns (runs environment part.mir.body instructions))
+            part.code.body
 
     abbrev pub accepts : Bool
     accepts = elim (environment_of part) [

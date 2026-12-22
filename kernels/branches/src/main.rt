@@ -1,0 +1,56 @@
+//! Small map kernels with branches and no loops, for the proofs that rattle-ptx writes (refinement/). Their contracts say nothing of the
+//! results.
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub low: u64,
+    pub high: u64,
+}
+
+/// Both arms give a struct, and what comes after them uses it.
+#[total]
+pub fn ordered(one: u64, other: u64) -> Span {
+    let span = if one < other { Span { low: one, high: other } } else { Span { low: other, high: one } };
+    Span { low: span.low, high: span.high.wrapping_sub(span.low) }
+}
+
+/// An `if` in an arm of another, calls in arms, and one with nothing to do otherwise.
+#[total]
+pub fn sorted(context: &u64, index: u32) -> u64 {
+    let mut total = (*context).wrapping_mul(index as u64);
+    if index % 3 == 0 {
+        let span = ordered(total, 0x8000_0000_0000_0000);
+        if span.high > 0x4000_0000_0000_0000 {
+            total = span.low ^ 1;
+        } else {
+            total = span.high.wrapping_mul(3);
+        }
+    } else {
+        total = ordered(index as u64, total % 512).high;
+    }
+    if total % 2 == 1 {
+        total = total.wrapping_add(*context);
+    }
+    total ^ index as u64
+}
+
+/// Returns before the end, tests that run only if one before them holds, and floats, NaNs among them.
+#[total]
+pub fn graded(context: &u64, index: u32) -> u64 {
+    let x = f64::from_bits((*context).wrapping_mul(index as u64));
+    if x.is_nan() {
+        return 1;
+    }
+    if x > 0.0 && x < 1.0 {
+        return 2;
+    }
+    if x < -1.0e100 || index % 7 == 0 {
+        return if index < 512 { 3 } else { 4 };
+    }
+    x.to_bits() % 1000
+}
+
+fn main() -> u8 {
+    let context = 0x9e37_79b9_7f4a_7c15_u64;
+    if sorted(&context, 1) == graded(&context, 1) { 1 } else { 0 }
+}

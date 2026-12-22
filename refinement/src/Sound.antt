@@ -4,7 +4,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Context use Context, concrete, has_type
-from RattleDenotation.Denotation use Flow, and_then, finish_with, or_fault, returned_value, run_body
+from RattleDenotation.Denotation use
+    Flow, after_block, and_then, exiting, finish_with, normally, or_fault, returned_value,
+    returning, run_body
 from RattleDenotation.Expressions use Locals, read, read_known, update
 from RattleDenotation.Operations use call, on_memory
 from RattleDenotation.Tables use late_method
@@ -51,13 +53,16 @@ from RattlePtx.Abi use
     bits, bits_in, bytes_in, declarations_in, item_of, parameter_types, scalar_of
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Home, Places, Plan, Register, Sized, Step, Tree, certainty, chooses, compare_parts,
-    declares_answer, find_part, finds, gives, goal_of, loads, plan_of, points, received_as,
-    result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown, width_for
+    Expression, Home, Left, Places, Plan, Register, Sized, Step, Tree, certainty, chooses,
+    compare_parts, declares_answer, find_part, finds, gives, goal_of, leads, loads, plan_of, points,
+    received_as, refused, result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown,
+    width_for
 use RattlePtx.Code
-from RattlePtx.Code use both, same_is
+from RattlePtx.Code use both, not_refused, same_is
 use RattlePtx.Crossing
 use RattlePtx.Integers
+use RattlePtx.Joins
+from RattlePtx.Joins use Frame, block_end, follows
 from RattlePtx.Machine use
     Globals, HaveKinds, Passing, Registers, Unknown, Window, declared, entered, extended,
     generic_address, get, given_back, number_at, ptx, returned_to
@@ -65,16 +70,16 @@ use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Fine, Is, Stands
 from RattlePtx.Statement use Contains, Part, Table, callee_of, file_of
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Item, Kind, Width, answer, b16, b32, b64, f64, integer, pred,
-    real, register_for, retval
+    Function, Incoming, Instruction, Item, Kind, Width, answer, b16, b32, b64, compare, f64,
+    integer, is_ne, pred, real, register_for, retval
 from RattlePtx.Types use concretes, instantiates, traverses
 from RattleTrees.Node use choose, fault, op, ret, ω
-from RattleTrees.Proofs.Tree use fault-bind, node-bind, pure-bind, root-node
-from RattleTrees.Tree use node, ◌>>=◌
+from RattleTrees.Proofs.Tree use bind_assoc, fault-bind, node-bind, pure-bind, root-node
+from RattleTrees.Tree use node, pure, ◌>>=◌
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
 from native.Nat use mod-eq_of_lt, pow-suc
-from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -351,11 +356,41 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     abbrev at_place : Local → Tree Home
     at_place local = get_or places local unknown
 
-    abbrev then_writes : Local → Body → Locals → Value → Computation
-    then_writes to rest locals value =
+    -- The checker's answer for a body whose code is at this place.
+    abbrev check : Body → (place : ℕ) → Left
+    check body place = runs types tables parts part places environment body (drop place code.body)
+
+    abbrev RightEnd : List Frame → (place : ℕ) → Type 0
+    RightEnd = Joins.RightEnd context (local_types mir) finish check
+
+    abbrev RightExit : List Frame → (depth place : ℕ) → Type 0
+    RightExit = Joins.RightExit context (local_types mir) finish check
+
+    -- What comes after the body that runs now: the rest of each body around it, and where in the code each goes on, as the checker found it. This is data,
+    -- so it can be kept while a function that was called runs.
+    pub record Onward : Type 0 where
+      pub frames : List Frame
+      pub end : Option ℕ
+      pub exits : List (Option ℕ)
+      pub right_end : (place : ℕ) → end ≡ some place → RightEnd frames place
+      pub right_exits : (depth place : ℕ)
+          → get_elem? exits depth ≡ some (some place)
+          → RightExit frames depth place
+
+    abbrev go : Onward → Flow → Computation
+    go on = Joins.unwind context (local_types mir) finish check on.frames
+
+    abbrev wanted : Onward → Left
+    wanted on = leads on.end on.exits
+
+    abbrev fails : (on : Onward) → ¬ (refused ≡ wanted on)
+    fails on = not_refused on.end on.exits
+
+    abbrev then_writes : Onward → Local → Body → Locals → Value → Computation
+    then_writes on to rest locals value =
         finish_with context (local_types mir) locals to value
         >>= and_then (run_body context (local_types mir) rest)
-        >>= finish
+        >>= go on
 
     -- The code stands before these instructions.
     abbrev Stands_at : Window → List Instruction → Type 0
@@ -365,6 +400,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- A function that this one called is about to give back its result. This is all that is known then.
     pub record Resumes (now : Now) : Type 0 where
+      pub on : Onward
       pub to : Local
       pub more : Body
       pub locals : Locals
@@ -379,7 +415,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       pub instructions : ℕ
       pub is_state :
           now ≡ record (state
-            (at_node (ret value) (then_writes to more locals ∷ callers))
+            (at_node (ret value) (then_writes on to more locals ∷ callers))
             memory bytes touched steps instructions
             (record { now = given_back window cells; callers = origin.cpu.registers.callers })) {
               frames = call_frame ∷ origin.frames;
@@ -396,10 +432,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       pub are_targets : targets_of (at_place to) tree ≡ some targets
       pub rest : List Instruction
       pub passes :
-          Checker.reaches code places to targets
-            (Checker.ends_call (runs types tables parts part places environment more))
+          Checker.reaches refused code places to targets
+            (Checker.ends_call refused (runs types tables parts part places environment more))
             [] rest
-          ≡ true
+          ≡ wanted on
       pub stands : Stands_at window rest
 
     -- Both sides have entered another function, after more than these many steps.
@@ -461,17 +497,17 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         subst⁻¹ (λ own. Goes (at own world touched steps instructions window)) same
           (faults (subst⁻¹ (λ top. HasFaulted (at_node top callers)) (root-node fault) tt))
 
-    writes_or_faults : (to : Local) (rest : Body) (locals : Locals) (value : Value)
-        → (then_writes to rest locals value ≡ node fault)
-          ⊎ (then_writes to rest locals value
-              ≡ (run_body context (local_types mir) rest (update locals to value) >>= finish))
-    writes_or_faults to rest locals value = found (get_elem? (local_types mir) to) refl
+    writes_or_faults : (on : Onward) (to : Local) (rest : Body) (locals : Locals) (value : Value)
+        → (then_writes on to rest locals value ≡ node fault)
+          ⊎ (then_writes on to rest locals value
+              ≡ (run_body context (local_types mir) rest (update locals to value) >>= go on))
+    writes_or_faults on to rest locals value = found (get_elem? (local_types mir) to) refl
       where
         found : (type : Option Ty)
             → get_elem? (local_types mir) to ≡ type
-            → (then_writes to rest locals value ≡ node fault)
-              ⊎ (then_writes to rest locals value
-                  ≡ (run_body context (local_types mir) rest (update locals to value) >>= finish))
+            → (then_writes on to rest locals value ≡ node fault)
+              ⊎ (then_writes on to rest locals value
+                  ≡ (run_body context (local_types mir) rest (update locals to value) >>= go on))
         found none is_type = inl (simp (is_type, fault-bind) refl)
         found (some type) is_type =
             by_test (has_type context value type)
@@ -542,17 +578,17 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               (subst (λ index. Checker.has (at_place index) (width, n) ≡ true) same is_its)))
           λ differs. keeps local differs width n is_its
 
-    abbrev Runs : Body → List Instruction → Type 0
-    Runs more rest = runs types tables parts part places environment more rest ≡ true
+    abbrev Runs : Onward → Body → List Instruction → Type 0
+    Runs on more rest = runs types tables parts part places environment more rest ≡ wanted on
 
     -- The code computes a local's value, which MIR has.
     code_so :
-        (to : Local) (more : Body) (locals : Locals) (value : Value) (tree : Tree Sized)
-        (targets : List (Register × Expression)) (next : List Instruction → Bool)
-        (rest : List Instruction) (world : World) (touched : List History.Access)
-        (steps instructions : ℕ) (window : Window)
+        (on : Onward) (to : Local) (more : Body) (locals : Locals) (value : Value)
+        (tree : Tree Sized) (targets : List (Register × Expression))
+        (next : List Instruction → Left) (rest : List Instruction) (world : World)
+        (touched : List History.Access) (steps instructions : ℕ) (window : Window)
         → targets_of (at_place to) tree ≡ some targets
-        → Checker.reaches code places to targets next [] rest ≡ true
+        → Checker.reaches refused code places to targets next [] rest ≡ wanted on
         → Holds world.memory locals window
         → Stands_at window rest
         → Stands
@@ -564,28 +600,29 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (is_readable setting world.memory touched)
             tree
         → ((later : Window) (after : List Instruction) (count : ℕ)
-            → next after ≡ true
+            → next after ≡ wanted on
             → Holds world.memory (update locals to value) later
             → Stands_at later after
             → Goes (
                 at
-                  (run_body context (local_types mir) more (update locals to value) >>= finish)
+                  (run_body context (local_types mir) more (update locals to value) >>= go on)
                   world touched steps count later))
-        → Goes (at (then_writes to more locals value) world touched steps instructions window)
-    code_so to more locals value tree targets next rest world touched steps instructions window
+        → Goes (at (then_writes on to more locals value) world touched steps instructions window)
+    code_so on to more locals value tree targets next rest world touched steps instructions window
           are_targets passes holds (own_is, is_next) is_value allowed go_on =
-        elim (writes_or_faults to more locals value) [
+        elim (writes_or_faults on to more locals value) [
           | inl is_fault ↦
-              is_undefined (then_writes to more locals value) is_fault world touched steps
+              is_undefined (then_writes on to more locals value) is_fault world touched steps
                 instructions window
           | inr goes_on ↦
               let then =
-                run_body context (local_types mir) more (update locals to value) >>= finish in
+                run_body context (local_types mir) more (update locals to value) >>= go on in
               subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
                 goes_on
                 (Code.reaches_so {globals = globals} own_index code is_own
-                  (at then world touched steps instructions window) own_is places to targets next []
-                  rest window instructions passes (λ _ _. refl) (λ _ _ _ _ _. refl)
+                  (at then world touched steps instructions window) own_is refused (wanted on)
+                  (fails on) places to targets next [] rest window instructions passes (λ _ _. refl)
+                  (λ _ _ _ _ _. refl)
                   (record { same_own = own_is; same_parameters = refl; is_next = is_next }) refl
                   (Meaning.targets_allowed (Public world.memory) globals code world.bytes window
                     (is_readable setting world.memory touched) (at_place to) tree targets
@@ -735,19 +772,19 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             ∙ may_load setting world.memory touched pointer size size loaded is_shared went i
                 inside)
 
-    abbrev whole : Local → Rvalue → Body → Locals → Computation
-    whole to value more locals =
-        run_body context (local_types mir) (seq (assign to value) more) locals >>= finish
+    abbrev whole : Onward → Local → Rvalue → Body → Locals → Computation
+    whole on to value more locals =
+        run_body context (local_types mir) (seq (assign to value) more) locals >>= go on
 
-    abbrev Again : Body → Type 0
-    Again more =
+    abbrev Again : Onward → Body → Type 0
+    Again on more =
         (locals : Locals) (rest : List Instruction) (world : World) (touched : List History.Access)
         (steps count : ℕ) (window : Window)
-        → Runs more rest
+        → Runs on more rest
         → Holds world.memory locals window
         → Stands_at window rest
         → Goes (
-            at (run_body context (local_types mir) more locals >>= finish) world touched steps count
+            at (run_body context (local_types mir) more locals >>= go on) world touched steps count
               window)
 
     -- A number that was loaded fits its size, and a pointer that was is public, as all that memory has is.
@@ -789,17 +826,18 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- An address that no pointer can hold makes the assignment undefined.
     too_large :
-        (to : Local) (rest : Body) (locals : Locals) (place : Syntax.Place) (pointer : Pointer)
+        (on : Onward) (to : Local) (rest : Body) (locals : Locals) (place : Syntax.Place)
+        (pointer : Pointer)
         → Checker.is_made_for (get_elem? (local_types mir) to) (Syntax.address_of place) ≡ true
         → ltb pointer.address (2 ^ 64) ≡ false
-        → then_writes to rest locals (ptr pointer) ≡ node fault
-    too_large to rest locals place pointer is_made large =
+        → then_writes on to rest locals (ptr pointer) ≡ node fault
+    too_large on to rest locals place pointer is_made large =
         found (get_elem? (local_types mir) to) refl is_made
       where
         found : (type : Option Ty)
             → get_elem? (local_types mir) to ≡ type
             → Checker.is_made_for type (Syntax.address_of place) ≡ true
-            → then_writes to rest locals (ptr pointer) ≡ node fault
+            → then_writes on to rest locals (ptr pointer) ≡ node fault
         found (some Ty.raw_pointer) is_type _ =
             let refused : (leb 0 pointer.address && ltb pointer.address (2 ^ 64)) ≡ false =
               grind_qf only large in
@@ -811,9 +849,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         found _ _ never = absurd (false≢true never)
 
     assigns :
-        (to : Local) (value : Rvalue) (more : Body) (locals : Locals) (goal : Checker.Goal)
-        (targets : List (Register × Expression)) (rest : List Instruction) (world : World)
-        (touched : List History.Access) (steps instructions : ℕ) (window : Window)
+        (on : Onward) (to : Local) (value : Rvalue) (more : Body) (locals : Locals)
+        (goal : Checker.Goal) (targets : List (Register × Expression)) (rest : List Instruction)
+        (world : World) (touched : List History.Access) (steps instructions : ℕ) (window : Window)
         (holds : Holds world.memory locals window)
         → ((local : Local) → is_some (late_method (assign local value)) ≡ false)
         → Meaning.Does types given contains.has_types contains.has_depth environment
@@ -823,32 +861,33 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             value goal
         → Checker.is_made_for (get_elem? (local_types mir) to) value ≡ true
         → targets_of (at_place to) (tree_of goal) ≡ some targets
-        → Checker.reaches code places to targets
+        → Checker.reaches refused code places to targets
             (runs types tables parts part places environment more)
             [] rest
-          ≡ true
+          ≡ wanted on
         → Stands_at window rest
-        → Again more
-        → Goes (at (whole to value more locals) world touched steps instructions window)
-    assigns to value more locals (gives tree) targets rest world touched steps instructions window
-          holds plain (inl same) _ _ _ _ _ =
-        is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
+        → Again on more
+        → Goes (at (whole on to value more locals) world touched steps instructions window)
+    assigns on to value more locals (gives tree) targets rest world touched steps instructions
+          window holds plain (inl same) _ _ _ _ _ =
+        is_undefined (whole on to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
-    assigns to value more locals (gives tree) targets rest world touched steps instructions window
-          holds plain (inr (result, same, is_result, allowed)) _ are_targets reaching stands again =
+    assigns on to value more locals (gives tree) targets rest world touched steps instructions
+          window holds plain (inr (result, same, is_result, allowed)) _ are_targets reaching stands
+          again =
         subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
           (simp (plain, same, pure-bind) refl)
-          (code_so to more locals result tree targets
+          (code_so on to more locals result tree targets
             (runs types tables parts part places environment more) rest world touched steps
             instructions window are_targets reaching holds stands is_result allowed
             λ later after count passes holds_later is_there.
               again (update locals to result) after world touched steps count later passes
                 holds_later is_there)
-    assigns to value more locals (loads what address offset) targets rest world touched steps
+    assigns on to value more locals (loads what address offset) targets rest world touched steps
           instructions window holds plain (inl same) _ _ _ _ _ =
-        is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
+        is_undefined (whole on to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
-    assigns to value more locals (loads what address offset) targets rest world touched steps
+    assigns on to value more locals (loads what address offset) targets rest world touched steps
           instructions window holds plain
           (inr (pointer, decode, same, decodes, is_address, public, fine)) _ are_targets reaching
           stands again =
@@ -857,7 +896,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           or_fault (decode loaded)
           >>= finish_with context (local_types mir) locals to
           >>= and_then (run_body context (local_types mir) more)
-          >>= finish in
+          >>= go on in
         subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
           (simp (plain, same, node-bind) refl)
           (mir_loads pointer size next world touched steps instructions window
@@ -880,7 +919,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   (or_fault (decode loaded)
                     >>= finish_with context (local_types mir) locals to
                     >>= and_then (run_body context (local_types mir) more)
-                    >>= finish)
+                    >>= go on)
                   world
                   (touched_after (access_at pointer (bytes_in item) false false) touched)
                   (suc steps)
@@ -898,7 +937,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             subst⁻¹
               (λ own_tree. Goes (at own_tree world now_touched (suc steps) instructions window))
               (simp (is_result, pure-bind) refl)
-              (code_so to more locals result (single (what, Checker.loaded item address offset))
+              (code_so on to more locals result (single (what, Checker.loaded item address offset))
                 targets (runs types tables parts part places environment more) rest world
                 now_touched (suc steps) instructions window are_targets reaching holds stands
                 (subst⁻¹ (Is (Public world.memory) what result)
@@ -917,23 +956,23 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 λ later after count passes holds_later is_there.
                   again (update locals to result) after world now_touched (suc steps) count later
                     passes holds_later is_there)
-    assigns to value more locals (finds id name) targets rest world touched steps instructions
+    assigns on to value more locals (finds id name) targets rest world touched steps instructions
           window holds _ (is_static, is_name) _ are_targets reaching stands again =
         let next : Pointer → Computation = λ pointer.
           or_fault (some (ptr pointer))
           >>= finish_with context (local_types mir) locals to
           >>= and_then (run_body context (local_types mir) more)
-          >>= finish in
+          >>= go on in
         subst⁻¹
           (λ own_value.
-            Goes (at (whole to own_value more locals) world touched steps instructions window))
+            Goes (at (whole on to own_value more locals) world touched steps instructions window))
           is_static
           (subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
             (simp node-bind refl)
             (mir_finds id next world touched steps instructions window λ pointer is_address public.
               subst⁻¹ (λ own_tree. Goes (at own_tree world touched (suc steps) instructions window))
                 (simp pure-bind refl)
-                (code_so to more locals (ptr pointer)
+                (code_so on to more locals (ptr pointer)
                   (single (a_pointer, Checker.generic (Checker.global name))) targets
                   (runs types tables parts part places environment more) rest world touched
                   (suc steps) instructions window are_targets reaching holds stands
@@ -941,11 +980,11 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   λ later after count passes holds_later is_there.
                     again (update locals to (ptr pointer)) after world touched (suc steps) count
                       later passes holds_later is_there)))
-    assigns to value more locals (points it) targets rest world touched steps instructions window
+    assigns on to value more locals (points it) targets rest world touched steps instructions window
           holds plain (_, _, inl same) _ _ _ _ _ =
-        is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
+        is_undefined (whole on to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
-    assigns to value more locals (points it) targets rest world touched steps instructions window
+    assigns on to value more locals (points it) targets rest world touched steps instructions window
           holds plain ((place, is_place), exact, inr (pointer, same, same_address, public, free))
           is_made are_targets reaching stands again =
         subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
@@ -954,7 +993,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (λ small.
               let is_address : Code.evaluate globals code world.bytes window it ≡ pointer.address =
                 sym same_address ∙ mod-eq_of_lt (grind only small) in
-              code_so to more locals (ptr pointer) (single (a_pointer, it)) targets
+              code_so on to more locals (ptr pointer) (single (a_pointer, it)) targets
                 (runs types tables parts part places environment more) rest world touched steps
                 instructions window are_targets reaching holds stands
                 (Meaning.shows (Public world.memory) globals code world.bytes window (certainty it)
@@ -965,18 +1004,18 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   again (update locals to (ptr pointer)) after world touched steps count later
                     passes holds_later is_there)
             λ large.
-              is_undefined (then_writes to more locals (ptr pointer))
-                (too_large to more locals place pointer
+              is_undefined (then_writes on to more locals (ptr pointer))
+                (too_large on to more locals place pointer
                   (subst (λ own. Checker.is_made_for (get_elem? (local_types mir) to) own ≡ true)
                     is_place is_made)
                   large)
                 world touched steps instructions window)
-    assigns to value more locals (chooses it) targets rest world touched steps instructions window
-          holds plain (inl same) _ _ _ _ _ =
-        is_undefined (whole to value more locals) (simp (plain, same, fault-bind) refl) world
+    assigns on to value more locals (chooses it) targets rest world touched steps instructions
+          window holds plain (inl same) _ _ _ _ _ =
+        is_undefined (whole on to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
-    assigns to value more locals (chooses it) targets rest world touched steps instructions window
-          holds plain (inr (how, plain_it)) _ are_targets reaching stands again =
+    assigns on to value more locals (chooses it) targets rest world touched steps instructions
+          window holds plain (inr (how, plain_it)) _ are_targets reaching stands again =
         elim how [
           | inl same ↦
               subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
@@ -987,7 +1026,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 next choice
                 >>= finish_with context (local_types mir) locals to
                 >>= and_then (run_body context (local_types mir) more)
-                >>= finish in
+                >>= go on in
               subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
                 (simp (plain, same, node-bind) refl)
                 (subst⁻¹
@@ -1007,10 +1046,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         goes_on : (steps_now : ℕ)
             → Goes (
                 at
-                  (then_writes to more locals (float binary64 n))
+                  (then_writes on to more locals (float binary64 n))
                   world touched steps_now instructions window)
         goes_on steps_now =
-            code_so to more locals (float binary64 n) (single (a_float, it)) targets
+            code_so on to more locals (float binary64 n) (single (a_float, it)) targets
               (runs types tables parts part places environment more) rest world touched steps_now
               instructions window are_targets reaching holds stands
               (Meaning.shows (Public world.memory) globals code world.bytes window (certainty it)
@@ -1117,7 +1156,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- MIR and the code have entered the callee, and the caller waits.
     enters_callee :
-        (callee_index : ℕ) (callee : Part) (values : List Value) (type : Concrete)
+        (on : Onward) (callee_index : ℕ) (callee : Part) (values : List Value) (type : Concrete)
         (parameters : List Concrete) (to : Local) (more : Body) (locals : Locals) (world : World)
         (touched : List History.Access) (steps instructions : ℕ) (window : Window) (fresh : Unknown)
         (tree : Tree Sized) (targets : List (Register × Expression)) (rest : List Instruction)
@@ -1131,10 +1170,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         → window.passing.answered.kind ≡ some callee.code.result
         → received_as types answer callee.code.result type (at_place to) ≡ some tree
         → targets_of (at_place to) tree ≡ some targets
-        → Checker.reaches code places to targets
-            (Checker.ends_call (runs types tables parts part places environment more))
+        → Checker.reaches refused code places to targets
+            (Checker.ends_call refused (runs types tables parts part places environment more))
             [] rest
-          ≡ true
+          ≡ wanted on
         → Holds world.memory locals window
         → Stands_at window rest
         → CallsThen
@@ -1143,13 +1182,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (record (state
               (resumed
                 (enter (program_in setting) (call (callee_of callee) values type))
-                (then_writes to more locals ∷ callers))
+                (then_writes on to more locals ∷ callers))
               world.memory world.bytes touched steps instructions
               (record {
                 now = entered callee_index fresh.window window;
                 callers = window ∷ origin.cpu.registers.callers;
               })) { frames = call_frame ∷ origin.frames })
-    enters_callee callee_index callee values type parameters to more locals world touched steps
+    enters_callee on callee_index callee values type parameters to more locals world touched steps
           instructions window fresh tree targets rest is_callee are_parameters represented is_kind
           is_tree are_targets passes holds stands =
         let site_there : CallSite = record {
@@ -1157,7 +1196,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           arguments = values;
           result_type = type;
           way = 0;
-          callers = then_writes to more locals ∷ callers;
+          callers = then_writes on to more locals ∷ callers;
         } in
         (site_there,
           record {
@@ -1182,6 +1221,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               some-injective callee.code f
                 (sym (code_at parts callee_index callee is_callee) ∙ is_f) in
             record {
+              on = on;
               to = to;
               more = more;
               locals = locals;
@@ -1225,11 +1265,11 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             })
 
     abbrev whole_call :
-        Local → FunctionId → List GenericArg → List Operand → Body → Locals → Computation
-    whole_call to id arguments sources more locals =
+        Onward → Local → FunctionId → List GenericArg → List Operand → Body → Locals → Computation
+    whole_call on to id arguments sources more locals =
         run_body context (local_types mir)
           (seq (Syntax.call to (Syntax.function id arguments) sources) more) locals
-        >>= finish
+        >>= go on
 
     -- MIR's generic arguments for a call are the checker's.
     same_args : (locals : Locals) (arguments : List GenericArg) (found : List Concrete)
@@ -1257,24 +1297,25 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- A call: the code passes the arguments and enters the callee, as MIR does.
     calls_function :
-        (to : Local) (id : FunctionId) (arguments : List GenericArg) (sources : List Operand)
-        (more : Body) (locals : Locals) (plan : Plan) (rest : List Instruction) (world : World)
-        (touched : List History.Access) (steps instructions : ℕ) (window : Window)
+        (on : Onward) (to : Local) (id : FunctionId) (arguments : List GenericArg)
+        (sources : List Operand) (more : Body) (locals : Locals) (plan : Plan)
+        (rest : List Instruction) (world : World) (touched : List History.Access)
+        (steps instructions : ℕ) (window : Window)
         → Planned environment to id arguments sources plan
-        → sends code places plan.steps
-            (Checker.calls (file_of parts) plan.own plan.count (
-              Checker.reaches code places to plan.targets
-                (Checker.ends_call (runs types tables parts part places environment more))
+        → sends refused code places plan.steps
+            (Checker.calls refused (file_of parts) plan.own plan.count (
+              Checker.reaches refused code places to plan.targets
+                (Checker.ends_call refused (runs types tables parts part places environment more))
                 []))
             [] rest
-          ≡ true
+          ≡ wanted on
         → Holds world.memory locals window
         → Stands_at window rest
         → Goes (
             at
-              (whole_call to id arguments sources more locals)
+              (whole_call on to id arguments sources more locals)
               world touched steps instructions window)
-    calls_function to id arguments sources more locals plan rest world touched steps instructions
+    calls_function on to id arguments sources more locals plan rest world touched steps instructions
           window plans passes holds (own_is, is_next) =
         by_values (
           Meaning.all_read types given contains.has_types contains.has_depth environment
@@ -1293,19 +1334,19 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (Checker.read_all types environment places sources)
             → Goes (
                 at
-                  (whole_call to id arguments sources more locals)
+                  (whole_call on to id arguments sources more locals)
                   world touched steps instructions window)
         calls_so values are_read stand total =
             let kind = plans.callee.code.result in
             let invocation = call (callee_of plans.callee) values plans.type in
-            let next : Value → Computation = λ answer. then_writes to more locals answer in
+            let next : Value → Computation = λ answer. then_writes on to more locals answer in
             let same_callee : (record { id = id; generic_args = plans.generic_args })
                 ≡ callee_of plans.callee =
               λ i. record {
                 id = (sym plans.is_wanted i).0;
                 generic_args = (sym plans.is_wanted i).1;
               } in
-            let same_tree : whole_call to id arguments sources more locals
+            let same_tree : whole_call on to id arguments sources more locals
                 ≡ node (op (inr invocation) next) =
               simp (same_args locals arguments plans.generic_args plans.are_args, are_read,
                   plans.is_type, pure-bind, node-bind, same_callee)
@@ -1346,11 +1387,12 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   state (at_node top callers) world.memory world.bytes touched steps instructions
                     (record origin.cpu.registers { now = window })))
                 (root-node (op (inr invocation) next))
-                (Code.sends_so {globals = globals} own_index code is_own start own_is places
-                  plan.steps
-                  (Checker.calls (file_of parts) plan.own plan.count (
-                    Checker.reaches code places to plan.targets
-                      (Checker.ends_call (runs types tables parts part places environment more))
+                (Code.sends_so {globals = globals} own_index code is_own start own_is refused
+                  (wanted on) (fails on) places plan.steps
+                  (Checker.calls refused (file_of parts) plan.own plan.count (
+                    Checker.reaches refused code places to plan.targets
+                      (Checker.ends_call refused
+                        (runs types tables parts part places environment more))
                       []))
                   [] rest window instructions passes (λ _ _. refl) (λ _ _ _ _ _. refl)
                   (record { same_own = own_is; same_parameters = refl; is_next = is_next })
@@ -1360,9 +1402,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                     arrives (
                       inr λ m n a b.
                         Code.calls_so {globals = globals} {Goal = Entered m n} own_index code is_own
-                          start own_is plan.own plan.count plans.callee.code
-                          (Checker.reaches code places to plan.targets
-                            (Checker.ends_call
+                          start own_is refused (wanted on) (fails on) plan.own plan.count
+                          plans.callee.code
+                          (Checker.reaches refused code places to plan.targets
+                            (Checker.ends_call refused
                               (runs types tables parts part places environment more))
                             [])
                           after later count again
@@ -1379,7 +1422,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                           λ fresh after' passes' is_there'.
                             by_step (goes_in invocation next callers) (
                               arrives (omega a, omega b,
-                                enters_callee plan.own plans.callee values plans.type
+                                enters_callee on plan.own plans.callee values plans.type
                                   plans.parameters to more locals world touched (suc steps)
                                   (suc count) (record later { pc = suc later.pc }) fresh plans.tree
                                   plan.targets after' plans.is_callee plans.are_parameters
@@ -1412,10 +1455,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                       (Checker.read_all types environment places sources))
             → Goes (
                 at
-                  (whole_call to id arguments sources more locals)
+                  (whole_call on to id arguments sources more locals)
                   world touched steps instructions window)
         by_values (inl nothing_there) =
-            is_undefined (whole_call to id arguments sources more locals)
+            is_undefined (whole_call on to id arguments sources more locals)
               (simp (same_args locals arguments plans.generic_args plans.are_args, nothing_there,
                   pure-bind, fault-bind)
                 refl)
@@ -1424,23 +1467,34 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- A return: the code passes its result on and goes back to its caller.
     returns_value :
-        (source : Operand) (more : Body) (locals : Locals) (steps_given : List Step)
+        (on : Onward) (source : Operand) (more : Body) (locals : Locals) (steps_given : List Step)
         (rest : List Instruction) (world : World) (touched : List History.Access)
         (steps instructions : ℕ) (window : Window)
         → result_steps types tables parts part places environment source ≡ some steps_given
-        → sends code places steps_given Checker.returns [] rest ≡ true
+        → sends refused code places steps_given
+            (λ after. cond (Checker.returns after) (leads none []) refused)
+            [] rest
+          ≡ wanted on
         → Holds world.memory locals window
         → Stands_at window rest
         → Goes (
             at
-              (run_body context (local_types mir) (seq (return source) more) locals >>= finish)
+              (run_body context (local_types mir) (seq (return source) more) locals >>= go on)
               world touched steps instructions window)
-    returns_value source more locals steps_given rest world touched steps instructions window same
-          passes holds (own_is, is_next) =
+    returns_value on source more locals steps_given rest world touched steps instructions window
+          same passes holds (own_is, is_next) =
         by_value (
           Meaning.read_so types given contains.has_types contains.has_depth environment
             (Public world.memory) tables places locals globals code world.bytes window holds source)
       where
+        reads : (value : Value)
+            → read context locals source ≡ some value
+            → (run_body context (local_types mir) (seq (return source) more) locals >>= go on)
+              ≡ finish (returning value)
+        reads value is_read =
+            simp (is_read, pure-bind)
+              (Joins.passes_on context (local_types mir) finish check on.frames value)
+
         by_value :
             Meaning.Gives types given contains.has_types contains.has_depth environment
               (Public world.memory)
@@ -1449,7 +1503,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               (Checker.read types environment places source)
             → Goes (
                 at
-                  (run_body context (local_types mir) (seq (return source) more) locals >>= finish)
+                  (run_body context (local_types mir) (seq (return source) more) locals >>= go on)
                   world touched steps instructions window)
         by_value (inl nothing_there) =
             is_undefined _ (simp (nothing_there, fault-bind) refl) world touched steps instructions
@@ -1481,15 +1535,16 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   state (at_node (ret value) callers) world.memory world.bytes touched steps
                     instructions (record origin.cpu.registers { now = window }) in
                 subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
-                  (simp (is_read, pure-bind, fits_result) refl)
+                  (reads value is_read ∙ simp fits_result refl)
                   (subst⁻¹
                     (λ top. Goes (
                       state (at_node top callers) world.memory world.bytes touched steps
                         instructions (record origin.cpu.registers { now = window })))
                     (root-node (ret value))
-                    (Code.sends_so {globals = globals} own_index code is_own start own_is places
-                      steps_given Checker.returns [] rest window instructions passes (λ _ _. refl)
-                      (λ _ _ _ _ _. refl)
+                    (Code.sends_so {globals = globals} own_index code is_own start own_is refused
+                      (wanted on) (fails on) places steps_given
+                      (λ after. cond (Checker.returns after) (leads none []) refused) [] rest window
+                      instructions passes (λ _ _. refl) (λ _ _ _ _ _. refl)
                       (record { same_own = own_is; same_parameters = refl; is_next = is_next })
                       (subst
                         (λ all_steps.
@@ -1497,7 +1552,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         same_steps ready)
                       λ later after count again is_there same_passing _.
                         Code.returns_so {globals = globals} own_index code is_own start own_is
-                          caller windows after later count again has_caller is_there
+                          caller windows after later count
+                          (Code.through refused (wanted on) (fails on) (Checker.returns after)
+                            (leads none []) again).0
+                          has_caller is_there
                           λ last.
                             exits world value later.passing.result
                               (subst
@@ -1521,108 +1579,523 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                                     held)))
                               touched steps last)))
               λ differs.
-                is_undefined _ (simp (is_read, pure-bind, differs) refl) world touched steps
+                is_undefined _ (reads value is_read ∙ simp differs refl) world touched steps
                   instructions window
 
     -- ### A whole body
 
-    pub body_so : (body : Body) → Again body
-    body_so (seq (assign to value) more) locals rest world touched steps instructions window passes
-          holds stands =
-        by_goal (goal_of types environment places tables value) refl
-          (both (Checker.is_made_for (get_elem? (local_types mir) to) value) _ passes).1
-          (body_so more)
+    -- That the code from here on does what is left of MIR, wherever memory and the registers are by then.
+    abbrev Goes_from : Computation → (place : ℕ) → Locals → Type 0
+    Goes_from tree place locals =
+        (world : World) (touched : List History.Access) (steps count : ℕ) (window : Window)
+        → Holds world.memory locals window
+        → window.own ≡ own_index
+        → window.pc ≡ place
+        → Goes (at tree world touched steps count window)
+
+    abbrev Ends : List Frame → Option ℕ → Type 0
+    Ends = Joins.Ends context (local_types mir) finish check Goes_from
+
+    abbrev Exits : List Frame → List (Option ℕ) → Type 0
+    Exits = Joins.Exits context (local_types mir) finish check Goes_from
+
+    abbrev onward : (frames : List Frame) (end : Option ℕ) (exits : List (Option ℕ))
+        → Ends frames end
+        → Exits frames exits
+        → Onward
+    onward frames end exits ends_so exits_so = record {
+      frames = frames;
+      end = end;
+      exits = exits;
+      right_end = λ place found. (ends_so place found).0;
+      right_exits = λ depth place found. (exits_so depth place found).0;
+    }
+
+    -- A body is right, if all that comes after it is.
+    abbrev Is_right : Body → Type 0
+    Is_right body =
+        (frames : List Frame) (end : Option ℕ) (exits : List (Option ℕ)) (ends_so : Ends frames end)
+        (exits_so : Exits frames exits)
+        → Again (onward frames end exits ends_so exits_so) body
+
+    is_good : (body : Body)
+        → Is_right body
+        → Joins.Good context (local_types mir) finish check Goes_from body
+    is_good body right frames place end exits is_checked ends_so exits_so locals world touched steps
+          count window holds own_is pc_is =
+        right frames end exits ends_so exits_so locals (drop place code.body) world touched steps
+          count window is_checked holds (own_is, ap (λ pc. drop pc code.body) pc_is)
+
+    moves_nothing : (world : World) (locals : Locals) (place : ℕ) (window : Window)
+        → Holds world.memory locals window
+        → Holds world.memory locals (record window { pc = place })
+    moves_nothing world locals place window =
+        still_holds world.memory world.memory locals window (record window { pc = place })
+          grows_reflexive λ _ width n _. moved width n
       where
+        moved : (width : Width) (n : ℕ)
+            → get width n (record window { pc = place }) ≡ get width n window
+        moved pred _ = refl
+        moved b16 _ = refl
+        moved b32 _ = refl
+        moved b64 _ = refl
+        moved f64 _ = refl
+
+    -- The code gets to a place where something that is right goes on.
+    gets_there : (tree : Computation) (rest : List Instruction) (place : ℕ) (locals : Locals)
+        → Checker.place_of_rest code.body rest ≡ some place
+        → Goes_from tree place locals
+        → (world : World) (touched : List History.Access) (steps count : ℕ) (window : Window)
+        → Holds world.memory locals window
+        → Stands_at window rest
+        → Goes (at tree world touched steps count window)
+    gets_there tree rest place locals same goes world touched steps count window holds
+          (own_is, is_next) =
+        Code.arrives_so {globals = globals} own_index code is_own
+          (at tree world touched steps count window) own_is rest place window count same own_is
+          is_next
+          λ later.
+            goes world touched steps later (record window { pc = place })
+              (moves_nothing world locals place window holds) own_is refl
+
+    -- An `if`: the code tests what MIR does, and each arm is right with the rest after it.
+    branches_so :
+        (on : Onward) (source : Operand) (on_true on_false more : Body) (locals : Locals)
+        (next : (one other : List Instruction) → Left) (rest : List Instruction) (world : World)
+        (touched : List History.Access) (steps count : ℕ) (window : Window)
+        → Checker.branches types tables parts part places environment source next rest ≡ wanted on
+        → Holds world.memory locals window
+        → Stands_at window rest
+        → ((one other : List Instruction)
+            → next one other ≡ wanted on
+            → (holds_it : Bool) (later : Window) (after : ℕ) → Holds world.memory locals later
+            → Stands_at later (cond holds_it one other)
+            → Goes (
+                at
+                  (cond holds_it
+                      (run_body context (local_types mir) on_true locals)
+                      (run_body context (local_types mir) on_false locals)
+                    >>= and_then (run_body context (local_types mir) more)
+                    >>= go on)
+                  world touched steps after later))
+        → Goes (
+            at
+              (run_body context
+                  (local_types mir)
+                  (seq (Syntax.cond source on_true on_false) more)
+                  locals
+                >>= go on)
+              world touched steps count window)
+    branches_so on source on_true on_false more locals next rest world touched steps count window
+          passes holds (own_is, is_next) arms =
+        by_read (Checker.read_scalar types environment places a_bool source) refl passes
+      where
+        tree : Computation
+        tree =
+            run_body context (local_types mir) (seq (Syntax.cond source on_true on_false) more)
+              locals
+            >>= go on
+
+        condition : Expression → Expression
+        condition it = Checker.computed (compare is_ne u32) it (Checker.number 0)
+
+        goal : ℕ → Expression → List (Register × Expression)
+        goal test it = [ ((pred, test), condition it) ]
+
+        by_test_of : (it : Expression) (found : Option ℕ)
+            → Checker.read_scalar types environment places a_bool source ≡ some it
+            → (elim found [
+              | none ↦ refused
+              | some test ↦
+                  Checker.reaches refused code places
+                    (length places)
+                    (goal test it)
+                    (Checker.splits code test next)
+                    [] rest
+            ])
+              ≡ wanted on
+            → Goes (at tree world touched steps count window)
+        by_test_of _ none _ never = absurd (fails on never)
+        by_test_of it (some test) is_it reaching = by_value (
+            Meaning.scalar_so types given contains.has_types contains.has_depth environment
+              (Public world.memory) tables places locals globals code world.bytes window holds
+              a_bool source it is_it)
+          where
+            by_value :
+                Meaning.GivesScalar types given contains.has_types contains.has_depth environment
+                  (Public world.memory)
+                  tables places locals globals code world.bytes window holds
+                  (read context locals source)
+                  a_bool it
+                → Goes (at tree world touched steps count window)
+            by_value (inl nothing_there) =
+                is_undefined tree (simp (nothing_there, fault-bind) refl) world touched steps count
+                  window
+            by_value (inr (value, is_read, (b, is_bool, is_number), _, plain)) =
+                subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps count window))
+                  (simp (is_read, is_bool, pure-bind) refl)
+                  (Code.reaches_so {globals = globals} own_index code is_own
+                    (at then world touched steps count window) own_is refused (wanted on) (fails on)
+                    places (length places) (goal test it) (Checker.splits code test next) [] rest
+                    window count reaching (λ _ _. refl) (λ _ _ _ _ _. refl)
+                    (record { same_own = own_is; same_parameters = refl; is_next = is_next }) refl
+                    ((tt,
+                        Code.plain_is_allowed globals code world.bytes window
+                          (is_readable setting world.memory touched) it plain),
+                      tt)
+                    λ later after last again is_there _ (reached, _) keeps.
+                      Code.splits_so {globals = globals} own_index code is_own
+                        (at then world touched steps count window) own_is test next on.end on.exits
+                        after later last again is_there.same_own is_there.is_next
+                        λ one other final n again' own_is' same_registers which.
+                          arms one other again' b final n
+                            (still_holds world.memory world.memory locals window final
+                              grows_reflexive
+                              (λ local width m is_its.
+                                same_registers width m
+                                ∙ keeps_all later window keeps local width m is_its)
+                              holds)
+                            (own_is', stands_there b one other final (tested reached) which))
+              where
+                then : Computation
+                then =
+                    cond b (run_body context (local_types mir) on_true locals)
+                      (run_body context (local_types mir) on_false locals)
+                    >>= and_then (run_body context (local_types mir) more)
+                    >>= go on
+
+                bit : (c : Bool)
+                    → RattlePtx.Machine.apply (compare is_ne u32) (cond c 1 0) 0 % 2 ^ 1
+                      ≡ cond c 1 0
+                bit true = refl
+                bit false = refl
+
+                tested : {n : ℕ}
+                    → n ≡ Code.evaluate globals code world.bytes window (condition it)
+                    → n ≡ cond b 1 0
+                tested same =
+                    same
+                    ∙ ap (λ m. RattlePtx.Machine.apply (compare is_ne u32) m 0 % 2 ^ 1) is_number
+                    ∙ bit b
+
+                stands_there :
+                    {n : ℕ} (holds_it : Bool) (one other : List Instruction) (final : Window)
+                    → n ≡ cond holds_it 1 0
+                    → ((n ≡ 1) × (drop final.pc code.body ≡ one))
+                      ⊎ ((n ≡ 0) × (drop final.pc code.body ≡ other))
+                    → drop final.pc code.body ≡ cond holds_it one other
+                stands_there true _ _ _ _ (inl (_, there)) = there
+                stands_there true _ _ _ is_1 (inr (is_0, _)) = absurd omega
+                stands_there false _ _ _ is_0 (inl (is_1, _)) = absurd omega
+                stands_there false _ _ _ _ (inr (_, there)) = there
+
+        by_read : (found : Option Expression)
+            → Checker.read_scalar types environment places a_bool source ≡ found
+            → (elim found [
+              | none ↦ refused
+              | some it ↦ elim (Checker.next_test rest) [
+                | none ↦ refused
+                | some test ↦
+                    Checker.reaches refused code places
+                      (length places)
+                      (goal test it)
+                      (Checker.splits code test next)
+                      [] rest
+              ]
+            ])
+              ≡ wanted on
+            → Goes (at tree world touched steps count window)
+        by_read none _ never = absurd (fails on never)
+        by_read (some it) is_it reaching = by_test_of it (Checker.next_test rest) is_it reaching
+
+    pub body_so : (body : Body) → Is_right body
+    body_so Syntax.skip frames end exits ends_so _ locals rest world touched steps instructions
+          window passes holds stands =
+        by_place (Checker.place_of_rest code.body rest) refl passes
+      where
+        by_place : (found : Option ℕ)
+            → Checker.place_of_rest code.body rest ≡ found
+            → (elim found [ none ↦ refused | some place ↦ leads (some place) [] ]) ≡ leads end exits
+            → Goes (
+                at
+                  (run_body context (local_types mir) Syntax.skip locals
+                    >>= Joins.unwind context (local_types mir) finish check frames)
+                  world touched steps instructions window)
+        by_place none _ never = absurd (not_refused end exits never)
+        by_place (some place) is_place same =
+            gets_there _ rest place locals is_place
+              (subst⁻¹ (λ tree. Goes_from tree place locals) (pure-bind (normally locals) _)
+                ((ends_so place (sym (Joins.same_parts (some place) end [] exits same).0)).1
+                  locals))
+              world touched steps instructions window holds stands
+    body_so (seq (Syntax.exit depth) more) frames end exits _ exits_so locals rest world touched
+          steps instructions window passes holds stands =
+        by_place (Checker.place_of_rest code.body rest) refl passes
+      where
+        by_place : (found : Option ℕ)
+            → Checker.place_of_rest code.body rest ≡ found
+            → (elim found [
+              | none ↦ refused
+              | some place ↦ leads none (Checker.exits_at depth place)
+            ])
+              ≡ leads end exits
+            → Goes (
+                at
+                  (run_body context (local_types mir) (seq (Syntax.exit depth) more) locals
+                    >>= Joins.unwind context (local_types mir) finish check frames)
+                  world touched steps instructions window)
+        by_place none _ never = absurd (not_refused end exits never)
+        by_place (some place) is_place same =
+            gets_there _ rest place locals is_place
+              (subst⁻¹ (λ tree. Goes_from tree place locals) (simp pure-bind refl)
+                ((exits_so depth place (
+                    ap (λ it. get_elem? it depth)
+                      (sym (Joins.same_parts none end (Checker.exits_at depth place) exits same).1)
+                    ∙ Joins.exit_there depth place)).1
+                  locals))
+              world touched steps instructions window holds stands
+    body_so (seq (Syntax.cond source on_true on_false) more) frames end exits ends_so exits_so
+          locals rest world touched steps instructions window passes holds stands =
+        branches_so (onward frames end exits ends_so exits_so) source on_true on_false more locals
+          (λ one other.
+            Checker.join (check more) (runs types tables parts part places environment on_true one)
+              (runs types tables parts part places environment on_false other))
+          rest world touched steps instructions window passes holds stands
+          (arms (body_so on_true) (body_so on_false) (is_good more (body_so more)))
+      where
+        after : Flow → Computation
+        after = Joins.unwind context (local_types mir) finish check frames
+
+        inner : List Frame
+        inner = follows more ∷ frames
+
+        -- Both use the same proof that the rest is right.
+        arms :
+            Is_right on_true
+            → Is_right on_false
+            → Joins.Good context (local_types mir) finish check Goes_from more
+            → (one other : List Instruction)
+            → Checker.join
+                (check more)
+                (runs types tables parts part places environment on_true one)
+                (runs types tables parts part places environment on_false other)
+              ≡ leads end exits
+            → (holds_it : Bool) (later : Window) (count : ℕ) → Holds world.memory locals later
+            → Stands_at later (cond holds_it one other)
+            → Goes (
+                at
+                  (cond holds_it
+                      (run_body context (local_types mir) on_true locals)
+                      (run_body context (local_types mir) on_false locals)
+                    >>= and_then (run_body context (local_types mir) more)
+                    >>= after)
+                  world touched steps count later)
+        arms right_true right_false good one other joined holds_it later count holds_later there =
+            let (end_one, end_other, exits_one, exits_other, is_one, is_other, ends_one, leaves_one,
+                ends_other, leaves_other) =
+              Joins.joined_so context (local_types mir) finish check Goes_from more frames
+                (runs types tables parts part places environment on_true one)
+                (runs types tables parts part places environment on_false other) end exits good
+                joined ends_so exits_so in
+            by_arm holds_it there
+              (λ there_one.
+                right_true inner end_one exits_one ends_one leaves_one locals one world touched
+                  steps count later is_one holds_later there_one)
+              λ there_other.
+                right_false inner end_other exits_other ends_other leaves_other locals other world
+                  touched steps count later is_other holds_later there_other
+          where
+            arm : Body → Computation
+            arm body =
+                run_body context (local_types mir) body locals
+                >>= Joins.unwind context (local_types mir) finish check inner
+
+            by_arm : (which : Bool)
+                → Stands_at later (cond which one other)
+                → (Stands_at later one → Goes (at (arm on_true) world touched steps count later))
+                → (Stands_at later other → Goes (at (arm on_false) world touched steps count later))
+                → Goes (
+                    at
+                      (cond which
+                          (run_body context (local_types mir) on_true locals)
+                          (run_body context (local_types mir) on_false locals)
+                        >>= and_then (run_body context (local_types mir) more)
+                        >>= after)
+                      world touched steps count later)
+            by_arm true stands_one yes_arm _ =
+                subst⁻¹ (λ tree. Goes (at tree world touched steps count later))
+                  (bind_assoc (run_body context (local_types mir) on_true locals)
+                    (and_then (run_body context (local_types mir) more)) after)
+                  (yes_arm stands_one)
+            by_arm false stands_other _ no_arm =
+                subst⁻¹ (λ tree. Goes (at tree world touched steps count later))
+                  (bind_assoc (run_body context (local_types mir) on_false locals)
+                    (and_then (run_body context (local_types mir) more)) after)
+                  (no_arm stands_other)
+    body_so (seq (Syntax.block body) more) frames end exits ends_so exits_so locals rest world
+          touched steps instructions window passes holds stands =
+        let (one, ones, is_inner, ends_inner, exits_inner) =
+          Joins.enclosed_so context (local_types mir) finish check Goes_from more frames
+            (runs types tables parts part places environment body rest) end exits
+            (is_good more (body_so more)) passes ends_so exits_so in
+        subst⁻¹ (λ tree. Goes (at tree world touched steps instructions window)) tree_so
+          (body_so body (block_end ∷ follows more ∷ frames) one ones ends_inner exits_inner locals
+            rest world touched steps instructions window is_inner holds stands)
+      where
+        after : Flow → Computation
+        after = Joins.unwind context (local_types mir) finish check frames
+
+        tree_so :
+            (run_body context (local_types mir) (seq (Syntax.block body) more) locals >>= after) ≡ (
+              run_body context (local_types mir) body locals
+              >>= Joins.unwind context
+                  (local_types mir)
+                  finish check
+                  (block_end ∷ follows more ∷ frames))
+        tree_so =
+            let inner = run_body context (local_types mir) body locals in
+            let next = and_then (run_body context (local_types mir) more) in
+            ap (λ tree. tree >>= after) (bind_assoc inner (λ flow. pure (after_block flow)) next)
+            ∙ bind_assoc inner (λ flow. pure (after_block flow) >>= next) after
+            ∙ λ i. inner >>= λ flow. pure-bind (after_block flow) next i >>= after
+    body_so (seq (assign to value) more) frames end exits ends_so exits_so locals rest world touched
+          steps instructions window passes holds stands =
+        by_goal (goal_of types environment places tables value) refl (made passes).1
+          (body_so more frames end exits ends_so exits_so)
+      where
+        made :
+            cond
+                (Checker.is_made_for (get_elem? (local_types mir) to) value)
+                (elim (goal_of types environment places tables value) [
+                  | none ↦ refused
+                  | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
+                    | none ↦ refused
+                    | some targets ↦
+                        Checker.reaches refused code places to targets
+                          (runs types tables parts part places environment more)
+                          [] rest
+                  ]
+                ])
+                refused
+              ≡ leads end exits
+            → (Checker.is_made_for (get_elem? (local_types mir) to) value ≡ true)
+              × (elim (goal_of types environment places tables value) [
+                | none ↦ refused
+                | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
+                  | none ↦ refused
+                  | some targets ↦
+                      Checker.reaches refused code places to targets
+                        (runs types tables parts part places environment more)
+                        [] rest
+                ]
+              ]
+                  ≡ leads end exits)
+        made =
+            Code.through refused (leads end exits) (not_refused end exits)
+              (Checker.is_made_for (get_elem? (local_types mir) to) value) _
+
         by_targets : (goal : Checker.Goal)
             → goal_of types environment places tables value ≡ some goal
             → (found : Option (List (Register × Expression)))
             → targets_of (at_place to) (tree_of goal) ≡ found
             → (elim found [
-              | none ↦ false
+              | none ↦ refused
               | some targets ↦
-                  Checker.reaches code places to targets
+                  Checker.reaches refused code places to targets
                     (runs types tables parts part places environment more)
                     [] rest
             ])
-              ≡ true
-            → Again more
-            → Goes (at (whole to value more locals) world touched steps instructions window)
-        by_targets _ _ none _ never _ = absurd (false≢true never)
+              ≡ leads end exits
+            → Again (onward frames end exits ends_so exits_so) more
+            → Goes (
+                at
+                  (whole (onward frames end exits ends_so exits_so) to value more locals)
+                  world touched steps instructions window)
+        by_targets _ _ none _ never _ = absurd (not_refused end exits never)
         by_targets goal is_goal (some targets) are_targets reaching again =
             let (plain, does) =
               Meaning.goal_so types given contains.has_types contains.has_depth environment
                 (Public world.memory) tables places locals globals code world.bytes window holds
                 (is_readable setting world.memory touched) value goal is_goal in
-            assigns to value more locals goal targets rest world touched steps instructions window
-              holds plain does
-              (both (Checker.is_made_for (get_elem? (local_types mir) to) value) _ passes).0
+            assigns (onward frames end exits ends_so exits_so) to value more locals goal targets
+              rest world touched steps instructions window holds plain does (made passes).0
               are_targets reaching stands again
 
         by_goal : (found : Option Checker.Goal)
             → goal_of types environment places tables value ≡ found
             → (elim found [
-              | none ↦ false
+              | none ↦ refused
               | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
-                | none ↦ false
+                | none ↦ refused
                 | some targets ↦
-                    Checker.reaches code places to targets
+                    Checker.reaches refused code places to targets
                       (runs types tables parts part places environment more)
                       [] rest
               ]
             ])
-              ≡ true
-            → Again more
-            → Goes (at (whole to value more locals) world touched steps instructions window)
-        by_goal none _ never _ = absurd (false≢true never)
+              ≡ leads end exits
+            → Again (onward frames end exits ends_so exits_so) more
+            → Goes (
+                at
+                  (whole (onward frames end exits ends_so exits_so) to value more locals)
+                  world touched steps instructions window)
+        by_goal none _ never _ = absurd (not_refused end exits never)
         by_goal (some goal) is_goal passes' again =
             by_targets goal is_goal (targets_of (at_place to) (tree_of goal)) refl passes' again
-    body_so (seq (Syntax.call to (Syntax.function id arguments) sources) more) locals rest world
-          touched steps instructions window passes holds stands =
+    body_so (seq (Syntax.call to (Syntax.function id arguments) sources) more) frames end exits
+          ends_so exits_so locals rest world touched steps instructions window passes holds stands =
         by_plan (plan_of types tables parts part places environment to id arguments sources) refl
           passes
       where
         by_plan : (found : Option Plan)
             → plan_of types tables parts part places environment to id arguments sources ≡ found
             → (elim found [
-              | none ↦ false
+              | none ↦ refused
               | some plan ↦
-                  sends code places plan.steps
-                    (Checker.calls (file_of parts) plan.own plan.count (
-                      Checker.reaches code places to plan.targets
-                        (Checker.ends_call (runs types tables parts part places environment more))
+                  sends refused code places plan.steps
+                    (Checker.calls refused (file_of parts) plan.own plan.count (
+                      Checker.reaches refused code places to plan.targets
+                        (Checker.ends_call refused
+                          (runs types tables parts part places environment more))
                         []))
                     [] rest
             ])
-              ≡ true
+              ≡ leads end exits
             → Goes (
                 at
-                  (whole_call to id arguments sources more locals)
+                  (whole_call
+                    (onward frames end exits ends_so exits_so)
+                    to id arguments sources more locals)
                   world touched steps instructions window)
-        by_plan none _ never = absurd (false≢true never)
+        by_plan none _ never = absurd (not_refused end exits never)
         by_plan (some plan) is_plan sending =
-            calls_function to id arguments sources more locals plan rest world touched steps
-              instructions window (planned to id arguments sources plan is_plan) sending holds
-              stands
-    body_so (seq (return source) more) locals rest world touched steps instructions window passes
-          holds stands =
+            calls_function (onward frames end exits ends_so exits_so) to id arguments sources more
+              locals plan rest world touched steps instructions window
+              (planned to id arguments sources plan is_plan) sending holds stands
+    body_so (seq (return source) more) frames end exits ends_so exits_so locals rest world touched
+          steps instructions window passes holds stands =
         by_steps (result_steps types tables parts part places environment source) refl passes
       where
         by_steps : (found : Option (List Step))
             → result_steps types tables parts part places environment source ≡ found
             → (elim found [
-              | none ↦ false
-              | some steps_given ↦ sends code places steps_given Checker.returns [] rest
+              | none ↦ refused
+              | some steps_given ↦
+                  sends refused code places steps_given
+                    (λ after. cond (Checker.returns after) (leads none []) refused)
+                    [] rest
             ])
-              ≡ true
+              ≡ leads end exits
             → Goes (
                 at
-                  (run_body context (local_types mir) (seq (return source) more) locals >>= finish)
+                  (run_body context (local_types mir) (seq (return source) more) locals
+                    >>= Joins.unwind context (local_types mir) finish check frames)
                   world touched steps instructions window)
-        by_steps none _ never = absurd (false≢true never)
+        by_steps none _ never = absurd (not_refused end exits never)
         by_steps (some steps_given) are_steps sending =
-            returns_value source more locals steps_given rest world touched steps instructions
-              window are_steps sending holds stands
-    body_so _ _ _ _ _ _ _ _ never _ _ = absurd (false≢true never)
+            returns_value (onward frames end exits ends_so exits_so) source more locals steps_given
+              rest world touched steps instructions window are_steps sending holds stands
+    body_so (seq _ _) _ end exits _ _ _ _ _ _ _ _ _ never _ _ = absurd (not_refused end exits never)
 
     -- ### After a call
 
@@ -1635,10 +2108,33 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     get_given f64 _ _ _ = refl
 
     -- The answer goes to its local, and the body goes on.
+    no_end : (place : ℕ) (locals : Locals) → Goes_from (finish (normally locals)) place locals
+    no_end _ locals world touched steps count window _ _ _ =
+        is_undefined (finish (normally locals)) refl world touched steps count window
+
+    no_exit :
+        (depth place : ℕ) (locals : Locals) → Goes_from (finish (exiting depth locals)) place locals
+    no_exit depth _ locals world touched steps count window _ _ _ =
+        is_undefined (finish (exiting depth locals)) refl world touched steps count window
+
+    every_good : (body : Body) → Joins.Good context (local_types mir) finish check Goes_from body
+    every_good body = is_good body (body_so body)
+
+    -- What was written down before a call is enough: all that comes after it is right.
+    ends_again : (on : Onward) → Ends on.frames on.end
+    ends_again on place found =
+        Joins.end_holds context (local_types mir) finish check Goes_from every_good no_end no_exit
+          on.frames place (on.right_end place found)
+
+    exits_again : (on : Onward) → Exits on.frames on.exits
+    exits_again on depth place found =
+        Joins.exit_holds context (local_types mir) finish check Goes_from every_good no_end no_exit
+          on.frames depth place (on.right_exits depth place found)
+
     pub resumes_so : (now : Now) → Resumes now → Goes now
     resumes_so now it =
         let window = given_back it.window it.cells in
-        let next = then_writes it.to it.more it.locals in
+        let next = then_writes it.on it.to it.more it.locals in
         subst⁻¹ Goes it.is_state (
           assumes λ valid.
             let world : World = record {
@@ -1653,8 +2149,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 globals code it.bytes window readable answer it.kind it.type (at_place it.to)
                 it.tree it.value it.is_kind it.is_tree it.represents in
             by_step (goes_back it.value next callers) (
-              code_so it.to it.more it.locals it.value it.tree it.targets
-                (Checker.ends_call (runs types tables parts part places environment it.more))
+              code_so it.on it.to it.more it.locals it.value it.tree it.targets
+                (Checker.ends_call refused
+                  (runs types tables parts part places environment it.more))
                 it.rest world it.touched (suc it.steps) it.instructions window it.are_targets
                 it.passes
                 (still_holds it.memory it.memory it.locals it.window window grows_reflexive
@@ -1663,13 +2160,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 λ later after count passes holds_later (own_is, is_next).
                   let then =
                     run_body context (local_types mir) it.more (update it.locals it.to it.value)
-                    >>= finish in
+                    >>= go it.on in
                   Code.ends_call_so {globals = globals} own_index code is_own
-                    (at then world it.touched (suc it.steps) count later) own_is
+                    (at then world it.touched (suc it.steps) count later) own_is refused
+                    (wanted it.on) (fails it.on)
                     (runs types tables parts part places environment it.more) after later count
                     passes (record { same_own = own_is; same_parameters = refl; is_next = is_next })
                     λ last rest passes' is_there same_registers.
-                      body_so it.more (update it.locals it.to it.value) rest world it.touched
+                      body_so it.more it.on.frames it.on.end it.on.exits (ends_again it.on)
+                        (exits_again it.on) (update it.locals it.to it.value) rest world it.touched
                         (suc it.steps) (suc count) last passes'
                         (still_holds it.memory it.memory (update it.locals it.to it.value) later
                           last grows_reflexive (λ _ width n _. same_registers width n) holds_later)
@@ -1691,7 +2190,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         (rest : List Instruction) (world : World) (touched : List History.Access)
         (steps instructions : ℕ) (window : Window)
         → Checker.enters types tables parts part places index kinds others
-            (runs types tables parts part places environment mir.body) rest
+            (λ instructions.
+              Checker.always_returns
+                (runs types tables parts part places environment mir.body instructions))
+            rest
           ≡ true
         → ((n : ℕ) → get_elem? kinds n ≡ get_elem? code.parameters (index + n))
         → ((n : ℕ) → get_elem? values n ≡ get_elem? site.arguments (index + n))
@@ -1703,12 +2205,21 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             at (run_body context (local_types mir) mir.body (get_elem? site.arguments) >>= finish)
               world touched steps instructions window)
 
+    has_left : (found : Left)
+        → Checker.always_returns found ≡ true
+        → (end : Option ℕ) × (exits : List (Option ℕ)) × (found ≡ leads end exits)
+    has_left refused never = absurd (false≢true never)
+    has_left (leads end exits) _ = (end, exits, refl)
+
     pub enters_so : (kinds : List Kind) (others : List Concrete) (values : List Value) (index : ℕ)
         → Loads_from kinds others values index
     enters_so [] [] [] index rest world touched steps instructions window passes _ are_values _
           first stands =
-        body_so mir.body (get_elem? site.arguments) rest world touched steps instructions window
-          passes
+        let (end, exits, is_checked) =
+          has_left (runs types tables parts part places environment mir.body rest) passes in
+        body_so mir.body [] end exits (λ place _. (tt, no_end place))
+          (λ depth place _. (tt, no_exit depth place)) (get_elem? site.arguments) rest world touched
+          steps instructions window is_checked
           (λ local value is_value.
             by_test (ltb local index) (λ less. first local value (grind only less) is_value)
               λ more.
@@ -1741,11 +2252,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             → (elim found [
               | none ↦ false
               | some targets ↦
-                  Checker.reaches code places index targets
+                  Checker.reaches false code places index targets
                     (Checker.enters types tables parts part places
                       (suc index)
                       kinds others
-                      (runs types tables parts part places environment mir.body))
+                      λ instructions.
+                        Checker.always_returns
+                          (runs types tables parts part places environment mir.body instructions))
                     [] rest
             ])
               ≡ true
@@ -1776,9 +2289,12 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             let whole_body =
               run_body context (local_types mir) mir.body (get_elem? site.arguments) >>= finish in
             Code.reaches_so {globals = globals} own_index code is_own
-              (at whole_body world touched steps instructions window) own_is places index targets
+              (at whole_body world touched steps instructions window) own_is false true false≢true
+              places index targets
               (Checker.enters types tables parts part places (suc index) kinds others
-                (runs types tables parts part places environment mir.body))
+                λ instructions.
+                  Checker.always_returns
+                    (runs types tables parts part places environment mir.body instructions))
               [] rest window instructions reaching (λ _ _. refl) (λ _ _ _ _ _. refl)
               (record { same_own = own_is; same_parameters = refl; is_next = is_next }) refl
               (Meaning.targets_allowed (Public world.memory) globals code world.bytes window

@@ -222,6 +222,8 @@ class Machine:
         self.place_tables()
         self.stack = STACK
         self.steps = 0
+        self.limit = None  # how many steps it may take, if there is a limit
+        self.jumped = None  # the label that the last instruction jumped to
         self.watch = None  # called before each instruction, with its position, the registers and the parameters
 
     def place_tables(self):
@@ -285,8 +287,11 @@ class Machine:
         code = f.code
         while True:
             self.steps += 1
+            if self.limit is not None and self.steps > self.limit:
+                raise Trap(f'too many steps in {name}')
             if self.watch:
                 self.watch(pc, regs, params)
+            self.jumped = None
             ins = code[pc]
             pc += 1
             if ins in ('{', '}'):
@@ -307,6 +312,7 @@ class Machine:
             base = parts[0]
             if base == 'bra':
                 pc = f.labels[ops[0]]
+                self.jumped = ops[0]
                 continue
             if base == 'ret':
                 self.stack = saved

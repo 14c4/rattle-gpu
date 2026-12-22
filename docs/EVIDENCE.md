@@ -1469,3 +1469,50 @@ ALL 70 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E41. Proofs with branches (M8, step 2, the first part)
+
+**62 of the pixel kernel's 88 functions have a proof now, from 57,** and twenty small kernels, from eighteen. New are `Ray::aim`, `Ray::slab`, `nonzero`, `quarter_turns::reduce_small` and `double::to_bits`, and `sorted` and `graded` of `kernels/branches`.
+AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. The theorem now covers `if` with both arms, blocks, and exits from them, and calls inside of all these. Loops aren't covered.
+
+**`Statement.antt` and `Abi.antt` are as they were.** So the theorem says the same in the same words, for more functions.
+
+**Three instructions are newly trusted:** a label, `bra`, and `@!%p bra`. By the PTX ISA 9.5 (9.7.14.3), `bra` continues "execution at the target", which "must be a label", and "conditional branches are specified by using a guard predicate". In the model a guarded one jumps
+if the predicate doesn't hold, and else goes on after it, and the function has to have the label exactly once, or the jump can't be run. What has to be read grew from 1,586 lines to 1,630. The model is of one thread, as before. That threads which have come apart
+still each do this is assumed, and E27 shows that it can go wrong.
+
+**The join.** Following each path by itself would double the work with each `if`. The checker looks at what comes after a join once, and `src/Joins.antt` proves it right once and uses that for both arms. A trial of a checker that carried something different along each path, on `if`s in
+a row, took 3.0 s for 18, 6.7 s for 20, and went past AnTT's limit of steps at 24. This one, from a cache with the theorem, with about 0.3 s for starting:
+
+| `if`s in a row | 1 | 8 | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|
+| time | 0.34 s | 0.37 s | 0.45 s | 0.53 s | 0.65 s | 1.31 s |
+
+It grows somewhat faster than the length, since each jump looks for its label in the whole function.
+
+**The model against the simulator.** They agree on 300 random programs, which now have `if`s with both arms or an empty one, one in another, with calls in them, and jumps that go forward and back. Some jump to a label that is there twice or not at all, and there both stop. All 69 broken models are
+found out, five of them new: a jump that goes one too far, one that goes nowhere, a guard that is upside down, a jump to the first label of any number, and one that may choose between two labels.
+
+**Broken on purpose,** as in E23. The changed instructions now include other labels and jumps, and a changed function that goes round without end counts as one that gives nothing. Four changes to each branch have to be refused whatever the simulator says: its label twice or not at all, another
+predicate, and the test turned round.
+
+| Proof | Changed instructions refused | of these, a branch by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `sorted` | 1,404 | 16 | 406 | 1,743 | 6 |
+| `graded` | 197 | 24 | 45 | 1,396 | 8 |
+| `slab` | 2,515 | 4 | 156 | 1,676 | 1 |
+| `nonzero` | 115 | 4 | 21 | 284 | 1 |
+| `to_bits` | 89 | 4 | 23 | 305 | 1 |
+
+`tests/refinement/Alike.antt` has two new rules for changed MIR that means the same, each read in the MIR. An exit to a block's end and one to the end of the block around it are the same if nothing stands between the two. And a constant that is a number may
+have either type of `f64` on the right of an operation, which was a single exception before.
+
+**Two mistakes on the way,** both in the checker, so neither could make a theorem wrong. At first it took MIR that had lost its `return`. That MIR is undefined, so the theorem was true and said nothing. The changed bytes of MIR showed it, and now every path has to return. Then it stopped at a
+label that it had jumped to, and refused all five functions, though the lemma behind it was proved. Only trying it on them showed that.
+
+**Left out:** `max` and `min`, which need `|` on `bool`; `turns_of`, `reduce_large` and `reduce`, which need 128-bit arithmetic or call what does; `Iter`'s `drop`; and the 20 functions that have a `.local` frame or call one that does. `switch`, loops and a branch to a panic aren't
+covered either.
+
+**For a run on a GPU.** `golden/proved` has `sorted` and `graded`, which haven't run on one yet. They compare the CPU's bytes for 1,024 indices, and neighboring threads take different arms. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

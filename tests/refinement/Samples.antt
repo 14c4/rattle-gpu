@@ -13,10 +13,11 @@ from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
     File, Globals, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window,
     access_of, address_in, cells_in, eqb_Width, execute, find_function, get, has_place, is_declared,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item, same_name
+    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item, same_name,
+    times_label
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
-    binary_constant, binary_f64, block, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
+    binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
     pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
@@ -82,6 +83,8 @@ is_safe _ _ (binary_constant o _ left n) cpu =
     is_defined o (get (width_of o) left cpu.registers.now) (number_of n)
 is_safe _ _ ret cpu = leb 1 (length cpu.registers.callers)
 is_safe _ _ trap _ = false
+is_safe _ f (bra n) _ = eqb (times_label n f.body) 1
+is_safe _ f (bra_unless _ n) _ = eqb (times_label n f.body) 1
 is_safe _ _ _ _ = true
 
 both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
@@ -253,6 +256,8 @@ safe_if _ _ ret cpu holds = has_caller cpu.registers.callers holds
     has_caller (one ∷ rest) _ = (one, rest, refl)
     has_caller [] never = absurd (false≢true never)
 safe_if _ _ trap _ holds = false≢true holds
+safe_if _ _ (bra _) _ holds = grind only holds
+safe_if _ _ (bra_unless _ _) _ holds = grind only holds
 safe_if _ _ _ _ _ = tt
 
 pub only_if_safe : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
@@ -277,6 +282,8 @@ only_if_safe _ _ (binary_constant o _ left n) cpu holds =
     only_if_defined o (get (width_of o) left cpu.registers.now) (number_of n) holds
 only_if_safe _ _ ret cpu (one, rest, same) = rw same (grind only)
 only_if_safe _ _ trap _ never = absurd never
+only_if_safe _ _ (bra _) _ holds = grind only holds
+only_if_safe _ _ (bra_unless _ _) _ holds = grind only holds
 only_if_safe _ _ _ _ _ = refl
 
 -- ## Steps

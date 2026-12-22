@@ -147,6 +147,9 @@ pub data Instruction : Type 0 where
   declare_answer : Kind → Instruction
   call : (name : String) (argument_count : ℕ) → Instruction
   ret trap : Instruction
+  label : ℕ → Instruction  -- a place in the code, which does nothing by itself
+  bra : (to : ℕ) → Instruction  -- to a label
+  bra_unless : (test to : ℕ) → Instruction  -- to a label, if `%p` doesn't hold
 
 pub record Function : Type 0 where
   pub name : String

@@ -6,6 +6,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Prim.Native.String use String
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use binary64, is_nan
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     BinaryOp, Body, Operand, Rvalue, Ty, TypeDefinition, TypeId, seq, strict, wrapping
@@ -93,13 +95,31 @@ is_type _ Ty.raw_pointer = true
 is_type _ Ty.non_null = true
 is_type _ _ = false
 
+abbrev is_float : Ty → Bool
+is_float (Ty.float binary64) = true
+is_float (Ty.maybe_nan binary64) = true
+is_float _ = false
+
+-- A number is one of either type of float. The right operand of an operation may have the other type, but only a constant is known not to be a
+-- NaN here.
+abbrev same_number : (one other : Operand) → Bool
+same_number (Syntax.constant one m) (Syntax.constant other n) =
+    is_float one && is_float other && eqb m n && not (is_nan (of_bits binary64 m))
+same_number _ _ = false
+
 -- The same but for that. One byte differs between the two, so then all the rest is the same.
 abbrev differs_so : (terms : ℕ) (one other : Rvalue) → Bool
 differs_so _ (Syntax.cast a b c) (Syntax.truncating_cast d e f) = same_cast a b d e c f
 differs_so _ (Syntax.truncating_cast a b c) (Syntax.cast d e f) = same_cast a b d e c f
 differs_so _ (Syntax.binary one type left right)
       (Syntax.binary other other_type other_left other_right) =
-    is_integer type
+    is_float type
+    && same_by compare_types type other_type
+    && same_by compare_operators one other
+    && same_by compare_operands left other_left
+    && not (same_by compare_operands right other_right)
+    && same_number right other_right
+    || is_integer type
     && same_by compare_types type other_type
     && same_by compare_operands left other_left
     && (not (same_by compare_operators one other)
@@ -115,18 +135,48 @@ differs_so terms (Syntax.address_of (Syntax.deref one type))
     && is_type terms other_type
 differs_so _ _ _ = false
 
-abbrev some_differs_so : (terms : ℕ) (one other : Body) → Bool
-some_differs_so terms (seq (Syntax.assign _ value) rest) (seq (Syntax.assign _ other) others) =
-    differs_so terms value other || some_differs_so terms rest others
-some_differs_so terms (seq _ rest) (seq _ others) = some_differs_so terms rest others
-some_differs_so _ _ _ = false
+-- An exit to the end of a block and one to that of the block around it are the same if nothing stands between the two ends. `lasts` says that of
+-- each block around the exit, from the inside out.
+abbrev same_exit : (lasts : List Bool) (one other : ℕ) → Bool
+same_exit (is_last ∷ _) zero (suc zero) = is_last
+same_exit (is_last ∷ lasts) zero (suc (suc other)) = is_last && same_exit lasts zero (suc other)
+same_exit (is_last ∷ _) (suc zero) zero = is_last
+same_exit (is_last ∷ lasts) (suc (suc one)) zero = is_last && same_exit lasts (suc one) zero
+same_exit (_ ∷ lasts) (suc one) (suc other) = same_exit lasts one other
+same_exit _ _ _ = false
+
+abbrev is_skip : Body → Bool
+is_skip Syntax.skip = true
+is_skip _ = false
+
+-- `at_end` says that nothing comes after this body before the end of the block around it.
+abbrev some_differs_so :
+    (terms : ℕ) (at_end : Bool) (lasts : List Bool) (one other : Body) → Bool
+some_differs_so terms at_end lasts (seq (Syntax.assign _ value) rest)
+      (seq (Syntax.assign _ other) others) =
+    differs_so terms value other || some_differs_so terms at_end lasts rest others
+some_differs_so terms at_end lasts (seq (Syntax.exit one) rest) (seq (Syntax.exit other) others) =
+    same_exit lasts one other || some_differs_so terms at_end lasts rest others
+some_differs_so terms at_end lasts (seq (Syntax.cond _ one other) rest)
+      (seq (Syntax.cond _ first second) others) =
+    let is_last = at_end && is_skip rest in
+    some_differs_so terms is_last lasts one first
+    || some_differs_so terms is_last lasts other second
+    || some_differs_so terms at_end lasts rest others
+some_differs_so terms at_end lasts (seq (Syntax.block one) rest) (seq (Syntax.block other) others) =
+    some_differs_so terms true ((at_end && is_skip rest) ∷ lasts) one other
+    || some_differs_so terms at_end lasts rest others
+some_differs_so terms at_end lasts (seq _ rest) (seq _ others) =
+    some_differs_so terms at_end lasts rest others
+some_differs_so _ _ _ _ _ = false
 
 abbrev pub are_alike : (one other : List ℕ) → Bool
 are_alike one other = elim (decode one) [
   | none ↦ false
   | some f ↦ elim (decode other) [
     | none ↦ false
-    | some g ↦ some_differs_so (f.generics.parameter_count + length f.generics.terms) f.body g.body
+    | some g ↦ 
+        some_differs_so (f.generics.parameter_count + length f.generics.terms) true [] f.body g.body
   ]
 ]
 

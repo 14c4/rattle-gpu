@@ -5,7 +5,7 @@ import re
 # Each instruction's term with `#` for its numbers, how it is written, and what the numbers are, in the term's order: a
 # register that it writes (B for one bit, S for 16, R for 32, D for 64 or W for a float's 64), one that it reads (b, s, r, d or w), one that
 # holds an address (a) with a constant offset (o), a table's name (t), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw), a parameter that is a
-# number (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), or an array's alignment and size (k).
+# number (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), an array's alignment and size (k), or a label (l).
 INSTRUCTIONS = {}
 
 # MIR's name of each integer type, and PTX's.
@@ -72,6 +72,8 @@ for _name, (_kind, _register, _digits, _constant) in BITS.items():
     add(f"selp_0 {_name} # # #", f"selp.{_name} {_register}{{0}}, 0, {_register}{{1}}, %p{{2}};", f"{_kind.upper()} {_kind} b")
 for _text in ("eq", "neu", "lt", "le", "gt", "ge", "nan"):
     add(f"binary (compare_f64 {_text}_f64) # # #", f"setp.{_text}.f64 %p{{0}}, %fd{{1}}, %fd{{2}};", "B w w")
+for _text in ("eq", "ne", "lt", "le", "gt", "ge"):
+    add(f"binary_constant (compare is_{_text} u32) # # (decimal #)", f"setp.{_text}.u32 %p{{0}}, %r{{1}}, {{2}};", "B r c32")
 add("binary_constant (arithmetic add u64) # # (decimal #)", "add.u64 %rd{0}, %rd{1}, {2};", "D d c64")
 
 for _to in TYPES:
@@ -117,6 +119,9 @@ INSTRUCTIONS.update({
     "declare_answer (block # #)": (".param .align {0} .b8 r[{1}];", "k k"),
     "ret": ("ret;", ""),
     "trap": ("trap;", ""),
+    "label #": ("$L{0}:", "l"),
+    "bra #": ("bra $L{0};", "l"),
+    "bra_unless # #": ("@!%p{0} bra $L{1};", "b l"),
 })
 
 
@@ -180,5 +185,5 @@ def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count
     given = ", ".join(declared(kind, f"p{i}") for i, kind in enumerate(parameters))
     counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
     registers = "".join(f"    .reg .{kind}<{count}>;\n" for kind, count in counts if count)
-    body = "".join(f"    {written_as(term)}\n" for term in terms)
+    body = "".join(("" if term.startswith("label ") else "    ") + f"{written_as(term)}\n" for term in terms)
     return f".func ({declared(result, 'retval')}) {name}({given})\n{{\n{registers}{body}}}\n"
