@@ -1,0 +1,106 @@
+-- Runs PTX functions by the rules of refinement/src/Machine.antt, and writes down each step, for tests/refinement/model.py
+-- to compare with what tools/ptxsim.py does. Not part of any theorem.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
+from RattleFunction.Processor use Access, Cpu, reads, updates, writes
+from RattlePtx.Machine use IsSafe, Registers, Window, access_of, execute, is_declared
+from RattlePtx.Syntax use
+    Function, Instruction, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret, st_param_b64,
+    trap
+from native.Bool use eqb, leb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- `IsSafe` as a test.
+abbrev pub is_safe : Instruction → Cpu Registers → Bool
+is_safe (ld_u32 _ address) cpu = eqb (cpu.registers.now.rd address % 4) 0
+is_safe ret cpu = leb 1 (length cpu.registers.callers)
+is_safe trap _ = false
+is_safe _ _ = true
+
+pub safe_if : (instruction : Instruction) (cpu : Cpu Registers)
+    → is_safe instruction cpu ≡ true
+    → IsSafe instruction cpu
+safe_if (ld_u32 _ _) _ holds = grind only holds
+safe_if ret cpu holds = has_caller cpu.registers.callers holds
+  where
+    has_caller : (callers : List Window)
+        → leb 1 (length callers) ≡ true
+        → (one : Window) × (rest : List Window) × (callers ≡ one ∷ rest)
+    has_caller (one ∷ rest) _ = (one, rest, refl)
+    has_caller [] never = absurd (false≢true never)
+safe_if trap _ holds = false≢true holds
+safe_if (ld_param _ _ _) _ _ = tt
+safe_if (cvt_u64_u32 _ _) _ _ = tt
+safe_if (mul_lo_u64 _ _ _) _ _ = tt
+safe_if (mov_b64 _ _) _ _ = tt
+safe_if (st_param_b64 _) _ _ = tt
+
+pub only_if_safe : (instruction : Instruction) (cpu : Cpu Registers)
+    → IsSafe instruction cpu
+    → is_safe instruction cpu ≡ true
+only_if_safe (ld_u32 _ _) _ holds = grind only holds
+only_if_safe ret cpu (one, rest, same) = rw same (grind only)
+only_if_safe trap _ never = absurd never
+only_if_safe (ld_param _ _ _) _ _ = refl
+only_if_safe (cvt_u64_u32 _ _) _ _ = refl
+only_if_safe (mul_lo_u64 _ _ _) _ _ = refl
+only_if_safe (mov_b64 _ _) _ _ = refl
+only_if_safe (st_param_b64 _) _ _ = refl
+
+abbrev pub first : (count : ℕ) → (ℕ → ℕ) → List ℕ
+first zero _ = []
+first (suc count) values = values 0 ∷ first count λ n. values (suc n)
+
+-- Where it touches memory, and how many bytes.
+abbrev pub touched : Option Access → List ℕ
+touched none = []
+touched (some (reads part)) = [ 1, part.start, part.size ]
+touched (some (writes part)) = [ 2, part.start, part.size ]
+touched (some (updates part)) = [ 3, part.start, part.size ]
+
+abbrev pub shown : Function → Cpu Registers → List ℕ
+shown f cpu =
+    cpu.registers.now.pc ∷ cpu.registers.now.retval ∷ first f.r_count cpu.registers.now.r
+    ++ first f.rd_count cpu.registers.now.rd
+
+-- What a register holds that nobody has written yet, which model.py uses too.
+abbrev pub unwritten : ℕ → ℕ
+unwritten n = 1000 + n
+
+-- The caller's window, which a `ret` has to bring back.
+abbrev pub caller : Window
+caller = record { pc = 77; r = unwritten; rd = unwritten; parameters = unwritten; retval = 78 }
+
+-- Memory is zero but for some bytes from `at` on.
+abbrev pub start : (parameters : List ℕ) (at : ℕ) (bytes : List ℕ) → Cpu Registers
+start parameters at bytes = record {
+  registers = record {
+    now = record {
+      pc = 0;
+      r = unwritten;
+      rd = unwritten;
+      parameters = λ n. get_or parameters n 0;
+      retval = 0;
+    };
+    callers = [ caller ];
+    returned = 0;
+  };
+  bytes = λ address. cond (leb at address) (get_or bytes (address - at) 0) 0;
+}
+
+-- One line for each instruction, up to a `ret` or to one that may not run.
+abbrev pub steps : (fuel : ℕ) → Function → Cpu Registers → List (List ℕ)
+steps zero _ _ = []
+steps (suc fuel) f cpu =
+    let instruction = get_or f.body cpu.registers.now.pc trap in
+    let after = execute instruction cpu in
+    cond (is_declared f instruction && is_safe instruction cpu)
+      (elim after.registers.callers [
+        | [] ↦ [ [ after.registers.returned, after.registers.now.pc, after.registers.now.retval ] ]
+        | _ ∷ _ ↦ (touched (access_of instruction cpu) ++ shown f after) ∷ steps fuel f after
+      ])
+      [ [] ]

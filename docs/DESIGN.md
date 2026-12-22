@@ -199,6 +199,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
 | The PTX of `double` does what its MIR says, for every input | a proof in AnTT, under a PTX semantics that is assumed | `tests/refinement`, in `scripts/check.sh` |
+| The proof's PTX semantics is the simulator's | random functions, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,

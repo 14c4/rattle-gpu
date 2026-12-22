@@ -68,8 +68,8 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 | `refinement/` | The proof in AnTT that the PTX of `double` does what its MIR says, and the PTX semantics that it assumes |
 | `scripts/` | `setup.sh`, `check.sh` (the gate), `gpu_test.sh` (everything on a GPU), `build_rattle_ptx.sh`, `make_kernel.sh`, `prove.py` (a verdict's MIR) |
 | `tools/` | `ptxsim.py` (PTX simulator), `coverage.py`, `mirdump/` (MIR as text), `analysis/` (call graphs, operations) |
-| `tests/` | `trig/` (128-bit paths of `sin_cos`), `kernels/` (small kernels, one for each part of rattle-ptx), `launcher/` (`gpu_run` on a fake driver), `proved/` (kernels from a verdict's MIR), `refinement/` (checks the proof of `double`, and that it fails for changed files), `scene_dump/` (writes scene dumps) |
-| `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, the CPU image, MIR listings |
+| `tests/` | `trig/` (128-bit paths of `sin_cos`), `kernels/` (small kernels, one for each part of rattle-ptx), `launcher/` (`gpu_run` on a fake driver), `proved/` (kernels from a verdict's MIR), `refinement/` (checks the proof of `double`, that it fails for changed files, and the PTX semantics that it assumes), `scene_dump/` (writes scene dumps) |
+| `golden/` | Committed reference output: `pixel.ptx`, `ptxas.log`, scene dumps, small kernels, the CPU image, MIR listings |
 | `experiments/` | `toy_kernel` (hand-written PTX), `axioms.sh` with `axiom_test` and `scene_by_*` (the launch axiom in a proved build) |
 | `docs/` | [DESIGN](docs/DESIGN.md), [ROADMAP](docs/ROADMAP.md), [CLAIMS](docs/CLAIMS.md), [EVIDENCE](docs/EVIDENCE.md) |
 

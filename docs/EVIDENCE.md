@@ -587,3 +587,34 @@ is still trusted (C12). AnTT is rattleup's unofficial build.
 Rerun, after `scripts/check.sh` or `tests/proved/run.py`:
 `python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement` (20 s; part of
 `scripts/check.sh`)
+
+## E21. The proof's model of PTX against the simulator
+
+E20 assumes that a PTX instruction does what `refinement/src/Machine.antt` says, and nobody had run that file.
+`tests/refinement/model.py` now does. It makes random functions out of all the instructions that the model has, with random
+arguments and memory. `tools/ptxsim.py` runs each one and writes down every register, the result and the memory touched
+after each instruction. AnTT then has to get the same rows by the rules of `Machine.antt`, for a function whose printed text
+(`Text.antt`) is what the simulator read.
+
+| Test | Result |
+|---|---|
+| 200 random functions, 2,529 instructions | the two agree at every step |
+| Each of the model's 8 instructions, both widths of `ld.param` apart | each ran at least 20 times |
+| 53 functions that reach a `trap` or a misaligned load | the two stop at the same instruction |
+| 2,000 more functions, seeds 1 and 2, by hand | agree |
+| 11 models with one thing wrong, such as bytes in the wrong order or a product that takes one factor twice | each one is found |
+
+The script fails if `Syntax.antt` has an instruction that it doesn't test.
+
+`double` also joined the tests for a GPU. `golden/proved/double.ptx` is what rattle-ptx makes of the verdict's MIR, and
+`double.dump` has the CPU's results for 1,024 indices with a context of 0xfffffffe. `tests/proved/run.py` checks that
+both are current and that the simulator gives the CPU's bytes. **It hasn't run on a GPU yet.**
+
+**What this doesn't show.** This is agreement between two models that one project wrote, so a misreading of the PTX ISA
+that both share would pass. Three parts of the model aren't compared, because the simulator has nothing like them: that a
+register holds an unknown value before it is written (the simulator stops there), which memory a load may read, and how a
+parameter holds a MIR value (`Represents`). The model also cuts a 32-bit register to 32 bits, and none of its
+instructions can give more than that yet, so leaving out the cut would go unnoticed.
+
+Rerun: `python3.13 tests/refinement/model.py out/model` (half a minute; part of `scripts/check.sh`). More functions:
+`--count 1000 --seed 1 --no-mutants`

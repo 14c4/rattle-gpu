@@ -211,6 +211,7 @@ class Machine:
             base += (len(data) + 15) // 16 * 16 + 16
         self.stack = STACK
         self.steps = 0
+        self.watch = None  # called before each instruction, with its position, the registers and the parameters
 
     def value(self, regs, token, width):
         token = token.strip()
@@ -266,6 +267,8 @@ class Machine:
         code = f.code
         while True:
             self.steps += 1
+            if self.watch:
+                self.watch(pc, regs, params)
             ins = code[pc]
             pc += 1
             if ins in ('{', '}'):

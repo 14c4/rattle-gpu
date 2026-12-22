@@ -4,11 +4,12 @@
 Proves kernels/double, and the ray tracer's pixel kernel in a program of its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles both from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
-  - `double`'s PTX is simulated, and has to give context * index
+  - `double`'s PTX is simulated, and has to give context * index. For 1,024 indices it has to give the CPU's bytes too,
+    and with those it has to be what golden/proved holds for the GPU (scripts/gpu_test.sh)
   - with a wrong body or a false clause, neither may get a verdict
   - rattle-ptx has to refuse a crate's unproved MIR in place of a verdict's
 
-usage: run.py PIXEL.ptx OUT_DIR        (after scripts/make_kernel.sh; about a minute)
+usage: run.py PIXEL.ptx OUT_DIR [--update-golden]        (after scripts/make_kernel.sh; about a minute)
 
 Needs scripts/setup.sh's environment, and build/rattle-ptx (or RATTLE_PTX).
 """
@@ -26,6 +27,40 @@ import ptxsim
 
 upstream = os.path.join(os.environ.get("RATTLE_SRC", os.path.expanduser("~/rattle-gpu-env/rattle/rattle")), "examples", "ray_tracer")
 rattle_ptx = os.environ.get("RATTLE_PTX", os.path.join(root, "build", "rattle-ptx"))
+
+
+LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
+# Prints a dump (tools/ptxsim.py, class Dump) of what this machine gives.
+DUMP = """fn main() {
+    let context: u32 = 0xfffffffe;
+    print!("kernel double 1024 u64\\ncontext 10000 4\\n");
+    for byte in context.to_le_bytes() {
+        print!("{:02x}", byte);
+    }
+    print!("\\nresults ");
+    for index in 0..1024 {
+        for byte in double(&context, index).to_le_bytes() {
+            print!("{:02x}", byte);
+        }
+    }
+    println!();
+}
+"""
+
+
+def on_cpu(folder):
+    """The dump of `double`, with another `main`, run on this machine."""
+    shutil.copytree(f"{root}/kernels/double", folder)
+    path = f"{folder}/src/main.rt"
+    text = open(path).read()
+    with open(path, "w") as file:
+        file.write(text[:text.index("fn main()")] + DUMP)
+    home = os.environ.get("RATTLE_HOME", os.path.expanduser("~/.rattle"))
+    library = [f"{c}={home}/lib/{c}.rti" for c in LIBRARIES]
+    subprocess.run([f"{home}/bin/rattle", "build", "--unproved", "--crate-name", "double", "--output", f"{folder}/cpu",
+                    "--library-crates", ",".join(LIBRARIES), *library, "double=src/main.rt,core,std"],
+                   cwd=folder, capture_output=True, check=True)
+    return subprocess.run([f"{folder}/cpu"], capture_output=True, text=True, check=True).stdout
 
 
 def edit(path, old, new):
@@ -57,6 +92,9 @@ def prove(out, words):
 
 
 def main():
+    update = "--update-golden" in sys.argv
+    if update:
+        sys.argv.remove("--update-golden")
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     given, out = sys.argv[1], os.path.abspath(sys.argv[2])
@@ -112,6 +150,23 @@ def main():
         machine.memory.write(*dump.regions[0])
         got = struct.unpack(f"<{len(indices)}Q", ptxsim.run_entry(machine, dump, indices))
         say("double: simulated, it gives context * index", list(got) == [factor * i for i in indices], str(got))
+
+        files = {"double.ptx": open(f"{out}/double.ptx").read(), "double.dump": on_cpu(f"{out}/crates/double_cpu")}
+        dump = ptxsim.read_dump(files["double.dump"])
+        machine = ptxsim.Machine(*ptxsim.parse(f"{out}/double.ptx"))
+        machine.memory.write(*dump.regions[0])
+        same = ptxsim.run_entry(machine, dump, range(dump.count)) == dump.results
+        say(f"double: simulated, it gives the CPU's bytes for {dump.count} indices", same)
+        golden = f"{root}/golden/proved"
+        if update and same:
+            os.makedirs(golden, exist_ok=True)
+            for name, text in files.items():
+                with open(f"{golden}/{name}", "w") as file:
+                    file.write(text)
+        for name, text in files.items():
+            path = f"{golden}/{name}"
+            say(f"golden/proved/{name} is current", os.path.exists(path) and open(path).read() == text,
+                "if intended, --update-golden")
 
     unproved = f"{os.path.dirname(os.path.abspath(given))}/mir/plain_gpu.rtm"
     right, report = compile_verdict("plain_gpu::pixel_kernel", "unproved", unproved)

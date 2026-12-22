@@ -30,7 +30,7 @@ Read these four files, about 360 lines:
 |---|---|
 | `src/Syntax.antt` | The PTX instructions that `double` has |
 | `src/Text.antt` | How they are written in a file |
-| `src/Machine.antt` | **What they do.** This is an assumption about ptxas, the driver and the GPU. No theorem covers it |
+| `src/Machine.antt` | **What they do.** This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions |
 | `src/Statement.antt` | What the theorem means |
 
 Also trusted: upstream's semantics of MIR and its `Implements`; AnTT, with its native numbers and strings, here
@@ -49,6 +49,10 @@ The other files are proof. AnTT checks them, so they can't make the theorem fals
   MIR, and a reader puts them together.
 
 ## Working on it
+
+A new instruction goes into `Syntax.antt`, `Text.antt` and `Machine.antt`, straight from the PTX ISA, and into the tables of
+`tests/refinement/model.py`, which fails without it.
+
 
 `tests/refinement/run.py` lays out a project in `out/refinement/`, one folder for each case, and runs `antt check` on it.
 To work on the proof, edit there, in `out/refinement/the_files_as_they_are/src`, check with `antt check src` in the

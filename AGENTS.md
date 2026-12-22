@@ -35,11 +35,11 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 | Task | Read |
 |---|---|
 | Changing rattle-ptx (`rattle-ptx/src/emit.rs`) | `docs/DESIGN.md` section 4, and the MIR grammar `$RATTLE_SRC/logic/semantics/language/src/Syntax.antt` |
-| Adding a PTX instruction to the simulator | That instruction in NVIDIA's PTX ISA, and `tools/ptxsim.py` |
+| Adding a PTX instruction to the simulator or to `refinement/` | That instruction in NVIDIA's PTX ISA, `tools/ptxsim.py`, and `refinement/README.md` |
 | Writing Rattle code, contracts or proofs | `$RATTLE_SRC/../skills/rattle/SKILL.md` |
 | Writing AnTT | `$RATTLE_SRC/../skills/antt/SKILL.md` |
 | Planning, scoping, choosing next work | `docs/ROADMAP.md` |
-| The Level 2 proof of `double`, or its PTX semantics | `refinement/README.md` |
+| The Level 2 proof of `double` | `refinement/README.md` |
 | Reporting status | `docs/CLAIMS.md` |
 
 ## Facts the code doesn't state
