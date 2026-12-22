@@ -459,4 +459,51 @@ every function of its PTX but the one for an index out of bounds. `scripts/gpu_t
 It also found that MIR's own float `min`, `max` and `Canonical` are in no test: the library's `min` and `max` compile to
 comparisons. It checked those by reading only.
 
-Rerun: `scripts/check.sh`. The GPU run of E16 came before these changes, so `scripts/gpu_test.sh` should run again.
+Rerun: `scripts/check.sh`. The GPU run of E16 came before these changes, and E18's after.
+
+## E18. The second run on a GPU
+
+`scripts/gpu_test.sh` at commit `0560c5a`, with the changes of E17, on the machine of E16. The project's owner ran it.
+All 38 tests passed: E16's 36, `sines`, and `write_cell`, which writes to its context. From the report, where each
+kernel left out here says `PASS  0.000 s`:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T00:36Z
+commit  0560c5a
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  sines                        PASS  0.000 s
+  a kernel that panics         PASS
+  a write to the context       PASS
+  filter 64x48                 PASS  0.000 s
+  filter 320x240               PASS  0.004 s
+  ray tracer 64x48             PASS  3.595 s
+  ray tracer 320x240           PASS  55.707 s
+  ray tracer 64x48, managed    PASS  3.461 s
+
+== a write to the context (exit 0)
+PASS: the kernel has to trap, and the launch gave: unspecified launch failure (719)
+
+== filter 320x240 (exit 0)
+regions: 2, pointers in the context rewritten: 1
+PASS: all 230400 bytes equal the CPU's
+
+== ray tracer 320x240 (exit 0)
+run 1: 600 blocks of 128 threads, 56.861 s
+run 2: 600 blocks of 128 threads, 55.707 s
+PASS: all 230400 bytes equal the CPU's
+ALL 38 PASS
+```
+
+- **`isspacep.local`** lets every write to the stack through in these kernels, and stops one to managed memory. The run
+  shows that the launch fails, not which index trapped or what the context held after.
+- **Large angles:** the GPU runs the 128-bit argument reduction that E16 left out, and gives the CPU's bits.
+- **Both runs** of each kernel are compared now, over an output filled with other bytes first.
+- **Time:** the ray tracer at 320x240 took 55.7 s, against 54.5 s in E16. One run of each can't tell the checks' cost
+  from noise.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

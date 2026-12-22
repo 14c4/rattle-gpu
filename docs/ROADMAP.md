@@ -25,7 +25,7 @@ Map kernels keep Level 2 within reach: each thread is sequential, so the PTX sem
 
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
 
-### M1. First light on the GPU (done, E16)
+### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
 - **Done when** all of them print `PASS` on an NVIDIA GPU, `report.txt` is in EVIDENCE.md, and CLAIMS C9 is shown. A mismatch is triaged with the
   simulator: if the simulator agrees with the CPU, the PTX model (C8) or the hardware differs; otherwise

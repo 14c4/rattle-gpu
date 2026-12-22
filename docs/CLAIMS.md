@@ -20,7 +20,7 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines, and in CI on every push | E8 |
 | C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading PTX ISA 9.5, not proven. The two cases that it leaves open, `div` and `rem` of negative numbers, round toward zero on an RTX 4080 SUPER for the inputs of `signed_division` | E12, E16 |
-| C9 | **An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and the 30 small kernels, any NaN equal to any other | shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory. Since then five of the PTX files gained checks, and `sines` (large angles) and `write_cell` are new: a GPU has run none of these seven | E16, E17, `scripts/gpu_test.sh` |
+| C9 | **An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and the 31 small kernels, `sin_cos` at large angles among them, any NaN equal to any other | shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory. | E16, E18, `scripts/gpu_test.sh` |
 | C10 | The MIR compiled is the MIR the ray tracer's proof covers | **open**: `golden/pixel.ptx` comes from `rattle mir` on an unproved copy of `plain` | use `rattle verdict --mir` |
 | C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Each program outside E10, E13 to E15 and E17 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified) | ROADMAP.md, Levels 1–2 |
@@ -30,7 +30,7 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
-| C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. Not on a GPU yet | E17, `scripts/check.sh` |
+| C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
 
 ## The proof side
 
@@ -53,6 +53,6 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 
 ## Not claimed
 
-- That it is fast. The only timings are E16's, with no baseline to compare them with.
+- That it is fast. The only timings are E16's and E18's, with no baseline to compare them with.
 - Novelty as research. A MIR-to-PTX backend under a trusted compiler is engineering. See ROADMAP.md, "Research
   directions", for what would be new.
