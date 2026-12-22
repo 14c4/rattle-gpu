@@ -1189,3 +1189,99 @@ ALL 54 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E34. Proofs with the other integers, comparisons and conversions (M8, step 1a)
+
+**50 of the pixel kernel's 88 functions have a proof now, from 38,** and fifteen small kernels, from ten. AnTT accepts them, with no axioms, and nobody wrote anything for one by
+hand. New are integers of 8 and 16 bits and signed ones, the remaining operations and comparisons on 32 and 64 bits, comparisons of `f64`, conversions between integers and
+`f64`, a `bool` in a struct, and `core::slice::element`, which makes a pointer from an address.
+
+| Proof | What is new in it |
+|---|---|
+| `narrow`, `signed`, of `kernels/numbers` | integers of every size and sign, in structs and calls too |
+| `rounded`, `clamped`, `ordered`, of `kernels/conversions` | integers to `f64`, `f64` to integers, and comparisons |
+| `split_at`, `color`, `point`, `develop`, `across` and `dice::line`, of the pixel kernel | `element`, and what else the twelve new functions need |
+
+**Two of the 52 functions within reach have no proof.** `Iter`'s `drop` has no result, which the PTX model doesn't have. `quarter_turns::part` takes a `u128`, which is in two registers, so it
+belongs to step 1b. `golden/pixel_proofs.txt` has what stops each of the others.
+
+**What is newly trusted.** What has to be read grew from about 1,030 lines to about 1,350. `refinement/README.md` lists what the model now assumes of a GPU (CLAIMS.md, C26). It was read in
+the PTX ISA 9.5 on NVIDIA's site. The ISA leaves the sign of a remainder of negative numbers to the machine, so
+the model can't run a signed `rem`, and the checker refuses `%` on signed integers. No function of the pixel kernel has one. The model leaves
+open what `cvt.rzi.sat` gives for a NaN, though the ISA says it. The model of the ABI now goes by the type of each scalar and not only its width. The wording of the theorem hasn't changed.
+The theorem behind the proofs is 805 declarations, from 638.
+
+**The model against the simulator.** They agree on 300 random programs. Operands are often at or beside the ends of their type's range, and each conversion to an integer gets NaNs, values inside the
+range, and values too large and too small. All 58 broken models are found out. `tools/ptxsim.py` now traps when a signed quotient doesn't fit, which the ISA doesn't define.
+
+**Broken on purpose,** as in E23. The changed instructions include wrong widths, wrong signs and other comparisons:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|
+| `narrow` | 2,568 | 474 | 2,371 | 20 |
+| `signed` | 1,356 | 223 | 1,390 | 17 |
+| `rounded` | 783 | 148 | 1,277 | 7 |
+| `clamped` | 1,805 | 350 | 2,549 | 10 |
+| `ordered` | 1,682 | 413 | 2,022 | 12 |
+| `split_at` | 598 | 191 | 699 | 3 |
+| `color` | 198 | 47 | 501 | 0 |
+| `point` | 201 | 44 | 501 | 0 |
+| `develop` | 554 | 126 | 795 | 0 |
+| `across` | 309 | 32 | 693 | 0 |
+| `dice_line` | 777 | 106 | 505 | 5 |
+
+A changed byte may leave the code right, as when a sum that may not wrap becomes one that may. `tests/refinement/Alike.antt` has a rule for these, and the checker accepts exactly those that it
+names, and the few that `tests/refinement/run.py` lists with reasons.
+
+**Checking time.** `tests/refinement/survey.py` tries all 88 functions, each with what it calls, in about 8 s on 4 cores. With 38 proved it took about 5 s. The table of E32, for all functions in one
+theorem, hasn't been measured again.
+
+**For a run on a GPU.** `golden/kernels` has six new kernels: `unsigned_edges` and `signed_edges` (each operation and comparison at each width, on 1,024 pairs), `rounded_edges` (integers to `f64`),
+`clamped_edges` (`f64` to integers, at and beside the ends of each range), `ordered_edges` (comparisons of 1,024 pairs of floats) and `narrow_edges` (loads and calls with small integers). The CPU,
+the interpreter and the simulator agree on them. `golden/proved` has the five new proved kernels. They have since run on a GPU (E35).
+
+**Not covered:** constant tables, 128-bit integers, overflow checks, `f32`, branches, loops, frames, stores and the `.entry`. `golden/pixel.ptx` hasn't changed.
+
+Rerun: `scripts/check.sh --full`, whose last lines have these results, or `tests/refinement/survey.py` for the 88 functions alone
+
+## E35. The ninth run on a GPU: all 65 tests pass, with the integer operations, comparisons and conversions by themselves
+
+`scripts/gpu_test.sh` at commit `ce2a492`, on the machine of E16. The project's owner ran it. All 65 tests passed: the 54 of E33, and the eleven that
+E34 added. No other PTX in `golden/` has changed since E33. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T14:42Z
+commit  ce2a492
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  clamped_edges                PASS  0.000 s
+  narrow_edges                 PASS  0.000 s
+  ordered_edges                PASS  0.000 s
+  rounded_edges                PASS  0.000 s
+  signed_edges                 PASS  0.000 s
+  unsigned_edges               PASS  0.000 s
+  clamped, proved              PASS  0.000 s
+  narrow, proved               PASS  0.000 s
+  ordered, proved              PASS  0.000 s
+  rounded, proved              PASS  0.000 s
+  signed, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.252 s
+  ray tracer 320x240           PASS  14.010 s
+  ray tracer 64x48, managed    PASS  2.349 s
+
+ALL 65 PASS
+```
+
+- **The operations do what the PTX model says, on these inputs** (CLAIMS.md, C26): `+`, `-`, `*`, `/`, `&`, `|`, `^` and all comparisons of 1,024 pairs of integers for each of the eight types,
+  40 integers of each type to `f64`, 48 floats to each type at and beside the ends of its range, and every comparison of 1,024 pairs of floats, NaNs and infinities among them.
+- **A signed remainder had the dividend's sign** in `signed_edges`, as in `signed_division`. No proof rests on it.
+- **What it doesn't show.** It is a test on chosen values and one GPU, so C26 is still assumed for all others. The driver compiles the PTX and may choose other instructions, so this is about each kernel
+  as a whole. Shifts by less than the width have no kernel of their own among the new ones: `wrapping_shifts` tests them.
+- `narrow`, `signed`, `rounded`, `clamped` and `ordered` gave the CPU's bytes for one context and 1,024 indices each. The proved functions of the pixel kernel ran only as parts of the ray tracer, whose
+  bytes are all right.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves kernels/double, kernels/integers, kernels/structs, kernels/calls and kernels/floats, and the ray tracer's pixel kernel in a program of its own, by way of
-scripts/prove.py. Then:
+Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers and conversions, and the ray tracer's pixel kernel in a program of
+its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
   - rattle-ptx writes a proof for each small kernel and for some functions of the pixel kernel, which tests/refinement/run.py checks. The small kernels' PTX is
@@ -49,6 +49,18 @@ SMALL = {
         "blend": ("f64", "Point { across, up }", ["0.3333333333333333_f64", "-1.1_f64"]),
         "slope": ("f64", "Point { across, up }", ["0.3333333333333333_f64", "7.3_f64"]),
     },
+    "numbers": {
+        "narrow": ("s64", "Sizes { far, wide, half, turned, byte, small }",
+                   ["0_i64", "0_i32", "0xfffb_u16", "-32765_i16", "0xfd_u8", "-126_i8"]),
+        "signed": ("s64", "Sizes { far, wide, half, turned, byte, small }",
+                   ["-9223372036854775001_i64", "-2147483000_i32", "0_u16", "0_i16", "0_u8", "0_i8"]),
+    },
+    "conversions": {
+        "rounded": ("u64", "Pair { far, near }", ["0x123456789abcdef_i64", "0.0_f64"]),
+        # From fractions in steps of three doublings, past the ends of every range, and then the same with negative numbers.
+        "clamped": ("u64", "Pair { far, near }", ["0_i64", "0.4_f64"]),
+        "ordered": ("u32", "Pair { far, near }", ["1000_i64", "0.4_f64"]),
+    },
 }
 COUNT = 1024
 # Functions of the pixel kernel that get one too.
@@ -56,7 +68,9 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "into_iter": "alloc::vec::impl-IntoIterator-for-a-Vec-T::into_iter",
           "deref": "alloc::vec::impl-DerefSlice-for-Vec-T-A::deref",
           "dot": "plain_gpu::vector::impl-Vec3::dot", "unit": "plain_gpu::vector::impl-Vec3::unit",
-          "product": "core::num::elementary::exact::product"}
+          "product": "core::num::elementary::exact::product",
+          "split_at": "core::slice::impl-RefSlice-a-T::split_at", "color": "plain_gpu::numbers::color", "point": "plain_gpu::numbers::point",
+          "develop": "plain_gpu::numbers::develop", "across": "plain_gpu::numbers::across", "dice_line": "plain_gpu::dice::line"}
 
 
 def dump_program(kernels):
@@ -64,7 +78,7 @@ def dump_program(kernels):
     text = "fn main() {\n"
     for name, (result, kind, fields) in kernels.items():
         names = kind[kind.index("{") + 1:-1].split(",") if "{" in kind else ["context"]
-        size = sum(int(field[-2:]) // 8 for field in fields)
+        size = sum(int(re.search(r"\d+$", field)[0]) // 8 for field in fields)
         text += "    {\n"
         for field, value in zip(names, fields):
             text += f"        let {field.strip()} = {value};\n"
@@ -156,7 +170,8 @@ def main():
 
     jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"],
             "integers": [f"integers={root}/kernels/integers"], "structs": [f"structs={root}/kernels/structs"],
-            "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"]}
+            "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"],
+            "numbers": [f"numbers={root}/kernels/numbers"], "conversions": [f"conversions={root}/kernels/conversions"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -169,7 +184,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", "double", "integers", "structs", "calls", "floats"):
+    for name in ("pixel", *SMALL):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),

@@ -791,6 +791,85 @@ pub fn float_bits(c: &Edges, i: u32) -> [u64; 7] {
     ]
 }
 
+/// Integers at which an operation could go wrong: the ends of each width's range and those beside them, and some halfway
+/// between two floats. The proofs of refinement/ assume that a GPU's operations are those of two's complement.
+pub struct Numbers {
+    x: [u64; 40],
+}
+
+fn number(c: &Numbers, i: u32) -> u64 {
+    unsafe { *(&c.x as *const [u64; 40] as *const u64).add(i as usize % 40) }
+}
+
+/// Each operation of two integers by itself, on every pair of the first 32. The last of each nine is all six comparisons.
+macro_rules! integer_edges {
+    ($name:ident, $($T:ident)*) => {
+        pub fn $name(c: &Numbers, i: u32) -> [u64; 36] {
+            let (a, b) = (number(c, i % 32), number(c, i / 32));
+            [$(
+                (a as $T).wrapping_add(b as $T) as u64,
+                (a as $T).wrapping_sub(b as $T) as u64,
+                (a as $T).wrapping_mul(b as $T) as u64,
+                if b as $T == 0 || (a as $T == $T::MIN && b as $T == $T::MAX.wrapping_add($T::MIN)) { 0 } else { (a as $T / b as $T) as u64 },
+                if b as $T == 0 || (a as $T == $T::MIN && b as $T == $T::MAX.wrapping_add($T::MIN)) { 0 } else { (a as $T % b as $T) as u64 },
+                (a as $T & b as $T) as u64,
+                (a as $T | b as $T) as u64,
+                (a as $T ^ b as $T) as u64,
+                ((a as $T) < b as $T) as u64 | ((a as $T <= b as $T) as u64) << 1 | ((a as $T > b as $T) as u64) << 2
+                    | ((a as $T >= b as $T) as u64) << 3 | ((a as $T == b as $T) as u64) << 4 | ((a as $T != b as $T) as u64) << 5,
+            )*]
+        }
+    };
+}
+integer_edges!(unsigned_edges, u8 u16 u32 u64);
+integer_edges!(signed_edges, i8 i16 i32 i64);
+
+/// Integers of every size and sign to the nearest float.
+pub fn rounded_edges(c: &Numbers, i: u32) -> [f64; 8] {
+    let a = number(c, i);
+    [a as u8 as f64, a as i8 as f64, a as u16 as f64, a as i16 as f64, a as u32 as f64, a as i32 as f64, a as f64, a as i64 as f64]
+}
+
+struct Narrow {
+    a: u8,
+    b: i8,
+    c: u16,
+    d: i16,
+    e: bool,
+}
+
+#[inline(never)]
+fn exchanged_narrow(n: Narrow) -> Narrow {
+    Narrow { a: n.b as u8, b: n.a as i8, c: n.d as u16, d: n.c as i16, e: !n.e }
+}
+
+/// Integers of 8 and 16 bits from memory, and in a struct that a call takes and gives.
+pub fn narrow_edges(c: &Numbers, i: u32) -> [i64; 9] {
+    let from = unsafe { (&c.x as *const [u64; 40] as *const u64).add(i as usize % 40) };
+    let (a, b) = unsafe { (*(from as *const u8), *(from as *const i8)) };
+    let (c, d) = unsafe { (*(from as *const u16), *(from as *const i16)) };
+    let n = exchanged_narrow(Narrow { a, b, c, d, e: a < 128 });
+    [a as i64, b as i64, c as i64, d as i64, n.a as i64, n.b as i64, n.c as i64, n.d as i64, n.e as i64]
+}
+
+/// Floats at the ends of each integer type's range, and beside them.
+pub struct Ends {
+    x: [f64; 48],
+}
+
+/// `saturating_casts` there.
+pub fn clamped_edges(c: &Ends, i: u32) -> [i64; 8] {
+    let x = unsafe { *(&c.x as *const [f64; 48] as *const f64).add(i as usize % 48) };
+    [x as u8 as i64, x as i8 as i64, x as u16 as i64, x as i16 as i64, x as u32 as i64, x as i32 as i64, x as u64 as i64, x as i64]
+}
+
+/// `float_comparisons` on every pair of `Edges`.
+pub fn ordered_edges(c: &Edges, i: u32) -> [u8; 7] {
+    let x = edge(c, i);
+    let y = edge(c, i / 32);
+    [(x == y) as u8, (x != y) as u8, (x < y) as u8, (x <= y) as u8, (x > y) as u8, (x >= y) as u8, x.is_nan() as u8]
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -870,6 +949,30 @@ fn main() {
             1.0e-310, f64::MAX, f64::INFINITY, f64::NAN,
         ],
     };
+    let numbers: [u64; 40] = [
+        0x0000000000000000, 0x0000000000000001, 0x0000000000000002, 0x0000000000000003, 0x0000000000000005, 0x000000000000007f,
+        0x0000000000000080, 0x0000000000000081, 0x00000000000000ff, 0x0000000000000100, 0x0000000000007fff, 0x0000000000008000,
+        0x0000000000008001, 0x000000000000ffff, 0x0000000000010000, 0x000000007fffffff, 0x0000000080000000, 0x0000000080000001,
+        0x00000000ffffffff, 0x0000000100000000, 0x7fffffffffffffff, 0x8000000000000000, 0x8000000000000001, 0xffffffffffffffff,
+        0xfffffffffffffffe, 0xffffffffffffff80, 0xffffffffffff8000, 0xffffffff80000000, 0xfffffffffffffff9, 0x0123456789abcdef,
+        0xfedcba9876543210, 0x00000000fffffff9, 0x0020000000000001, 0x0020000000000003, 0x7ffffffffffffdff, 0x7ffffffffffffe00,
+        0xfffffffffffffbff, 0xfffffffffffffc00, 0xffdfffffffffffff, 0x8000000000000400,
+    ];
+    let ends: [u64; 48] = [
+        0x406fe00000000000, 0x406ff00000000000, 0x4070000000000000, 0xbfe0000000000000, 0xbff0000000000000, 0xbfefffffffffffff,
+        0x405fc00000000000, 0x405fe00000000000, 0x4060000000000000, 0xc060000000000000, 0xc060100000000000, 0xc060200000000000,
+        0x40efffe000000000, 0x40effff000000000, 0x40f0000000000000, 0x40dfffc000000000, 0x40dfffe000000000, 0x40e0000000000000,
+        0xc0e0000000000000, 0xc0e0001000000000, 0xc0e0002000000000, 0x41efffffffe00000, 0x41effffffff00000, 0x41f0000000000000,
+        0x41dfffffffc00000, 0x41dfffffffe00000, 0x41e0000000000000, 0xc1e0000000000000, 0xc1e0000000100000, 0xc1e0000000200000,
+        0x43efffffffffffff, 0x43f0000000000000, 0x43dfffffffffffff, 0x43e0000000000000, 0xc3e0000000000000, 0xc3e0000000000001,
+        0x0000000000000000, 0x8000000000000000, 0x0000000000000001, 0x3fefffffffffffff, 0x7fefffffffffffff, 0xffefffffffffffff,
+        0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000000, 0xfff8000000000000, 0x7ff0000000000001, 0xfff4000000000123,
+    ];
+    let at_numbers = Numbers { x: numbers };
+    let mut at_ends = Ends { x: [0.0; 48] };
+    for i in 0..48 {
+        at_ends.x[i] = f64::from_bits(ends[i]);
+    }
     dump("wrapping_shifts", "u64*24", 64, &pairs, wrapping_shifts);
     dump("small_integers", "s32*14", 64, &pairs, small_integers);
     dump("saturating_casts", "s64*8", 16, &floats, saturating_casts);
@@ -907,4 +1010,10 @@ fn main() {
     dump("small_structs", "u64*14", 64, &pairs, small_structs);
     dump("struct_loops", "u64*6", 64, &pairs, struct_loops);
     dump("struct_bytes", "u64*10", 64, &pairs, struct_bytes);
+    dump("unsigned_edges", "u64*36", 1024, &at_numbers, unsigned_edges);
+    dump("signed_edges", "u64*36", 1024, &at_numbers, signed_edges);
+    dump("rounded_edges", "f64*8", 40, &at_numbers, rounded_edges);
+    dump("narrow_edges", "s64*9", 40, &at_numbers, narrow_edges);
+    dump("clamped_edges", "s64*8", 48, &at_ends, clamped_edges);
+    dump("ordered_edges", "u8*7", 1024, &at_edges, ordered_edges);
 }

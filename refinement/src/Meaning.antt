@@ -1,19 +1,20 @@
 -- What the checker finds about MIR is what upstream's semantics says: an assignment either is undefined,
 -- or gives the value that the checker's expressions stand for.
 
-use Prim.Native.Nat
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Action, Context, concrete, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action, run_rvalue
 from RattleDenotation.Expressions use
-    Locals, evaluate, gives_in, needed_align, offset_by, read, read_as, scalar_value, with_field,
-    with_place
+    Locals, cast_by, evaluate, gives_in, needed_align, offset_by, read, read_as, scalar_value,
+    with_field, with_place
 from RattleDenotation.Operations use Call, Op, on_memory
 from RattleDenotation.Tables use late_method
 from RattleFunction.Proofs.Blocks use by_test
-from RattleIeee.Bits use nan_bits
-from RattleIeee.Float use binary32, binary64
-from RattleIntegers.Integer use pos
+from RattleIeee.Bits use nan_bits, of_bits, to_bits
+use RattleIeee.Convert
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use binary32, binary64, is_nan
+from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from RattleLanguage.Bytes use Bytes, read_digits, read_provenance
 from RattleLanguage.Floats use forget_nan, some_nan
 from RattleLanguage.Layout use layout_of, shape_of
@@ -22,73 +23,78 @@ use RattleLanguage.Operators
 from RattleLanguage.Options use bind, is_some, only_if, traverse
 from RattleLanguage.Proofs.Floats use nans_are_choices
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Proofs.Value use
+    eqb_IntTy_refl, fits-from_bits, from_bits-to_bits, to_bits-from_bits, to_bits-lt
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, u32, u64, u8
+    IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8,
+    strict, u128, u16, u32, u64, u8
+use RattleLanguage.Target
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, Environment, scalar, variants_of
+use RattleLanguage.Value
 from RattleLanguage.Value use
-    Pointer, Provenance, Value, Values, aggregate, bool, eqb_IntTy, float, from_bits, from_values,
-    int, next_value, no_values, ptr, to_values
-from RattlePtx.Abi use bits, bytes_in
+    Pointer, Provenance, Value, Values, aggregate, bool, eqb_IntTy, fits, float, from_bits,
+    from_values, int, next_value, no_values, ptr, to_values
+from RattlePtx.Abi use
+    IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits, bits_in, bytes_in,
+    item_of, scalar_of
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Goal, Loadable, Places, Register, Sized, Tree, Trees, a_float, a_u32, a_u64,
-    all_held_in, all_targets_of, any_pointer, calculated, chooses, computed, float_operation, fused,
-    gives, held_in, integer_of, is_exact, kept_in, loadable, loads, masked, meant_by, next_tree,
-    no_trees, not_null, number, number_or_nan, root, single, struct, targets_of, tree_at, unknown,
-    width_loaded, width_of_type
+    Asked, Certainty, Expression, Goal, Home, Places, Register, Sized, Tree, Trees, all_held_in,
+    all_targets_of, asked_by, but_for_its_nan, calculated, calculates, cast_to, certainty, chooses,
+    combines, compare_scalars, compares, computed, converted, every_bit, float_comparison,
+    float_operation, floating, fused, gives, held_in, is_certain, is_exact, is_plain, loads,
+    next_tree, no_trees, normal, number, operation_for, result_for, root, same_scalar, saturated,
+    scalar_type, shifts_left, shifts_right, single, struct, targets_of, tree_at, type_given,
+    unknown, unless_nan, wide, width_for
 use RattlePtx.Code
 from RattlePtx.Code use Agrees, both, get_is_small, same_is, same_width
 use RattlePtx.Floats
+use RattlePtx.Integers
+use RattlePtx.Machine
 from RattlePtx.Machine use
-    IsDefined, Window, apply, apply_constant, apply_f64, eqb_Width, fma_bits, get, is_number,
-    sqrt_bits
+    IsDefined, Window, apply, apply_f64, eqb_Width, extended, float_of, fma_bits, get, sqrt_bits
 from RattlePtx.Statement use depth
+use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
-    BitOperation, FloatOperation, Function, Operation, Width, add_f64, add_u64, and_b32, b32, b64,
-    div_f64, div_u64, eq_u64, f64, mul_f64, mul_lo_u64, pred, rem_u32, result_of, shr_u32, sub_f64,
-    width_of, xor_b32
+    Arithmetic, FloatComparison, FloatOperation, Function, Item, Logical, Operation, Width, add,
+    add_f64, arithmetic, b32, b64, bits_and, compare_f64, div_f64, f64, integer, logical, mul_f64,
+    nan_f64, real, register_for, result_of, shl, shr, sub_f64
 from RattlePtx.Types use declaring, layouts_so, shapes_so, variants_so
 from RattleTrees.Node use choose, fault, op, ω
 use RattleTrees.Tree
 from RattleTrees.Tree use node, pure, ◌⊕◌
-from native.Bits use bit_and-le_left, bit_xor-lt-two-pow
+from native.Bits use two-pow-pos
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from native.Nat use mod-eq_of_lt, mod-lt, zero-mod
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
--- How a register holds a scalar. The locals that the checker follows have no others.
-abbrev pub Is : (IsPublic : Provenance → Type 0) → Width → Value → ℕ → Type 0
-Is _ pred _ _ = ⊥
-Is _ b32 value n = (value ≡ int u32 (pos n)) ⊎ ((b : Bool) × (value ≡ bool b) × (n ≡ cond b 1 0))
-Is IsPublic b64 value n =
-    (value ≡ int u64 (pos n))
-    ⊎ ((pointer : Pointer) × (value ≡ ptr pointer)
-        × (pointer.address ≡ n)
-        × IsPublic pointer.provenance)
--- All of a `float`'s bits, and a `maybe_nan` up to which NaN it is.
-Is _ f64 value n = (value ≡ float binary64 n) ⊎ (value ≡ forget_nan binary64 n)
+-- How a register holds a scalar of a type.
+abbrev pub Is : (IsPublic : Provenance → Type 0) → Scalar → Value → ℕ → Type 0
+Is IsPublic type value n = IsScalar IsPublic type (bits (width_for type)) value n
 
 abbrev pub in_window :
-    (IsPublic : Provenance → Type 0) (now : Window) → Width → (register : ℕ) → Value → Type 0
-in_window IsPublic now width register value = Is IsPublic width value (get width register now)
+    (IsPublic : Provenance → Type 0) (now : Window) → Scalar → (register : ℕ) → Value → Type 0
+in_window IsPublic now type register value =
+    Is IsPublic type value (get (width_for type) register now)
 
 -- What stands for a value: one thing for each of its scalars.
-mod _ {A : Type 0} (StandsFor : Width → A → Value → Type 0) where
+mod _ {A : Type 0} (StandsFor : Scalar → A → Value → Type 0) where
   abbrev mutual
-    pub Stands : Tree (Width × A) → Value → Type 0
+    pub Stands : Tree (Scalar × A) → Value → Type 0
     Stands unknown _ = Unit
-    Stands (single (width, it)) value = StandsFor width it value
+    Stands (single (type, it)) value = StandsFor type it value
     Stands (struct variant fields) (aggregate _ own values) =
         (own ≡ variant) × AllStand fields values
     Stands (struct _ _) _ = ⊥
 
-    pub AllStand : Trees (Width × A) → Values → Type 0
+    pub AllStand : Trees (Scalar × A) → Values → Type 0
     AllStand no_trees no_values = Unit
     AllStand (next_tree first rest) (next_value value values) =
         Stands first value × AllStand rest values
@@ -97,25 +103,26 @@ mod _ {A : Type 0} (StandsFor : Width → A → Value → Type 0) where
 -- Registers that keep their numbers still have the value, in a memory where public pointers are still public.
 mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it → Other it)
     (before later : Window) where
-  still_is : (width : Width) (value : Value) (n : ℕ) → Is One width value n → Is Other width value n
-  still_is pred _ _ never = never
-  still_is b32 _ _ is_value = is_value
-  still_is b64 _ _ (inl same) = inl same
-  still_is b64 _ _ (inr (pointer, same, address, public)) =
-      inr (pointer, same, address, more pointer.provenance public)
-  still_is f64 _ _ is_value = is_value
+  still_is : (type : Scalar) (value : Value) (n : ℕ) → Is One type value n → Is Other type value n
+  still_is (an_integer _) _ _ is_value = is_value
+  still_is a_bool _ _ is_value = is_value
+  still_is a_pointer _ _ (pointer, same, address, public) =
+      (pointer, same, address, more pointer.provenance public)
+  still_is a_float _ _ is_value = is_value
+  still_is a_maybe_nan _ _ is_value = is_value
 
   mutual
-    pub still_has : (place : Tree Register) (value : Value)
+    pub still_has : (place : Tree Home) (value : Value)
         → ((width : Width) (n : ℕ)
             → Checker.has place (width, n) ≡ true
             → get width n later ≡ get width n before)
         → Stands (in_window One before) place value
         → Stands (in_window Other later) place value
     still_has unknown _ _ _ = tt
-    still_has (single (width, n)) value keeps stands =
-        subst⁻¹ (Is Other width value) (keeps width n (Code.is_same_register width n))
-          (still_is width value (get width n before) stands)
+    still_has (single (type, n)) value keeps stands =
+        let width = width_for type in
+        subst⁻¹ (Is Other type value) (keeps width n (Code.is_same_register width n))
+          (still_is type value (get width n before) stands)
     still_has (struct _ fields) (aggregate _ _ values) keeps (same, stand) =
         (same, still_have fields values keeps stand)
     still_has (struct _ _) Value.unit _ never = absurd never
@@ -126,7 +133,7 @@ mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it �
     still_has (struct _ _) (ptr _) _ never = absurd never
     still_has (struct _ _) (Value.any_bytes _ _) _ never = absurd never
 
-    still_have : (places : Trees Register) (values : Values)
+    still_have : (places : Trees Home) (values : Values)
         → ((width : Width) (n : ℕ)
             → Checker.have places (width, n) ≡ true
             → get width n later ≡ get width n before)
@@ -143,90 +150,6 @@ mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it �
     still_have no_trees (next_value _ _) _ never = absurd never
     still_have (next_tree _ _) no_values _ never = absurd never
 
--- ## Arithmetic
-
-and_is_small : (m n : ℕ) → m < 2 ^ 32 → Nat.bit_and m n < 2 ^ 32
-and_is_small m n small = omega (small, bit_and-le_left m n)
-
-abbrev pub type_of : Width → Syntax.IntTy
-type_of pred = u8
-type_of b32 = u32
-type_of b64 = u64
-type_of f64 = u64
-
--- The value that an operation's number stands for.
-abbrev pub given_by : Operation → ℕ → Value
-given_by eq_u64 n = bool (eqb n 1)
-given_by o n = int (type_of (width_of o)) (pos n)
-
--- Each instruction gives what MIR's operation does, or MIR's is undefined.
-abbrev Operates : Operation → (m n : ℕ) → Type 0
-Operates o m n =
-    let found = Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n) in
-    (found ≡ none)
-    ⊎ ((found ≡ some (given_by o (apply o m n % 2 ^ bits (result_of o)))) × IsDefined o n)
-
-pub operates : (o : Operation) (m n : ℕ)
-    → m < 2 ^ bits (width_of o)
-    → n < 2 ^ bits (width_of o)
-    → Operates o m n
-operates add_u64 m n one two = grind_qf
-operates mul_lo_u64 m n one two = grind_qf
-operates div_u64 m n one two = grind_qf
-operates rem_u32 m n one two = grind_qf
-operates shr_u32 m n one two = grind_qf
-operates and_b32 m n one two = grind_qf only (and_is_small m n one, one, two)
-operates xor_b32 m n one two = grind_qf only (bit_xor-lt-two-pow 32 m n one two, one, two)
-operates eq_u64 m n one two =
-    by_test (eqb m n) (λ same. inr (grind_qf only same, tt))
-      λ differs. inr (grind_qf only differs, tt)
-
--- The register that keeps it holds that value.
-is_kept : {IsPublic : Provenance → Type 0} (o : Operation) (m n : ℕ)
-    → let given = apply o m n % 2 ^ bits (result_of o) in
-      Is IsPublic (kept_in o) (given_by o given) given
-is_kept add_u64 _ _ = inl refl
-is_kept mul_lo_u64 _ _ = inl refl
-is_kept div_u64 _ _ = inl refl
-is_kept rem_u32 _ _ = inl refl
-is_kept shr_u32 _ _ = inl refl
-is_kept and_b32 _ _ = inl refl
-is_kept xor_b32 _ _ = inl refl
-is_kept eq_u64 m n =
-    by_test (eqb m n) (λ same. rw same (inr (true, refl, refl)))
-      λ differs. rw differs (inr (false, refl, refl))
-
-is_like_operand : (o : Operation)
-    → let ty = type_of (width_of o) in (Operators.is_shift (meant_by o).0 || eqb_IntTy ty ty) ≡ true
-is_like_operand add_u64 = refl
-is_like_operand mul_lo_u64 = refl
-is_like_operand div_u64 = refl
-is_like_operand rem_u32 = refl
-is_like_operand shr_u32 = refl
-is_like_operand and_b32 = refl
-is_like_operand xor_b32 = refl
-is_like_operand eq_u64 = refl
-
-is_strict : (o : Operation) → Operators.binary_mode (meant_by o).0 ≡ Syntax.strict
-is_strict add_u64 = refl
-is_strict mul_lo_u64 = refl
-is_strict div_u64 = refl
-is_strict rem_u32 = refl
-is_strict shr_u32 = refl
-is_strict and_b32 = refl
-is_strict xor_b32 = refl
-is_strict eq_u64 = refl
-
-has_operand_type : (o : Operation) → (meant_by o).1 ≡ type_of (width_of o)
-has_operand_type add_u64 = refl
-has_operand_type mul_lo_u64 = refl
-has_operand_type div_u64 = refl
-has_operand_type rem_u32 = refl
-has_operand_type shr_u32 = refl
-has_operand_type and_b32 = refl
-has_operand_type xor_b32 = refl
-has_operand_type eq_u64 = refl
-
 nothing : {A B : Type 0} (first : Option A) → bind {B = B} first (λ _. none) ≡ none
 nothing (some _) = refl
 nothing none = refl
@@ -237,43 +160,46 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
   abbrev pub evaluated : Expression → ℕ
   evaluated = Code.evaluate code bytes window
 
-  -- A result that may be any NaN stands only for a `maybe_nan`.
-  abbrev pub Shows : (exact : Bool) → Width → Value → ℕ → Type 0
-  Shows true width value n = Is IsPublic width value n
-  Shows false width value n = (width ≡ f64) × (value ≡ forget_nan binary64 n)
+  -- A result that may be any NaN stands only for a `maybe_nan`, and one that may be anything for nothing.
+  abbrev pub Shows : Certainty → Scalar → Value → ℕ → Type 0
+  Shows every_bit type value n = Is IsPublic type value n
+  Shows but_for_its_nan type value n = (type ≡ a_maybe_nan) × (value ≡ forget_nan binary64 n)
+  Shows (unless_nan _) _ _ _ = ⊥
 
-  abbrev pub stands_for : Width → Expression → Value → Type 0
-  stands_for width it value = Shows (is_exact it) width value (evaluated it)
+  abbrev pub stands_for : Scalar → Expression → Value → Type 0
+  stands_for type it value = Shows (certainty it) type value (evaluated it)
 
-  pub shows : (exact : Bool) (width : Width) (value : Value) (n : ℕ)
-      → exact ≡ true
-      → Is IsPublic width value n
-      → Shows exact width value n
-  shows true _ _ _ _ is_value = is_value
-  shows false _ _ _ never _ = absurd (false≢true never)
+  pub shows : (much : Certainty) (type : Scalar) (value : Value) (n : ℕ)
+      → is_certain much ≡ true
+      → Is IsPublic type value n
+      → Shows much type value n
+  shows every_bit _ _ _ _ is_value = is_value
+  shows but_for_its_nan _ _ _ never _ = absurd (false≢true never)
+  shows (unless_nan _) _ _ _ never _ = absurd (false≢true never)
 
-  pub shown : (exact : Bool) (width : Width) (value : Value) (n : ℕ)
-      → exact ≡ true
-      → Shows exact width value n
-      → Is IsPublic width value n
-  shown true _ _ _ _ is_value = is_value
-  shown false _ _ _ never _ = absurd (false≢true never)
+  pub shown : (much : Certainty) (type : Scalar) (value : Value) (n : ℕ)
+      → is_certain much ≡ true
+      → Shows much type value n
+      → Is IsPublic type value n
+  shown every_bit _ _ _ _ is_value = is_value
+  shown but_for_its_nan _ _ _ never _ = absurd (false≢true never)
+  shown (unless_nan _) _ _ _ never _ = absurd (false≢true never)
 
   -- Whatever a register got of what was known, it has the value.
-  settles : (exact : Bool) (width : Width) (value : Value) (actual expected : ℕ)
-      → Agrees exact actual expected
-      → Shows exact width value expected
-      → Is IsPublic width value actual
-  settles true width value _ _ same is_value = subst⁻¹ (Is IsPublic width value) same is_value
-  settles false _ value actual _ alike (is_float, is_value) =
-      subst⁻¹ (λ width. Is IsPublic width value actual) is_float (inr (is_value ∙ sym alike))
+  settles : (much : Certainty) (type : Scalar) (value : Value) (actual expected : ℕ)
+      → Agrees (Code.knowledge code bytes window much) actual expected
+      → Shows much type value expected
+      → Is IsPublic type value actual
+  settles every_bit type value _ _ same is_value = subst⁻¹ (Is IsPublic type value) same is_value
+  settles but_for_its_nan _ value actual _ alike (is_float, is_value) =
+      subst⁻¹ (λ type. Is IsPublic type value actual) is_float (is_value ∙ sym alike)
+  settles (unless_nan _) _ _ _ _ _ never = absurd never
 
   -- Each expression has a number of its width and all of its bits, and code may always compute it.
   abbrev mutual
     pub AreTotal : Tree Sized → Type 0
     AreTotal unknown = Unit
-    AreTotal (single (width, it)) =
-        (evaluated it < 2 ^ bits width) × (Checker.is_total it ≡ true) × (is_exact it ≡ true)
+    AreTotal (single (type, it)) = (evaluated it < 2 ^ bits (width_for type)) × (is_plain it ≡ true)
     AreTotal (struct _ fields) = AllTotal fields
 
     pub AllTotal : Trees Sized → Type 0
@@ -284,7 +210,7 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     abbrev mutual
       pub AreAllowed : Tree Sized → Type 0
       AreAllowed unknown = Unit
-      AreAllowed (single (_, it)) = Code.Allowed code bytes window readable it
+      AreAllowed (single (_, it)) = Code.AllowedAll code bytes window readable it
       AreAllowed (struct _ fields) = AllAllowed fields
 
       pub AllAllowed : Trees Sized → Type 0
@@ -294,8 +220,8 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     mutual
       pub total_so : (tree : Tree Sized) → AreTotal tree → AreAllowed tree
       total_so unknown _ = tt
-      total_so (single (_, it)) (_, total, _) =
-          Code.total_is_allowed code bytes window readable it total
+      total_so (single (_, it)) (_, plain) =
+          Code.plain_is_allowed code bytes window readable it plain
       total_so (struct _ fields) total = all_total_so fields total
 
       all_total_so : (trees : Trees Sized) → AllTotal trees → AllAllowed trees
@@ -312,15 +238,15 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
 
     mutual
       pub targets_allowed :
-          (place : Tree Register) (tree : Tree Sized) (targets : List (Register × Expression))
+          (place : Tree Home) (tree : Tree Sized) (targets : List (Register × Expression))
           → targets_of place tree ≡ some targets
           → AreAllowed tree
           → Code.AreAllowed code bytes window readable targets
       targets_allowed unknown _ targets same _ =
           subst (Code.AreAllowed code bytes window readable) (some-injective [] targets same) tt
-      targets_allowed (single (width, n)) (single (own, it)) targets same allowed =
+      targets_allowed (single (type, n)) (single (own, it)) targets same allowed =
           subst (Code.AreAllowed code bytes window readable)
-            (only_if_found (eqb_Width width own) [ ((width, n), it) ] same).1 (allowed, tt)
+            (only_if_found (same_scalar type own) [ ((width_for own, n), it) ] same).1 (allowed, tt)
       targets_allowed (struct variant fields) (struct own values) targets same allowed =
           let (found, is_found, are_targets) =
             bind_found (only_if (eqb variant own) values) (all_targets_of fields) same in
@@ -333,7 +259,7 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
       targets_allowed (struct _ _) (single _) targets never _ = absurd (none-ne-some targets never)
 
       all_targets_allowed :
-          (places : Trees Register) (trees : Trees Sized) (targets : List (Register × Expression))
+          (places : Trees Home) (trees : Trees Sized) (targets : List (Register × Expression))
           → all_targets_of places trees ≡ some targets
           → AllAllowed trees
           → Code.AreAllowed code bytes window readable targets
@@ -362,22 +288,20 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
   -- Once its registers hold the expressions, a local has the value that these stand for.
   mutual
     pub has_value :
-        (now : Window) (place : Tree Register) (tree : Tree Sized) (value : Value)
+        (now : Window) (place : Tree Home) (tree : Tree Sized) (value : Value)
         (targets : List (Register × Expression))
         → targets_of place tree ≡ some targets
         → Code.AreReached code bytes window targets now
         → Stands stands_for tree value
         → Stands (in_window IsPublic now) place value
     has_value _ unknown _ _ _ _ _ _ = tt
-    has_value now (single (width, n)) (single (own, it)) value targets same reached stands =
-        let (alike, is_it) = only_if_found (eqb_Width width own) [ ((width, n), it) ] same in
+    has_value now (single (type, n)) (single (own, it)) value targets same reached stands =
+        let width = width_for own in
+        let (alike, is_it) = only_if_found (same_scalar type own) [ ((width, n), it) ] same in
         let (holds, _) = subst⁻¹ (λ all. Code.AreReached code bytes window all now) is_it reached in
-        subst⁻¹ (λ any_width. Is IsPublic any_width value (get any_width n now))
-          (same_width width own alike)
-          (settles (is_exact it) own value (get own n now) (evaluated it)
-            (subst (λ any_width. Agrees (is_exact it) (get any_width n now) (evaluated it))
-              (same_width width own alike) holds)
-            stands)
+        subst⁻¹ (λ any_type. Is IsPublic any_type value (get (width_for any_type) n now))
+          (same_is compare_scalars type own alike)
+          (settles (certainty it) own value (get width n now) (evaluated it) holds stands)
     has_value now (struct variant fields) (struct own trees) (aggregate _ actual values) targets
           same reached (is_own, stand) =
         let (found, is_found, are_targets) =
@@ -399,7 +323,7 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     has_value _ (struct _ _) (single _) _ targets never _ _ = absurd (none-ne-some targets never)
 
     have_values :
-        (now : Window) (places : Trees Register) (trees : Trees Sized) (values : Values)
+        (now : Window) (places : Trees Home) (trees : Trees Sized) (values : Values)
         (targets : List (Register × Expression))
         → all_targets_of places trees ≡ some targets
         → Code.AreReached code bytes window targets now
@@ -422,7 +346,7 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     have_values _ (next_tree _ _) no_trees _ targets never _ _ = absurd (none-ne-some targets never)
 
   mutual
-    pub was_held : (place : Tree Register) (value : Value)
+    pub was_held : (place : Tree Home) (value : Value)
         → Stands (in_window IsPublic window) place value
         → Stands stands_for (held_in place) value
     was_held unknown _ _ = tt
@@ -437,7 +361,7 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     was_held (struct _ _) (ptr _) never = absurd never
     was_held (struct _ _) (Value.any_bytes _ _) never = absurd never
 
-    were_held : (places : Trees Register) (values : Values)
+    were_held : (places : Trees Home) (values : Values)
         → AllStand (in_window IsPublic window) places values
         → AllStand stands_for (all_held_in places) values
     were_held no_trees no_values _ = tt
@@ -447,12 +371,12 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
     were_held (next_tree _ _) no_values never = absurd never
 
   mutual
-    held_is_total : (place : Tree Register) → AreTotal (held_in place)
+    held_is_total : (place : Tree Home) → AreTotal (held_in place)
     held_is_total unknown = tt
-    held_is_total (single (width, n)) = (get_is_small width n window, refl, refl)
+    held_is_total (single (type, n)) = (get_is_small (width_for type) n window, refl)
     held_is_total (struct _ fields) = held_are_total fields
 
-    held_are_total : (places : Trees Register) → AllTotal (all_held_in places)
+    held_are_total : (places : Trees Home) → AllTotal (all_held_in places)
     held_are_total no_trees = tt
     held_are_total (next_tree first rest) = (held_is_total first, held_are_total rest)
 
@@ -475,50 +399,22 @@ mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ)
 
 -- ## Assignments
 
-abbrev pub int_type : Width → Concrete
-int_type width = scalar (Ty.int (type_of width))
+-- An integer that a type has here has at most 64 bits.
+abbrev pub Fine : Scalar → Type 0
+Fine (an_integer type) = Integers.IsShort type
+Fine _ = Unit
 
--- The type of what is loaded.
-abbrev pub type_loaded : Loadable → Concrete
-type_loaded a_u32 = int_type b32
-type_loaded a_u64 = int_type b64
-type_loaded any_pointer = scalar Ty.raw_pointer
-type_loaded not_null = scalar Ty.non_null
-type_loaded a_float = scalar (Ty.float binary64)
-type_loaded number_or_nan = scalar (Ty.maybe_nan binary64)
-
-is_loadable : (type : Concrete) (what : Loadable)
-    → loadable type ≡ some what
-    → (type ≡ type_loaded what) × (is_number (width_loaded what) ≡ true)
-is_loadable (scalar (Ty.int u32)) what same = (ap type_loaded (some-injective a_u32 what same),
-    ap (λ it. is_number (width_loaded it)) (sym (some-injective a_u32 what same)))
-is_loadable (scalar (Ty.int u64)) what same = (ap type_loaded (some-injective a_u64 what same),
-    ap (λ it. is_number (width_loaded it)) (sym (some-injective a_u64 what same)))
-is_loadable (scalar Ty.raw_pointer) what same =
-    (ap type_loaded (some-injective any_pointer what same),
-      ap (λ it. is_number (width_loaded it)) (sym (some-injective any_pointer what same)))
-is_loadable (scalar Ty.non_null) what same = (ap type_loaded (some-injective not_null what same),
-    ap (λ it. is_number (width_loaded it)) (sym (some-injective not_null what same)))
-is_loadable (scalar (Ty.float binary64)) what same =
-    (ap type_loaded (some-injective a_float what same),
-      ap (λ it. is_number (width_loaded it)) (sym (some-injective a_float what same)))
-is_loadable (scalar (Ty.maybe_nan binary64)) what same =
-    (ap type_loaded (some-injective number_or_nan what same),
-      ap (λ it. is_number (width_loaded it)) (sym (some-injective number_or_nan what same)))
-is_loadable _ what never = absurd (none-ne-some what never)
-
--- The least address that a pointer's type allows.
-abbrev pub pointer_loaded : (lowest : ℕ) → Bytes → Option Value
-pointer_loaded lowest loaded = bind (read_digits 8 loaded) λ n.
-    only_if (leb lowest n) (ptr (record { address = n; provenance = read_provenance 8 loaded }))
-
-abbrev pub loaded_value : Loadable → Bytes → Option Value
-loaded_value a_u32 loaded = bind (read_digits 4 loaded) λ n. some (int u32 (from_bits u32 n))
-loaded_value a_u64 loaded = bind (read_digits 8 loaded) λ n. some (int u64 (from_bits u64 n))
-loaded_value any_pointer loaded = pointer_loaded 0 loaded
-loaded_value not_null loaded = pointer_loaded 1 loaded
-loaded_value a_float loaded = bind (read_digits 8 loaded) λ n. some (float binary64 n)
-loaded_value number_or_nan loaded = bind (read_digits 8 loaded) λ n. some (forget_nan binary64 n)
+pub is_fine : (type : Concrete) (found : Scalar) → scalar_of type ≡ some found → Fine found
+is_fine (scalar (Ty.int type)) found same =
+    let (short, is_it) = only_if_found (leb (Value.width type) 64) (an_integer type) same in
+    subst Fine is_it short
+is_fine (scalar Ty.bool) found same = subst Fine (some-injective a_bool found same) tt
+is_fine (scalar Ty.raw_pointer) found same = subst Fine (some-injective a_pointer found same) tt
+is_fine (scalar Ty.non_null) found same = subst Fine (some-injective a_pointer found same) tt
+is_fine (scalar (Ty.float binary64)) found same = subst Fine (some-injective a_float found same) tt
+is_fine (scalar (Ty.maybe_nan binary64)) found same =
+    subst Fine (some-injective a_maybe_nan found same) tt
+is_fine _ found never = absurd (none-ne-some found never)
 
 mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
@@ -529,13 +425,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   abbrev pub context : Context
   context = record { declarations = record given { target = x86_64 }; environment = environment }
 
-  typed : (width : Width) (n : ℕ)
-      → n < 2 ^ bits width
-      → has_type context (int (type_of width) (pos n)) (Ty.int (type_of width)) ≡ true
-  typed pred n small = grind_qf only small
-  typed b32 n small = grind_qf only small
-  typed b64 n small = grind_qf only small
-  typed f64 n small = grind_qf only small
+  typed : (type : IntTy) (n : ℤ)
+      → fits type n ≡ true
+      → has_type context (int type n) (Ty.int type) ≡ true
+  typed type n small = rw (eqb_IntTy_refl type, small) refl
 
   -- Each local with registers has its value there.
   abbrev pub Holds : Places → Locals → Window → Type 0
@@ -559,14 +452,13 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             × StandsFor tree value
             × AreTotal IsPublic code bytes window tree)
 
-    abbrev pub GivesScalar : Option Value → Width → Expression → Type 0
-    GivesScalar found width it =
+    abbrev pub GivesScalar : Option Value → Scalar → Expression → Type 0
+    GivesScalar found type it =
         (found ≡ none)
         ⊎ ((value : Value) × (found ≡ some value)
-            × Is IsPublic width value (number_of it)
-            × (number_of it < 2 ^ bits width)
-            × (Checker.is_total it ≡ true)
-            × (is_exact it ≡ true))
+            × Is IsPublic type value (number_of it)
+            × (number_of it < 2 ^ bits (width_for type))
+            × (is_plain it ≡ true))
 
     copies : (local : Local) (found : Option Value)
         → locals local ≡ found
@@ -582,42 +474,50 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     gives_something none = inl refl
     gives_something (some value) = inr (value, refl, tt, tt)
 
-    long_so : (n : ℕ)
+    -- A constant's bits as an integer, if they aren't too many, and then the register's number for it.
+    integer_so : (type : IntTy) (n : ℕ)
         → Gives
-            (scalar_value context (Ty.int u64) n)
-            (Checker.constant_of types environment places (some b64) n)
-    long_so n =
-        by_test (ltb n (2 ^ 64))
+            (bind
+              (only_if (ltb n (2 ^ Value.width type)) (int type (from_bits type n)))
+              λ value. only_if (has_type context value (Ty.int type)) value)
+            (Checker.constant_of types environment places (some (an_integer type)) n)
+    integer_so type n =
+        let i = from_bits type n in
+        let size = bits (width_for (an_integer type)) in
+        by_test (ltb n (2 ^ Value.width type))
           (λ small.
+            let fine : fits type i ≡ true = fits-from_bits type n (grind only small) in
             rw small (
-              inr (int u64 (pos n), grind_qf only small, inl refl, (grind only small, refl, refl))))
-          λ large. rw large (gives_something _)
+              inr (int type i, rw (typed type i fine) refl, (i, refl, fine, refl),
+                (Integers.register_is_small type i, refl))))
+          λ large. rw large (gives_something none)
 
     constant_so : (type : Ty) (n : ℕ)
         → Gives
             (scalar_value context type n)
-            (Checker.constant_of types environment places (width_of_type type) n)
-    constant_so (Ty.int u32) n =
-        by_test (ltb n (2 ^ 32))
-          (λ small.
-            rw small (
-              inr (int u32 (pos n), grind_qf only small, inl refl, (grind only small, refl, refl))))
-          λ large. rw large (gives_something _)
-    constant_so (Ty.int u64) n = long_so n
-    constant_so Ty.usize n = long_so n
+            (Checker.constant_of types environment places (scalar_type type) n)
+    constant_so (Ty.int type) n =
+        by_test (leb (Value.width type) 64) (λ short. rw short (integer_so type n))
+          λ long. rw long (gives_something _)
+    constant_so Ty.usize n = integer_so u64 n
+    constant_so Ty.isize n = integer_so i64 n
+    constant_so Ty.bool n =
+        by_test (ltb n 2)
+          (λ small. rw small (
+            inr (bool (eqb n 1), refl, (eqb n 1, refl, grind_qf only small), (grind only small,
+              refl))))
+          λ large. rw large (gives_something none)
     constant_so (Ty.float binary64) n =
         by_test (ltb n (2 ^ 64))
           (λ small.
-            rw small (
-              inr
-                (float binary64 n, grind_qf only small, inl refl, (grind only small, refl, refl))))
-          λ large. rw large (gives_something _)
+            rw small (inr (float binary64 n, grind_qf only small, refl, (grind only small, refl))))
+          λ large. rw large (gives_something none)
     constant_so (Ty.maybe_nan binary64) n =
         by_test (ltb n (2 ^ 64))
-          (λ small. rw small (
-            inr (forget_nan binary64 n, grind_qf only small, inr refl, (grind only small, refl,
-              refl))))
-          λ large. rw large (gives_something _)
+          (λ small.
+            rw small
+              (inr (forget_nan binary64 n, grind_qf only small, refl, (grind only small, refl))))
+          λ large. rw large (gives_something none)
     constant_so (Ty.float binary32) _ = gives_something _
     constant_so (Ty.maybe_nan binary32) _ = gives_something _
     constant_so _ _ = gives_something _
@@ -633,28 +533,51 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     as_one_so unknown it never = absurd (none-ne-some it never)
     as_one_so (struct _ _) it never = absurd (none-ne-some it never)
 
-    pub scalar_so : (width : Width) (source : Operand) (it : Expression)
-        → Checker.read_scalar types environment places width source ≡ some it
-        → GivesScalar (read context locals source) width it
-    scalar_so width source it same =
-        let tree = Checker.read types environment places source in
-        let ((own, found), is_one, rest) =
-          bind_found (Checker.as_one tree)
-            (λ (sized : Sized). only_if (eqb_Width sized.0 width) sized.1) same in
-        let (alike, is_it) = only_if_found (eqb_Width own width) found rest in
-        by_value (
-          subst (Gives (read context locals source))
-            (as_one_so tree (own, found) is_one
-              ∙ ap₂ (λ (a : Width) b. single (a, b)) (same_width own width alike) is_it)
-            (read_so source))
+    -- An operand that is a scalar, of whichever type its register has.
+    one_so : (source : Operand) (type : Scalar) (it : Expression)
+        → Checker.read_one types environment places source ≡ some (type, it)
+        → GivesScalar (read context locals source) type it
+    one_so source type it same = by_value (
+        subst (Gives (read context locals source))
+          (as_one_so (Checker.read types environment places source) (type, it) same)
+          (read_so source))
       where
         by_value :
-            Gives (read context locals source) (single (width, it))
-            → GivesScalar (read context locals source) width it
+            Gives (read context locals source) (single (type, it))
+            → GivesScalar (read context locals source) type it
         by_value (inl nothing_there) = inl nothing_there
-        by_value (inr (value, is_read, stands, (small, total, exact))) = inr (value, is_read,
-            shown IsPublic code bytes window (is_exact it) width value (number_of it) exact stands,
-            small, total, exact)
+        by_value (inr (value, is_read, stands, (small, plain))) = inr (value, is_read,
+            shown IsPublic code bytes window (certainty it) type value (number_of it)
+              (Code.plain_is_exact code bytes window it plain) stands,
+            small, plain)
+
+    pub scalar_so : (type : Scalar) (source : Operand) (it : Expression)
+        → Checker.read_scalar types environment places type source ≡ some it
+        → GivesScalar (read context locals source) type it
+    scalar_so type source it same =
+        let ((own, found), is_one, rest) =
+          bind_found (Checker.read_one types environment places source)
+            (λ (sized : Sized). only_if (same_scalar sized.0 type) sized.1) same in
+        let (alike, is_it) = only_if_found (same_scalar own type) found rest in
+        subst (λ (sized : Sized). GivesScalar (read context locals source) sized.0 sized.1)
+          (ap₂ (λ (a : Scalar) (b : Expression). (a, b)) (same_is compare_scalars own type alike)
+            is_it)
+          (one_so source own found is_one)
+
+    -- MIR also wants the operand to have the type that it names, and is undefined if it doesn't.
+    typed_so : (own : Ty) (type : Scalar) (source : Operand) (it : Expression)
+        → Checker.read_scalar types environment places type source ≡ some it
+        → GivesScalar (read_as context locals own source) type it
+    typed_so own type source it same = by_value (scalar_so type source it same)
+      where
+        by_value :
+            GivesScalar (read context locals source) type it
+            → GivesScalar (read_as context locals own source) type it
+        by_value (inl nothing_there) = inl (rw nothing_there refl)
+        by_value (inr (value, is_read, is_value, small, plain)) =
+            by_test (has_type context value own)
+              (λ fine. inr (value, rw (is_read, fine) refl, is_value, small, plain))
+              λ wrong. inl (rw (is_read, wrong) refl)
 
     pub all_read : (sources : List Operand)
         → (traverse (read context locals) sources ≡ none)
@@ -764,79 +687,996 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     extracts _ _ _ _ unknown it never _ = absurd (none-ne-some it never)
     extracts _ _ _ _ (single _) it never _ = absurd (none-ne-some it never)
 
-    -- A register holds an integer of its width, or something that no integer operation takes.
-    abbrev IsOther : Width → Value → Type 0
-    IsOther width value =
-        (has_type context value (Ty.int (type_of width)) ≡ false)
-        × ((operator : Syntax.BinaryOp) (n : ℕ)
-            → Operators.binary_value operator (int (type_of width) (pos n)) value ≡ none)
+    -- ## Integers
 
-    integer_or_other : (width : Width) (value : Value) (n : ℕ)
-        → Is IsPublic width value n
-        → (value ≡ int (type_of width) (pos n)) ⊎ IsOther width value
-    integer_or_other pred _ _ never = absurd never
-    integer_or_other b32 _ _ (inl same) = inl same
-    integer_or_other b32 _ _ (inr (b, same, _)) = inr (rw same refl, λ _ _. rw same refl)
-    integer_or_other b64 _ _ (inl same) = inl same
-    integer_or_other f64 _ n (inl same) =
-        inr (rw same refl, λ operator m. rw same (each operator m))
+    -- An assignment that gives a scalar.
+    gives_so :
+        (readable : ℕ → Bool) (value : Rvalue) (type : Scalar) (it : Expression) (result : Value)
+        → run_rvalue x86_64 value (evaluate context locals value) ≡ pure result
+        → certainty it ≡ every_bit
+        → Is IsPublic type result (number_of it)
+        → Code.AllowedAll code bytes window readable it
+        → Outcome readable value (single (type, it))
+    gives_so readable value type it result runs sure is_value allowed = inr (result, runs,
+        subst⁻¹ (λ much. Shows IsPublic code bytes window much type result (number_of it)) sure
+          is_value,
+        allowed)
+
+    -- What is left of an integer once a narrow one is normalized.
+    normal_so : (type : IntTy) (it : Expression) (r : ℤ)
+        → Integers.IsShort type
+        → fits type r ≡ true
+        → number_of it < 2 ^ Integers.size_for type
+        → number_of it % 2 ^ Value.width type ≡ Value.to_bits type r
+        → number_of (normal type it) ≡ modulo r (2 ^ Integers.size_for type)
+    normal_so type it r short fine small low = by_type type short small ∙ rest
       where
-        each : (operator : Syntax.BinaryOp) (m : ℕ)
-            → Operators.binary_value operator (int u64 (pos m)) (float binary64 n) ≡ none
-        each Syntax.copy_sign _ = refl
-        each _ _ = refl
-    integer_or_other f64 _ n (inr same) =
-        inr (rw same refl, λ operator m. rw same (each operator m))
+        rest :
+            modulo
+              (from_bits type (number_of it % 2 ^ Value.width type))
+              (2 ^ Integers.size_for type)
+            ≡ modulo r (2 ^ Integers.size_for type)
+        rest =
+            ap (λ m. modulo (from_bits type m) (2 ^ Integers.size_for type)) low
+            ∙ ap (λ n. modulo n (2 ^ Integers.size_for type)) (from_bits-to_bits type r fine)
+
+        by_type : (own : IntTy)
+            → Integers.IsShort own
+            → number_of it < 2 ^ Integers.size_for own
+            → number_of (normal own it)
+              ≡ modulo
+                  (from_bits own (number_of it % 2 ^ Value.width own))
+                  (2 ^ Integers.size_for own)
+        by_type u8 _ _ = Integers.zeros_above_8 (number_of it)
+        by_type u16 _ _ = Integers.zeros_above_16 (number_of it)
+        by_type i8 _ _ = Integers.sign_above_8 (number_of it)
+        by_type i16 _ _ = Integers.sign_above_16 (number_of it)
+        by_type u32 _ less = Integers.stays_whole u32 (number_of it) less
+        by_type u64 _ less = Integers.stays_whole u64 (number_of it) less
+        by_type i32 _ less = Integers.stays_whole i32 (number_of it) less
+        by_type i64 _ less = Integers.stays_whole i64 (number_of it) less
+        by_type u128 never _ = absurd (false≢true never)
+        by_type i128 never _ = absurd (false≢true never)
+
+    normal_is_certain : (type : IntTy) (it : Expression)
+        → certainty it ≡ every_bit
+        → certainty (normal type it) ≡ every_bit
+    normal_is_certain type it sure =
+        by_test (Checker.is_narrow type)
+          (λ narrow.
+            by_test (Value.is_signed type) (λ signed. rw (narrow, signed) refl)
+              λ unsigned. rw (narrow, unsigned) refl)
+          λ others. rw others sure
+
+    normal_is_allowed : (readable : ℕ → Bool) (type : IntTy) (it : Expression)
+        → Code.AllowedAll code bytes window readable it
+        → Code.AllowedAll code bytes window readable (normal type it)
+    normal_is_allowed readable type it allowed =
+        by_test (Checker.is_narrow type)
+          (λ narrow.
+            by_test (Value.is_signed type) (λ signed. rw (narrow, signed) (tt, (tt, allowed)))
+              λ unsigned. rw (narrow, unsigned) (tt, allowed))
+          λ others. rw others allowed
+
+    -- An integer that an instruction left, up to the bits above its type's.
+    integer_result :
+        (readable : ℕ → Bool) (value : Rvalue) (type : IntTy) (o : Operation) (a b : Expression)
+        (r : ℤ)
+        → Integers.IsShort type
+        → bits (result_of o) ≡ Integers.size_for type
+        → run_rvalue x86_64 value (evaluate context locals value) ≡ pure (int type r)
+        → fits type r ≡ true
+        → Integers.Gives type o (number_of a) (number_of b) r
+        → IsDefined o (number_of a) (number_of b)
+        → is_plain a ≡ true
+        → Outcome readable value (single (an_integer type, normal type (computed o a b)))
+    integer_result readable value type o a b r short size runs fine low defined plain =
+        let it = computed o a b in
+        let small : number_of it < 2 ^ Integers.size_for type =
+          subst (λ s. number_of it < 2 ^ s) size
+            (mod-lt (apply o (number_of a) (number_of b)) (two-pow-pos (bits (result_of o)))) in
+        gives_so readable value (an_integer type) (normal type it) (int type r) runs
+          (normal_is_certain type it refl) (r, refl, fine, normal_so type it r short fine small low)
+          (normal_is_allowed readable type it
+            (defined, Code.plain_is_allowed code bytes window readable a plain))
+
+    by_result :
+        (readable : ℕ → Bool) (value : Rvalue) (asked : Asked) (type : IntTy) (a b : Expression)
+        (found : Option Value)
+        → Integers.IsShort type
+        → is_plain a ≡ true
+        → (found ≡ none → run_rvalue x86_64 value (evaluate context locals value) ≡ node fault)
+        → ((result : Value)
+            → found ≡ some result
+            → run_rvalue x86_64 value (evaluate context locals value) ≡ pure result)
+        → Integers.Result asked type found (number_of a) (number_of b)
+        → Outcome readable value (
+            single (type_given asked type,
+              result_for asked type (computed (operation_for asked type) a b)))
+    by_result _ _ _ _ _ _ _ _ _ faults _ (inl is_none) = inl (faults is_none)
+    by_result readable value (compares o) type a b found _ plain _ runs (inr (c, is_c, is_bit)) =
+        gives_so readable value a_bool (computed (Ptx.compare o (wide type)) a b) (bool c)
+          (runs (bool c) is_c) refl (c, refl, is_bit)
+          (tt, Code.plain_is_allowed code bytes window readable a plain)
+    by_result readable value (calculates o) type a b found short plain _ runs
+          (inr (r, is_r, fine, low, defined)) =
+        integer_result readable value type (arithmetic o (wide type)) a b r short
+          (Integers.wide_is_register type short) (runs (int type r) is_r) fine low defined plain
+    by_result readable value (combines o) type a b found short plain _ runs
+          (inr (r, is_r, fine, low)) =
+        integer_result readable value type (logical o (register_for (integer type))) a b r short
+          refl (runs (int type r) is_r) fine low tt plain
+    by_result readable value shifts_left type a b found short plain _ runs
+          (inr (r, is_r, fine, low)) =
+        integer_result readable value type (shl (register_for (integer type))) a b r short refl
+          (runs (int type r) is_r) fine low tt plain
+    by_result readable value shifts_right type a b found short plain _ runs
+          (inr (r, is_r, fine, low)) =
+        integer_result readable value type (shr (wide type)) a b r short
+          (Integers.wide_is_register type short) (runs (int type r) is_r) fine low tt plain
+
+    -- Whether an operation may wrap doesn't matter once it has a value.
+    plain_mode : (operator : Syntax.BinaryOp) (asked : Asked) (value : Value)
+        → asked_by operator ≡ some asked
+        → gives_in (Operators.binary_mode operator) value ≡ RattleDenotation.Context.gives value
+    plain_mode (Syntax.add strict) _ _ _ = refl
+    plain_mode (Syntax.add Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.sub strict) _ _ _ = refl
+    plain_mode (Syntax.sub Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.mul strict) _ _ _ = refl
+    plain_mode (Syntax.mul Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.div strict) _ _ _ = refl
+    plain_mode (Syntax.div Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.rem strict) _ _ _ = refl
+    plain_mode (Syntax.rem Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.min strict) _ _ _ = refl
+    plain_mode (Syntax.min Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.max strict) _ _ _ = refl
+    plain_mode (Syntax.max Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.minimum strict) _ _ _ = refl
+    plain_mode (Syntax.minimum Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode (Syntax.maximum strict) _ _ _ = refl
+    plain_mode (Syntax.maximum Syntax.any_nan) asked _ never = absurd (none-ne-some asked never)
+    plain_mode _ _ _ _ = refl
+
+    -- Upstream's own test for a shift is the checker's, where the checker takes the operation.
+    same_shift : (operator : Syntax.BinaryOp) (asked : Asked)
+        → asked_by operator ≡ some asked
+        → Operators.is_shift operator ≡ Checker.is_shift asked
+    same_shift operator asked same =
+        subst
+          (λ found. elim found [
+            | some own ↦ Operators.is_shift operator ≡ Checker.is_shift own
+            | none ↦ Unit
+          ])
+          same (each operator)
       where
-        each : (operator : Syntax.BinaryOp) (m : ℕ)
-            → Operators.binary_value operator (int u64 (pos m)) (forget_nan binary64 n) ≡ none
-        each Syntax.copy_sign _ = refl
-        each _ _ = refl
-    integer_or_other b64 _ _ (inr (pointer, same, _, _)) = inr (rw same refl, λ _ _. rw same refl)
+        each : (any_operator : Syntax.BinaryOp) → elim (asked_by any_operator) [
+          | some own ↦ Operators.is_shift any_operator ≡ Checker.is_shift own
+          | none ↦ Unit
+        ]
+        each (Syntax.add strict) = refl
+        each (Syntax.add Syntax.wrapping) = refl
+        each (Syntax.add _) = tt
+        each (Syntax.sub strict) = refl
+        each (Syntax.sub Syntax.wrapping) = refl
+        each (Syntax.sub _) = tt
+        each (Syntax.mul strict) = refl
+        each (Syntax.mul Syntax.wrapping) = refl
+        each (Syntax.mul _) = tt
+        each (Syntax.div strict) = refl
+        each (Syntax.div _) = tt
+        each (Syntax.rem strict) = refl
+        each (Syntax.rem _) = tt
+        each (Syntax.shl strict) = refl
+        each (Syntax.shl _) = tt
+        each (Syntax.shr strict) = refl
+        each (Syntax.shr _) = tt
+        each Syntax.bit_and = refl
+        each Syntax.bit_or = refl
+        each Syntax.bit_xor = refl
+        each Syntax.eq = refl
+        each Syntax.ne = refl
+        each Syntax.lt = refl
+        each Syntax.le = refl
+        each Syntax.gt = refl
+        each Syntax.ge = refl
+        each _ = tt
 
-    -- Both operands have values. If one isn't an integer of the operation's type, MIR's operation is undefined.
-    computes : (o : Operation) (left right : Value) (m n : ℕ)
-        → (left ≡ int (type_of (width_of o)) (pos m)) ⊎ IsOther (width_of o) left
-        → (right ≡ int (type_of (width_of o)) (pos n)) ⊎ IsOther (width_of o) right
-        → m < 2 ^ bits (width_of o)
-        → Operates o m n
-        → let ty = type_of (width_of o) in
-          let run = run_action (
-            bind
-              (only_if (has_type context left (Ty.int ty)) left)
-              λ a. bind (Operators.binary_value (meant_by o).0 a right) (gives_in Syntax.strict)) in
-          (run ≡ node fault)
-          ⊎ ((value : Value) × (run ≡ pure value)
-              × Is IsPublic (kept_in o) value (apply o m n % 2 ^ bits (result_of o))
-              × IsDefined o n)
-    computes o _ _ _ _ (inr (not_typed, _)) _ _ _ = inl (rw not_typed refl)
-    computes o _ _ m _ (inl same_left) (inr (_, no_value)) small _ =
-        inl (rw (same_left, typed (width_of o) m small, no_value (meant_by o).0 m) refl)
-    computes o _ _ m _ (inl same_left) (inl same_right) small (inl undefined) =
-        inl (
-          rw (same_left, same_right, typed (width_of o) m small, is_like_operand o, undefined) refl)
-    computes o _ _ m n (inl same_left) (inl same_right) small (inr (same, fine)) =
-        inr (given_by o (apply o m n % 2 ^ bits (result_of o)),
-          rw (same_left, same_right, typed (width_of o) m small, is_like_operand o, same) refl,
-          is_kept o m n, fine)
+    abbrev IntegerGoal : Asked → IntTy → (a b : Expression) → Tree Sized
+    IntegerGoal asked type a b =
+        single
+          (type_given asked type, result_for asked type (computed (operation_for asked type) a b))
 
-    binary_so : (readable : ℕ → Bool) (o : Operation) (left right : Operand) (a b : Expression)
-        → GivesScalar (read context locals left) (width_of o) a
-        → GivesScalar (read context locals right) (width_of o) b
+    -- Both operands have values, and MIR's operation gives what upstream's `int_binary` does.
+    both_so :
+        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (asked : Asked) (type : IntTy) (own : Ty)
+        (left right : Operand) (a b : Expression) (i : ℤ) (second : Value) (found : Option Value)
+        → asked_by operator ≡ some asked
+        → Integers.IsShort type
+        → is_plain a ≡ true
+        → read_as context locals own left ≡ some (int type i)
+        → read context locals right ≡ some second
+        → Operators.binary_value operator (int type i) second ≡ found
+        → Integers.Result asked type found (number_of a) (number_of b)
+        → Outcome readable (Syntax.binary operator own left right) (IntegerGoal asked type a b)
+    both_so readable operator asked type own left right a b i second found same short plain is_left
+          is_right is_found result =
+        by_result readable (Syntax.binary operator own left right) asked type a b found short plain
+          (λ is_none. rw (is_left, is_right, is_found, is_none) refl)
+          (λ value is_value.
+            rw (is_left, is_right, is_found, is_value)
+              (ap run_action (plain_mode operator asked value same)))
+          result
+
+    integer_binaries :
+        (readable : ℕ → Bool) (own : Ty) (type : IntTy) (operator : Syntax.BinaryOp)
+        (left right : Operand) (goal : Goal)
+        → Integers.IsShort type
+        → Checker.integer_binary types environment places type operator left right ≡ some goal
+        → (tree : Tree Sized) × (gives tree ≡ goal)
+          × Outcome readable (Syntax.binary operator own left right) tree
+    integer_binaries readable own type operator left right goal short same =
+        let (asked, is_asked, guarded) = bind_found (asked_by operator) _ same in
+        let (_, may, one) = bind_found (only_if (not (Checker.is_open asked type)) tt) _ guarded in
+        let closed = Integers.is_not (Checker.is_open asked type) (only_if_found _ tt may).0 in
+        let (a, is_a, two) =
+          bind_found (Checker.read_scalar types environment places (an_integer type) left) _ one in
+        let (b, is_b, three) =
+          bind_found
+            (cond (Checker.is_shift asked) (Checker.read_amount types environment places right)
+              (Checker.read_scalar types environment places (an_integer type) right))
+            (λ (it : Expression).
+              Checker.gives_one types environment places (type_given asked type)
+                (result_for asked type (computed (operation_for asked type) a it)))
+            two in
+        (IntegerGoal asked type a b, some-injective (gives (IntegerGoal asked type a b)) goal three,
+          by_left asked a b is_asked closed (typed_so own (an_integer type) left a is_a) (
+            by_test (Checker.is_shift asked)
+              (λ shifts. inl (shifts, amount_so b (rw shifts at is_b)))
+              λ others. inr (others, scalar_so (an_integer type) right b (rw others at is_b))))
+      where
+        -- A shift's amount, in 32 bits.
+        Amount : Expression → Type 0
+        Amount b =
+            (read context locals right ≡ none)
+            ⊎ ((other : IntTy) × (k : ℤ) × (read context locals right ≡ some (int other k))
+                × (number_of b ≡ modulo k (2 ^ 32)))
+
+        amount_so : (b : Expression)
+            → Checker.read_amount types environment places right ≡ some b
+            → Amount b
+        amount_so b found =
+            let ((kind, it), is_one, rest) =
+              bind_found (Checker.read_one types environment places right)
+                (λ (sized : Sized). Checker.amount_of types environment places sized.0 sized.1)
+                found in
+            by_kind kind it (one_so right kind it is_one) rest
+          where
+            by_kind : (kind : Scalar) (it : Expression)
+                → GivesScalar (read context locals right) kind it
+                → Checker.amount_of types environment places kind it ≡ some b
+                → Amount b
+            by_kind (an_integer _) _ (inl nothing_there) _ = inl nothing_there
+            by_kind (an_integer other) it (inr (_, is_read, (k, is_value, _, it_is), _, _)) rest =
+                let there = is_read ∙ ap (λ value. some value) is_value in
+                let width = register_for (integer other) in
+                by_test (eqb_Width width b32)
+                  (λ short.
+                    let is_it = some-injective it b (rw short at rest) in
+                    inr (other, k, there,
+                      subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
+                        (it_is ∙ ap (λ w. modulo k (2 ^ bits w)) (same_width width b32 short))))
+                  λ long.
+                    let (is_64, is_it) =
+                      only_if_found (eqb_Width width b64) (converted u32 u64 it)
+                        (rw long at rest) in
+                    inr (other, k, there,
+                      subst (λ e. number_of e ≡ modulo k (2 ^ 32)) is_it
+                        (ap (λ m. Machine.converted u32 u64 m % 2 ^ 32) it_is
+                          ∙ sym (mod-eq_of_lt (mod-lt _ omega))
+                          ∙ Integers.narrows other u32 k refl (ap bits (same_width width b64 is_64))
+                              refl))
+            by_kind a_bool _ _ never = absurd (none-ne-some b never)
+            by_kind a_pointer _ _ never = absurd (none-ne-some b never)
+            by_kind a_float _ _ never = absurd (none-ne-some b never)
+            by_kind a_maybe_nan _ _ never = absurd (none-ne-some b never)
+
+        by_left : (asked : Asked) (a b : Expression)
+            → asked_by operator ≡ some asked
+            → Checker.is_open asked type ≡ false
+            → GivesScalar (read_as context locals own left) (an_integer type) a
+            → (Checker.is_shift asked ≡ true) × Amount b
+              ⊎ (Checker.is_shift asked ≡ false)
+                × GivesScalar (read context locals right) (an_integer type) b
+            → Outcome readable (Syntax.binary operator own left right) (IntegerGoal asked type a b)
+        by_left _ _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
+        by_left _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl (_, inl no_right)) =
+            inl (rw (is_one, no_right) refl)
+        by_left _ _ _ _ _ (inr (_, is_one, _, _, _)) (inr (_, inl no_right)) =
+            inl (rw (is_one, no_right) refl)
+        by_left asked a b is_asked _ (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
+              (inl (shifts, inr (other, k, is_two, b_is))) =
+            let takes : Operators.is_shift operator ≡ true =
+              same_shift operator asked is_asked ∙ shifts in
+            both_so readable operator asked type own left right a b i (int other k)
+              (Operators.int_binary operator type i k) is_asked short plain
+              (is_one ∙ ap (λ it. some it) one_is) is_two (rw takes refl)
+              (subst⁻¹
+                (λ m.
+                  Integers.Result asked type (Operators.int_binary operator type i k) m
+                    (number_of b))
+                a_is
+                (subst⁻¹
+                  (Integers.Result asked type (Operators.int_binary operator type i k)
+                    (modulo i (2 ^ Integers.size_for type)))
+                  b_is (Integers.shifts_so type short i fits_i operator asked k is_asked shifts)))
+        by_left asked a b is_asked closed (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
+              (inr (others, inr (_, is_two, (j, two_is, fits_j, b_is), _, _))) =
+            both_so readable operator asked type own left right a b i (int type j)
+              (Operators.int_binary operator type i j) is_asked short plain
+              (is_one ∙ ap (λ it. some it) one_is) (is_two ∙ ap (λ it. some it) two_is)
+              (rw (same_shift operator asked is_asked ∙ others, eqb_IntTy_refl type) refl)
+              (subst⁻¹
+                (λ m.
+                  Integers.Result asked type (Operators.int_binary operator type i j) m
+                    (number_of b))
+                a_is
+                (subst⁻¹
+                  (Integers.Result asked type (Operators.int_binary operator type i j)
+                    (modulo i (2 ^ Integers.size_for type)))
+                  b_is
+                  (Integers.integers_so type short i j fits_i fits_j operator asked is_asked others
+                    closed)))
+
+    -- ## Casts
+
+    -- A type that the checker takes, without `usize` and `isize`.
+    abbrev Resolves : Scalar → Ty → Type 0
+    Resolves (an_integer type) own =
+        (concrete context own ≡ some (scalar (Ty.int type))) × Integers.IsShort type
+    Resolves a_float own = concrete context own ≡ some (scalar (Ty.float binary64))
+    Resolves a_maybe_nan own = concrete context own ≡ some (scalar (Ty.maybe_nan binary64))
+    Resolves _ _ = Unit
+
+    resolves : (own : Ty) (type : Scalar) → scalar_type own ≡ some type → Resolves type own
+    resolves (Ty.int one) type same =
+        let (short, is_it) = only_if_found (leb (Value.width one) 64) (an_integer one) same in
+        subst (λ it. Resolves it (Ty.int one)) is_it (refl, short)
+    resolves Ty.usize type same =
+        subst (λ it. Resolves it Ty.usize) (some-injective (an_integer u64) type same) (refl, refl)
+    resolves Ty.isize type same =
+        subst (λ it. Resolves it Ty.isize) (some-injective (an_integer i64) type same) (refl, refl)
+    resolves Ty.bool type same =
+        subst (λ it. Resolves it Ty.bool) (some-injective a_bool type same) tt
+    resolves Ty.raw_pointer type same =
+        subst (λ it. Resolves it Ty.raw_pointer) (some-injective a_pointer type same) tt
+    resolves Ty.non_null type same =
+        subst (λ it. Resolves it Ty.non_null) (some-injective a_pointer type same) tt
+    resolves (Ty.float binary64) type same =
+        subst (λ it. Resolves it (Ty.float binary64)) (some-injective a_float type same) refl
+    resolves (Ty.maybe_nan binary64) type same =
+        subst (λ it. Resolves it (Ty.maybe_nan binary64)) (some-injective a_maybe_nan type same)
+          refl
+    resolves (Ty.float binary32) type never = absurd (none-ne-some type never)
+    resolves (Ty.maybe_nan binary32) type never = absurd (none-ne-some type never)
+    resolves _ type never = absurd (none-ne-some type never)
+
+    abbrev OrNone : (found expected : Option Value) → Type 0
+    OrNone found expected = (found ≡ none) ⊎ (found ≡ expected)
+
+    abbrev bit : Bool → ℤ
+    bit b = pos (cond b 1 0)
+
+    -- What each kind of cast gives, if it gives anything.
+    record Converts (convert : Ty → Value → Option Value) : Type 0 where
+      of_integer : (to from : IntTy) (n : ℤ)
+          → OrNone (convert (Ty.int to) (int from n)) (some (int to (Operators.wrap to n)))
+      of_bool : (to : IntTy) (b : Bool)
+          → OrNone (convert (Ty.int to) (bool b)) (some (int to (Operators.wrap to (bit b))))
+      to_float : (from : IntTy) (n : ℤ)
+          → OrNone
+              (convert (Ty.float binary64) (int from n))
+              (Operators.rounded_value strict (Ty.float binary64) (int from n))
+      to_maybe_nan : (from : IntTy) (n : ℤ)
+          → OrNone
+              (convert (Ty.maybe_nan binary64) (int from n))
+              (Operators.rounded_value strict (Ty.maybe_nan binary64) (int from n))
+
+    exact_or_none :
+        (to : IntTy) (n : ℤ) → OrNone (Operators.exact to n) (some (int to (Operators.wrap to n)))
+    exact_or_none to n =
+        by_test (fits to n)
+          (λ small.
+            inr (rw small (ap (λ it. some (int to it)) (sym (Integers.wrap_fits to n small)))))
+          λ large. inl (rw large refl)
+
+    bit_stays : (to : IntTy) (b : Bool) → bit b ≡ Operators.wrap to (bit b)
+    bit_stays u8 true = refl
+    bit_stays u8 false = refl
+    bit_stays _ true = refl
+    bit_stays _ false = refl
+
+    plain_casts : Converts Operators.cast_value
+    plain_casts = record {
+      of_integer = λ to _ n. exact_or_none to n;
+      of_bool = λ to b. inr (ap (λ it. some (int to it)) (bit_stays to b));
+      to_float = λ from n. unless (Convert.in_float binary64 n);
+      to_maybe_nan = λ from n. unless (Convert.in_float binary64 n);
+    }
+      where
+        unless : {it : Option Value} (b : Bool) → OrNone (cond b it none) it
+        unless true = inr refl
+        unless false = inl refl
+
+    truncating_casts : Converts Operators.truncated_value
+    truncating_casts = record {
+      of_integer = λ _ _ _. inr refl;
+      of_bool = λ to b. inr (ap (λ it. some (int to it)) (bit_stays to b));
+      to_float = λ _ _. inl refl;
+      to_maybe_nan = λ _ _. inl refl;
+    }
+
+    rounding_casts : Converts (Operators.rounded_value strict)
+    rounding_casts = record {
+      of_integer = λ _ _ _. inl refl;
+      of_bool = λ _ _. inl refl;
+      to_float = λ _ _. inr refl;
+      to_maybe_nan = λ _ _. inr refl;
+    }
+
+    -- A short integer's register has 32 bits or 64.
+    either_size : (type : IntTy)
+        → Integers.IsShort type
+        → (register_for (integer type) ≡ b32) ⊎ (register_for (integer type) ≡ b64)
+    either_size u8 _ = inl refl
+    either_size u16 _ = inl refl
+    either_size u32 _ = inl refl
+    either_size u64 _ = inr refl
+    either_size i8 _ = inl refl
+    either_size i16 _ = inl refl
+    either_size i32 _ = inl refl
+    either_size i64 _ = inr refl
+    either_size u128 never = absurd (false≢true never)
+    either_size i128 never = absurd (false≢true never)
+
+    -- An integer as one of another type.
+    recast : (readable : ℕ → Bool) (value : Rvalue) (from to : IntTy) (n : ℤ) (it : Expression)
+        → Integers.IsShort from
+        → Integers.IsShort to
+        → fits from n ≡ true
+        → number_of it ≡ modulo n (2 ^ Integers.size_for from)
+        → is_plain it ≡ true
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ pure (int to (Operators.wrap to n))
+        → Outcome readable value (single (an_integer to, cast_to from to it))
+    recast readable value from to n it short_from short_to fine it_is plain runs =
+        by_sizes (either_size from short_from) (either_size to short_to)
+      where
+        r : ℤ
+        r = Operators.wrap to n
+
+        same_bits : Value.to_bits to n ≡ Value.to_bits to r
+        same_bits = sym (to_bits-from_bits to (Value.to_bits to n) (to_bits-lt to n))
+
+        done : (e : Expression)
+            → certainty e ≡ every_bit
+            → Code.AllowedAll code bytes window readable e
+            → number_of e ≡ modulo r (2 ^ Integers.size_for to)
+            → Outcome readable value (single (an_integer to, e))
+        done e sure allowed e_is =
+            gives_so readable value (an_integer to) e (int to r) runs sure
+              (r, refl, Integers.wrapped_fits to n, e_is) allowed
+
+        normalized : (e : Expression)
+            → certainty e ≡ every_bit
+            → Code.AllowedAll code bytes window readable e
+            → number_of e < 2 ^ Integers.size_for to
+            → number_of e % 2 ^ Value.width to ≡ Value.to_bits to n
+            → Outcome readable value (single (an_integer to, normal to e))
+        normalized e sure allowed small low =
+            done (normal to e) (normal_is_certain to e sure)
+              (normal_is_allowed readable to e allowed)
+              (normal_so to e r short_to (Integers.wrapped_fits to n) small (low ∙ same_bits))
+
+        same_register :
+            register_for (integer from) ≡ register_for (integer to)
+            → Outcome readable value (single (an_integer to, normal to it))
+        same_register same =
+            normalized it (Code.plain_is_certain code bytes window it plain)
+              (Code.plain_is_allowed code bytes window readable it plain)
+              (subst⁻¹ (λ m. m < 2 ^ Integers.size_for to) it_is
+                (subst (λ w. modulo n (2 ^ Integers.size_for from) < 2 ^ bits w) same
+                  (Integers.register_is_small from n)))
+              (ap (λ m. m % 2 ^ Value.width to) it_is ∙ Integers.same_size from to n short_to same)
+
+        by_sizes :
+            (register_for (integer from) ≡ b32) ⊎ (register_for (integer from) ≡ b64)
+            → (register_for (integer to) ≡ b32) ⊎ (register_for (integer to) ≡ b64)
+            → Outcome readable value (single (an_integer to, cast_to from to it))
+        by_sizes (inl a) (inl b) = rw (a, b) (same_register (a ∙ sym b))
+        by_sizes (inr a) (inr b) = rw (a, b) (same_register (a ∙ sym b))
+        by_sizes (inr a) (inl b) =
+            let low =
+              ap (λ m. Machine.converted u32 u64 m % 2 ^ 32 % 2 ^ Value.width to) it_is
+              ∙ Integers.narrows from to n short_to (ap bits a) (ap bits b) in
+            rw (a, b)
+              (normalized (converted u32 u64 it) refl tt
+                (subst⁻¹ (λ w. number_of (converted u32 u64 it) < 2 ^ bits w) b (mod-lt _ omega))
+                low)
+        by_sizes (inl a) (inr b) =
+            let wide_enough =
+              ap
+                (λ m.
+                  Value.to_bits (cond (Value.is_signed from) i64 u64)
+                    (from_bits (cond (Value.is_signed from) i32 u32) m)
+                  % 2 ^ 64)
+                it_is
+              ∙ Integers.widens from to n fine (ap bits a) (ap bits b) in
+            by_test (Value.is_signed from)
+              (λ signed.
+                rw (a, b, signed) (done (converted i64 i32 it) refl tt (rw signed at wide_enough)))
+              λ unsigned.
+                rw (a, b, unsigned)
+                  (done (converted u64 u32 it) refl tt (rw unsigned at wide_enough))
+
+    abbrev pub GivesGoal : (readable : ℕ → Bool) → Rvalue → Goal → Type 0
+    GivesGoal readable value (gives tree) = Outcome readable value tree
+    GivesGoal _ _ _ = ⊥
+
+    -- What a cast is once its operand has a value and its type is a scalar.
+    cast_is :
+        (value : Rvalue) (convert : Ty → Value → Option Value) (from to resolved : Ty)
+        (source : Operand) (first : Value)
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ run_action
+              (bind (cast_by context locals convert from to source) RattleDenotation.Context.gives)
+        → read_as context locals from source ≡ some first
+        → concrete context to ≡ some (scalar resolved)
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ run_action (bind (convert resolved first) RattleDenotation.Context.gives)
+    cast_is value convert from to resolved source first is_cast is_read is_type =
+        is_cast ∙ rw (is_read, is_type) refl
+
+    casts_so :
+        (readable : ℕ → Bool) (value : Rvalue) (convert : Ty → Value → Option Value) (from to : Ty)
+        (source : Operand) (goal : Goal)
+        → Converts convert
+        → run_rvalue x86_64 value (evaluate context locals value)
+          ≡ run_action
+              (bind (cast_by context locals convert from to source) RattleDenotation.Context.gives)
+        → Checker.cast_from types environment places from to source ≡ some goal
+        → GivesGoal readable value goal
+    casts_so readable value convert from to source goal converts is_cast same =
+        let (own, is_from, one) = bind_found (scalar_type from) _ same in
+        let (other, is_to, two) = bind_found (scalar_type to) _ one in
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places own source)
+            (Checker.cast_of types environment places own other) two in
+        by_scalars own other it (resolves from own is_from) (resolves to other is_to)
+          (typed_so from own source it is_read) is_goal
+      where
+        faults_so : (tree : Tree Sized)
+            → read_as context locals from source ≡ none
+            → Outcome readable value tree
+        faults_so tree nothing_there = inl (is_cast ∙ rw nothing_there refl)
+
+        or_none : {expected : Option Value} (resolved : Ty) (first : Value) (tree : Tree Sized)
+            → read_as context locals from source ≡ some first
+            → concrete context to ≡ some (scalar resolved)
+            → OrNone (convert resolved first) expected
+            → (run_rvalue x86_64 value (evaluate context locals value)
+                  ≡ run_action (bind expected RattleDenotation.Context.gives)
+                → Outcome readable value tree)
+            → Outcome readable value tree
+        or_none resolved first tree is_read is_type (inl is_none) _ = inl (
+            cast_is value convert from to resolved source first is_cast is_read is_type
+            ∙ rw is_none refl)
+        or_none resolved first tree is_read is_type (inr is_some) then = then (
+            cast_is value convert from to resolved source first is_cast is_read is_type
+            ∙ ap (λ found. run_action (bind found RattleDenotation.Context.gives)) is_some)
+
+        to_a_float :
+            (own_type : IntTy) (it : Expression) (n : ℤ) (first : Value) (type : Scalar)
+            (resolved : Ty) (made : Value)
+            → Integers.IsShort own_type
+            → fits own_type n ≡ true
+            → number_of it ≡ modulo n (2 ^ Integers.size_for own_type)
+            → read_as context locals from source ≡ some first
+            → concrete context to ≡ some (scalar resolved)
+            → OrNone
+                (convert resolved first)
+                (Operators.rounded_value strict resolved (int own_type n))
+            → Operators.rounded_value strict resolved (int own_type n) ≡ some made
+            → Is IsPublic type made (number_of (floating (wide own_type) it))
+            → Outcome readable value (single (type, floating (wide own_type) it))
+        to_a_float own_type it n first type resolved made short fine it_is is_read is_type either
+              is_made is_value =
+            or_none resolved first (single (type, floating (wide own_type) it)) is_read is_type
+              either
+              λ runs.
+                gives_so readable value type (floating (wide own_type) it) made
+                  (runs
+                    ∙ ap (λ found. run_action (bind found RattleDenotation.Context.gives)) is_made)
+                  refl is_value tt
+
+        by_scalars : (own other : Scalar) (it : Expression)
+            → Resolves own from
+            → Resolves other to
+            → GivesScalar (read_as context locals from source) own it
+            → Checker.cast_of types environment places own other it ≡ some goal
+            → GivesGoal readable value goal
+        by_scalars (an_integer f) (an_integer g) it _ _ (inl nothing_there) is_goal =
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (an_integer g, cast_to f g it))) goal is_goal)
+              (faults_so (single (an_integer g, cast_to f g it)) nothing_there)
+        by_scalars (an_integer f) (an_integer g) it (_, short_f) (is_type, short_g)
+              (inr (first, is_read, (n, first_is, fine, it_is), _, plain)) is_goal =
+            let tree = single (an_integer g, cast_to f g it) in
+            subst (GivesGoal readable value) (some-injective (gives tree) goal is_goal) (
+              or_none (Ty.int g) (int f n) tree (is_read ∙ ap (λ own. some own) first_is) is_type
+                (converts.of_integer g f n)
+                (recast readable value f g n it short_f short_g fine it_is plain))
+        by_scalars a_bool (an_integer g) it _ _ (inl nothing_there) is_goal =
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (an_integer g, cast_to u32 g it))) goal is_goal)
+              (faults_so (single (an_integer g, cast_to u32 g it)) nothing_there)
+        by_scalars a_bool (an_integer g) it _ (is_type, short_g)
+              (inr (first, is_read, (b, first_is, it_is), _, plain)) is_goal =
+            let tree = single (an_integer g, cast_to u32 g it) in
+            subst (GivesGoal readable value) (some-injective (gives tree) goal is_goal) (
+              or_none (Ty.int g) (bool b) tree (is_read ∙ ap (λ own. some own) first_is) is_type
+                (converts.of_bool g b)
+                (recast readable value u32 g (bit b) it refl short_g (bit_fits b)
+                  (it_is ∙ bit_is_small b) plain))
+          where
+            bit_fits : (c : Bool) → fits u32 (bit c) ≡ true
+            bit_fits true = refl
+            bit_fits false = refl
+
+            bit_is_small : (c : Bool) → cond c 1 0 ≡ modulo (bit c) (2 ^ 32)
+            bit_is_small true = refl
+            bit_is_small false = refl
+        by_scalars (an_integer f) a_float it _ _ (inl nothing_there) is_goal =
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (a_float, floating (wide f) it))) goal is_goal)
+              (faults_so (single (a_float, floating (wide f) it)) nothing_there)
+        by_scalars (an_integer f) a_float it (_, short_f) is_type
+              (inr (first, is_read, (n, first_is, fine, it_is), _, _)) is_goal =
+            let e = floating (wide f) it in
+            let (_, made, _) =
+              Floats.float_of_so (wide f) (number_of it) n
+                (ap (from_bits (wide f)) it_is ∙ Integers.reads_back f n short_f fine) in
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (a_float, e))) goal is_goal)
+              (to_a_float f it n (int f n) a_float (Ty.float binary64)
+                (float binary64 (number_of e)) short_f fine it_is
+                (is_read ∙ ap (λ own. some own) first_is) is_type (converts.to_float f n) made refl)
+        by_scalars (an_integer f) a_maybe_nan it _ _ (inl nothing_there) is_goal =
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (a_maybe_nan, floating (wide f) it))) goal is_goal)
+              (faults_so (single (a_maybe_nan, floating (wide f) it)) nothing_there)
+        by_scalars (an_integer f) a_maybe_nan it (_, short_f) is_type
+              (inr (first, is_read, (n, first_is, fine, it_is), _, _)) is_goal =
+            let e = floating (wide f) it in
+            let (_, _, made) =
+              Floats.float_of_so (wide f) (number_of it) n
+                (ap (from_bits (wide f)) it_is ∙ Integers.reads_back f n short_f fine) in
+            subst (GivesGoal readable value)
+              (some-injective (gives (single (a_maybe_nan, e))) goal is_goal)
+              (to_a_float f it n (int f n) a_maybe_nan (Ty.maybe_nan binary64)
+                (forget_nan binary64 (number_of e)) short_f fine it_is
+                (is_read ∙ ap (λ own. some own) first_is) is_type (converts.to_maybe_nan f n) made
+                refl)
+        by_scalars _ _ _ _ _ _ never = absurd (none-ne-some goal never)
+
+    -- ## Floats
+
+    float_value : (type : Scalar) (value : Value) (n : ℕ)
+        → Checker.is_float type ≡ true
+        → Is IsPublic type value n
+        → Floats.IsFloat value n
+    float_value a_float _ _ _ is_value = inl is_value
+    float_value a_maybe_nan _ _ _ is_value = inr is_value
+    float_value (an_integer _) _ _ never _ = absurd (false≢true never)
+    float_value a_bool _ _ never _ = absurd (false≢true never)
+    float_value a_pointer _ _ never _ = absurd (false≢true never)
+
+    -- An operand that is a float of either type.
+    abbrev GivesFloat : Option Value → Expression → Type 0
+    GivesFloat found it =
+        (found ≡ none)
+        ⊎ ((value : Value) × (found ≡ some value) × Floats.IsFloat value (number_of it))
+
+    float_so : (source : Operand) (it : Expression)
+        → Checker.read_float types environment places source ≡ some it
+        → GivesFloat (read context locals source) it
+    float_so source it same =
+        let ((type, own), is_one, rest) =
+          bind_found (Checker.read_one types environment places source)
+            (λ (sized : Sized). only_if (Checker.is_float sized.0) sized.1) same in
+        let (floats, is_it) = only_if_found (Checker.is_float type) own rest in
+        subst (GivesFloat (read context locals source)) is_it
+          (elim (one_so source type own is_one) [
+            | inl nothing_there ↦ inl nothing_there
+            | inr (value, is_read, is_value, _, _) ↦
+                inr (value, is_read, float_value type value (number_of own) floats is_value)
+          ])
+
+    comparison_is_asked : (operator : Syntax.BinaryOp) → elim (float_comparison operator) [
+      | some _ ↦ (asked : Asked) × (asked_by operator ≡ some asked)
+      | none ↦ Unit
+    ]
+    comparison_is_asked Syntax.eq = (compares Ptx.is_eq, refl)
+    comparison_is_asked Syntax.ne = (compares Ptx.is_ne, refl)
+    comparison_is_asked Syntax.lt = (compares Ptx.is_lt, refl)
+    comparison_is_asked Syntax.le = (compares Ptx.is_le, refl)
+    comparison_is_asked Syntax.gt = (compares Ptx.is_gt, refl)
+    comparison_is_asked Syntax.ge = (compares Ptx.is_ge, refl)
+    comparison_is_asked _ = tt
+
+    -- What a comparison leaves, for a `bool`.
+    bit_so : (c : Bool) → cond c 1 0 % 2 ^ 1 ≡ cond c 1 0
+    bit_so true = refl
+    bit_so false = refl
+
+    compares_floats :
+        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (o : FloatComparison) (own : Ty)
+        (type : Scalar) (left right : Operand) (a b : Expression)
+        → float_comparison operator ≡ some o
+        → Checker.is_float type ≡ true
+        → GivesScalar (read_as context locals own left) type a
+        → GivesFloat (read context locals right) b
         → Outcome readable
-            (Syntax.binary (meant_by o).0 (Ty.int (meant_by o).1) left right)
-            (single (kept_in o, computed o a b))
-    binary_so readable o left right a b (inl no_left) _ = inl (rw no_left refl)
-    binary_so readable o left right a b (inr one) (inl no_right) = inl (
-        rw no_right (ap run_action (nothing (read_as context locals (Ty.int (meant_by o).1) left))))
-    binary_so readable o left right a b (inr (one, is_one, holds_one, small_one, _, _))
-          (inr (two, is_two, holds_two, small_two, _, _)) =
+            (Syntax.binary operator own left right)
+            (single (a_bool, computed (compare_f64 o) a b))
+    compares_floats _ _ _ _ _ _ _ _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
+    compares_floats _ _ _ _ _ _ _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl no_right) =
+        inl (rw (is_one, no_right) refl)
+    compares_floats readable operator o own type left right a b same floats
+          (inr (one, is_one, is_left, _, plain)) (inr (two, is_two, is_right)) =
         let m = number_of a in
         let n = number_of b in
-        rw (is_one, is_two, has_operand_type o, is_strict o)
-          (computes o one two m n (integer_or_other (width_of o) one m holds_one)
-            (integer_or_other (width_of o) two n holds_two) small_one
-            (operates o m n small_one small_two))
+        let holds = Machine.holds_for_floats o (of_bits binary64 m) (of_bits binary64 n) in
+        let (asked, is_asked) =
+          subst
+            (λ found. elim found [
+              | some _ ↦ (asked : Asked) × (asked_by operator ≡ some asked)
+              | none ↦ Unit
+            ])
+            same (comparison_is_asked operator) in
+        gives_so readable (Syntax.binary operator own left right) a_bool
+          (computed (compare_f64 o) a b) (bool holds)
+          (rw (is_one, is_two,
+              Floats.compares operator o m n one two same (float_value type one m floats is_left)
+                is_right)
+            (ap run_action (plain_mode operator asked (bool holds) is_asked)))
+          refl (holds, refl, bit_so holds)
+          (tt, Code.plain_is_allowed code bytes window readable a plain)
+
+    asks_nan : (readable : ℕ → Bool) (own : Ty) (type : Scalar) (source : Operand) (it : Expression)
+        → Checker.is_float type ≡ true
+        → GivesScalar (read_as context locals own source) type it
+        → Outcome readable
+            (Syntax.unary Syntax.is_nan own source)
+            (single (a_bool, computed (compare_f64 nan_f64) it it))
+    asks_nan _ _ _ _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    asks_nan readable own type source it floats (inr (value, is_read, is_value, _, plain)) =
+        let n = number_of it in
+        let holds = Machine.holds_for_floats nan_f64 (of_bits binary64 n) (of_bits binary64 n) in
+        gives_so readable (Syntax.unary Syntax.is_nan own source) a_bool
+          (computed (compare_f64 nan_f64) it it) (bool holds)
+          (rw (is_read, Floats.asks_nan n value (float_value type value n floats is_value)) refl)
+          refl (holds, refl, bit_so holds)
+          (tt, Code.plain_is_allowed code bytes window readable it plain)
+
+    calculates_floats :
+        (readable : ℕ → Bool) (o : FloatOperation) (own : Ty) (left right : Operand)
+        (a b : Expression)
+        → GivesScalar (read_as context locals own left) a_maybe_nan a
+        → GivesFloat (read context locals right) b
+        → Outcome readable
+            (Syntax.binary (Floats.meant_by o) own left right)
+            (single (a_maybe_nan, calculated o a b))
+    calculates_floats _ _ _ _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
+    calculates_floats _ _ _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl no_right) =
+        inl (rw (is_one, no_right) refl)
+    calculates_floats _ o own left right a b (inr (_, is_one, is_value, _, _))
+          (inr (two, is_two, is_right)) =
+        let m = number_of a in
+        let n = number_of b in
+        inr (forget_nan binary64 (apply_f64 0 o m n % 2 ^ 64),
+          rw (is_one, is_two, is_value, Floats.calculates o m n two is_right, never_any o) refl,
+          (refl, refl), tt)
+      where
+        never_any :
+            (any_o : FloatOperation) → Operators.binary_mode (Floats.meant_by any_o) ≡ Syntax.strict
+        never_any add_f64 = refl
+        never_any sub_f64 = refl
+        never_any mul_f64 = refl
+        never_any div_f64 = refl
+
+    takes_root : (readable : ℕ → Bool) (own : Ty) (source : Operand) (it : Expression)
+        → GivesScalar (read_as context locals own source) a_maybe_nan it
+        → Outcome readable
+            (Syntax.unary (Syntax.sqrt Syntax.strict) own source)
+            (single (a_maybe_nan, root it))
+    takes_root _ _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    takes_root _ own source it (inr (_, is_read, is_value, _, _)) =
+        let n = number_of it in
+        inr (forget_nan binary64 (sqrt_bits 0 n % 2 ^ 64),
+          rw (is_read, is_value)
+            (ap (λ (found : Option Value). run_action (bind found (gives_in Syntax.strict)))
+              (Floats.takes_root n)),
+          (refl, refl), tt)
+
+    fuses : (readable : ℕ → Bool) (left right addend : Operand) (a b c : Expression)
+        → GivesScalar (read_as context locals (Ty.maybe_nan binary64) left) a_maybe_nan a
+        → GivesFloat (read context locals right) b
+        → GivesFloat (read context locals addend) c
+        → Outcome readable
+            (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend)
+            (single (a_maybe_nan, fused a b c))
+    fuses _ _ _ _ _ _ _ (inl no_left) _ _ = inl (rw no_left refl)
+    fuses _ _ _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl no_right) _ =
+        inl (rw (is_one, no_right) refl)
+    fuses _ _ _ _ _ _ _ (inr (_, is_one, _, _, _)) (inr (_, is_two, _)) (inl no_addend) =
+        inl (rw (is_one, is_two, no_addend) refl)
+    fuses _ _ _ _ a b c (inr (_, is_one, is_value, _, _)) (inr (two, is_two, is_right))
+          (inr (three, is_three, is_addend)) =
+        let m = number_of a in
+        let n = number_of b in
+        let k = number_of c in
+        inr (forget_nan binary64 (fma_bits 0 m n k % 2 ^ 64),
+          rw (is_one, is_two, is_three, is_value)
+            (ap (λ (found : Option Value). run_action (bind found (gives_in Syntax.strict)))
+              (Floats.fuses m n k two three is_right is_addend)),
+          (refl, refl), tt)
+
+    -- An operation on a float's sign, for either type of float.
+    signs_so :
+        (readable : ℕ → Bool) (operator : Syntax.UnaryOp) (own : Ty) (type : Scalar) (o : Logical)
+        (mask : ℕ) (source : Operand) (it : Expression)
+        → Checker.is_float type ≡ true
+        → Checker.sign_operation operator ≡ some (o, mask)
+        → GivesScalar (read_as context locals own source) type it
+        → Outcome readable
+            (Syntax.unary operator own source)
+            (single (type, computed (logical o b64) it (number mask)))
+    signs_so _ _ _ _ _ _ _ _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    signs_so readable operator own a_float o mask source it _ is_sign
+          (inr (_, is_read, is_value, small, plain)) =
+        let n = number_of it in
+        let (as_float, _, is_strict_too) = Floats.signs operator (o, mask) n is_sign small in
+        gives_so readable (Syntax.unary operator own source) a_float
+          (computed (logical o b64) it (number mask))
+          (float binary64 (Machine.combine o n mask % 2 ^ 64))
+          (rw (is_read, is_value)
+            (ap₂ (λ (found : Option Value) mode. run_action (bind found (gives_in mode))) as_float
+              is_strict_too))
+          refl refl (tt, Code.plain_is_allowed code bytes window readable it plain)
+    signs_so readable operator own a_maybe_nan o mask source it _ is_sign
+          (inr (_, is_read, is_value, small, plain)) =
+        let n = number_of it in
+        let (_, as_number, is_strict_too) = Floats.signs operator (o, mask) n is_sign small in
+        gives_so readable (Syntax.unary operator own source) a_maybe_nan
+          (computed (logical o b64) it (number mask))
+          (forget_nan binary64 (Machine.combine o n mask % 2 ^ 64))
+          (rw (is_read, is_value)
+            (ap₂ (λ (found : Option Value) mode. run_action (bind found (gives_in mode))) as_number
+              is_strict_too))
+          refl refl (tt, Code.plain_is_allowed code bytes window readable it plain)
+    signs_so _ _ _ (an_integer _) _ _ _ _ never _ _ = absurd (false≢true never)
+    signs_so _ _ _ a_bool _ _ _ _ never _ _ = absurd (false≢true never)
+    signs_so _ _ _ a_pointer _ _ _ _ never _ _ = absurd (false≢true never)
+
+    -- The same bits, for a value that MIR calls something else.
+    same_register_so :
+        (readable : ℕ → Bool) (value : Rvalue) (type : Scalar) (it : Expression) (result : Value)
+        → run_rvalue x86_64 value (evaluate context locals value) ≡ pure result
+        → Is IsPublic type result (number_of it)
+        → is_plain it ≡ true
+        → Outcome readable value (single (type, it))
+    same_register_so readable value type it result runs is_value plain =
+        gives_so readable value type it result runs
+          (Code.plain_is_certain code bytes window it plain) is_value
+          (Code.plain_is_allowed code bytes window readable it plain)
+
+    -- Between a `float` and its bits.
+    shows_bits : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read_as context locals (Ty.float binary64) source) a_float it
+        → Outcome readable
+            (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source)
+            (single (an_integer u64, it))
+    shows_bits _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    shows_bits readable source it (inr (_, is_read, is_value, small, plain)) =
+        let n = number_of it in
+        same_register_so readable (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source)
+          (an_integer u64) it (int u64 (pos n)) (rw (is_read, is_value) refl)
+          (pos n, refl, grind_qf only small, sym (mod-eq_of_lt small)) plain
+
+    has_bits : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read_as context locals (Ty.int u64) source) (an_integer u64) it
+        → Outcome readable
+            (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source)
+            (single (a_float, it))
+    has_bits _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    has_bits readable source it (inr (_, is_read, (negsuc _, _, never, _), _, _)) =
+        absurd (grind_qf only never)
+    has_bits readable source it (inr (_, is_read, (pos k, is_value, fine, it_is), _, plain)) =
+        let same : number_of it ≡ k = it_is ∙ mod-eq_of_lt (grind_qf only fine) in
+        same_register_so readable (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source) a_float
+          it (float binary64 k) (rw (is_read, is_value) refl) (ap (float binary64) (sym same)) plain
+
+    -- The cast that forgets a NaN's bits.
+    forgets : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read_as context locals (Ty.float binary64) source) a_float it
+        → Outcome readable
+            (Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64) source)
+            (single (a_maybe_nan, it))
+    forgets _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    forgets readable source it (inr (_, is_read, is_value, small, plain)) =
+        let n = number_of it in
+        same_register_so readable
+          (Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64) source)
+          a_maybe_nan it (forget_nan binary64 n)
+          (rw (is_read, is_value) (ap pure (Floats.forgets n small))) refl plain
+
+    -- MIR gives a float these bits, or it chooses a NaN's, and then it may choose these.
+    abbrev pub Chooses : (readable : ℕ → Bool) → Rvalue → Expression → Type 0
+    Chooses readable value it =
+        let run = run_rvalue x86_64 value (evaluate context locals value) in
+        let n = number_of it in
+        (run ≡ node fault)
+        ⊎ (((run ≡ pure (float binary64 n))
+              ⊎ ((next : ℕ → Tree.Tree (Op ⊕ Call) Value) × (run ≡ node (choose ω next))
+                  × (next n ≡ pure (float binary64 n))))
+            × (is_plain it ≡ true))
+
+    chooses_so : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read_as context locals (Ty.maybe_nan binary64) source) a_maybe_nan it
+        → Chooses readable (Syntax.choose_bits binary64 source) it
+    chooses_so _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    chooses_so readable source it (inr (_, is_read, is_value, small, plain)) =
+        let n = number_of it in
+        inr
+          (by_test (nan_bits binary64 n)
+              (λ is_nan. inr (λ choice. pure (float binary64 (some_nan binary64 choice)),
+                rw (is_read, is_value, is_nan) refl,
+                rw (nans_are_choices binary64 n (grind only small) is_nan) refl))
+              λ is_number. inl (rw (is_read, is_value, is_number) refl),
+            plain)
+
+    -- A float to an integer, within the type's range.
+    saturates_so :
+        (readable : ℕ → Bool) (from to : Ty) (type : Scalar) (other : IntTy) (source : Operand)
+        (it : Expression)
+        → Checker.is_float type ≡ true
+        → Resolves (an_integer other) to
+        → GivesScalar (read_as context locals from source) type it
+        → Outcome readable
+            (Syntax.saturating_cast from to source)
+            (single (an_integer other, saturated other (register_for (integer other)) it))
+    saturates_so _ _ _ _ _ _ _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    saturates_so readable from to type other source it floats (is_type, _)
+          (inr (value, is_read, is_value, _, _)) =
+        let n = number_of it in
+        let r = Floats.integer_of_float other n in
+        let size = Integers.size_for other in
+        let (made, fine) =
+          Floats.saturates other n value (float_value type value n floats is_value) in
+        gives_so readable (Syntax.saturating_cast from to source) (an_integer other)
+          (saturated other (register_for (integer other)) it) (int other r)
+          (rw (is_read, is_type)
+            (ap (λ found. run_action (bind found RattleDenotation.Context.gives)) made))
+          refl (r, refl, fine,
+            by_test (is_nan (of_bits binary64 n))
+              (λ a_nan. rw a_nan (
+                sym (
+                  ap (λ i. modulo i (2 ^ size)) (Floats.nan_is_zero other n a_nan)
+                  ∙ zero-mod (2 ^ size))))
+              λ a_number. rw a_number refl)
+          tt
 
     -- ## Loads
 
@@ -852,7 +1692,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
               ⊎ ((pointer : Pointer) × (with_place context locals place next ≡ next pointer type)
                   × (pointer.address ≡ number_of address + offset)
                   × IsPublic pointer.provenance
-                  × (number_of address < 2 ^ 64)))
+                  × (number_of address < 2 ^ 64)
+                  × (is_plain address ≡ true)))
 
     field_so : (type own : Concrete) (variant index more : ℕ)
         → Checker.field_at types environment type variant index ≡ some (more, own)
@@ -881,32 +1722,31 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → IsAt place address offset type
     locates (Syntax.deref source type) address offset own same =
         let (found, is_found, one) =
-          bind_found (Checker.read_scalar types environment places b64 source) _ same in
+          bind_found (Checker.read_scalar types environment places a_pointer source) _ same in
         let (actual, is_type, is_it) =
           bind_found (concrete (Checker.context types environment) type)
             (λ (it : Concrete). spot (found, 0, it)) one in
         subst (λ (it : Expression × ℕ × Concrete). IsAt (Syntax.deref source type) it.0 it.1 it.2)
           (some-injective {A = Expression × ℕ × Concrete} (found, 0, actual) (address, offset, own)
             is_it)
-          (λ _. refl, λ next. at_start next (scalar_so b64 source found is_found) is_type)
+          (λ _. refl, λ next. at_start next (scalar_so a_pointer source found is_found) is_type)
       where
         at_start :
             {found : Expression} {actual : Concrete} (next : Pointer → Concrete → Option Action)
-            → GivesScalar (read context locals source) b64 found
+            → GivesScalar (read context locals source) a_pointer found
             → concrete (Checker.context types environment) type ≡ some actual
             → (with_place context locals (Syntax.deref source type) next ≡ none)
               ⊎ ((pointer : Pointer) × (with_place context locals (Syntax.deref source type) next
                     ≡ next pointer actual)
                   × (pointer.address ≡ number_of found + 0)
                   × IsPublic pointer.provenance
-                  × (number_of found < 2 ^ 64))
+                  × (number_of found < 2 ^ 64)
+                  × (is_plain found ≡ true))
         at_start next (inl nothing_there) _ = inl (rw nothing_there refl)
-        at_start next (inr (_, is_read, inl is_number, _, _, _)) _ =
-            inl (rw (is_read, is_number) refl)
-        at_start next
-              (inr (_, is_read, inr (pointer, is_pointer, same_address, public), small, _, _))
+        at_start next (inr (_, is_read, (pointer, is_pointer, same_address, public), small, plain))
               is_type =
-            inr (pointer, rw (is_read, is_pointer, is_type) refl, omega same_address, public, small)
+            inr (pointer, rw (is_read, is_pointer, is_type) refl, omega same_address, public, small,
+              plain)
     locates (Syntax.field_of place variant index) address offset own same =
         let ((found, before, type), is_place, one) =
           bind_found (Checker.locate types environment places place) _ same in
@@ -928,9 +1768,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         further_in {before} {more} {type} {actual} (same_align, at_place) is_field = (same_align,
             λ next. elim (at_place (with_field context locals variant index next)) [
               | inl nothing_there ↦ inl nothing_there
-              | inr (pointer, goes, same_address, public, small) ↦ inr (offset_by pointer more,
-                  goes ∙ field_so type actual variant index more is_field next pointer,
-                  omega same_address, public, small)
+              | inr (pointer, goes, same_address, public, small, plain) ↦
+                  inr (offset_by pointer more,
+                    goes ∙ field_so type actual variant index more is_field next pointer,
+                    omega same_address, public, small, plain)
             ])
     locates (Syntax.element_of _ _) address offset own never =
         absurd (none-ne-some (address, offset, own) never)
@@ -939,60 +1780,176 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     locates (Syntax.unaligned _) address offset own never =
         absurd (none-ne-some (address, offset, own) never)
 
+    -- What MIR makes of loaded bytes is nothing, or a value that their number stands for.
+    abbrev pub Decodes : Scalar → (Bytes → Option Value) → Type 0
+    Decodes type decode =
+        (loaded : Bytes)
+        → let size = bytes_in (item_of type) in
+          ((m : ℕ) → read_digits size loaded ≡ some m → m < 2 ^ bits_in (item_of type))
+          → IsPublic (read_provenance size loaded)
+          → (decode loaded ≡ none)
+            ⊎ ((result : Value) × (m : ℕ) × (decode loaded ≡ some result)
+                × (read_digits size loaded ≡ some m)
+                × Is IsPublic type result (extended (item_of type) m))
+
     -- What an assignment does, if it loads.
-    abbrev pub Loads : Rvalue → Loadable → (address : Expression) (offset : ℕ) → Type 0
-    Loads value what address offset =
+    abbrev pub Loads : Rvalue → Scalar → (address : Expression) (offset : ℕ) → Type 0
+    Loads value type address offset =
         let run = run_rvalue x86_64 value (evaluate context locals value) in
-        let size = bytes_in (width_loaded what) in
+        let size = bytes_in (item_of type) in
         (run ≡ node fault)
-        ⊎ ((pointer : Pointer) × (run ≡ node (
-                op (inl (on_memory (load pointer size size)))
-                  λ loaded. or_fault (loaded_value what loaded)))
+        ⊎ ((pointer : Pointer) × (decode : Bytes → Option Value) × (run ≡ node
+                (op (inl (on_memory (load pointer size size))) λ loaded. or_fault (decode loaded)))
+            × Decodes type decode
             × (pointer.address ≡ number_of address + offset)
             × IsPublic pointer.provenance
-            × (is_number (width_loaded what) ≡ true))
+            × Fine type)
 
-    loads_scalar : (what : Loadable) (pointer : Pointer) (align : ℕ → ℕ)
-        → is_number (width_loaded what) ≡ true
-        → ((n : ℕ) → align n ≡ n)
-        → run_action (
-            with_layout context (type_loaded what) λ layout.
+    -- By the number in the bytes, if they have one.
+    by_digits : (type : Scalar) (decoded : Option Value) (loaded : Bytes) (made : ℕ → Option Value)
+        → decoded ≡ bind (read_digits (bytes_in (item_of type)) loaded) made
+        → ((m : ℕ)
+            → read_digits (bytes_in (item_of type)) loaded ≡ some m
+            → m < 2 ^ bits_in (item_of type))
+        → ((m : ℕ)
+            → m < 2 ^ bits_in (item_of type)
+            → (made m ≡ none)
+              ⊎ ((result : Value) × (made m ≡ some result)
+                  × Is IsPublic type result (extended (item_of type) m)))
+        → (decoded ≡ none)
+          ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
+              × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
+              × Is IsPublic type result (extended (item_of type) m))
+    by_digits type decoded loaded made same small each =
+        found (read_digits (bytes_in (item_of type)) loaded) refl
+      where
+        found : (it : Option ℕ)
+            → read_digits (bytes_in (item_of type)) loaded ≡ it
+            → (decoded ≡ none)
+              ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
+                  × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
+                  × Is IsPublic type result (extended (item_of type) m))
+        found none is_none = inl (same ∙ ap (λ it. bind it made) is_none)
+        found (some m) is_some =
+            let made_is : decoded ≡ made m = same ∙ ap (λ it. bind it made) is_some in
+            elim (each m (small m is_some)) [
+              | inl nothing_made ↦ inl (made_is ∙ nothing_made)
+              | inr (result, is_made, is_value) ↦
+                  inr (result, m, made_is ∙ is_made, is_some, is_value)
+            ]
+
+    abbrev LoadsScalar : (type : Concrete) → Scalar → Pointer → (align : ℕ → ℕ) → Type 0
+    LoadsScalar type found pointer align =
+        let size = bytes_in (item_of found) in
+        (decode : Bytes → Option Value) × (run_action (
+            with_layout context type λ layout.
               performs (on_memory (load pointer layout.size (align layout.align))) layout.decode)
-          ≡ node (
-              op
-                (inl (on_memory
-                    (load pointer (bytes_in (width_loaded what)) (bytes_in (width_loaded what)))))
-                λ loaded. or_fault (loaded_value what loaded))
-    loads_scalar a_u32 _ align _ same = rw (same 4) refl
-    loads_scalar a_u64 _ align _ same = rw (same 8) refl
-    loads_scalar any_pointer _ align _ same = rw (same 8) refl
-    loads_scalar not_null _ align _ same = rw (same 8) refl
-    loads_scalar a_float _ align _ same = rw (same 8) refl
-    loads_scalar number_or_nan _ align _ same = rw (same 8) refl
+          ≡ node (op (inl (on_memory (load pointer size size))) λ loaded. or_fault (decode loaded)))
+        × Decodes found decode
 
-    loads_so :
-        (place : Place) (what : Loadable) (address : Expression) (offset : ℕ) (type : Concrete)
-        → loadable type ≡ some what
+    loads_integer : (type : IntTy) (pointer : Pointer) (align : ℕ → ℕ)
+        → Integers.IsShort type
+        → ((n : ℕ) → align n ≡ n)
+        → LoadsScalar (scalar (Ty.int type)) (an_integer type) pointer align
+    loads_integer type pointer align short same =
+        (λ loaded.
+            bind (read_digits (bytes_in (integer type)) loaded)
+              λ m. some (int type (from_bits type m)),
+          rw (is_aligned type short, same (Value.width type / 8)) refl,
+          λ loaded small _.
+            by_digits (an_integer type) _ loaded (λ m. some (int type (from_bits type m))) refl
+              small
+              λ m less. inr (int type (from_bits type m), refl, (from_bits type m, refl,
+                fits-from_bits type m less, refl)))
+      where
+        is_aligned : (own : IntTy)
+            → Integers.IsShort own
+            → Target.int_align x86_64 (Value.width own / 8) ≡ Value.width own / 8
+        is_aligned u8 _ = refl
+        is_aligned u16 _ = refl
+        is_aligned u32 _ = refl
+        is_aligned u64 _ = refl
+        is_aligned i8 _ = refl
+        is_aligned i16 _ = refl
+        is_aligned i32 _ = refl
+        is_aligned i64 _ = refl
+        is_aligned u128 never = absurd (false≢true never)
+        is_aligned i128 never = absurd (false≢true never)
+
+    decodes_pointer : (lowest : ℕ)
+        → Decodes a_pointer λ loaded. bind (read_digits 8 loaded) λ n.
+          only_if
+            (leb lowest n)
+            (ptr (record { address = n; provenance = read_provenance 8 loaded }))
+    decodes_pointer lowest loaded small public =
+        let made : ℕ → Option Value = λ n.
+          only_if (leb lowest n)
+            (ptr (record { address = n; provenance = read_provenance 8 loaded })) in
+        by_digits a_pointer (bind (read_digits 8 loaded) made) loaded made refl small λ n less.
+          by_test (leb lowest n)
+            (λ above. inr (ptr (record { address = n; provenance = read_provenance 8 loaded }),
+              rw above refl, (_, refl, grind_qf only less, public)))
+            λ below. inl (rw below refl)
+
+    -- A scalar's layout.
+    loads_scalar : (type : Concrete) (found : Scalar) (pointer : Pointer) (align : ℕ → ℕ)
+        → scalar_of type ≡ some found
+        → ((n : ℕ) → align n ≡ n)
+        → LoadsScalar type found pointer align
+    loads_scalar (scalar (Ty.int type)) found pointer align is_scalar same =
+        let (short, is_it) =
+          only_if_found (leb (Value.width type) 64) (an_integer type) is_scalar in
+        subst (λ it. LoadsScalar (scalar (Ty.int type)) it pointer align) is_it
+          (loads_integer type pointer align short same)
+    loads_scalar (scalar Ty.bool) found pointer align is_scalar same =
+        subst (λ it. LoadsScalar (scalar Ty.bool) it pointer align)
+          (some-injective a_bool found is_scalar)
+          (λ loaded. bind (read_digits 1 loaded) λ m. only_if (ltb m 2) (bool (eqb m 1)),
+            rw (same 1) refl,
+            λ loaded small _.
+              by_digits a_bool _ loaded (λ m. only_if (ltb m 2) (bool (eqb m 1))) refl small
+                λ m _.
+                  by_test (ltb m 2)
+                    (λ less.
+                      inr (bool (eqb m 1), rw less refl, (eqb m 1, refl, grind_qf only less)))
+                    λ more. inl (rw more refl))
+    loads_scalar (scalar Ty.raw_pointer) found pointer align is_scalar same =
+        subst (λ it. LoadsScalar (scalar Ty.raw_pointer) it pointer align)
+          (some-injective a_pointer found is_scalar) (_, rw (same 8) refl, decodes_pointer 0)
+    loads_scalar (scalar Ty.non_null) found pointer align is_scalar same =
+        subst (λ it. LoadsScalar (scalar Ty.non_null) it pointer align)
+          (some-injective a_pointer found is_scalar) (_, rw (same 8) refl, decodes_pointer 1)
+    loads_scalar (scalar (Ty.float binary64)) found pointer align is_scalar same =
+        subst (λ it. LoadsScalar (scalar (Ty.float binary64)) it pointer align)
+          (some-injective a_float found is_scalar)
+          (λ loaded. bind (read_digits 8 loaded) λ m. some (float binary64 m), rw (same 8) refl,
+            λ loaded small _.
+              by_digits a_float _ loaded (λ m. some (float binary64 m)) refl small
+                λ m _. inr (float binary64 m, refl, refl))
+    loads_scalar (scalar (Ty.maybe_nan binary64)) found pointer align is_scalar same =
+        subst (λ it. LoadsScalar (scalar (Ty.maybe_nan binary64)) it pointer align)
+          (some-injective a_maybe_nan found is_scalar)
+          (λ loaded. bind (read_digits 8 loaded) λ m. some (forget_nan binary64 m),
+            rw (same 8) refl,
+            λ loaded small _.
+              by_digits a_maybe_nan _ loaded (λ m. some (forget_nan binary64 m)) refl small
+                λ m _. inr (forget_nan binary64 m, refl, refl))
+    loads_scalar _ found _ _ never _ = absurd (none-ne-some found never)
+
+    loads_so : (place : Place) (what : Scalar) (address : Expression) (offset : ℕ) (type : Concrete)
+        → scalar_of type ≡ some what
         → IsAt place address offset type
         → Loads (Syntax.load place) what address offset
     loads_so place what address offset type is_scalar (same_align, at_place) =
-        let (is_type, a_number) = is_loadable type what is_scalar in
         elim (at_place λ pointer own. with_layout context own λ layout.
           performs (on_memory (load pointer layout.size (needed_align place layout.align)))
             layout.decode) [
               | inl nothing_there ↦ inl (rw nothing_there refl)
-              | inr (pointer, goes, same_address, public, _) ↦ inr (pointer,
-                  ap run_action goes
-                    ∙ ap
-                        (λ own. run_action (
-                          with_layout context own λ layout.
-                            performs
-                              (on_memory
-                                (load pointer layout.size (needed_align place layout.align)))
-                              layout.decode))
-                        is_type
-                    ∙ loads_scalar what pointer (needed_align place) a_number same_align,
-                  same_address, public, a_number)
+              | inr (pointer, goes, same_address, public, _, _) ↦
+                  let (decode, runs, decodes) =
+                    loads_scalar type what pointer (needed_align place) is_scalar same_align in
+                  inr (pointer, decode, ap run_action goes ∙ runs, decodes, same_address, public,
+                    is_fine type what is_scalar)
             ]
 
     -- The address of all of what a pointer points to.
@@ -1000,331 +1957,93 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → IsAt place address 0 type
         → Outcome readable
             (Syntax.address_of place)
-            (single (b64, computed add_u64 address (number 0)))
+            (single (a_pointer, computed (arithmetic add u64) address (number 0)))
     addresses readable place address type (_, at_place) =
         elim (at_place λ pointer _. RattleDenotation.Context.gives (ptr pointer)) [
           | inl nothing_there ↦ inl (rw nothing_there refl)
-          | inr (pointer, goes, same_address, public, small) ↦ inr (ptr pointer, ap run_action goes,
-              inr (pointer, refl, omega (same_address, small), public), tt)
+          | inr (pointer, goes, same_address, public, small, plain) ↦
+              gives_so readable (Syntax.address_of place) a_pointer
+                (computed (arithmetic add u64) address (number 0)) (ptr pointer)
+                (ap run_action goes) refl
+                (pointer, refl, plus_zero (number_of address) small ∙ omega same_address, public)
+                (tt, Code.plain_is_allowed code bytes window readable address plain)
         ]
-
-    -- ## Floats
-
-    -- Only a value that is a `maybe_nan` has that type, and only one that is a `float` has the other.
-    is_number_or_nan : (n : ℕ)
-        → n < 2 ^ 64
-        → has_type context (forget_nan binary64 n) (Ty.maybe_nan binary64) ≡ true
-    is_number_or_nan n small =
-        by_test (nan_bits binary64 n) (λ is_nan. rw is_nan refl)
-          λ is_number. rw (is_number, is_number, pattern) refl
       where
-        pattern : ltb n (2 ^ 64) ≡ true
-        pattern = grind only small
+        plus_zero : (m : ℕ) → m < 2 ^ 64 → apply (arithmetic add u64) m 0 % 2 ^ 64 ≡ m
+        plus_zero m small = grind_qf only small
 
-    is_float : (n : ℕ) → n < 2 ^ 64 → has_type context (float binary64 n) (Ty.float binary64) ≡ true
-    is_float n small = grind_qf only small
+    -- ## A pointer's address
 
-    calculates :
-        (readable : ℕ → Bool) (o : FloatOperation) (left right : Operand) (a b : Expression)
-        → GivesScalar (read context locals left) f64 a
-        → GivesScalar (read context locals right) f64 b
+    address_as_number : (readable : ℕ → Bool) (source : Operand) (it : Expression)
+        → GivesScalar (read context locals source) a_pointer it
+        → Outcome readable (Syntax.intrinsic Syntax.addr [ source ]) (single (an_integer u64, it))
+    address_as_number _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
+    address_as_number readable source it
+          (inr (_, is_read, (pointer, is_pointer, same, _), small, plain)) =
+        let less : pointer.address < 2 ^ 64 = subst (λ m. m < 2 ^ 64) same small in
+        same_register_so readable (Syntax.intrinsic Syntax.addr [ source ]) (an_integer u64) it
+          (int u64 (pos pointer.address)) (rw (is_read, is_pointer) refl)
+          (pos pointer.address, refl, grind_qf only less, same ∙ sym (mod-eq_of_lt less)) plain
+
+    -- The other way, the new pointer is into the block of one that is given.
+    number_as_address :
+        (readable : ℕ → Bool) (given_pointer source : Operand) (first it : Expression)
+        → GivesScalar (read context locals given_pointer) a_pointer first
+        → GivesScalar (read context locals source) (an_integer u64) it
         → Outcome readable
-            (Syntax.binary (Floats.meant_by o) (Ty.maybe_nan binary64) left right)
-            (single (f64, calculated o a b))
-    calculates _ o left _ _ _ (inl no_left) _ = inl (rw no_left refl)
-    calculates _ o left _ _ _ (inr (_, is_one, inl no_type, _, _, _)) _ =
-        inl (rw (is_one, no_type) refl)
-    calculates _ o left _ _ _ (inr (_, is_one, inr is_value, _, _, _)) (inl no_right) = inl (
-        rw no_right (ap run_action (nothing (read_as context locals (Ty.maybe_nan binary64) left))))
-    calculates _ o left right a b (inr (_, is_one, inr is_value, small, _, _))
-          (inr (two, is_two, is_right, _, _, _)) =
-        let m = number_of a in
-        let n = number_of b in
-        inr (forget_nan binary64 (apply_f64 0 o m n % 2 ^ 64),
-          rw (is_one, is_two, is_value, is_number_or_nan m small,
-              Floats.calculates o m n two is_right, never_any o)
-            refl,
-          (refl, refl), tt)
-      where
-        never_any :
-            (any_o : FloatOperation) → Operators.binary_mode (Floats.meant_by any_o) ≡ Syntax.strict
-        never_any add_f64 = refl
-        never_any sub_f64 = refl
-        never_any mul_f64 = refl
-        never_any div_f64 = refl
-
-    takes_root : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) f64 it
-        → Outcome readable
-            (Syntax.unary (Syntax.sqrt Syntax.strict) (Ty.maybe_nan binary64) source)
-            (single (f64, root it))
-    takes_root _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    takes_root _ _ _ (inr (_, is_read, inl no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-    takes_root _ source it (inr (_, is_read, inr is_value, small, _, _)) =
-        let n = number_of it in
-        inr (forget_nan binary64 (sqrt_bits 0 n % 2 ^ 64),
-          rw (is_read, is_value, is_number_or_nan n small)
-            (ap (λ (found : Option Value). run_action (bind found (gives_in Syntax.strict)))
-              (Floats.takes_root n)),
-          (refl, refl), tt)
-
-    fuses : (readable : ℕ → Bool) (left right addend : Operand) (a b c : Expression)
-        → GivesScalar (read context locals left) f64 a
-        → GivesScalar (read context locals right) f64 b
-        → GivesScalar (read context locals addend) f64 c
-        → Outcome readable
-            (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend)
-            (single (f64, fused a b c))
-    fuses _ _ _ _ _ _ _ (inl no_left) _ _ = inl (rw no_left refl)
-    fuses _ _ _ _ _ _ _ (inr (_, is_one, inl no_type, _, _, _)) _ _ =
-        inl (rw (is_one, no_type) refl)
-    fuses _ _ _ _ _ _ _ (inr (_, is_one, inr is_value, small, _, _)) (inl no_right) _ =
-        inl (rw (is_one, is_value, is_number_or_nan _ small, no_right) refl)
-    fuses _ _ _ _ _ _ _ (inr (_, is_one, inr is_value, small, _, _)) (inr (_, is_two, _, _, _, _))
-          (inl no_addend) =
-        inl (rw (is_one, is_value, is_number_or_nan _ small, is_two, no_addend) refl)
-    fuses _ _ _ _ a b c (inr (_, is_one, inr is_value, small, _, _))
-          (inr (two, is_two, is_right, _, _, _)) (inr (three, is_three, is_addend, _, _, _)) =
-        let m = number_of a in
-        let n = number_of b in
-        let k = number_of c in
-        inr (forget_nan binary64 (fma_bits 0 m n k % 2 ^ 64),
-          rw (is_one, is_two, is_three, is_value, is_number_or_nan m small)
-            (ap (λ (found : Option Value). run_action (bind found (gives_in Syntax.strict)))
-              (Floats.fuses m n k two three is_right is_addend)),
-          (refl, refl), tt)
-
-    -- An operation on a float's sign, for either type of float.
-    signs_so :
-        (readable : ℕ → Bool) (operator : Syntax.UnaryOp) (type : Ty) (o : BitOperation) (mask : ℕ)
-        (source : Operand) (it : Expression)
-        → Checker.has_sign type ≡ true
-        → Checker.sign_operation operator ≡ some (o, mask)
-        → GivesScalar (read context locals source) f64 it
-        → Outcome readable (Syntax.unary operator type source) (single (f64, masked o it mask))
-    signs_so readable operator (Ty.float binary64) o mask source it _ is_sign given = by_value given
-      where
-        by_value :
-            GivesScalar (read context locals source) f64 it
-            → Outcome readable
-                (Syntax.unary operator (Ty.float binary64) source)
-                (single (f64, masked o it mask))
-        by_value (inl nothing_there) = inl (rw nothing_there refl)
-        by_value (inr (_, is_read, inr no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-        by_value (inr (_, is_read, inl is_value, small, _, _)) =
-            let n = number_of it in
-            let (as_float, _, is_strict_too) = Floats.signs operator (o, mask) n is_sign small in
-            inr (float binary64 (apply_constant o n mask % 2 ^ 64),
-              rw (is_read, is_value, is_float n small)
-                (ap₂ (λ (found : Option Value) mode. run_action (bind found (gives_in mode)))
-                  as_float is_strict_too),
-              inl refl, tt)
-    signs_so readable operator (Ty.maybe_nan binary64) o mask source it _ is_sign given =
-        by_value given
-      where
-        by_value :
-            GivesScalar (read context locals source) f64 it
-            → Outcome readable
-                (Syntax.unary operator (Ty.maybe_nan binary64) source)
-                (single (f64, masked o it mask))
-        by_value (inl nothing_there) = inl (rw nothing_there refl)
-        by_value (inr (_, is_read, inl no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-        by_value (inr (_, is_read, inr is_value, small, _, _)) =
-            let n = number_of it in
-            let (_, as_number, is_strict_too) = Floats.signs operator (o, mask) n is_sign small in
-            inr (forget_nan binary64 (apply_constant o n mask % 2 ^ 64),
-              rw (is_read, is_value, is_number_or_nan n small)
-                (ap₂ (λ (found : Option Value) mode. run_action (bind found (gives_in mode)))
-                  as_number is_strict_too),
-              inr refl, tt)
-    signs_so _ _ _ _ _ _ _ never _ _ = absurd (false≢true never)
-
-    -- Between a `float` and its bits.
-    shows_bits : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) f64 it
-        → Outcome readable
-            (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source)
-            (single (b64, it))
-    shows_bits _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    shows_bits _ _ _ (inr (_, is_read, inr no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-    shows_bits readable source it (inr (_, is_read, inl is_value, small, total, exact)) =
-        let n = number_of it in
-        inr (int u64 (pos n), rw (is_read, is_value, is_float n small) refl,
-          shows IsPublic code bytes window (is_exact it) b64 (int u64 (pos n)) n exact (inl refl),
-          Code.total_is_allowed code bytes window readable it total)
-
-    has_bits : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) b64 it
-        → Outcome readable
-            (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source)
-            (single (f64, it))
-    has_bits _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    has_bits _ _ _ (inr (_, is_read, inr (_, is_pointer, _, _), _, _, _)) =
-        inl (rw (is_read, is_pointer) refl)
-    has_bits readable source it (inr (_, is_read, inl is_value, small, total, exact)) =
-        let n = number_of it in
-        inr (float binary64 n, rw (is_read, is_value, typed b64 n small) refl,
-          shows IsPublic code bytes window (is_exact it) f64 (float binary64 n) n exact (inl refl),
-          Code.total_is_allowed code bytes window readable it total)
-
-    -- The cast that forgets a NaN's bits.
-    forgets : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) f64 it
-        → Outcome readable
-            (Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64) source)
-            (single (f64, it))
-    forgets _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    forgets _ _ _ (inr (_, is_read, inr no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-    forgets readable source it (inr (_, is_read, inl is_value, small, total, exact)) =
-        let n = number_of it in
-        inr (forget_nan binary64 n,
-          rw (is_read, is_value, is_float n small) (ap pure (Floats.forgets n small)),
-          shows IsPublic code bytes window (is_exact it) f64 (forget_nan binary64 n) n exact
-            (inr refl),
-          Code.total_is_allowed code bytes window readable it total)
-
-    -- MIR gives a float these bits, or it chooses a NaN's, and then it may choose these.
-    abbrev pub Chooses : (readable : ℕ → Bool) → Rvalue → Expression → Type 0
-    Chooses readable value it =
-        let run = run_rvalue x86_64 value (evaluate context locals value) in
-        let n = number_of it in
-        (run ≡ node fault)
-        ⊎ (((run ≡ pure (float binary64 n))
-              ⊎ ((next : ℕ → Tree.Tree (Op ⊕ Call) Value) × (run ≡ node (choose ω next))
-                  × (next n ≡ pure (float binary64 n))))
-            × (is_exact it ≡ true)
-            × Code.Allowed code bytes window readable it)
-
-    chooses_so : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) f64 it
-        → Chooses readable (Syntax.choose_bits binary64 source) it
-    chooses_so _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    chooses_so _ _ _ (inr (_, is_read, inl no_type, _, _, _)) = inl (rw (is_read, no_type) refl)
-    chooses_so readable source it (inr (_, is_read, inr is_value, small, total, exact)) =
-        let n = number_of it in
-        inr
-          (by_test (nan_bits binary64 n)
-              (λ is_nan. inr (λ choice. pure (float binary64 (some_nan binary64 choice)),
-                rw (is_read, is_value, is_number_or_nan n small, is_nan) refl,
-                rw (nans_are_choices binary64 n (grind only small) is_nan) refl))
-              λ is_number. inl (rw (is_read, is_value, is_number_or_nan n small, is_number) refl),
-            exact, Code.total_is_allowed code bytes window readable it total)
+            (Syntax.intrinsic Syntax.with_addr [ given_pointer, source ])
+            (single (a_pointer, it))
+    number_as_address _ _ _ _ _ (inl no_pointer) _ = inl (rw no_pointer refl)
+    number_as_address _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl no_number) =
+        inl (rw (is_one, no_number) refl)
+    number_as_address _ _ _ _ _ _ (inr (_, _, (negsuc _, _, never, _), _, _)) =
+        absurd (grind_qf only never)
+    number_as_address readable given_pointer source first it
+          (inr (_, is_one, (pointer, is_pointer, _, public), _, _))
+          (inr (_, is_two, (pos k, is_number, fine, it_is), _, plain)) =
+        same_register_so readable (Syntax.intrinsic Syntax.with_addr [ given_pointer, source ])
+          a_pointer it (ptr (record pointer { address = k }))
+          (rw (is_one, is_two, is_pointer, is_number) refl)
+          (record pointer { address = k }, refl, it_is ∙ mod-eq_of_lt (grind_qf only fine), public)
+          plain
 
     -- ## Any assignment
 
     abbrev pub Does : (readable : ℕ → Bool) → Rvalue → Goal → Type 0
     Does readable value (gives tree) = Outcome readable value tree
-    Does _ value (loads what address offset) = Loads value what address offset
+    Does _ value (loads type address offset) = Loads value type address offset
     Does readable value (chooses it) = Chooses readable value it
+
+    given_goal : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
+        → GivesGoal readable value goal
+        → Does readable value goal
+    given_goal _ _ (gives _) does = does
+    given_goal _ _ (loads _ _ _) never = absurd never
+    given_goal _ _ (chooses _) never = absurd never
 
     abbrev Plain : Rvalue → Type 0
     Plain value = (to : Local) → is_some (late_method (Syntax.assign to value)) ≡ false
 
-    find_so : (list : List Operation) (wanted : Syntax.BinaryOp × IntTy) (o : Operation)
-        → Checker.find_operation list wanted ≡ some o
-        → meant_by o ≡ wanted
-    find_so [] _ o never = absurd (none-ne-some o never)
-    find_so (first ∷ rest) wanted o same =
-        by_test (Checker.same_by Checker.compare_operators (meant_by first) wanted)
-          (λ here.
-            ap meant_by (sym (some-injective first o (rw here at same)))
-            ∙ same_is Checker.compare_operators (meant_by first) wanted here)
-          λ later. find_so rest wanted o (rw later at same)
+    -- A goal that is one expression.
+    one_goal :
+        (readable : ℕ → Bool) (value : Rvalue) (goal : Goal) (type : Scalar) (it : Expression)
+        → Checker.gives_one types environment places type it ≡ some goal
+        → Outcome readable value (single (type, it))
+        → Does readable value goal
+    one_goal readable value goal type it same outcome =
+        subst (Does readable value) (some-injective (gives (single (type, it))) goal same) outcome
 
-    -- A `usize` is a `u64` here.
-    binary_type :
-        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (type : Ty) (own : IntTy)
-        (left right : Operand) (tree : Tree Sized)
-        → integer_of type ≡ some own
-        → Outcome readable (Syntax.binary operator (Ty.int own) left right) tree
-        → Outcome readable (Syntax.binary operator type left right) tree
-    binary_type readable operator (Ty.int one) own left right tree same outcome =
-        subst⁻¹ (λ it. Outcome readable (Syntax.binary operator (Ty.int it) left right) tree)
-          (some-injective one own same) outcome
-    binary_type readable operator Ty.usize own left right tree same outcome =
-        subst⁻¹ (λ it. Outcome readable (Syntax.binary operator (Ty.int it) left right) tree)
-          (some-injective u64 own same) outcome
-    binary_type _ _ _ own _ _ _ never _ = absurd (none-ne-some own never)
+    root_is : (operator : Syntax.UnaryOp)
+        → Checker.is_root operator ≡ true
+        → operator ≡ Syntax.sqrt Syntax.strict
+    root_is (Syntax.sqrt Syntax.strict) _ = refl
+    root_is _ never = absurd (false≢true never)
 
-    cast_type :
-        (readable : ℕ → Bool) (from to : Ty) (own other : IntTy) (source : Operand)
-        (tree : Tree Sized)
-        → integer_of from ≡ some own
-        → integer_of to ≡ some other
-        → Outcome readable (Syntax.cast (Ty.int own) (Ty.int other) source) tree
-        → Outcome readable (Syntax.cast from to source) tree
-    cast_type readable from to own other source tree is_from is_to outcome =
-        by_from from is_from (by_to to is_to outcome)
-      where
-        by_to : (it : Ty)
-            → integer_of it ≡ some other
-            → Outcome readable (Syntax.cast (Ty.int own) (Ty.int other) source) tree
-            → Outcome readable (Syntax.cast (Ty.int own) it source) tree
-        by_to (Ty.int one) same done =
-            subst⁻¹
-              (λ any_type.
-                Outcome readable (Syntax.cast (Ty.int own) (Ty.int any_type) source) tree)
-              (some-injective one other same) done
-        by_to Ty.usize same done =
-            subst⁻¹
-              (λ any_type.
-                Outcome readable (Syntax.cast (Ty.int own) (Ty.int any_type) source) tree)
-              (some-injective u64 other same) done
-        by_to _ never _ = absurd (none-ne-some other never)
-
-        by_from : (it : Ty)
-            → integer_of it ≡ some own
-            → Outcome readable (Syntax.cast (Ty.int own) to source) tree
-            → Outcome readable (Syntax.cast it to source) tree
-        by_from (Ty.int one) same done =
-            subst⁻¹ (λ any_type. Outcome readable (Syntax.cast (Ty.int any_type) to source) tree)
-              (some-injective one own same) done
-        by_from Ty.usize same done =
-            subst⁻¹ (λ any_type. Outcome readable (Syntax.cast (Ty.int any_type) to source) tree)
-              (some-injective u64 own same) done
-        by_from _ never _ = absurd (none-ne-some own never)
-
-    widens : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) b32 it
-        → Outcome readable (Syntax.cast (Ty.int u32) (Ty.int u64) source) (single (b64, it))
-    widens _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    widens readable source it (inr (_, is_read, inr (_, is_bool, _), _, _, _)) =
-        inl (rw (is_read, is_bool) refl)
-    widens readable source it (inr (_, is_read, inl is_number, small, total, exact)) =
-        let n = number_of it in
-        inr (int u64 (pos n), rw (is_read, is_number, typed b32 n small) (grind_qf only small),
-          shows IsPublic code bytes window (is_exact it) b64 (int u64 (pos n)) n exact (inl refl),
-          Code.total_is_allowed code bytes window readable it total)
-
-    stays : (readable : ℕ → Bool) (source : Operand) (it : Expression)
-        → GivesScalar (read context locals source) b64 it
-        → Outcome readable (Syntax.cast (Ty.int u64) (Ty.int u64) source) (single (b64, it))
-    stays _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    stays readable source it (inr (_, is_read, inl is_number, small, total, exact)) =
-        let n = number_of it in
-        inr (int u64 (pos n), rw (is_read, is_number, typed b64 n small) (grind_qf only small),
-          shows IsPublic code bytes window (is_exact it) b64 (int u64 (pos n)) n exact (inl refl),
-          Code.total_is_allowed code bytes window readable it total)
-    stays _ _ _ (inr (_, is_read, inr (_, is_pointer, _, _), _, _, _)) =
-        inl (rw (is_read, is_pointer) refl)
-
-    casts : (readable : ℕ → Bool) (from to : IntTy) (source : Operand) (goal : Goal)
-        → Checker.cast_of types environment places from to source ≡ some goal
-        → (tree : Tree Sized) × (gives tree ≡ goal)
-          × Outcome readable (Syntax.cast (Ty.int from) (Ty.int to) source) tree
-    casts readable u32 u64 source goal same =
-        let (it, is_read, is_goal) =
-          bind_found (Checker.read_scalar types environment places b32 source)
-            (λ it. some (gives (single (b64, it)))) same in
-        (single (b64, it), some-injective (gives (single (b64, it))) goal is_goal,
-          widens readable source it (scalar_so b32 source it is_read))
-    casts readable u64 u64 source goal same =
-        let (it, is_read, is_goal) =
-          bind_found (Checker.read_scalar types environment places b64 source)
-            (λ it. some (gives (single (b64, it)))) same in
-        (single (b64, it), some-injective (gives (single (b64, it))) goal is_goal,
-          stays readable source it (scalar_so b64 source it is_read))
-    casts _ _ _ _ goal never = absurd (none-ne-some goal never)
+    nan_is : (operator : Syntax.UnaryOp)
+        → Checker.asks_for_nan operator ≡ true
+        → operator ≡ Syntax.is_nan
+    nan_is Syntax.is_nan _ = refl
+    nan_is _ never = absurd (false≢true never)
 
     float_operation_so : (operator : Syntax.BinaryOp) (o : FloatOperation)
         → float_operation operator ≡ some o
@@ -1340,92 +2059,163 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     float_operation_so _ o never = absurd (none-ne-some o never)
 
     float_binaries :
-        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (left right : Operand) (goal : Goal)
-        → Checker.float_binary types environment places operator left right ≡ some goal
-        → Does readable (Syntax.binary operator (Ty.maybe_nan binary64) left right) goal
-    float_binaries readable operator left right goal same =
-        let (o, is_found, one) = bind_found (float_operation operator) _ same in
-        let (a, is_left, two) =
-          bind_found (Checker.read_scalar types environment places f64 left) _ one in
-        let (b, is_right, is_goal) =
-          bind_found (Checker.read_scalar types environment places f64 right)
-            (λ (it : Expression). some (gives (single (f64, calculated o a it)))) two in
-        subst (Does readable (Syntax.binary operator (Ty.maybe_nan binary64) left right))
-          (some-injective (gives (single (f64, calculated o a b))) goal is_goal)
-          (subst
-            (λ wanted.
-              Outcome readable (Syntax.binary wanted (Ty.maybe_nan binary64) left right)
-                (single (f64, calculated o a b)))
-            (float_operation_so operator o is_found)
-            (calculates readable o left right a b (scalar_so f64 left a is_left)
-              (scalar_so f64 right b is_right)))
+        (readable : ℕ → Bool) (own : Ty) (type : Scalar) (operator : Syntax.BinaryOp)
+        (left right : Operand) (goal : Goal)
+        → Checker.is_float type ≡ true
+        → Checker.float_binary types environment places type operator left right ≡ some goal
+        → Does readable (Syntax.binary operator own left right) goal
+    float_binaries readable own type operator left right goal floats same =
+        let (a, is_a, one) =
+          bind_found (Checker.read_scalar types environment places type left) _ same in
+        let (b, is_b, two) = bind_found (Checker.read_float types environment places right) _ one in
+        by_operator a b (typed_so own type left a is_a) (float_so right b is_b)
+          (float_comparison operator) refl two
+      where
+        by_operator : (a b : Expression)
+            → GivesScalar (read_as context locals own left) type a
+            → GivesFloat (read context locals right) b
+            → (found : Option FloatComparison) → float_comparison operator ≡ found
+            → (elim found [
+              | some o ↦
+                  Checker.gives_one types environment places a_bool (computed (compare_f64 o) a b)
+              | none ↦ bind (only_if (same_scalar type a_maybe_nan) tt) λ _.
+                  bind
+                    (float_operation operator)
+                    λ o. Checker.gives_one types environment places a_maybe_nan (calculated o a b)
+            ])
+              ≡ some goal
+            → Does readable (Syntax.binary operator own left right) goal
+        by_operator a b is_left is_right (some o) is_o is_goal =
+            one_goal readable (Syntax.binary operator own left right) goal a_bool
+              (computed (compare_f64 o) a b) is_goal
+              (compares_floats readable operator o own type left right a b is_o floats is_left
+                is_right)
+        by_operator a b is_left is_right none _ rest =
+            let (_, is_first, more) =
+              bind_found (only_if (same_scalar type a_maybe_nan) tt) _ rest in
+            let (alike, _) = only_if_found (same_scalar type a_maybe_nan) tt is_first in
+            let (o, is_o, is_goal) =
+              bind_found (float_operation operator)
+                (λ o. Checker.gives_one types environment places a_maybe_nan (calculated o a b))
+                more in
+            one_goal readable (Syntax.binary operator own left right) goal a_maybe_nan
+              (calculated o a b) is_goal
+              (subst
+                (λ wanted.
+                  Outcome readable (Syntax.binary wanted own left right)
+                    (single (a_maybe_nan, calculated o a b)))
+                (float_operation_so operator o is_o)
+                (calculates_floats readable o own left right a b
+                  (subst (λ it. GivesScalar (read_as context locals own left) it a)
+                    (same_is compare_scalars type a_maybe_nan alike) is_left)
+                  is_right))
 
-    integer_binaries :
-        (readable : ℕ → Bool) (operator : Syntax.BinaryOp) (type : Ty) (left right : Operand)
-        (goal : Goal)
-        → Checker.integer_binary types environment places operator type left right ≡ some goal
-        → Does readable (Syntax.binary operator type left right) goal
-    integer_binaries readable operator type left right goal same =
-        let (own, is_type, one) = bind_found (integer_of type) _ same in
-        let (o, is_found, two) =
-          bind_found (Checker.find_operation Checker.operations (operator, own)) _ one in
-        let (a, is_left, three) =
-          bind_found (Checker.read_scalar types environment places (width_of o) left) _ two in
-        let (b, is_right, is_goal) =
-          bind_found (Checker.read_scalar types environment places (width_of o) right)
-            (λ (it : Expression). some (gives (single (kept_in o, computed o a it)))) three in
-        let tree = single (kept_in o, computed o a b) in
-        subst (Does readable (Syntax.binary operator type left right))
-          (some-injective (gives tree) goal is_goal)
-          (binary_type readable operator type own left right tree is_type (
-            subst
-              (λ (wanted : Syntax.BinaryOp × IntTy).
-                Outcome readable (Syntax.binary wanted.0 (Ty.int wanted.1) left right) tree)
-              (find_so Checker.operations (operator, own) o is_found)
-              (binary_so readable o left right a b (scalar_so (width_of o) left a is_left)
-                (scalar_so (width_of o) right b is_right))))
+    float_unaries :
+        (readable : ℕ → Bool) (own : Ty) (type : Scalar) (operator : Syntax.UnaryOp)
+        (source : Operand) (goal : Goal)
+        → Checker.is_float type ≡ true
+        → Checker.float_unary types environment places type operator source ≡ some goal
+        → Does readable (Syntax.unary operator own source) goal
+    float_unaries readable own type operator source goal floats same =
+        let (it, is_it, one) =
+          bind_found (Checker.read_scalar types environment places type source) _ same in
+        let is_value = typed_so own type source it is_it in
+        by_test (Checker.asks_for_nan operator)
+          (λ asks.
+            subst⁻¹ (λ any_operator. Does readable (Syntax.unary any_operator own source) goal)
+              (nan_is operator asks)
+              (one_goal readable (Syntax.unary Syntax.is_nan own source) goal a_bool
+                (computed (compare_f64 nan_f64) it it) (rw asks at one)
+                (asks_nan readable own type source it floats is_value)))
+          λ others.
+            by_test (Checker.is_root operator)
+              (λ roots.
+                let (_, is_first, is_goal) =
+                  bind_found (only_if (same_scalar type a_maybe_nan) tt)
+                    (λ _. Checker.gives_one types environment places a_maybe_nan (root it))
+                    (rw (others, roots) at one) in
+                let (alike, _) = only_if_found (same_scalar type a_maybe_nan) tt is_first in
+                subst⁻¹ (λ any_operator. Does readable (Syntax.unary any_operator own source) goal)
+                  (root_is operator roots)
+                  (one_goal readable (Syntax.unary (Syntax.sqrt Syntax.strict) own source) goal
+                    a_maybe_nan (root it) is_goal
+                    (takes_root readable own source it (
+                      subst (λ any. GivesScalar (read_as context locals own source) any it)
+                        (same_is compare_scalars type a_maybe_nan alike) is_value))))
+              λ no_root.
+                let ((o, mask), is_sign, is_goal) =
+                  bind_found (Checker.sign_operation operator)
+                    (λ (pair : Logical × ℕ).
+                      Checker.gives_one types environment places type
+                        (computed (logical pair.0 b64) it (number pair.1)))
+                    (rw (others, no_root) at one) in
+                one_goal readable (Syntax.unary operator own source) goal type
+                  (computed (logical o b64) it (number mask)) is_goal
+                  (signs_so readable operator own type o mask source it floats is_sign is_value)
 
-    root_is : (operator : Syntax.UnaryOp)
-        → Checker.is_root operator ≡ true
-        → operator ≡ Syntax.sqrt Syntax.strict
-    root_is (Syntax.sqrt Syntax.strict) _ = refl
-    root_is _ never = absurd (false≢true never)
+    binaries :
+        (readable : ℕ → Bool) (own : Ty) (type : Scalar) (operator : Syntax.BinaryOp)
+        (left right : Operand) (goal : Goal)
+        → Resolves type own
+        → Checker.binary_of types environment places (some type) operator left right ≡ some goal
+        → Does readable (Syntax.binary operator own left right) goal
+    binaries readable own (an_integer type) operator left right goal (_, short) same =
+        let (tree, is_goal, outcome) =
+          integer_binaries readable own type operator left right goal short same in
+        subst (Does readable (Syntax.binary operator own left right)) is_goal outcome
+    binaries readable own a_float operator left right goal _ same =
+        float_binaries readable own a_float operator left right goal refl same
+    binaries readable own a_maybe_nan operator left right goal _ same =
+        float_binaries readable own a_maybe_nan operator left right goal refl same
+    binaries _ _ a_bool _ _ _ goal _ never = absurd (none-ne-some goal never)
+    binaries _ _ a_pointer _ _ _ goal _ never = absurd (none-ne-some goal never)
 
-    float_type_is : (type : Ty) → Checker.is_float type ≡ true → type ≡ Ty.maybe_nan binary64
-    float_type_is (Ty.maybe_nan binary64) _ = refl
-    float_type_is _ never = absurd (false≢true never)
+    unaries :
+        (readable : ℕ → Bool) (own : Ty) (type : Scalar) (operator : Syntax.UnaryOp)
+        (source : Operand) (goal : Goal)
+        → Checker.unary_of types environment places (some type) operator source ≡ some goal
+        → Does readable (Syntax.unary operator own source) goal
+    unaries readable own a_float operator source goal same =
+        float_unaries readable own a_float operator source goal refl same
+    unaries readable own a_maybe_nan operator source goal same =
+        float_unaries readable own a_maybe_nan operator source goal refl same
+    unaries _ _ (an_integer _) _ _ goal never = absurd (none-ne-some goal never)
+    unaries _ _ a_bool _ _ goal never = absurd (none-ne-some goal never)
+    unaries _ _ a_pointer _ _ goal never = absurd (none-ne-some goal never)
 
-    -- A goal that is one expression, from one operand.
-    one_so :
-        (readable : ℕ → Bool) (value : Rvalue) (goal : Goal) (from to : Width) (source : Operand)
-        (put : Expression → Expression)
-        → bind
-            (Checker.read_scalar types environment places from source)
-            (λ it. some (gives (single (to, put it))))
-          ≡ some goal
-        → ((it : Expression)
-            → GivesScalar (read context locals source) from it
-            → Outcome readable value (single (to, put it)))
-        → Does readable value goal
-    one_so readable value goal from to source put same outcome =
-        let (it, is_read, is_goal) =
-          bind_found (Checker.read_scalar types environment places from source)
-            (λ it. some (gives (single (to, put it)))) same in
-        subst (Does readable value) (some-injective (gives (single (to, put it))) goal is_goal)
-          (outcome it (scalar_so from source it is_read))
+    saturating :
+        (readable : ℕ → Bool) (from to : Ty) (type other : Scalar) (source : Operand)
+        (it : Expression) (goal : Goal)
+        → Resolves other to
+        → GivesScalar (read_as context locals from source) type it
+        → Checker.saturating_from types environment places type other it ≡ some goal
+        → Does readable (Syntax.saturating_cast from to source) goal
+    saturating readable from to a_float (an_integer other) source it goal is_type is_value same =
+        one_goal readable (Syntax.saturating_cast from to source) goal (an_integer other)
+          (saturated other (register_for (integer other)) it) same
+          (saturates_so readable from to a_float other source it refl is_type is_value)
+    saturating readable from to a_maybe_nan (an_integer other) source it goal is_type is_value
+          same =
+        one_goal readable (Syntax.saturating_cast from to source) goal (an_integer other)
+          (saturated other (register_for (integer other)) it) same
+          (saturates_so readable from to a_maybe_nan other source it refl is_type is_value)
+    saturating _ _ _ _ _ _ _ goal _ _ never = absurd (none-ne-some goal never)
 
-    any_unary :
-        (readable : ℕ → Bool) (operator : Syntax.UnaryOp) (type : Ty) (source : Operand)
-        (goal : Goal)
-        → Checker.sign_of types environment places operator type source ≡ some goal
-        → Does readable (Syntax.unary operator type source) goal
-    any_unary readable operator type source goal same =
-        let (_, is_first, one) = bind_found (only_if (Checker.has_sign type) tt) _ same in
-        let (has_sign, _) = only_if_found (Checker.has_sign type) tt is_first in
-        let ((o, mask), is_sign, two) = bind_found (Checker.sign_operation operator) _ one in
-        one_so readable (Syntax.unary operator type source) goal f64 f64 source
-          (λ it. masked o it mask) two
-          λ it given. signs_so readable operator type o mask source it has_sign is_sign given
+    sizes : (readable : ℕ → Bool) (type : Ty) (goal : Goal)
+        → Checker.size_goal types environment places type ≡ some goal
+        → Does readable (Syntax.size_of type) goal
+    sizes readable type goal same =
+        let (own, is_type, one) =
+          bind_found (concrete (Checker.context types environment) type) _ same in
+        let (layout, is_layout, two) = bind_found (layout_of (declaring types) own) _ one in
+        let tree = single (an_integer u64, number layout.size) in
+        let (small, is_goal) = only_if_found (ltb layout.size (2 ^ 64)) (gives tree) two in
+        let less : layout.size < 2 ^ 64 = grind only small in
+        subst (Does readable (Syntax.size_of type)) is_goal (
+          gives_so readable (Syntax.size_of type) (an_integer u64) (number layout.size)
+            (int u64 (pos layout.size))
+            (rw (is_type, layouts_so types given knows_types is_deeper own layout is_layout) refl)
+            refl (pos layout.size, refl, grind_qf only less, sym (mod-eq_of_lt less)) tt)
 
     -- The checker's goal is what the assignment does.
     pub goal_so : (readable : ℕ → Bool) (value : Rvalue) (goal : Goal)
@@ -1449,81 +2239,126 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           subst (Does readable (Syntax.extract source variant index))
             (some-injective (gives it) goal is_goal)
             (extracts readable source variant index tree it is_field (read_so source)))
-    goal_so readable (Syntax.cast from to source) goal same =
-        let (own, is_from, one) = bind_found (integer_of from) _ same in
-        let (other, is_to, two) =
-          bind_found (integer_of to) (λ it. Checker.cast_of types environment places own it source)
-            one in
-        let (tree, is_goal, outcome) = casts readable own other source goal two in
+    goal_so readable (Syntax.cast from to source) goal same = (λ _. refl,
+        given_goal readable (Syntax.cast from to source) goal (
+          casts_so readable (Syntax.cast from to source) Operators.cast_value from to source goal
+            plain_casts refl same))
+    goal_so readable (Syntax.truncating_cast (Ty.int from) (Ty.int to) source) goal same =
+        let value = Syntax.truncating_cast (Ty.int from) (Ty.int to) source in
         (λ _. refl,
-          subst (Does readable (Syntax.cast from to source)) is_goal
-            (cast_type readable from to own other source tree is_from is_to outcome))
-    goal_so readable (Syntax.unary operator type source) goal same = (λ _. refl,
-        by_test (Checker.is_root operator && Checker.is_float type)
-          (λ is_it.
-            let (is_root, floats) = both (Checker.is_root operator) (Checker.is_float type) is_it in
-            subst⁻¹ (λ it. Does readable (Syntax.unary it type source) goal)
-              (root_is operator is_root)
-              (subst⁻¹
-                (λ it. Does readable (Syntax.unary (Syntax.sqrt Syntax.strict) it source) goal)
-                (float_type_is type floats)
-                (one_so readable
-                  (Syntax.unary (Syntax.sqrt Syntax.strict) (Ty.maybe_nan binary64) source) goal f64
-                  f64 source root (rw is_it at same) (takes_root readable source))))
-          λ others. any_unary readable operator type source goal (rw others at same))
+          given_goal readable value goal (
+            casts_so readable value Operators.truncated_value (Ty.int from) (Ty.int to) source goal
+              truncating_casts refl same))
+    goal_so readable (Syntax.truncating_cast Ty.bool (Ty.int to) source) goal same =
+        let value = Syntax.truncating_cast Ty.bool (Ty.int to) source in
+        (λ _. refl,
+          given_goal readable value goal (
+            casts_so readable value Operators.truncated_value Ty.bool (Ty.int to) source goal
+              truncating_casts refl same))
+    goal_so readable (Syntax.saturating_cast from to source) goal same =
+        let (own, is_from, one) = bind_found (scalar_type from) _ same in
+        let (other, is_to, two) = bind_found (scalar_type to) _ one in
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places own source)
+            (Checker.saturating_from types environment places own other) two in
+        (λ _. refl,
+          saturating readable from to own other source it goal (resolves to other is_to)
+            (typed_so from own source it is_read) is_goal)
+    goal_so readable (Syntax.unary operator own source) goal same =
+        (λ _. refl, by_type (scalar_type own) same)
+      where
+        by_type : (found : Option Scalar)
+            → Checker.unary_of types environment places found operator source ≡ some goal
+            → Does readable (Syntax.unary operator own source) goal
+        by_type (some type) is_goal = unaries readable own type operator source goal is_goal
+        by_type none never = absurd (none-ne-some goal never)
+    goal_so readable (Syntax.binary operator own left right) goal same =
+        (λ _. refl, by_type (scalar_type own) refl same)
+      where
+        by_type : (found : Option Scalar)
+            → scalar_type own ≡ found
+            → Checker.binary_of types environment places found operator left right ≡ some goal
+            → Does readable (Syntax.binary operator own left right) goal
+        by_type (some type) is_type is_goal =
+            binaries readable own type operator left right goal (resolves own type is_type) is_goal
+        by_type none _ never = absurd (none-ne-some goal never)
     goal_so readable (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend) goal
           same =
         let (a, is_left, one) =
-          bind_found (Checker.read_scalar types environment places f64 left) _ same in
+          bind_found (Checker.read_scalar types environment places a_maybe_nan left) _ same in
         let (b, is_right, two) =
-          bind_found (Checker.read_scalar types environment places f64 right) _ one in
+          bind_found (Checker.read_float types environment places right) _ one in
+        let (c, is_addend, is_goal) =
+          bind_found (Checker.read_float types environment places addend)
+            (λ (it : Expression).
+              Checker.gives_one types environment places a_maybe_nan (fused a b it))
+            two in
         (λ _. refl,
-          one_so readable (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend)
-            goal f64 f64 addend (fused a b) two
-            λ c given.
-              fuses readable left right addend a b c (scalar_so f64 left a is_left)
-                (scalar_so f64 right b is_right) given)
+          one_goal readable (Syntax.mul_add Syntax.strict (Ty.maybe_nan binary64) left right addend)
+            goal a_maybe_nan (fused a b c) is_goal
+            (fuses readable left right addend a b c
+              (typed_so (Ty.maybe_nan binary64) a_maybe_nan left a is_left)
+              (float_so right b is_right) (float_so addend c is_addend)))
     goal_so readable (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source) goal same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places a_float source)
+            (λ (it : Expression). Checker.gives_one types environment places (an_integer u64) it)
+            same in
         (λ _. refl,
-          one_so readable (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source) goal f64 b64
-            source (λ it. it) same (shows_bits readable source))
+          one_goal readable (Syntax.bit_cast (Ty.float binary64) (Ty.int u64) source) goal
+            (an_integer u64) it is_goal
+            (shows_bits readable source it
+              (typed_so (Ty.float binary64) a_float source it is_read)))
     goal_so readable (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source) goal same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places (an_integer u64) source)
+            (λ (it : Expression). Checker.gives_one types environment places a_float it) same in
         (λ _. refl,
-          one_so readable (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source) goal b64 f64
-            source (λ it. it) same (has_bits readable source))
-    goal_so readable (Syntax.binary operator type left right) goal same = (λ _. refl,
-        by_test (Checker.is_float type)
-          (λ floats.
-            subst⁻¹ (λ it. Does readable (Syntax.binary operator it left right) goal)
-              (float_type_is type floats)
-              (float_binaries readable operator left right goal (rw floats at same)))
-          λ others. integer_binaries readable operator type left right goal (rw others at same))
+          one_goal readable (Syntax.bit_cast (Ty.int u64) (Ty.float binary64) source) goal a_float
+            it is_goal
+            (has_bits readable source it
+              (typed_so (Ty.int u64) (an_integer u64) source it is_read)))
     goal_so readable
           (Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64) source)
           goal same =
         let (it, is_read, is_goal) =
-          bind_found (Checker.read_scalar types environment places f64 source)
-            (λ it. some (gives (single (f64, it)))) same in
+          bind_found (Checker.read_scalar types environment places a_float source)
+            (λ (it : Expression). Checker.gives_one types environment places a_maybe_nan it) same in
         (λ _. refl,
-          subst
-            (Does readable (
-              Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64)
-                source))
-            (some-injective (gives (single (f64, it))) goal is_goal)
-            (forgets readable source it (scalar_so f64 source it is_read)))
+          one_goal readable
+            (Syntax.rounding_cast Syntax.strict (Ty.float binary64) (Ty.maybe_nan binary64) source)
+            goal a_maybe_nan it is_goal
+            (forgets readable source it (typed_so (Ty.float binary64) a_float source it is_read)))
+    goal_so readable
+          (Syntax.rounding_cast Syntax.strict (Ty.int from) (Ty.maybe_nan binary64) source) goal
+          same =
+        let value =
+          Syntax.rounding_cast Syntax.strict (Ty.int from) (Ty.maybe_nan binary64) source in
+        (λ _. refl,
+          given_goal readable value goal (
+            casts_so readable value (Operators.rounded_value strict) (Ty.int from)
+              (Ty.maybe_nan binary64) source goal rounding_casts refl same))
+    goal_so readable (Syntax.rounding_cast Syntax.strict (Ty.int from) (Ty.float binary64) source)
+          goal same =
+        let value = Syntax.rounding_cast Syntax.strict (Ty.int from) (Ty.float binary64) source in
+        (λ _. refl,
+          given_goal readable value goal (
+            casts_so readable value (Operators.rounded_value strict) (Ty.int from)
+              (Ty.float binary64) source goal rounding_casts refl same))
     goal_so readable (Syntax.choose_bits binary64 source) goal same =
         let (it, is_read, is_goal) =
-          bind_found (Checker.read_scalar types environment places f64 source)
+          bind_found (Checker.read_scalar types environment places a_maybe_nan source)
             (λ it. some (chooses it)) same in
         (λ _. refl,
           subst (Does readable (Syntax.choose_bits binary64 source))
             (some-injective (chooses it) goal is_goal)
-            (chooses_so readable source it (scalar_so f64 source it is_read)))
+            (chooses_so readable source it
+              (typed_so (Ty.maybe_nan binary64) a_maybe_nan source it is_read)))
     goal_so readable (Syntax.load place) goal same =
         let ((address, offset, type), is_place, one) =
           bind_found (Checker.locate types environment places place) _ same in
         let (what, is_scalar, is_goal) =
-          bind_found (loadable type) (λ own. some (loads own address offset)) one in
+          bind_found (scalar_of type) (λ own. some (loads own address offset)) one in
         (λ _. refl,
           subst (Does readable (Syntax.load place))
             (some-injective (loads what address offset) goal is_goal)
@@ -1533,11 +2368,32 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         let ((address, offset, type), is_place, rest) =
           bind_found (Checker.locate types environment places place) _ same in
         let (is_whole, is_goal) =
-          only_if_found (eqb offset 0) (gives (single (b64, computed add_u64 address (number 0))))
-            rest in
+          only_if_found (eqb offset 0)
+            (gives (single (a_pointer, computed (arithmetic add u64) address (number 0)))) rest in
         (λ _. refl,
           subst (Does readable (Syntax.address_of place)) is_goal (
             addresses readable place address type (
               subst (λ at. IsAt place address at type) (grind only is_whole)
                 (locates place address offset type is_place))))
+    goal_so readable (Syntax.size_of type) goal same = (λ _. refl, sizes readable type goal same)
+    goal_so readable (Syntax.intrinsic Syntax.addr [ source ]) goal same =
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places a_pointer source)
+            (λ (it : Expression). Checker.gives_one types environment places (an_integer u64) it)
+            same in
+        (λ _. refl,
+          one_goal readable (Syntax.intrinsic Syntax.addr [ source ]) goal (an_integer u64) it
+            is_goal (address_as_number readable source it (scalar_so a_pointer source it is_read)))
+    goal_so readable (Syntax.intrinsic Syntax.with_addr [ pointer, source ]) goal same =
+        let (first, is_first, one) =
+          bind_found (Checker.read_scalar types environment places a_pointer pointer) _ same in
+        let (it, is_read, is_goal) =
+          bind_found (Checker.read_scalar types environment places (an_integer u64) source)
+            (λ (it : Expression). Checker.gives_one types environment places a_pointer it) one in
+        (λ _. refl,
+          one_goal readable (Syntax.intrinsic Syntax.with_addr [ pointer, source ]) goal a_pointer
+            it is_goal
+            (number_as_address readable pointer source first it
+              (scalar_so a_pointer pointer first is_first)
+              (scalar_so (an_integer u64) source it is_read)))
     goal_so _ _ goal never = absurd (none-ne-some goal never)

@@ -1,0 +1,56 @@
+//! Small map kernels between integers and floats, for the proofs that rattle-ptx writes (refinement/). They have no branches.
+//! They are in the Rust dialect, whose `as` rounds and stops at the ends of the range. Its `+` would check for an overflow, with a branch, so they use
+//! `^` and what wraps. Their contracts say nothing of the results.
+
+#![dialect(Rust)]
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub far: i64,
+    pub near: f64,
+}
+
+/// A float near the end of some integer's range, or beyond all of them, by the index.
+#[total]
+pub fn number(near: f64, index: u32) -> f64 {
+    f64::from_bits(near.to_bits().wrapping_add((index as u64).wrapping_mul(0x0030_1234_5678_9abd)))
+}
+
+/// Integers of each kind of register to the nearest float.
+#[total]
+pub fn rounded(context: &Pair, index: u32) -> u64 {
+    let far = context.far.wrapping_mul(index as i64);
+    let one = (far as f64).to_bits() ^ (far as u64 as f64).to_bits();
+    let two = (far as i32 as f64).to_bits() ^ (index as f64).to_bits();
+    let three = (far as i16 as f64).to_bits() ^ (far as u8 as f64).to_bits();
+    one ^ two.wrapping_mul(3) ^ three.wrapping_mul(5)
+}
+
+/// A float to integers of every size and sign.
+#[total]
+pub fn clamped(context: &Pair, index: u32) -> u64 {
+    let x = number(context.near, index);
+    let one = (x as u8 as u64) ^ (x as i8 as u64).wrapping_mul(3);
+    let two = (x as u16 as u64).wrapping_mul(5) ^ (x as i16 as u64).wrapping_mul(7);
+    let four = (x as u32 as u64).wrapping_mul(9) ^ (x as i32 as u64).wrapping_mul(11);
+    let eight = (x as u64).wrapping_mul(13) ^ (x as i64 as u64).wrapping_mul(17);
+    one ^ two ^ four ^ eight
+}
+
+/// Every comparison of floats.
+#[total]
+pub fn ordered(context: &Pair, index: u32) -> u32 {
+    let x = number(context.near, index);
+    let y = (context.far ^ index as i64) as f64;
+    let one = (x < y) as u32 ^ ((x <= y) as u32).wrapping_mul(2) ^ ((x > y) as u32).wrapping_mul(4);
+    let two = (x >= y) as u32 ^ ((x == x) as u32).wrapping_mul(2) ^ ((x != y) as u32).wrapping_mul(4);
+    one ^ two.wrapping_mul(8) ^ (x.is_nan() as u32).wrapping_mul(64)
+}
+
+fn main() {
+    let pair = Pair { far: -5_000_000, near: 200.5 };
+    let sum = rounded(&pair, 1) ^ clamped(&pair, 1) ^ ordered(&pair, 1) as u64;
+    if sum == 0 {
+        std::process::exit(1);
+    }
+}

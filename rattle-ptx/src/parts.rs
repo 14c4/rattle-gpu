@@ -9,7 +9,7 @@
 use crate::proof::Place;
 use crate::emit::{Compiler, HALF, Kind, Lower, Scalar, Slot, bits_type, is_wide, kind_of, no};
 use layout::{Concrete, View};
-use mir::{Local, Operand};
+use mir::{Format, IntTy, Local, Operand, Ty};
 
 /// The most scalars and bytes that a local in registers has.
 const MOST_LEAVES: usize = 8;
@@ -235,14 +235,42 @@ impl<'p> Compiler<'p> {
     /// Where a local is, for a proof.
     pub fn place_of(&mut self, slot: Slot) -> Place {
         match slot.kind {
-            Kind::B32 => Place::Single("b32", slot.reg),
-            Kind::B64 => Place::Single("b64", slot.reg),
-            Kind::F64 => Place::Single("f64", slot.reg),
+            Kind::B32 | Kind::B64 | Kind::F64 => match self.scalar_name(slot.ty) {
+                Some(name) => Place::Single(name, slot.reg),
+                None => Place::Unknown,
+            },
             Kind::Mem => match self.parts(slot) {
                 Some(parts) => self.place_in(&parts, 0, slot.ty),
                 None => Place::Unknown,
             },
             _ => Place::Unknown,
+        }
+    }
+
+    /// What refinement/src/Abi.antt calls the type of a scalar, if it has it.
+    fn scalar_name(&self, ty: Concrete) -> Option<&'static str> {
+        let View::Scalar(scalar) = self.types.view(ty) else {
+            return None;
+        };
+        match scalar {
+            Ty::Bool => Some("a_bool"),
+            Ty::RawPointer | Ty::NonNull => Some("a_pointer"),
+            Ty::Float(Format::Binary64) => Some("a_float"),
+            Ty::MaybeNan(Format::Binary64) => Some("a_maybe_nan"),
+            Ty::Usize => Some("an_integer u64"),
+            Ty::Isize => Some("an_integer i64"),
+            Ty::Int(int) => match int {
+                IntTy::U8 => Some("an_integer u8"),
+                IntTy::U16 => Some("an_integer u16"),
+                IntTy::U32 => Some("an_integer u32"),
+                IntTy::U64 => Some("an_integer u64"),
+                IntTy::I8 => Some("an_integer i8"),
+                IntTy::I16 => Some("an_integer i16"),
+                IntTy::I32 => Some("an_integer i32"),
+                IntTy::I64 => Some("an_integer i64"),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -277,11 +305,9 @@ impl<'p> Compiler<'p> {
         };
         for part in parts {
             if part.leaf.offset == base && part.leaf.scalar == scalar {
-                return match kind_of(scalar) {
-                    Kind::B32 => Place::Single("b32", part.reg),
-                    Kind::B64 => Place::Single("b64", part.reg),
-                    Kind::F64 => Place::Single("f64", part.reg),
-                    _ => Place::Unknown,
+                return match self.scalar_name(ty) {
+                    Some(name) => Place::Single(name, part.reg),
+                    None => Place::Unknown,
                 };
             }
         }

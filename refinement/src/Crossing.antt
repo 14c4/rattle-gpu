@@ -1,76 +1,113 @@
 -- How a call passes values, on both sides. What the checker has the code store is what `Abi` asks for, and what `Abi`
 -- promises is what the code finds.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Processor use Encoding
+from RattleIeee.Float use binary64
+from RattleIntegers.Integer use modulo
+from RattleIntegers.Proofs.Modulo use modulo-lt
+from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Layout use shape_of
 from RattleLanguage.Options use all, bind, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
-from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattleLanguage.Proofs.Value use eqb_IntTy_refl, from_bits-to_bits
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use
+    IntTy, Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, scalar, variants_of
+use RattleLanguage.Value
 from RattleLanguage.Value use
-    Provenance, Value, Values, aggregate, bool, int, next_value, no_values, ptr, to_values
+    Provenance, Value, Values, aggregate, bool, byte, from_bits, int, next_value, no_values, ptr,
+    to_values
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
-    AllLie, AreRepresented, Cells, Holds, IsWord, Lies, Represents, are_apart, bits, fields_of,
-    offset_of, only_variant, stored, width_in_struct
+    AllLie, AreRepresented, Cells, Holds, IsScalar, Lies, Represents, Scalar, a_bool, a_float,
+    a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in, bytes_in, fields_of, item_in,
+    item_of, offset_of, only_variant, scalar_of, stored, unsigned
 from RattlePtx.Checker use
-    Expression, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
-    argument_steps, declares, is_exact, is_width, leaf_apart, leaves_of, next_tree, no_trees,
-    received, received_as, received_in, sent_as, single, stores_in, struct, unknown
+    Expression, Home, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of,
+    all_received_in, argument_steps, certainty, compare_scalars, declares, is_exact, is_plain,
+    is_scalar, leaf_apart, leaves_of, next_tree, no_trees, received, received_as, received_in,
+    sent_as, single, stores_in, struct, unknown, width_for
 use RattlePtx.Code
-from RattlePtx.Code use both, same_width
+from RattlePtx.Code use both, same_is, same_width
+from RattlePtx.Integers use low_bits, size_for
 from RattlePtx.Machine use
-    HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, fits, is_number,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_on, set
+    HasPlace, HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, extended, has_place,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_on, same_item, set
 use RattlePtx.Meaning
-from RattlePtx.Meaning use AllStand, Is, Stands
+from RattlePtx.Meaning use AllStand, Fine, Is, Stands, is_fine
 from RattlePtx.Statement use depth
 from RattlePtx.Syntax use
-    Function, Incoming, Kind, Outgoing, Spot, Width, argument, b32, b64, block, f64, field, pred,
-    retval, whole, word
+    Function, Incoming, Item, Kind, Outgoing, Spot, Width, argument, b16, b32, b64, block, f64,
+    field, integer, pred, real, register_for, retval, whole, word
 from RattlePtx.Types use Below, binds, declaring, itself, shapes_so, variants_so
-from native.Bool use eqb, eqb-eq-true_iff
-from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from native.Bits use two-pow-pos
+from native.Bool use eqb, eqb-eq-true_iff, leb
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- ## Cells
 
-stored_here : (width : Width) (offset number : ℕ) (cells : Cells)
-    → stored width offset number cells offset ≡ some (width, number)
-stored_here width offset number cells = let same : eqb offset offset ≡ true = grind in rw same refl
+stored_here : (item : Item) (offset number : ℕ) (cells : Cells)
+    → stored item offset number cells offset ≡ some (unsigned item, number)
+stored_here item offset number cells = let same : eqb offset offset ≡ true = grind in rw same refl
+
+has_bytes : (item : Item) → 0 < bytes_in item
+has_bytes (integer u8) = omega
+has_bytes (integer u16) = omega
+has_bytes (integer u32) = omega
+has_bytes (integer u64) = omega
+has_bytes (integer u128) = omega
+has_bytes (integer i8) = omega
+has_bytes (integer i16) = omega
+has_bytes (integer i32) = omega
+has_bytes (integer i64) = omega
+has_bytes (integer i128) = omega
+has_bytes real = omega
+
+unsigned_once : (item : Item) → unsigned (unsigned item) ≡ unsigned item
+unsigned_once (integer u8) = refl
+unsigned_once (integer _) = refl
+unsigned_once real = refl
+
+unsigned_size : (item : Item) → bits_in (unsigned item) ≡ bits_in item
+unsigned_size (integer u8) = refl
+unsigned_size (integer _) = refl
+unsigned_size real = refl
+
+item_size : (width : Width) (item : Item) → item_in width ≡ some item → bits_in item ≡ bits width
+item_size b32 item same = ap bits_in (sym (some-injective (integer u32) item same))
+item_size b64 item same = ap bits_in (sym (some-injective (integer u64) item same))
+item_size f64 item same = ap bits_in (sym (some-injective real item same))
+item_size pred item never = absurd (none-ne-some item never)
+item_size b16 item never = absurd (none-ne-some item never)
+
+item_alike : (item : Item) → same_item item item ≡ true
+item_alike (integer type) = eqb_IntTy_refl type
+item_alike real = refl
 
 -- A number that isn't overlapped stays.
-stays_stored : (width : Width) (offset n : ℕ) (cells : Cells) (own : Width) (at m : ℕ)
-    → are_apart width offset own at ≡ true
+stays_stored : (item : Item) (offset n : ℕ) (cells : Cells) (own : Item) (at m : ℕ)
+    → are_apart item offset own at ≡ true
     → cells at ≡ some (own, m)
-    → stored width offset n cells at ≡ some (own, m)
-stays_stored width offset n cells own at m apart found =
-    let elsewhere : eqb at offset ≡ false = differs width own apart in
+    → stored item offset n cells at ≡ some (own, m)
+stays_stored item offset n cells own at m apart found =
+    let elsewhere : eqb at offset ≡ false =
+      differs (bytes_in item) (bytes_in own) (has_bytes item) (has_bytes own) apart in
     rw (elsewhere, found, apart) refl
   where
-    differs : (one other : Width) → are_apart one offset other at ≡ true → eqb at offset ≡ false
-    differs pred pred test = grind_qf only test
-    differs pred b32 test = grind_qf only test
-    differs pred b64 test = grind_qf only test
-    differs b32 pred test = grind_qf only test
-    differs b32 b32 test = grind_qf only test
-    differs b32 b64 test = grind_qf only test
-    differs b64 pred test = grind_qf only test
-    differs b64 b32 test = grind_qf only test
-    differs b64 b64 test = grind_qf only test
-    differs pred f64 test = grind_qf only test
-    differs b32 f64 test = grind_qf only test
-    differs b64 f64 test = grind_qf only test
-    differs f64 pred test = grind_qf only test
-    differs f64 b32 test = grind_qf only test
-    differs f64 b64 test = grind_qf only test
-    differs f64 f64 test = grind_qf only test
+    differs : (one other : ℕ)
+        → 0 < one
+        → 0 < other
+        → (leb (offset + one) at || leb (at + other) offset) ≡ true
+        → eqb at offset ≡ false
+    differs one other a b test = grind_qf only (a, b, test)
 
 -- ## Types
 
@@ -89,22 +126,22 @@ only_fields one other type shapes variants =
           λ _. itself _
 
 -- A type is a scalar or has fields.
-no_width : (declarations : Declarations) (type : Concrete) (fields : List (ℕ × Concrete))
+no_scalar : (declarations : Declarations) (type : Concrete) (fields : List (ℕ × Concrete))
     → fields_of declarations type ≡ some fields
-    → width_in_struct type ≡ none
-no_width _ (scalar _) fields never = absurd (none-ne-some fields never)
-no_width _ _ _ _ = refl
+    → scalar_of type ≡ none
+no_scalar _ (scalar _) fields never = absurd (none-ne-some fields never)
+no_scalar _ _ _ _ = refl
 
-no_fields : (declarations : Declarations) (type : Concrete) (width : Width)
-    → width_in_struct type ≡ some width
+no_fields : (declarations : Declarations) (type : Concrete) (found : Scalar)
+    → scalar_of type ≡ some found
     → fields_of declarations type ≡ none
 no_fields _ (scalar _) _ _ = refl
-no_fields _ _ width never = absurd (none-ne-some width never)
+no_fields _ _ found never = absurd (none-ne-some found never)
 
-has_width :
-    (found : Option Width) (width : Width) → is_width found width ≡ true → found ≡ some width
-has_width (some own) width same = ap some (same_width own width same)
-has_width none _ never = absurd (false≢true never)
+has_scalar :
+    (found : Option Scalar) (type : Scalar) → is_scalar found type ≡ true → found ≡ some type
+has_scalar (some own) type same = ap some (same_is compare_scalars own type same)
+has_scalar none _ never = absurd (false≢true never)
 
 mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
@@ -125,32 +162,76 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   abbrev pub encode : Encoding
   encode = Encodes (λ _. Unit) memory
 
-  is_a_word : (width : Width) (value : Value) (n : ℕ)
-      → Is Public width value n
-      → n < 2 ^ bits width
-      → IsWord encode width value n
-  is_a_word pred _ _ never _ = absurd never
-  is_a_word b32 _ _ is_value small = (small, is_value)
-  is_a_word b64 value n (inl same) small = subst⁻¹ (λ it. IsWord encode b64 it n) same (small, refl)
-  is_a_word b64 value n (inr (pointer, same, address, public)) small =
-      subst⁻¹ (λ it. IsWord encode b64 it n) same (small, sym address, (refl, public))
-  is_a_word f64 _ _ is_value small = (small, is_value)
+  -- A block that a pointer may show to others, as the ABI has it.
+  abbrev Sent : Provenance → Type 0
+  Sent provenance = encode (byte 0 provenance) 0
 
-  from_word : (width : Width) (value : Value) (n : ℕ)
-      → IsWord encode width value n
-      → (n < 2 ^ bits width) × Is Public width value n
-  from_word pred _ _ never = absurd never
-  from_word b32 _ _ (small, is_value) = (small, is_value)
-  from_word b64 (ptr pointer) _ (small, address, (_, public)) =
-      (small, inr (pointer, refl, sym address, public))
-  from_word b64 (int _ _) _ (small, same) = (small, inl same)
-  from_word b64 Value.unit _ (small, same) = (small, inl same)
-  from_word b64 (bool _) _ (small, same) = (small, inl same)
-  from_word b64 (Value.float _ _) _ (small, same) = (small, inl same)
-  from_word b64 (Value.maybe_nan _ _) _ (small, same) = (small, inl same)
-  from_word b64 (Value.any_bytes _ _) _ (small, same) = (small, inl same)
-  from_word b64 (aggregate _ _ _) _ (small, same) = (small, inl same)
-  from_word f64 _ _ (small, is_value) = (small, is_value)
+  sent_is_public : (found : Scalar) (size : ℕ) (value : Value) (n : ℕ)
+      → IsScalar Public found size value n
+      → IsScalar Sent found size value n
+  sent_is_public (an_integer _) _ _ _ is_value = is_value
+  sent_is_public a_bool _ _ _ is_value = is_value
+  sent_is_public a_pointer _ _ _ (pointer, same, address, public) =
+      (pointer, same, address, (refl, public))
+  sent_is_public a_float _ _ _ is_value = is_value
+  sent_is_public a_maybe_nan _ _ _ is_value = is_value
+
+  public_is_sent : (found : Scalar) (size : ℕ) (value : Value) (n : ℕ)
+      → IsScalar Sent found size value n
+      → IsScalar Public found size value n
+  public_is_sent (an_integer _) _ _ _ is_value = is_value
+  public_is_sent a_bool _ _ _ is_value = is_value
+  public_is_sent a_pointer _ _ _ (pointer, same, address, (_, public)) =
+      (pointer, same, address, public)
+  public_is_sent a_float _ _ _ is_value = is_value
+  public_is_sent a_maybe_nan _ _ _ is_value = is_value
+
+  -- What is left of a register's number in a struct.
+  packs : (found : Scalar) (value : Value) (n : ℕ)
+      → Fine found
+      → n < 2 ^ bits (width_for found)
+      → Is Public found value n
+      → IsScalar Sent found (bits_in (item_of found)) value (n % 2 ^ bits_in (item_of found))
+  packs (an_integer type) _ n short _ (i, same, fine, n_is) =
+      (i, same, fine, ap (λ m. m % 2 ^ Value.width type) n_is ∙ low_bits type i short)
+  packs a_bool _ n _ _ (b, same, n_is) = (b, same, ap (λ m. m % 2 ^ 8) n_is ∙ bit b)
+    where
+      bit : (c : Bool) → cond c 1 0 % 2 ^ 8 ≡ cond c 1 0
+      bit true = refl
+      bit false = refl
+  packs a_pointer _ n _ small (pointer, same, n_is, public) =
+      (pointer, same, mod-eq_of_lt small ∙ n_is, (refl, public))
+  packs a_float value n _ small is_value =
+      is_value ∙ ap (Value.float binary64) (sym (mod-eq_of_lt small))
+  packs a_maybe_nan value n _ small is_value =
+      is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
+
+  -- And what a register gets of a number in a struct.
+  unpacks : (found : Scalar) (value : Value) (n : ℕ)
+      → n < 2 ^ bits_in (item_of found)
+      → IsScalar Sent found (bits_in (item_of found)) value n
+      → Is Public found value (extended (item_of found) n % 2 ^ bits (width_for found))
+  unpacks (an_integer type) _ n _ (i, same, fine, n_is) =
+      let size = size_for type in
+      (i, same, fine,
+        ap (λ m. modulo (from_bits type m) (2 ^ size) % 2 ^ size) n_is
+          ∙ ap (λ m. modulo m (2 ^ size) % 2 ^ size) (from_bits-to_bits type i fine)
+          ∙ mod-eq_of_lt (modulo-lt (2 ^ size) (two-pow-pos size) i))
+  unpacks a_bool _ n _ (b, same, n_is) =
+      (b, same, ap (λ m. extended (integer u8) m % 2 ^ 32) n_is ∙ bit b)
+    where
+      bit : (c : Bool) → extended (integer u8) (cond c 1 0) % 2 ^ 32 ≡ cond c 1 0
+      bit true = refl
+      bit false = refl
+  unpacks a_pointer _ n small (pointer, same, n_is, (_, public)) =
+      (pointer, same, whole_64 n small ∙ n_is, public)
+    where
+      whole_64 : (m : ℕ) → m < 2 ^ 64 → extended (integer u64) m % 2 ^ 64 ≡ m
+      whole_64 m less = grind_qf only less
+  unpacks a_float value n small is_value =
+      is_value ∙ ap (Value.float binary64) (sym (mod-eq_of_lt small))
+  unpacks a_maybe_nan value n small is_value =
+      is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
 
   mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
     abbrev number_of : Expression → ℕ
@@ -172,8 +253,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
 
     abbrev pub AreHeld : List Leaf → Cells → Type 0
     AreHeld [] _ = Unit
-    AreHeld ((width, spot, it) ∷ rest) cells =
-        (cells (offset_of spot) ≡ some (width, number_of it)) × AreHeld rest cells
+    AreHeld ((item, spot, it) ∷ rest) cells =
+        (cells (offset_of spot) ≡ some (unsigned item, number_of it % 2 ^ bits_in item))
+        × AreHeld rest cells
 
     halves : (first rest : List Leaf) (cells : Cells)
         → AreHeld (first ++ rest) cells
@@ -184,7 +266,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
 
     abbrev AllFit : Kind → List Leaf → Type 0
     AllFit _ [] = Unit
-    AllFit kind ((width, spot, _) ∷ rest) = (fits kind width spot ≡ true) × AllFit kind rest
+    AllFit kind ((item, spot, _) ∷ rest) = (has_place kind item spot ≡ true) × AllFit kind rest
 
     both_fit : (kind : Kind) (first rest : List Leaf)
         → AllFit kind first
@@ -193,36 +275,42 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     both_fit _ [] _ _ after = after
     both_fit kind (_ ∷ others) rest (one, more) after = (one, both_fit kind others rest more after)
 
-    scalar_lies : (width : Width) (type : Concrete) (value : Value) (n at : ℕ) (cells : Cells)
-        → width_in_struct type ≡ some width
-        → cells at ≡ some (width, n)
-        → Is Public width value n
-        → n < 2 ^ bits width
+    scalar_lies : (found : Scalar) (type : Concrete) (value : Value) (n at : ℕ) (cells : Cells)
+        → scalar_of type ≡ some found
+        → cells at ≡ some (unsigned (item_of found), n % 2 ^ bits_in (item_of found))
+        → Is Public found value n
+        → n < 2 ^ bits (width_for found)
         → Lies encode here cells type value at
-    scalar_lies width type value n at cells is_scalar is_there is_value small =
+    scalar_lies found type value n at cells is_scalar is_there is_value small =
         by_value value is_value
       where
-        holds :
-            (it : Value)
-            → Is Public width it n
-            → elim (width_in_struct type) [ some own ↦ Holds encode own it cells at | none ↦ ⊥ ]
+        size : ℕ
+        size = bits_in (item_of found)
+
+        holds : (it : Value) → Is Public found it n → elim (scalar_of type) [
+          | some own ↦ Holds encode (item_of own) own it cells at
+          | none ↦ ⊥
+        ]
         holds it is_it =
-            subst⁻¹ (λ found. elim found [ some own ↦ Holds encode own it cells at | none ↦ ⊥ ])
-              is_scalar (n, is_there, is_a_word width it n is_it small)
+            subst⁻¹
+              (λ any_found. elim any_found [
+                | some own ↦ Holds encode (item_of own) own it cells at
+                | none ↦ ⊥
+              ])
+              is_scalar (n % 2 ^ size, is_there, mod-lt n (two-pow-pos size),
+                packs found it n (is_fine type found is_scalar) small is_it)
 
-        not_aggregate : (own : Width) (concrete : Concrete) (variant : ℕ) (values : Values)
+        not_aggregate : (own : Scalar) (concrete : Concrete) (variant : ℕ) (values : Values)
             → ¬ (Is Public own (aggregate concrete variant values) n)
-        not_aggregate pred _ _ _ never = never
-        not_aggregate b32 _ _ _ (inl never) = absurd (cc only never)
-        not_aggregate b32 _ _ _ (inr (_, never, _)) = absurd (cc only never)
-        not_aggregate b64 _ _ _ (inl never) = absurd (cc only never)
-        not_aggregate b64 _ _ _ (inr (_, never, _, _)) = absurd (cc only never)
-        not_aggregate f64 _ _ _ (inl never) = absurd (cc only never)
-        not_aggregate f64 _ _ _ (inr never) = absurd (cc only never)
+        not_aggregate (an_integer _) _ _ _ (_, never, _, _) = absurd (cc only never)
+        not_aggregate a_bool _ _ _ (_, never, _) = absurd (cc only never)
+        not_aggregate a_pointer _ _ _ (_, never, _, _) = absurd (cc only never)
+        not_aggregate a_float _ _ _ never = absurd (cc only never)
+        not_aggregate a_maybe_nan _ _ _ never = absurd (cc only never)
 
-        by_value : (it : Value) → Is Public width it n → Lies encode here cells type it at
+        by_value : (it : Value) → Is Public found it n → Lies encode here cells type it at
         by_value (aggregate concrete variant values) is_it =
-            absurd (not_aggregate width concrete variant values is_it)
+            absurd (not_aggregate found concrete variant values is_it)
         by_value Value.unit is_it = holds Value.unit is_it
         by_value (bool b) is_it = holds (bool b) is_it
         by_value (int t i) is_it = holds (int t i) is_it
@@ -242,17 +330,20 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → AreTotal tree
           → Lies encode here cells type value at × AllFit kind leaves
       lies_so _ _ _ unknown _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
-      lies_so kind type at (single (width, it)) value leaves cells same held stands
-            (small, _, exact) =
-          let a = is_width (width_in_struct type) width in
-          let b = fits kind width (field at) in
-          let (tested, is_leaves) = only_if_found (a && b) [ (width, field at, it) ] same in
-          let (is_scalar, fit) = both a b tested in
+      lies_so kind type at (single (own, it)) value leaves cells same held stands (small, plain) =
+          let item = unsigned (item_of own) in
+          let a = is_scalar (scalar_of type) own in
+          let b = has_place kind item (field at) in
+          let (tested, is_leaves) = only_if_found (a && b) [ (item, field at, it) ] same in
+          let (scalar_is, fit) = both a b tested in
           let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
-          (scalar_lies width type value (number_of it) at cells
-              (has_width (width_in_struct type) width is_scalar) is_there
-              (Meaning.shown Public code bytes window (is_exact it) width value (number_of it) exact
-                stands)
+          (scalar_lies own type value (number_of it) at cells
+              (has_scalar (scalar_of type) own scalar_is)
+              (is_there
+                ∙ ap₂ (λ (key : Item) (size : ℕ). some (key, number_of it % 2 ^ size))
+                    (unsigned_once (item_of own)) (unsigned_size (item_of own)))
+              (Meaning.shown Public code bytes window (certainty it) own value (number_of it)
+                (Code.plain_is_exact code bytes window it plain) stands)
               small,
             subst (AllFit kind) is_leaves (fit, tt))
       lies_so kind type at (struct variant trees) (aggregate concrete own values) leaves cells same
@@ -311,10 +402,11 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → leaves_of types kind type at tree ≡ some leaves
           → AllFit kind leaves
       all_fit_so _ _ _ unknown leaves never = absurd (none-ne-some leaves never)
-      all_fit_so kind type at (single (width, it)) leaves same =
-          let a = is_width (width_in_struct type) width in
-          let b = fits kind width (field at) in
-          let (tested, is_leaves) = only_if_found (a && b) [ (width, field at, it) ] same in
+      all_fit_so kind type at (single (own, it)) leaves same =
+          let item = unsigned (item_of own) in
+          let a = is_scalar (scalar_of type) own in
+          let b = has_place kind item (field at) in
+          let (tested, is_leaves) = only_if_found (a && b) [ (item, field at, it) ] same in
           subst (AllFit kind) is_leaves ((both a b tested).1, tt)
       all_fit_so kind type at (struct variant trees) leaves same =
           let (_, _, more) = bind_found (only_if (eqb variant 0) tt) _ same in
@@ -353,41 +445,51 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     abbrev AreReady : List Step → Passing → Type 0
     AreReady = Code.AreReady code bytes window
 
-    passes_cells : (to : Outgoing) (width : Width) (offset n : ℕ) (passing : Passing)
-        → cells_out to (passes_on width offset n to passing)
-          ≡ stored width offset n (cells_out to passing)
-    passes_cells (argument m) width offset n passing =
+    passes_cells : (to : Outgoing) (item : Item) (offset n : ℕ) (passing : Passing)
+        → cells_out to (passes_on item offset n to passing)
+          ≡ stored item offset n (cells_out to passing)
+    passes_cells (argument m) item offset n passing =
         let same : eqb m m ≡ true = grind in rw same refl
     passes_cells retval _ _ _ _ = refl
 
-    passes_kind : (to : Outgoing) (width : Width) (offset n : ℕ) (passing : Passing)
-        → kind_of_outgoing code to (passes_on width offset n to passing)
+    passes_kind : (to : Outgoing) (item : Item) (offset n : ℕ) (passing : Passing)
+        → kind_of_outgoing code to (passes_on item offset n to passing)
           ≡ kind_of_outgoing code to passing
-    passes_kind (argument m) width offset n passing =
+    passes_kind (argument m) item offset n passing =
         let same : eqb m m ≡ true = grind in rw same refl
     passes_kind retval _ _ _ _ = refl
 
-    apart_too : (width : Width) (offset : ℕ) (other : Width) (at : ℕ)
-        → are_apart width offset other at ≡ true
-        → are_apart other at width offset ≡ true
-    apart_too width offset other at apart = grind_qf only apart
+    apart_too : (item : Item) (offset : ℕ) (other : Item) (at : ℕ)
+        → are_apart item offset other at ≡ true
+        → are_apart other at item offset ≡ true
+    apart_too item offset other at apart = grind_qf only apart
+
+    -- What a step leaves of an expression's number.
+    abbrev kept : Item → Expression → ℕ
+    kept item it = number_of it % 2 ^ bits_in item
 
     stays_held :
-        (to : Outgoing) (leaves : List Leaf) (passing : Passing) (width : Width) (spot : Spot)
+        (to : Outgoing) (leaves : List Leaf) (passing : Passing) (item : Item) (spot : Spot)
         (it : Expression) (n : ℕ)
-        → cells_out to passing (offset_of spot) ≡ some (width, n)
-        → all (leaf_apart (width, spot, it)) leaves ≡ true
+        → cells_out to passing (offset_of spot) ≡ some (unsigned item, n)
+        → all (leaf_apart (item, spot, it)) leaves ≡ true
         → cells_out to (after_steps (stores_in to leaves) passing) (offset_of spot)
-          ≡ some (width, n)
+          ≡ some (unsigned item, n)
     stays_held _ [] _ _ _ _ _ found _ = found
-    stays_held to ((own, at, other) ∷ rest) passing width spot it n found apart =
-        let (one, more) = both (leaf_apart (width, spot, it) (own, at, other)) _ apart in
-        stays_held to rest (passes_on own (offset_of at) (number_of other) to passing) width spot it
-          n
+    stays_held to ((own, at, other) ∷ rest) passing item spot it n found apart =
+        let (one, more) = both (leaf_apart (item, spot, it) (own, at, other)) _ apart in
+        let apart_from_key : are_apart own (offset_of at) (unsigned item) (offset_of spot) ≡ true =
+          ap
+            (λ size.
+              leb (offset_of at + bytes_in own) (offset_of spot)
+              || leb (offset_of spot + size / 8) (offset_of at))
+            (unsigned_size item)
+          ∙ apart_too item (offset_of spot) own (offset_of at) one in
+        stays_held to rest (passes_on own (offset_of at) (kept own other) to passing) item spot it n
           (ap (λ all_cells. all_cells (offset_of spot))
-              (passes_cells to own (offset_of at) (number_of other) passing)
-            ∙ stays_stored own (offset_of at) (number_of other) (cells_out to passing) width
-                (offset_of spot) n (apart_too width (offset_of spot) own (offset_of at) one) found)
+              (passes_cells to own (offset_of at) (kept own other) passing)
+            ∙ stays_stored own (offset_of at) (kept own other) (cells_out to passing)
+                (unsigned item) (offset_of spot) n apart_from_key found)
           more
 
     -- The steps that store a struct's scalars are defined, and leave each in its place.
@@ -399,18 +501,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           × AreHeld leaves (cells_out to (after_steps (stores_in to leaves) passing))
           × (kind_of_outgoing code to (after_steps (stores_in to leaves) passing) ≡ some kind)
     stores_so _ [] _ _ is_kind _ _ = (tt, tt, is_kind)
-    stores_so to ((width, spot, it) ∷ rest) passing kind is_kind (fit, all_fit) apart =
-        let (from_rest, rest_apart) = both (all (leaf_apart (width, spot, it)) rest) _ apart in
-        let next = passes_on width (offset_of spot) (number_of it) to passing in
+    stores_so to ((item, spot, it) ∷ rest) passing kind is_kind (fit, all_fit) apart =
+        let (from_rest, rest_apart) = both (all (leaf_apart (item, spot, it)) rest) _ apart in
+        let next = passes_on item (offset_of spot) (kept item it) to passing in
         let (ready, held, still) =
           stores_so to rest next kind
-            (passes_kind to width (offset_of spot) (number_of it) passing ∙ is_kind) all_fit
+            (passes_kind to item (offset_of spot) (kept item it) passing ∙ is_kind) all_fit
             rest_apart in
         (((kind, is_kind, fit), ready),
-          (stays_held to rest next width spot it (number_of it)
+          (stays_held to rest next item spot it (kept item it)
               (ap (λ all_cells. all_cells (offset_of spot))
-                  (passes_cells to width (offset_of spot) (number_of it) passing)
-                ∙ stored_here width (offset_of spot) (number_of it) (cells_out to passing))
+                  (passes_cells to item (offset_of spot) (kept item it) passing)
+                ∙ stored_here item (offset_of spot) (kept item it) (cells_out to passing))
               from_rest,
             held),
           still)
@@ -424,28 +526,36 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → AllFit kind leaves
           × (all_apart leaves ≡ true)
           × ((cells : Cells) → AreHeld leaves cells → Represents encode here cells kind type value)
-    sent_so (word width) type (single (own, it)) value leaves same stands (small, _, exact) =
-        let a = eqb_Width width own in
-        let (tested, is_leaves) =
-          only_if_found (a && is_number width) [ (width, whole, it) ] same in
-        let (alike, _) = both a (is_number width) tested in
-        let same_own = same_width width own alike in
-        (subst (AllFit (word width)) is_leaves (itself_alike width, tt),
+    sent_so (word width) type (single (own, it)) value leaves same stands (small, plain) =
+        let (item, is_item, rest) = bind_found (item_in width) _ same in
+        let a = is_scalar (scalar_of type) own in
+        let b = eqb_Width (width_for own) width in
+        let (tested, is_leaves) = only_if_found (a && b) [ (item, whole, it) ] rest in
+        let (scalar_is, alike) = both a b tested in
+        let same_own = same_width (width_for own) width alike in
+        let is_own = has_scalar (scalar_of type) own scalar_is in
+        let size : bits_in item ≡ bits width = item_size width item is_item in
+        (subst (AllFit (word width)) is_leaves (rw is_item (item_alike item), tt),
           subst (λ all_leaves. all_apart all_leaves ≡ true) is_leaves refl,
           λ cells held.
             let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
-            (number_of it, is_there,
-              is_a_word width value (number_of it)
-                (subst⁻¹ (λ w. Is Public w value (number_of it)) same_own
-                  (Meaning.shown Public code bytes window (is_exact it) own value (number_of it)
-                    exact stands))
-                (subst⁻¹ (λ w. number_of it < 2 ^ bits w) same_own small)))
-      where
-        itself_alike : (any_width : Width) → eqb_Width any_width any_width ≡ true
-        itself_alike pred = refl
-        itself_alike b32 = refl
-        itself_alike b64 = refl
-        itself_alike f64 = refl
+            let less : number_of it < 2 ^ bits_in item =
+              subst⁻¹ (λ s. number_of it < 2 ^ s) (size ∙ ap bits (sym same_own)) small in
+            subst⁻¹
+              (λ found. elim found [
+                | some any_own ↦
+                    (any_item : Item) × (item_in width ≡ some any_item)
+                    × (register_for (item_of any_own) ≡ width)
+                    × Holds encode any_item any_own value cells 0
+                | none ↦ ⊥
+              ])
+              is_own (item, is_item, same_own, (number_of it,
+                is_there ∙ ap (λ n. some (unsigned item, n)) (mod-eq_of_lt less), less,
+                subst⁻¹ (λ s. IsScalar Sent own s value (number_of it))
+                  (size ∙ ap bits (sym same_own))
+                  (sent_is_public own (bits (width_for own)) value (number_of it) (
+                    Meaning.shown Public code bytes window (certainty it) own value (number_of it)
+                      (Code.plain_is_exact code bytes window it plain) stands)))))
     sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (block align size) type tree value leaves same stands total =
@@ -482,9 +592,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → eqb m n ≡ false
         → (after_steps (stores_in (argument n) leaves) passing).arguments m ≡ passing.arguments m
     stores_elsewhere _ _ [] _ _ = refl
-    stores_elsewhere n m ((width, spot, it) ∷ rest) passing differs =
+    stores_elsewhere n m ((item, spot, it) ∷ rest) passing differs =
         stores_elsewhere n m rest
-          (passes_on width (offset_of spot) (number_of it) (argument n) passing) differs
+          (passes_on item (offset_of spot) (kept item it) (argument n) passing) differs
         ∙ rw differs refl
 
     -- The steps for the arguments from this one on.
@@ -614,54 +724,48 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       AllArrive trees values =
           AllStandFor trees values × Meaning.AllAllowed Public code bytes window readable trees
 
-      scalar_arrives : (width : Width) (spot : Spot) (value : Value)
-          → fits kind width spot ≡ true
-          → Holds encode width value (cells_in from window) (offset_of spot)
-          → Arrives (single (width, received width from spot)) value
-      scalar_arrives width spot value fit (n, is_there, is_value) =
-          let (small, stands) = from_word width value n is_value in
-          let same : number_in (cells_in from window (offset_of spot)) % 2 ^ bits width ≡ n =
-            ap (λ it. number_in it % 2 ^ bits width) is_there ∙ stays_small width n small in
-          (subst⁻¹ (Is Public width value) same stands, ((kind, is_kind, fit), (n, is_there)))
-        where
-          stays_small :
-              (any_width : Width) (m : ℕ) → m < 2 ^ bits any_width → m % 2 ^ bits any_width ≡ m
-          stays_small pred m less = omega less
-          stays_small b32 m less = omega less
-          stays_small b64 m less = omega less
-          stays_small f64 m less = omega less
+      scalar_arrives : (found : Scalar) (spot : Spot) (value : Value)
+          → has_place kind (item_of found) spot ≡ true
+          → Holds encode (item_of found) found value (cells_in from window) (offset_of spot)
+          → Arrives (single (found, received (item_of found) from spot)) value
+      scalar_arrives found spot value fit (n, is_there, small, is_value) =
+          let item = item_of found in
+          (subst⁻¹ (Is Public found value)
+              (ap (λ it. extended item (number_in it) % 2 ^ bits (register_for item)) is_there)
+              (unpacks found value n small is_value),
+            ((kind, is_kind, fit), (n, is_there)))
 
-      scalar_in : (type : Concrete) (width : Width) (value : Value) (at : ℕ)
-          → width_in_struct type ≡ some width
+      scalar_in : (type : Concrete) (found : Scalar) (value : Value) (at : ℕ)
+          → scalar_of type ≡ some found
           → Lies encode here (cells_in from window) type value at
-          → Holds encode width value (cells_in from window) at
-      scalar_in type width value at is_scalar = by_value value
+          → Holds encode (item_of found) found value (cells_in from window) at
+      scalar_in type found value at is_scalar = by_value value
         where
           holds : (it : Value)
-              → (elim (width_in_struct type) [
-                | some own ↦ Holds encode own it (cells_in from window) at
+              → (elim (scalar_of type) [
+                | some own ↦ Holds encode (item_of own) own it (cells_in from window) at
                 | none ↦ ⊥
               ])
-              → Holds encode width it (cells_in from window) at
+              → Holds encode (item_of found) found it (cells_in from window) at
           holds it =
               subst
-                (λ found. elim found [
-                  | some own ↦ Holds encode own it (cells_in from window) at
+                (λ any_found. elim any_found [
+                  | some own ↦ Holds encode (item_of own) own it (cells_in from window) at
                   | none ↦ ⊥
                 ])
                 is_scalar
 
           by_value : (it : Value)
               → Lies encode here (cells_in from window) type it at
-              → Holds encode width it (cells_in from window) at
+              → Holds encode (item_of found) found it (cells_in from window) at
           by_value (aggregate _ variant values) lies = absurd (
               subst
-                (λ found. elim found [
+                (λ any_found. elim any_found [
                   | some fields ↦
                       (variant ≡ 0) × AllLie encode here (cells_in from window) fields values at
                   | none ↦ ⊥
                 ])
-                (no_fields here type width is_scalar) lies)
+                (no_fields here type found is_scalar) lies)
           by_value Value.unit lies = holds Value.unit lies
           by_value (bool b) lies = holds (bool b) lies
           by_value (int t i) lies = holds (int t i) lies
@@ -673,17 +777,17 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       -- A value that isn't a struct lies nowhere in a type that has fields.
       lies_nowhere : (type : Concrete) (fields : List (ℕ × Concrete)) (value : Value) (at : ℕ)
           → fields_of here type ≡ some fields
-          → ¬ (elim (width_in_struct type) [
-            | some own ↦ Holds encode own value (cells_in from window) at
+          → ¬ (elim (scalar_of type) [
+            | some own ↦ Holds encode (item_of own) own value (cells_in from window) at
             | none ↦ ⊥
           ])
       lies_nowhere type fields value at are_fields =
           subst
             (λ found. elim found [
-              | some own ↦ Holds encode own value (cells_in from window) at
+              | some own ↦ Holds encode (item_of own) own value (cells_in from window) at
               | none ↦ ⊥
             ])
-            (no_width here type fields are_fields)
+            (no_scalar here type fields are_fields)
 
       is_struct : (type : Concrete) (fields : List (ℕ × Concrete)) (value : Value) (at : ℕ)
           → fields_of here type ≡ some fields
@@ -715,23 +819,22 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           absurd (lies_nowhere type fields (Value.any_bytes c b) at are_fields lies)
 
       mutual
-        arrives :
-            (type : Concrete) (at : ℕ) (place : Tree Register) (tree : Tree Sized) (value : Value)
+        arrives : (type : Concrete) (at : ℕ) (place : Tree Home) (tree : Tree Sized) (value : Value)
             → received_in types from kind type at place ≡ some tree
             → Lies encode here (cells_in from window) type value at
             → Arrives tree value
         arrives _ _ unknown tree value same _ =
             subst (λ it. Arrives it value) (some-injective unknown tree same) (tt, tt)
-        arrives type at (single (width, _)) tree value same lies =
-            let a = is_width (width_in_struct type) width in
-            let b = fits kind width (field at) in
+        arrives type at (single (own, _)) tree value same lies =
+            let item = item_of own in
+            let a = is_scalar (scalar_of type) own in
+            let b = has_place kind item (field at) in
             let (tested, is_tree) =
-              only_if_found (a && b) (single (width, received width from (field at))) same in
-            let (is_scalar, fit) = both a b tested in
+              only_if_found (a && b) (single (own, received item from (field at))) same in
+            let (scalar_is, fit) = both a b tested in
             subst (λ it. Arrives it value) is_tree
-              (scalar_arrives width (field at) value fit (
-                scalar_in type width value at (has_width (width_in_struct type) width is_scalar)
-                  lies))
+              (scalar_arrives own (field at) value fit
+                (scalar_in type own value at (has_scalar (scalar_of type) own scalar_is) lies))
         arrives type at (struct variant places) tree value same lies =
             let (_, is_first, one) = bind_found (only_if (eqb variant 0) tt) _ same in
             let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in
@@ -747,7 +850,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                 ((sym ((eqb-eq-true_iff variant 0).0 first_variant), stand), allowed))
 
         all_arrive :
-            (fields : List (ℕ × Concrete)) (at : ℕ) (places : Trees Register) (trees : Trees Sized)
+            (fields : List (ℕ × Concrete)) (at : ℕ) (places : Trees Home) (trees : Trees Sized)
             (values : Values)
             → all_received_in types from kind fields at places ≡ some trees
             → AllLie encode here (cells_in from window) fields values at
@@ -773,25 +876,67 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
 
     -- What the ABI promises is what the registers get.
     pub received_so :
-        (readable : ℕ → Bool) (from : Incoming) (kind : Kind) (type : Concrete)
-        (place : Tree Register) (tree : Tree Sized) (value : Value)
+        (readable : ℕ → Bool) (from : Incoming) (kind : Kind) (type : Concrete) (place : Tree Home)
+        (tree : Tree Sized) (value : Value)
         → kind_of_incoming code from window ≡ some kind
         → received_as types from kind type place ≡ some tree
         → Represents encode here (cells_in from window) kind type value
         → StandsFor tree value × Meaning.AreAllowed Public code bytes window readable tree
-    received_so readable from (word width) type (single (own, _)) tree value is_kind same holds =
-        let (alike, is_tree) =
-          only_if_found (eqb_Width width own) (single (width, received width from whole)) same in
+    received_so readable from (word width) type (single (own, _)) tree value is_kind same lies =
+        let (item, is_item, rest) = bind_found (item_in width) _ same in
+        let a = is_scalar (scalar_of type) own in
+        let b = eqb_Width (width_for own) width in
+        let (tested, is_tree) =
+          only_if_found (a && b) (single (own, received item from whole)) rest in
+        let (scalar_is, alike) = both a b tested in
+        let (other, is_other, _, (n, is_there, small, is_value)) =
+          subst
+            (λ found. elim found [
+              | some any_own ↦
+                  (any_item : Item) × (item_in width ≡ some any_item)
+                  × (register_for (item_of any_own) ≡ width)
+                  × Holds encode any_item any_own value (cells_in from window) 0
+              | none ↦ ⊥
+            ])
+            (has_scalar (scalar_of type) own scalar_is) lies in
+        let same_item_there : other ≡ item = some-injective other item (sym is_other ∙ is_item) in
+        let there : cells_in from window 0 ≡ some (unsigned item, n) =
+          is_there ∙ ap (λ (it : Item). some (unsigned it, n)) same_item_there in
+        let size : bits_in other ≡ bits (width_for own) =
+          item_size width other is_other ∙ ap bits (sym (same_width (width_for own) width alike)) in
+        let number_is : extended item (number_in (cells_in from window 0))
+              % 2 ^ bits (register_for item)
+            ≡ n =
+          ap (λ it. extended item (number_in it) % 2 ^ bits (register_for item)) there
+          ∙ whole_number width item n is_item
+              (subst (λ (it : Item). n < 2 ^ bits_in it) same_item_there small) in
         subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
           is_tree
-          (scalar_arrives readable from (word width) is_kind width whole value (itself_alike width)
-            holds)
+          (subst⁻¹ (Is Public own value) number_is (
+              public_is_sent own (bits (width_for own)) value n
+                (subst (λ s. IsScalar Sent own s value n) size is_value)),
+            ((word width, is_kind, rw is_item (item_alike item)), (n, there)))
       where
-        itself_alike : (any_width : Width) → eqb_Width any_width any_width ≡ true
-        itself_alike pred = refl
-        itself_alike b32 = refl
-        itself_alike b64 = refl
-        itself_alike f64 = refl
+        whole_number : (any_width : Width) (item : Item) (m : ℕ)
+            → item_in any_width ≡ some item
+            → m < 2 ^ bits_in item
+            → extended item m % 2 ^ bits (register_for item) ≡ m
+        whole_number any_width item m is_item less = by_width any_width is_item less
+          where
+            Whole : Item → Type 0
+            Whole it = m < 2 ^ bits_in it → extended it m % 2 ^ bits (register_for it) ≡ m
+
+            by_width : (own_width : Width) → item_in own_width ≡ some item → Whole item
+            by_width b32 same_item =
+                subst Whole (some-injective (integer u32) item same_item)
+                  λ below. grind_qf only below
+            by_width b64 same_item =
+                subst Whole (some-injective (integer u64) item same_item)
+                  λ below. grind_qf only below
+            by_width f64 same_item =
+                subst Whole (some-injective real item same_item) λ below. mod-eq_of_lt below
+            by_width pred never = absurd (none-ne-some item never)
+            by_width b16 never = absurd (none-ne-some item never)
     received_so readable from (word _) _ unknown tree value _ same _ =
         subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
           (some-injective unknown tree same) (tt, tt)

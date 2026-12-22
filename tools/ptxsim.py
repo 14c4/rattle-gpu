@@ -422,6 +422,8 @@ class Machine:
                     if y == 0:
                         raise Trap('integer division by zero')
                     q = abs(x) // abs(y) * (1 if (x >= 0) == (y >= 0) else -1)
+                    if sgn and q == 1 << (width - 1):
+                        raise Trap('integer division overflows')  # which the PTX ISA says nothing about
                     r = q if base == 'div' else x - q * y
                 elif base == 'and':
                     r = a & V(2)

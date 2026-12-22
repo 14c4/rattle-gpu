@@ -2,41 +2,101 @@
 
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
+from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from std.List use List
 
--- A register has one bit, 32 or 64, or a float's 64 bits. `pred` is PTX's name for the first kind.
+-- A register has one bit, 16, 32 or 64, or a float's 64 bits. `pred` is PTX's name for the first kind.
 pub data Width : Type 0 where
-  pred b32 b64 f64 : Width
+  pred b16 b32 b64 f64 : Width
+
+-- PTX's integer types are written as MIR's: `.u32` is `u32`, and `.s32` is `i32`. MIR has two of 128 bits too, which PTX
+-- doesn't, and for those these functions give `pred`, which no instruction takes for a number.
+
+-- The register that an instruction of this type computes in.
+abbrev pub register_of : IntTy → Width
+register_of u16 = b16
+register_of i16 = b16
+register_of u32 = b32
+register_of i32 = b32
+register_of u64 = b64
+register_of i64 = b64
+register_of _ = pred
+
+-- The register that a conversion from `.f64` to this type has. One of 8 bits has a 16-bit register.
+abbrev pub saturated_to : IntTy → Width
+saturated_to u8 = b16
+saturated_to i8 = b16
+saturated_to type = register_of type
+
+-- What is loaded from memory or stored there, or in a struct's `.param` array.
+pub data Item : Type 0 where
+  integer : IntTy → Item
+  real : Item  -- `.f64`
+
+-- The register for it. One of 8 or 16 bits has a 32-bit register.
+abbrev pub register_for : Item → Width
+register_for (integer u8) = b32
+register_for (integer i8) = b32
+register_for (integer u16) = b32
+register_for (integer i16) = b32
+register_for (integer type) = register_of type
+register_for real = f64
+
+pub data Arithmetic : Type 0 where
+  add sub mul_lo div rem : Arithmetic
+
+pub data Logical : Type 0 where
+  bits_and bits_or bits_xor : Logical
+
+pub data Comparison : Type 0 where
+  is_eq is_ne is_lt is_le is_gt is_ge : Comparison
+
+-- `neu_f64` holds for a NaN, `nan_f64` if either operand is one, and the others don't hold for one.
+pub data FloatComparison : Type 0 where
+  eq_f64 neu_f64 lt_f64 le_f64 gt_f64 ge_f64 nan_f64 : FloatComparison
 
 -- An instruction with two sources.
 pub data Operation : Type 0 where
-  add_u64 mul_lo_u64 div_u64 : Operation
-  rem_u32 shr_u32 and_b32 xor_b32 : Operation
-  eq_u64 : Operation  -- a comparison, which writes a predicate
+  arithmetic : Arithmetic → IntTy → Operation
+  logical : Logical → Width → Operation
+  shl : Width → Operation
+  shr : IntTy → Operation
+  compare : Comparison → IntTy → Operation  -- this and the next write a predicate
+  compare_f64 : FloatComparison → Operation
 
--- The width of its sources.
+-- The width of its first source.
 abbrev pub width_of : Operation → Width
-width_of add_u64 = b64
-width_of mul_lo_u64 = b64
-width_of div_u64 = b64
-width_of rem_u32 = b32
-width_of shr_u32 = b32
-width_of and_b32 = b32
-width_of xor_b32 = b32
-width_of eq_u64 = b64
+width_of (arithmetic _ type) = register_of type
+width_of (logical _ width) = width
+width_of (shl width) = width
+width_of (shr type) = register_of type
+width_of (compare _ type) = register_of type
+width_of (compare_f64 _) = f64
+
+-- And of its second. A shift's amount always has 32 bits.
+abbrev pub second_of : Operation → Width
+second_of (shl _) = b32
+second_of (shr _) = b32
+second_of o = width_of o
 
 -- The width of what it gives.
 abbrev pub result_of : Operation → Width
-result_of eq_u64 = pred
+result_of (compare _ _) = pred
+result_of (compare_f64 _) = pred
 result_of o = width_of o
 
 -- One of two floats. IEEE 754 defines what each gives, rounded once, to nearest and ties to even.
 pub data FloatOperation : Type 0 where
   add_f64 sub_f64 mul_f64 div_f64 : FloatOperation
 
--- One of 64 bits and a constant.
-pub data BitOperation : Type 0 where
-  and_b64 xor_b64 : BitOperation
+-- A constant in an instruction, in decimal or with all of its register's digits in base 16.
+pub data Literal : Type 0 where
+  decimal : ℕ → Literal
+  digits : ℕ → Literal
+
+abbrev pub number_of : Literal → ℕ
+number_of (decimal n) = n
+number_of (digits n) = n
 
 -- How a `.param` variable is declared: one number, or an array of bytes for a struct.
 pub data Kind : Type 0 where
@@ -58,24 +118,26 @@ pub data Spot : Type 0 where
   whole : Spot
   field : (offset : ℕ) → Spot
 
--- A register is given by its width and its number: `%r3` has 32 bits, `%rd3` 64 and `%fd3` a float's 64, and they are three
--- registers. The destination comes first, as in PTX, but for `st_param`.
+-- A register is given by its width and its number: `%r3` has 32 bits, `%rs3` 16, `%rd3` 64 and `%fd3` a float's 64, and they are
+-- four registers. The destination comes first, as in PTX, but for `st_param`.
 pub data Instruction : Type 0 where
-  ld_param : Width → (to : ℕ) → Incoming → Spot → Instruction
-  ld : Width → (to address offset : ℕ) → Instruction  -- from the memory at `%rd` and a constant
-  cvt_u64_u32 : (to from : ℕ) → Instruction  -- `%rd` from `%r`
+  ld_param : Item → (to : ℕ) → Incoming → Spot → Instruction
+  ld : Item → (to address offset : ℕ) → Instruction  -- from the memory at `%rd` and a constant
   mov : Width → (to from : ℕ) → Instruction
   mov_constant : Width → (to number : ℕ) → Instruction
   binary : Operation → (to left right : ℕ) → Instruction
+  binary_constant : Operation → (to left : ℕ) → Literal → Instruction
+  convert : (to_type from_type : IntTy) (to from : ℕ) → Instruction  -- an integer to another type
   binary_f64 : FloatOperation → (to left right : ℕ) → Instruction
   sqrt_f64 : (to from : ℕ) → Instruction
   fma_f64 : (to left right addend : ℕ) → Instruction
   mov_b64_f64 : (to from : ℕ) → Instruction  -- `%rd` from `%fd`
   mov_f64_b64 : (to from : ℕ) → Instruction  -- `%fd` from `%rd`
-  bit_constant : BitOperation → (to from number : ℕ) → Instruction
-  add_constant : (to from number : ℕ) → Instruction  -- of 64 bits
-  selp_1_0 : (to from : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
-  st_param : Width → (from : ℕ) → Outgoing → Spot → Instruction
+  integer_to_f64 : IntTy → (to from : ℕ) → Instruction  -- rounded to nearest, ties to even
+  saturate_f64 : IntTy → (to from : ℕ) → Instruction  -- to an integer: toward zero, and no further than the type goes
+  selp_1_0 : (to test : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
+  selp_0 : Width → (to other test : ℕ) → Instruction  -- 0 if `%p` holds, and the other register if not
+  st_param : Item → (from : ℕ) → Outgoing → Spot → Instruction
   -- A call has a scope of its own, with a variable for each argument and one for the answer.
   begin_call end_call : Instruction
   declare_argument : ℕ → Kind → Instruction
@@ -88,6 +150,7 @@ pub record Function : Type 0 where
   pub result : Kind
   pub parameters : List Kind
   pub p_count : ℕ  -- how many `%p` it declares
+  pub rs_count : ℕ  -- how many `%rs`
   pub r_count : ℕ  -- how many `%r`
   pub rd_count : ℕ  -- how many `%rd`
   pub fd_count : ℕ  -- how many `%fd`

@@ -1,11 +1,14 @@
 -- Whether some PTX does what some MIR says, as a test that a computer can run. `Sound` proves that what passes does,
 -- so nothing here has to be trusted.
 --
+-- Each local of MIR has registers, and each register has the type of the scalar that it keeps. The checker looks at what the
+-- operations need of these types, and leaves the rest to MIR, where a value of a wrong type is undefined.
+--
 -- It runs the PTX with unknown numbers. Each MIR statement asks for expressions over the registers that hold its
 -- operands, one for each scalar that it assigns, and the code has to put those in the registers of the local. It may
 -- get there by any moves, constants and unused registers.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleIeee.Float use binary64
 from RattleLanguage.Layout use layout_of, shape_of
@@ -13,23 +16,31 @@ from RattleLanguage.Options use all, any, bind, is_some, only_if, traverse, ◌>
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, Ty,
-    TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, int, local_types,
-    return, seq, strict, u32, u64, usize
+    TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i16, i32, i64, i8,
+    int, local_types, return, seq, strict, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, compare_numbers, concrete_type, instantiate, lookup, scalar, variants_of
-from RattlePtx.Abi use are_apart, bits, fields_of, offset_of, width_in_struct
-from RattlePtx.Machine use File, eqb_Width, find_function, fits, is_declared, is_number
+    Concrete, Environment, compare_numbers, concrete_type, instantiate, lookup, variants_of
+use RattleLanguage.Value
+from RattleLanguage.Value use eqb_IntTy, is_signed
+from RattlePtx.Abi use
+    Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in,
+    fields_of, item_in, item_of, offset_of, scalar_of, unsigned
+from RattlePtx.Machine use
+    File, eqb_Width, extended, find_function, has_place, is_declared, same_item
 from RattlePtx.Statement use Part, file_of
 from RattlePtx.Syntax use
-    BitOperation, FloatOperation, Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot,
-    Width, add_constant, add_f64, add_u64, and_b32, and_b64, answer, argument, b32, b64, begin_call,
-    binary, binary_f64, bit_constant, block, call, cvt_u64_u32, declare_answer, declare_argument,
-    div_f64, div_u64, end_call, eq_u64, f64, field, fma_f64, ld, ld_param, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
-    retval, selp_1_0, shr_u32, sqrt_f64, st_param, sub_f64, whole, width_of, word, xor_b32, xor_b64
+    Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument, arithmetic,
+    b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor,
+    block, call, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
+    end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer, integer_to_f64, is_eq, is_ge,
+    is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
+    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, whole, width_of, word
 from RattlePtx.Types use declaring
-from native.Bool use all_below, eqb, ltb
+from native.Bool use all_below, eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
@@ -37,7 +48,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
 abbrev pub same_by : {A : Type 0} → Discrete A → A → A → Bool
-same_by compare a b = elim (compare a b) [ yes _ ↦ true | no _ ↦ false ]
+same_by decide a b = elim (decide a b) [ yes _ ↦ true | no _ ↦ false ]
 
 -- ## The scalars of a value
 
@@ -62,12 +73,19 @@ abbrev pub to_trees : {A : Type 0} → List (Tree A) → Trees A
 to_trees [] = no_trees
 to_trees (first ∷ rest) = next_tree first (to_trees rest)
 
--- The register of each scalar of a local.
+-- The register for a scalar.
+abbrev pub width_for : Scalar → Width
+width_for type = register_for (item_of type)
+
 abbrev pub Register : Type 0
 Register = Width × ℕ
 
+-- Where each scalar of a local is: its type and the number of its register.
+abbrev pub Home : Type 0
+Home = Scalar × ℕ
+
 abbrev pub Places : Type 0
-Places = List (Tree Register)
+Places = List (Tree Home)
 
 -- ## Expressions
 
@@ -75,65 +93,143 @@ pub data Expression : Type 0 where
   held : Width → (register : ℕ) → Expression  -- what it held when the statement began
   number : ℕ → Expression
   computed : Operation → (left right : Expression) → Expression
+  converted : (to from : IntTy) → Expression → Expression
+  floating : IntTy → Expression → Expression  -- the nearest float
+  -- The integer that a float is without its fraction, within the range of a type, in a register of this width. For a NaN it is 0.
+  saturated : IntTy → Width → Expression → Expression
+  clamped : IntTy → Width → Expression → Expression  -- the same, but anything for a NaN
   calculated : FloatOperation → (left right : Expression) → Expression
   root : Expression → Expression
   fused : (left right addend : Expression) → Expression
-  masked : BitOperation → Expression → (number : ℕ) → Expression
-  loaded : Width → (address : Expression) (offset : ℕ) → Expression
-  received : Width → Incoming → Spot → Expression  -- a parameter, or the answer of the last call
+  loaded : Item → (address : Expression) (offset : ℕ) → Expression
+  received : Item → Incoming → Spot → Expression  -- a parameter, or the answer of the last call
 
 abbrev pub compare_expressions : Discrete Expression
 compare_expressions = hlevel compare_numbers
 
--- An expression with its width.
+-- An expression with the type of the scalar that it is for.
 abbrev pub Sized : Type 0
-Sized = Width × Expression
+Sized = Scalar × Expression
 
--- Which bits a register gets is known, but for the result of an operation of floats, which may be any NaN if it is one. The
--- code may move such a result, and do nothing else with it in the same statement: two runs of one operation may differ.
+-- What is known of a register that has an expression. Mostly each of its bits. The result of an operation of floats may be any NaN if it is
+-- one, so the code may move it, and do nothing else with it in the same statement: two runs of one operation may differ. Of a
+-- float that was converted to an integer nothing is known if it was a NaN.
+pub data Certainty : Type 0 where
+  every_bit but_for_its_nan : Certainty
+  unless_nan : Expression → Certainty
+
+abbrev pub certainty : Expression → Certainty
+certainty (calculated _ _ _) = but_for_its_nan
+certainty (root _) = but_for_its_nan
+certainty (fused _ _ _) = but_for_its_nan
+certainty (clamped _ _ source) = unless_nan source
+certainty _ = every_bit
+
+abbrev pub is_certain : Certainty → Bool
+is_certain every_bit = true
+is_certain _ = false
+
 abbrev pub is_exact : Expression → Bool
-is_exact (calculated _ _ _) = false
-is_exact (root _) = false
-is_exact (fused _ _ _) = false
-is_exact _ = true
+is_exact it = is_certain (certainty it)
+
+-- What an operand of MIR is: a register as the statement found it, or a constant.
+abbrev pub is_plain : Expression → Bool
+is_plain (held _ _) = true
+is_plain (number _) = true
+is_plain _ = false
 
 -- What PTX leaves undefined for some registers. The code may do it only where MIR did the same.
 abbrev pub is_total : Expression → Bool
-is_total (computed div_u64 _ _) = false
-is_total (computed rem_u32 _ _) = false
+is_total (computed (arithmetic div _) _ _) = false
+is_total (computed (arithmetic rem _) _ _) = false
 is_total (loaded _ _ _) = false
 is_total (received _ _ _) = false
 is_total _ = true
 
 -- ## What MIR asks for
 
--- The MIR operation that each instruction is for, and the type of its operands.
-abbrev pub meant_by : Operation → BinaryOp × IntTy
-meant_by add_u64 = (Syntax.add strict, u64)
-meant_by mul_lo_u64 = (Syntax.mul strict, u64)
-meant_by div_u64 = (Syntax.div strict, u64)
-meant_by rem_u32 = (Syntax.rem strict, u32)
-meant_by shr_u32 = (Syntax.shr strict, u32)
-meant_by and_b32 = (Syntax.bit_and, u32)
-meant_by xor_b32 = (Syntax.bit_xor, u32)
-meant_by eq_u64 = (Syntax.eq, u64)
+-- The type in which a register of 32 or 64 bits computes for this one.
+abbrev pub wide : IntTy → IntTy
+wide u8 = u32
+wide u16 = u32
+wide i8 = i32
+wide i16 = i32
+wide type = type
 
--- The width of the register that keeps what it gives. That is a number of 0 or 1 for a `bool`.
-abbrev pub kept_in : Operation → Width
-kept_in eq_u64 = b32
-kept_in o = width_of o
+abbrev pub is_narrow : IntTy → Bool
+is_narrow type = ltb (Value.width type) 32
 
-abbrev pub compare_operators : Discrete (BinaryOp × IntTy)
-compare_operators = hlevel compare_numbers
+-- What an operation of MIR asks for. Whether it may wrap makes no difference to the code: if it may not and does, it is undefined.
+pub data Asked : Type 0 where
+  calculates : Arithmetic → Asked
+  combines : Logical → Asked
+  shifts_left shifts_right : Asked
+  compares : Comparison → Asked
 
-abbrev pub find_operation : List Operation → BinaryOp × IntTy → Option Operation
-find_operation [] _ = none
-find_operation (first ∷ rest) wanted =
-    cond (same_by compare_operators (meant_by first) wanted) (some first)
-      (find_operation rest wanted)
+abbrev pub asked_by : BinaryOp → Option Asked
+asked_by (Syntax.add strict) = some (calculates add)
+asked_by (Syntax.add wrapping) = some (calculates add)
+asked_by (Syntax.sub strict) = some (calculates sub)
+asked_by (Syntax.sub wrapping) = some (calculates sub)
+asked_by (Syntax.mul strict) = some (calculates mul_lo)
+asked_by (Syntax.mul wrapping) = some (calculates mul_lo)
+asked_by (Syntax.div strict) = some (calculates div)
+asked_by (Syntax.rem strict) = some (calculates rem)
+asked_by Syntax.bit_and = some (combines bits_and)
+asked_by Syntax.bit_or = some (combines bits_or)
+asked_by Syntax.bit_xor = some (combines bits_xor)
+asked_by (Syntax.shl strict) = some shifts_left
+asked_by (Syntax.shr strict) = some shifts_right
+asked_by Syntax.eq = some (compares is_eq)
+asked_by Syntax.ne = some (compares is_ne)
+asked_by Syntax.lt = some (compares is_lt)
+asked_by Syntax.le = some (compares is_le)
+asked_by Syntax.gt = some (compares is_gt)
+asked_by Syntax.ge = some (compares is_ge)
+asked_by _ = none
 
-abbrev pub operations : List Operation
-operations = [ add_u64, mul_lo_u64, div_u64, rem_u32, shr_u32, and_b32, xor_b32, eq_u64 ]
+abbrev pub operation_for : Asked → IntTy → Operation
+operation_for (calculates o) type = arithmetic o (wide type)
+operation_for (combines o) type = logical o (register_for (integer type))
+operation_for shifts_left type = shl (register_for (integer type))
+operation_for shifts_right type = shr (wide type)
+operation_for (compares o) type = compare o (wide type)
+
+abbrev pub is_shift : Asked → Bool
+is_shift shifts_left = true
+is_shift shifts_right = true
+is_shift _ = false
+
+-- PTX doesn't say what a signed remainder is, so the model can't run one.
+abbrev pub is_open : Asked → IntTy → Bool
+is_open (calculates rem) type = is_signed type
+is_open _ _ = false
+
+-- A comparison gives a `bool`, and any other operation an integer of its operands' type.
+abbrev pub type_given : Asked → IntTy → Scalar
+type_given (compares _) _ = a_bool
+type_given _ type = an_integer type
+
+-- A narrower integer comes back to its canonical form, with zeros or its sign above it.
+abbrev pub normal : IntTy → Expression → Expression
+normal type it =
+    let above = 32 - Value.width type in
+    cond (is_narrow type)
+      (cond (is_signed type)
+        (computed (shr i32) (computed (shl b32) it (number above)) (number above))
+        (computed (logical bits_and b32) it (number (2 ^ Value.width type - 1))))
+      it
+
+abbrev pub result_for : Asked → IntTy → Expression → Expression
+result_for (compares _) _ it = it
+result_for _ type it = normal type it
+
+-- An integer of one type as another: its low bits.
+abbrev pub cast_to : (from to : IntTy) → Expression → Expression
+cast_to from to it =
+    cond (eqb_Width (register_for (integer from)) (register_for (integer to))) (normal to it) (
+      cond (eqb_Width (register_for (integer to)) b32) (normal to (converted u32 u64 it))
+        (cond (is_signed from) (converted i64 i32 it) (converted u64 u32 it)))
 
 -- The MIR operation that each instruction on floats is for. Its operands and its result are of type `maybe_nan`.
 abbrev pub float_operation : BinaryOp → Option FloatOperation
@@ -143,106 +239,86 @@ float_operation (Syntax.mul strict) = some mul_f64
 float_operation (Syntax.div strict) = some div_f64
 float_operation _ = none
 
-abbrev pub is_float : Ty → Bool
-is_float (Ty.maybe_nan binary64) = true
-is_float _ = false
+abbrev pub float_comparison : BinaryOp → Option FloatComparison
+float_comparison Syntax.eq = some eq_f64
+float_comparison Syntax.ne = some neu_f64
+float_comparison Syntax.lt = some lt_f64
+float_comparison Syntax.le = some le_f64
+float_comparison Syntax.gt = some gt_f64
+float_comparison Syntax.ge = some ge_f64
+float_comparison _ = none
 
 abbrev pub is_root : UnaryOp → Bool
 is_root (Syntax.sqrt strict) = true
 is_root _ = false
 
+abbrev pub asks_for_nan : UnaryOp → Bool
+asks_for_nan Syntax.is_nan = true
+asks_for_nan _ = false
+
 -- A float's sign is its highest bit, of a NaN too.
-abbrev pub sign_operation : UnaryOp → Option (BitOperation × ℕ)
-sign_operation Syntax.neg = some (xor_b64, 0x8000_0000_0000_0000)
-sign_operation (Syntax.abs strict) = some (and_b64, 0x7fff_ffff_ffff_ffff)
+abbrev pub sign_operation : UnaryOp → Option (Logical × ℕ)
+sign_operation Syntax.neg = some (bits_xor, 0x8000_0000_0000_0000)
+sign_operation (Syntax.abs strict) = some (bits_and, 0x7fff_ffff_ffff_ffff)
 sign_operation _ = none
 
--- Either type of float.
-abbrev pub has_sign : Ty → Bool
-has_sign (Ty.float binary64) = true
-has_sign (Ty.maybe_nan binary64) = true
-has_sign _ = false
+abbrev pub is_float : Scalar → Bool
+is_float a_float = true
+is_float a_maybe_nan = true
+is_float _ = false
 
-abbrev pub integer_of : Ty → Option IntTy
-integer_of (int type) = some type
-integer_of usize = some u64
-integer_of _ = none
+-- The scalar of a type that names no term. `usize` is a `u64` here.
+abbrev pub scalar_type : Ty → Option Scalar
+scalar_type (int type) = only_if (leb (Value.width type) 64) (an_integer type)
+scalar_type Ty.usize = some (an_integer u64)
+scalar_type Ty.isize = some (an_integer i64)
+scalar_type Ty.bool = some a_bool
+scalar_type Ty.raw_pointer = some a_pointer
+scalar_type Ty.non_null = some a_pointer
+scalar_type (Ty.float binary64) = some a_float
+scalar_type (Ty.maybe_nan binary64) = some a_maybe_nan
+scalar_type _ = none
 
--- The integers that a register can hold so far.
-abbrev pub width_of_integer : IntTy → Option Width
-width_of_integer u32 = some b32
-width_of_integer u64 = some b64
-width_of_integer _ = none
+-- A constant has its bits, and a narrow one that is signed its sign above them. Those of pointers aren't covered.
+abbrev pub constant_as : Scalar → (n : ℕ) → Option ℕ
+constant_as a_bool n = only_if (ltb n 2) n
+constant_as a_pointer _ = none
+constant_as type n = only_if (ltb n (2 ^ bits_in (item_of type))) (extended (item_of type) n)
 
 abbrev pub compare_types : Discrete Ty
 compare_types = hlevel compare_numbers
 
--- A struct is made as the type of its local, and a float with another sign has it too. MIR that says otherwise is
--- undefined, so this only refuses what is broken.
+-- A struct is made as the type of its local. MIR that says otherwise is undefined, so this only refuses what is broken.
 abbrev pub is_made_for : (own : Option Ty) → Rvalue → Bool
 is_made_for (some own) (Syntax.construct type _ _) = same_by compare_types own type
 is_made_for none (Syntax.construct _ _ _) = false
-is_made_for (some own) (Syntax.unary _ type _) = same_by compare_types own type
-is_made_for none (Syntax.unary _ _ _) = false
 is_made_for _ _ = true
 
-abbrev pub width_of_type : Ty → Option Width
-width_of_type (Ty.float binary64) = some f64
-width_of_type (Ty.maybe_nan binary64) = some f64
-width_of_type type = bind (integer_of type) width_of_integer
+abbrev pub compare_scalars : Discrete Scalar
+compare_scalars = hlevel compare_numbers
 
--- What this can load: an integer, or a pointer or a float of either type.
-pub data Loadable : Type 0 where
-  a_u32 a_u64 : Loadable
-  any_pointer not_null : Loadable
-  a_float number_or_nan : Loadable
-
-abbrev pub width_loaded : Loadable → Width
-width_loaded a_u32 = b32
-width_loaded a_float = f64
-width_loaded number_or_nan = f64
-width_loaded _ = b64
-
-abbrev pub loadable : Concrete → Option Loadable
-loadable (scalar (int u32)) = some a_u32
-loadable (scalar (int u64)) = some a_u64
-loadable (scalar Ty.raw_pointer) = some any_pointer
-loadable (scalar Ty.non_null) = some not_null
-loadable (scalar (Ty.float binary64)) = some a_float
-loadable (scalar (Ty.maybe_nan binary64)) = some number_or_nan
-loadable _ = none
+abbrev pub same_scalar : Scalar → Scalar → Bool
+same_scalar = same_by compare_scalars
 
 -- What an assignment puts in its local.
 pub data Goal : Type 0 where
   gives : Tree Sized → Goal
-  loads : Loadable → (address : Expression) (offset : ℕ) → Goal
+  loads : Scalar → (address : Expression) (offset : ℕ) → Goal
   chooses : Expression → Goal  -- the bits of this float, where MIR may choose any NaN's
-
-abbrev pub compare_loadables : Discrete Loadable
-compare_loadables = hlevel compare_numbers
-
--- What is loaded has the type of its local. This too only refuses what is undefined.
-abbrev pub is_loaded_for : (own : Option Concrete) → Goal → Bool
-is_loaded_for own (loads what _ _) = elim (bind own loadable) [
-  | some wanted ↦ same_by compare_loadables wanted what
-  | none ↦ false
-]
-is_loaded_for _ _ = true
 
 abbrev pub tree_of : Goal → Tree Sized
 tree_of (gives it) = it
-tree_of (chooses it) = single (f64, it)
-tree_of (loads what address offset) =
-    single (width_loaded what, loaded (width_loaded what) address offset)
+tree_of (chooses it) = single (a_float, it)
+tree_of (loads type address offset) = single (type, loaded (item_of type) address offset)
 
 -- What the registers of a local held when the statement began.
 abbrev mutual
-  pub held_in : Tree Register → Tree Sized
+  pub held_in : Tree Home → Tree Sized
   held_in unknown = unknown
-  held_in (single (width, register)) = single (width, held width register)
+  held_in (single (type, register)) = single (type, held (width_for type) register)
   held_in (struct variant fields) = struct variant (all_held_in fields)
 
-  pub all_held_in : Trees Register → Trees Sized
+  pub all_held_in : Trees Home → Trees Sized
   all_held_in no_trees = no_trees
   all_held_in (next_tree first rest) = next_tree (held_in first) (all_held_in rest)
 
@@ -266,20 +342,28 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     some (place.offset, own)
 
   mod _ (places : Places) where
-    abbrev pub place_of : Local → Tree Register
+    abbrev pub place_of : Local → Tree Home
     place_of local = get_or places local unknown
 
-    abbrev pub constant_of : Option Width → ℕ → Tree Sized
-    constant_of (some width) n = cond (ltb n (2 ^ bits width)) (single (width, number n)) unknown
+    abbrev pub constant_of : Option Scalar → ℕ → Tree Sized
+    constant_of (some type) n = elim (constant_as type n) [
+      | some it ↦ single (type, number it)
+      | none ↦ unknown
+    ]
     constant_of none _ = unknown
 
     abbrev pub read : Operand → Tree Sized
     read (copy local) = held_in (place_of local)
-    read (constant type n) = constant_of (width_of_type type) n
+    read (constant type n) = constant_of (scalar_type type) n
 
-    abbrev pub read_scalar : (width : Width) → Operand → Option Expression
-    read_scalar width source =
-        bind (as_one (read source)) λ (own, it). only_if (eqb_Width own width) it
+    -- An operand of this type.
+    abbrev pub read_scalar : (type : Scalar) → Operand → Option Expression
+    read_scalar type source =
+        bind (as_one (read source)) λ (own, it). only_if (same_scalar own type) it
+
+    -- One of any type, with the type.
+    abbrev pub read_one : Operand → Option Sized
+    read_one source = as_one (read source)
 
     abbrev pub read_all : List Operand → Trees Sized
     read_all [] = no_trees
@@ -288,7 +372,7 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     -- Where a place is: an address, how far from there, and the type of what is there.
     abbrev pub locate : Place → Option (Expression × ℕ × Concrete)
     locate (deref source type) = do
-      address ← read_scalar b64 source
+      address ← read_scalar a_pointer source
       own ← concrete context type
       some (address, 0, own)
     locate (field_of place variant index) = do
@@ -300,66 +384,143 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     abbrev pub load_of : Place → Option Goal
     load_of place = do
       (address, offset, type) ← locate place
-      what ← loadable type
+      what ← scalar_of type
       some (loads what address offset)
 
-    abbrev pub cast_of : (from to : IntTy) → Operand → Option Goal
-    cast_of u32 u64 source = bind (read_scalar b32 source) λ it. some (gives (single (b64, it)))
-    cast_of u64 u64 source = bind (read_scalar b64 source) λ it. some (gives (single (b64, it)))
+    abbrev pub gives_one : Scalar → Expression → Option Goal
+    gives_one type it = some (gives (single (type, it)))
+
+    -- Casts of an integer or a `bool`, whether they lose bits or not: to an integer, or to the nearest float.
+    abbrev pub cast_of : (from to : Scalar) → Expression → Option Goal
+    cast_of (an_integer from) (an_integer to) it = gives_one (an_integer to) (cast_to from to it)
+    cast_of a_bool (an_integer to) it = gives_one (an_integer to) (cast_to u32 to it)
+    cast_of (an_integer from) a_float it = gives_one a_float (floating (wide from) it)
+    cast_of (an_integer from) a_maybe_nan it = gives_one a_maybe_nan (floating (wide from) it)
     cast_of _ _ _ = none
+
+    abbrev pub cast_from : (from to : Ty) → Operand → Option Goal
+    cast_from from to source = do
+      own ← scalar_type from
+      other ← scalar_type to
+      it ← read_scalar own source
+      cast_of own other it
+
+    -- A float to an integer, as near as the type's range allows, and a NaN to 0.
+    abbrev pub saturating_from : (from to : Scalar) → Expression → Option Goal
+    saturating_from a_float (an_integer to) it =
+        gives_one (an_integer to) (saturated to (register_for (integer to)) it)
+    saturating_from a_maybe_nan (an_integer to) it =
+        gives_one (an_integer to) (saturated to (register_for (integer to)) it)
+    saturating_from _ _ _ = none
 
     abbrev pub field_in : Tree Sized → (variant index : ℕ) → Option (Tree Sized)
     field_in (struct own fields) variant index = cond (eqb own variant) (tree_at fields index) none
     field_in _ _ _ = none
 
-    abbrev pub float_binary : BinaryOp → (left right : Operand) → Option Goal
-    float_binary operator left right = do
-      o ← float_operation operator
-      a ← read_scalar f64 left
-      b ← read_scalar f64 right
-      some (gives (single (f64, calculated o a b)))
+    -- The right operand may have the other type of float.
+    abbrev pub read_float : Operand → Option Expression
+    read_float source = bind (read_one source) λ (own, it). only_if (is_float own) it
 
-    abbrev pub integer_binary : BinaryOp → Ty → (left right : Operand) → Option Goal
-    integer_binary operator type left right = do
-      own ← integer_of type
-      o ← find_operation operations (operator, own)
-      a ← read_scalar (width_of o) left
-      b ← read_scalar (width_of o) right
-      some (gives (single (kept_in o, computed o a b)))
+    abbrev pub float_binary : Scalar → BinaryOp → (left right : Operand) → Option Goal
+    float_binary type operator left right = do
+      a ← read_scalar type left
+      b ← read_float right
+      elim (float_comparison operator) [
+        | some o ↦ gives_one a_bool (computed (compare_f64 o) a b)
+        -- Those of a plain `float` are undefined if they give a NaN. This leaves them out.
+        | none ↦ do
+          _ ← only_if (same_scalar type a_maybe_nan) tt
+          o ← float_operation operator
+          gives_one a_maybe_nan (calculated o a b)
+      ]
 
-    abbrev pub root_of : Operand → Option Goal
-    root_of source = bind (read_scalar f64 source) λ it. some (gives (single (f64, root it)))
+    -- A shift's amount is an integer of any type. One with a 64-bit register loses its high half first, which is 0 if the amount is less than the width.
+    abbrev pub amount_of : Scalar → Expression → Option Expression
+    amount_of (an_integer type) it =
+        cond (eqb_Width (register_for (integer type)) b32) (some it)
+          (only_if (eqb_Width (register_for (integer type)) b64) (converted u32 u64 it))
+    amount_of _ _ = none
 
-    abbrev pub sign_of : UnaryOp → Ty → Operand → Option Goal
-    sign_of operator type source = do
-      _ ← only_if (has_sign type) tt
-      (o, bits) ← sign_operation operator
-      it ← read_scalar f64 source
-      some (gives (single (f64, masked o it bits)))
+    abbrev pub read_amount : Operand → Option Expression
+    read_amount source = bind (read_one source) λ (own, it). amount_of own it
+
+    abbrev pub integer_binary : IntTy → BinaryOp → (left right : Operand) → Option Goal
+    integer_binary type operator left right = do
+      asked ← asked_by operator
+      _ ← only_if (not (is_open asked type)) tt
+      a ← read_scalar (an_integer type) left
+      b ← cond (is_shift asked) (read_amount right) (read_scalar (an_integer type) right)
+      gives_one (type_given asked type)
+          (result_for asked type (computed (operation_for asked type) a b))
+
+    abbrev pub binary_of : Option Scalar → BinaryOp → (left right : Operand) → Option Goal
+    binary_of (some (an_integer type)) operator left right = integer_binary type operator left right
+    binary_of (some a_float) operator left right = float_binary a_float operator left right
+    binary_of (some a_maybe_nan) operator left right = float_binary a_maybe_nan operator left right
+    binary_of _ _ _ _ = none
+
+    abbrev pub float_unary : Scalar → UnaryOp → Operand → Option Goal
+    float_unary type operator source = do
+      it ← read_scalar type source
+      cond (asks_for_nan operator) (gives_one a_bool (computed (compare_f64 nan_f64) it it)) (
+          cond (is_root operator)
+            (bind (only_if (same_scalar type a_maybe_nan) tt) λ _. gives_one a_maybe_nan (root it))
+            (bind (sign_operation operator)
+              λ (o, bits). gives_one type (computed (logical o b64) it (number bits))))
+
+    abbrev pub unary_of : Option Scalar → UnaryOp → Operand → Option Goal
+    unary_of (some a_float) operator source = float_unary a_float operator source
+    unary_of (some a_maybe_nan) operator source = float_unary a_maybe_nan operator source
+    unary_of _ _ _ = none
+
+    -- A pointer's address as a number, and a pointer that keeps its block and gets another address.
+    abbrev pub intrinsic_of : Syntax.Intrinsic → List Operand → Option Goal
+    intrinsic_of Syntax.addr [ source ] =
+        bind (read_scalar a_pointer source) λ it. gives_one (an_integer u64) it
+    intrinsic_of Syntax.with_addr [ pointer, address ] = do
+      _ ← read_scalar a_pointer pointer
+      it ← read_scalar (an_integer u64) address
+      gives_one a_pointer it
+    intrinsic_of _ _ = none
+
+    abbrev pub size_goal : Ty → Option Goal
+    size_goal type = do
+      own ← concrete context type
+      layout ← layout_of (declaring types) own
+      only_if (ltb layout.size (2 ^ 64)) (gives (single (an_integer u64, number layout.size)))
 
     abbrev pub goal_of : Rvalue → Option Goal
     goal_of (Syntax.operand source) = some (gives (read source))
-    goal_of (Syntax.cast from to source) =
-        bind (integer_of from) λ own. bind (integer_of to) λ other. cast_of own other source
+    goal_of (Syntax.cast from to source) = cast_from from to source
+    goal_of (Syntax.truncating_cast (int from) (int to) source) =
+        cast_from (int from) (int to) source
+    goal_of (Syntax.truncating_cast Ty.bool (int to) source) = cast_from Ty.bool (int to) source
+    goal_of (Syntax.saturating_cast from to source) = do
+      own ← scalar_type from
+      other ← scalar_type to
+      it ← read_scalar own source
+      saturating_from own other it
     goal_of (Syntax.binary operator type left right) =
-        cond (is_float type) (float_binary operator left right)
-          (integer_binary operator type left right)
-    goal_of (Syntax.unary operator type source) =
-        cond (is_root operator && is_float type) (root_of source) (sign_of operator type source)
+        binary_of (scalar_type type) operator left right
+    goal_of (Syntax.unary operator type source) = unary_of (scalar_type type) operator source
     goal_of (Syntax.mul_add strict (Ty.maybe_nan binary64) left right addend) = do
-      a ← read_scalar f64 left
-      b ← read_scalar f64 right
-      c ← read_scalar f64 addend
-      some (gives (single (f64, fused a b c)))
+      a ← read_scalar a_maybe_nan left
+      b ← read_float right
+      c ← read_float addend
+      gives_one a_maybe_nan (fused a b c)
     goal_of (Syntax.bit_cast (Ty.float binary64) (int u64) source) =
-        bind (read_scalar f64 source) λ it. some (gives (single (b64, it)))
+        bind (read_scalar a_float source) λ it. gives_one (an_integer u64) it
     goal_of (Syntax.bit_cast (int u64) (Ty.float binary64) source) =
-        bind (read_scalar b64 source) λ it. some (gives (single (f64, it)))
+        bind (read_scalar (an_integer u64) source) λ it. gives_one a_float it
     -- To the type whose NaN has no bits. A register keeps the ones that it has.
     goal_of (Syntax.rounding_cast strict (Ty.float binary64) (Ty.maybe_nan binary64) source) =
-        bind (read_scalar f64 source) λ it. some (gives (single (f64, it)))
+        bind (read_scalar a_float source) λ it. gives_one a_maybe_nan it
+    goal_of (Syntax.rounding_cast strict (int from) (Ty.maybe_nan binary64) source) =
+        cast_from (int from) (Ty.maybe_nan binary64) source
+    goal_of (Syntax.rounding_cast strict (int from) (Ty.float binary64) source) =
+        cast_from (int from) (Ty.float binary64) source
     goal_of (Syntax.choose_bits binary64 source) =
-        bind (read_scalar f64 source) λ it. some (chooses it)
+        bind (read_scalar a_maybe_nan source) λ it. some (chooses it)
     goal_of (Syntax.construct _ variant sources) = some (gives (struct variant (read_all sources)))
     goal_of (Syntax.extract source variant index) =
         bind (field_in (read source) variant index) λ it. some (gives it)
@@ -367,7 +528,10 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     -- Only of the whole of what a pointer points to. Further on, an address may be too large for a register.
     goal_of (Syntax.address_of place) = do
       (address, offset, _) ← locate place
-      only_if (eqb offset 0) (gives (single (b64, computed add_u64 address (number 0))))
+      only_if (eqb offset 0)
+          (gives (single (a_pointer, computed (arithmetic add u64) address (number 0))))
+    goal_of (Syntax.size_of type) = size_goal type
+    goal_of (Syntax.intrinsic name sources) = intrinsic_of name sources
     goal_of _ = none
 
 -- ## What the PTX does
@@ -388,28 +552,57 @@ holds ((place, it) ∷ rest) width register =
 abbrev pub exactly : Known → Width → ℕ → Option Expression
 exactly known width register = let it = holds known width register in only_if (is_exact it) it
 
+-- A converted float that has not been looked at yet may only be widened, with its own sign, or be the other choice beside 0. Then the 0 has to be for a
+-- NaN of the same float.
+abbrev pub conversion : (to from : IntTy) → Expression → Option Expression
+conversion to from (clamped type width source) =
+    only_if
+      (eqb_Width width b16
+        && is_narrow type
+        && eqb_IntTy to (cond (is_signed type) i32 u32)
+        && eqb_IntTy from (cond (is_signed type) i16 u16))
+      (clamped type b32 source)
+conversion to from it = only_if (is_exact it) (converted to from it)
+
+abbrev pub choice : Width → (test other : Expression) → Option Expression
+choice width test (clamped type own source) =
+    only_if
+      (eqb_Width own width
+        && same_by compare_expressions test (computed (compare_f64 nan_f64) source source))
+      (saturated type width source)
+choice _ _ _ = none
+
 -- The register that an instruction writes, and what it writes there.
 abbrev pub writes : Known → Instruction → Option (Register × Expression)
-writes known (ld width to address offset) =
-    bind (exactly known b64 address) λ at. some ((width, to), loaded width at offset)
-writes known (cvt_u64_u32 to from) = bind (exactly known b32 from) λ it. some ((b64, to), it)
+writes known (ld item to address offset) =
+    bind (exactly known b64 address) λ at. some ((register_for item, to), loaded item at offset)
+writes known (convert to_type from_type to from) =
+    bind (conversion to_type from_type (holds known (register_of from_type) from))
+      λ it. some ((register_of to_type, to), it)
+writes known (integer_to_f64 type to from) =
+    bind (exactly known (register_of type) from) λ it. some ((f64, to), floating type it)
+writes known (saturate_f64 type to from) =
+    bind (exactly known f64 from)
+      λ it. some ((saturated_to type, to), clamped type (saturated_to type) it)
 writes known (sqrt_f64 to from) = bind (exactly known f64 from) λ it. some ((f64, to), root it)
 writes known (fma_f64 to left right addend) = bind (exactly known f64 left) λ a.
     bind (exactly known f64 right)
       λ b. bind (exactly known f64 addend) λ c. some ((f64, to), fused a b c)
 writes known (mov_b64_f64 to from) = some ((b64, to), holds known f64 from)
 writes known (mov_f64_b64 to from) = some ((f64, to), holds known b64 from)
-writes known (bit_constant o to from n) =
-    bind (exactly known b64 from) λ it. some ((b64, to), masked o it n)
 writes known (mov width to from) = some ((width, to), holds known width from)
 writes known (mov_constant width to n) = only_if (ltb n (2 ^ bits width)) ((width, to), number n)
-writes known (add_constant to from n) =
-    bind (exactly known b64 from) λ it. some ((b64, to), computed add_u64 it (number n))
 writes known (selp_1_0 to from) = bind (exactly known pred from) λ it. some ((b32, to), it)
-writes known (ld_param width to from spot) = some ((width, to), received width from spot)
+writes known (selp_0 width to other test) =
+    bind (exactly known pred test)
+      λ p. bind (choice width p (holds known width other)) λ it. some ((width, to), it)
+writes known (ld_param item to from spot) = some ((register_for item, to), received item from spot)
 writes known (binary o to left right) =
     bind (exactly known (width_of o) left)
-      λ a. bind (exactly known (width_of o) right) λ b. some ((result_of o, to), computed o a b)
+      λ a. bind (exactly known (second_of o) right) λ b. some ((result_of o, to), computed o a b)
+writes known (binary_constant o to left n) =
+    bind (exactly known (width_of o) left)
+      λ a. some ((result_of o, to), computed o a (number (number_of n)))
 writes known (binary_f64 o to left right) =
     bind (exactly known f64 left)
       λ a. bind (exactly known f64 right) λ b. some ((f64, to), calculated o a b)
@@ -417,27 +610,27 @@ writes _ _ = none
 
 -- Whether a local has this register.
 abbrev mutual
-  pub has : Tree Register → Register → Bool
+  pub has : Tree Home → Register → Bool
   has unknown _ = false
-  has (single own) register = same_register register own
+  has (single (type, n)) register = same_register register (width_for type, n)
   has (struct _ fields) register = have fields register
 
-  pub have : Trees Register → Register → Bool
+  pub have : Trees Home → Register → Bool
   have no_trees _ = false
   have (next_tree first rest) register = has first register || have rest register
 
 -- Each register of a local and what it has to hold, if the two have the same scalars. A part of the local that has no
 -- register may be anything.
 abbrev mutual
-  pub targets_of : Tree Register → Tree Sized → Option (List (Register × Expression))
+  pub targets_of : Tree Home → Tree Sized → Option (List (Register × Expression))
   targets_of unknown _ = some []
-  targets_of (single (width, register)) (single (own, it)) =
-      only_if (eqb_Width width own) [ ((width, register), it) ]
+  targets_of (single (type, register)) (single (own, it)) =
+      only_if (same_scalar type own) [ ((width_for own, register), it) ]
   targets_of (struct variant fields) (struct own values) =
       bind (only_if (eqb variant own) values) λ found. all_targets_of fields found
   targets_of _ _ = none
 
-  pub all_targets_of : Trees Register → Trees Sized → Option (List (Register × Expression))
+  pub all_targets_of : Trees Home → Trees Sized → Option (List (Register × Expression))
   all_targets_of no_trees no_trees = some []
   all_targets_of (next_tree first rest) (next_tree value values) =
       bind (targets_of first value)
@@ -448,8 +641,14 @@ abbrev pub is_reached : Known → Register × Expression → Bool
 is_reached known ((width, register), it) =
     same_by compare_expressions (holds known width register) it
 
+-- Whether an expression is this one, or what it starts from: a quotient of narrow integers is computed in 32 bits and then normalized.
+abbrev pub is_within : Expression → (wanted : Expression) → Bool
+is_within it (computed o left right) =
+    same_by compare_expressions it (computed o left right) || is_within it left
+is_within it wanted = same_by compare_expressions it wanted
+
 abbrev pub is_for : Expression → Register × Expression → Bool
-is_for it (_, wanted) = same_by compare_expressions it wanted
+is_for it (_, wanted) = is_within it wanted
 
 -- ## Calls and returns
 
@@ -458,7 +657,7 @@ pub data Step : Type 0 where
   begins : Step
   declares : ℕ → Kind → Step
   declares_answer : Kind → Step
-  stores : Width → Outgoing → Spot → Expression → Step
+  stores : Item → Outgoing → Spot → Expression → Step
 
 abbrev pub compare_kinds : Discrete Kind
 compare_kinds = hlevel compare_numbers
@@ -473,20 +672,20 @@ abbrev pub is_step : Known → Step → Instruction → Bool
 is_step _ begins begin_call = true
 is_step _ (declares n kind) (declare_argument m own) = eqb n m && same_by compare_kinds kind own
 is_step _ (declares_answer kind) (declare_answer own) = same_by compare_kinds kind own
-is_step known (stores width to spot it) (st_param own from other at) =
-    eqb_Width width own
+is_step known (stores item to spot it) (st_param own from other at) =
+    same_item item own
     && same_by compare_outgoing to other
     && same_by compare_spots spot at
-    && same_by compare_expressions (holds known own from) it
+    && same_by compare_expressions (holds known (register_for own) from) it
     && is_exact it
 is_step _ _ _ = false
 
 -- A number of a struct that crosses a call: where it goes, and what it is.
 abbrev pub Leaf : Type 0
-Leaf = Width × Spot × Expression
+Leaf = Item × Spot × Expression
 
 abbrev pub leaf_apart : Leaf → Leaf → Bool
-leaf_apart (width, spot, _) (other, at, _) = are_apart width (offset_of spot) other (offset_of at)
+leaf_apart (item, spot, _) (other, at, _) = are_apart item (offset_of spot) other (offset_of at)
 
 abbrev pub all_apart : List Leaf → Bool
 all_apart [] = true
@@ -494,20 +693,21 @@ all_apart (first ∷ rest) = all (leaf_apart first) rest && all_apart rest
 
 abbrev pub stores_in : Outgoing → List Leaf → List Step
 stores_in _ [] = []
-stores_in to ((width, spot, it) ∷ rest) = stores width to spot it ∷ stores_in to rest
+stores_in to ((item, spot, it) ∷ rest) = stores item to spot it ∷ stores_in to rest
 
-abbrev pub is_width : Option Width → Width → Bool
-is_width (some own) width = eqb_Width own width
-is_width none _ = false
+abbrev pub is_scalar : Option Scalar → Scalar → Bool
+is_scalar (some own) type = same_scalar own type
+is_scalar none _ = false
 
 mod _ (types : TypeId → Option TypeDefinition) where
   abbrev mutual
     -- The scalars of a struct of this type, from an offset on.
     pub leaves_of : Kind → Concrete → (at : ℕ) → Tree Sized → Option (List Leaf)
     leaves_of _ _ _ unknown = none
-    leaves_of kind type at (single (width, it)) =
-        only_if (is_width (width_in_struct type) width && fits kind width (field at))
-          [ (width, field at, it) ]
+    leaves_of kind type at (single (own, it)) =
+        let item = unsigned (item_of own) in
+        only_if (is_scalar (scalar_of type) own && has_place kind item (field at))
+          [ (item, field at, it) ]
     leaves_of kind type at (struct variant trees) =
         bind (only_if (eqb variant 0) tt)
           λ _. bind (fields_of (declaring types) type) λ fields. all_leaves_of kind fields at trees
@@ -520,8 +720,10 @@ mod _ (types : TypeId → Option TypeDefinition) where
     all_leaves_of _ _ _ _ = none
 
   abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
-  sent_as (word width) _ (single (own, it)) =
-      only_if (eqb_Width width own && is_number width) [ (width, whole, it) ]
+  sent_as (word width) type (single (own, it)) = do
+    item ← item_in width
+    only_if (is_scalar (scalar_of type) own && eqb_Width (width_for own) width)
+        [ (item, whole, it) ]
   sent_as (word _) _ _ = none
   sent_as (block align size) type tree =
       bind (leaves_of (block align size) type 0 tree) λ leaves. only_if (all_apart leaves) leaves
@@ -537,29 +739,55 @@ mod _ (types : TypeId → Option TypeDefinition) where
 
   -- What the scalars of a place get, if they come from a `.param` variable.
   abbrev mutual
-    pub received_in : Incoming → Kind → Concrete → (at : ℕ) → Tree Register → Option (Tree Sized)
+    pub received_in : Incoming → Kind → Concrete → (at : ℕ) → Tree Home → Option (Tree Sized)
     received_in _ _ _ _ unknown = some unknown
-    received_in from kind type at (single (width, _)) =
-        only_if (is_width (width_in_struct type) width && fits kind width (field at))
-          (single (width, received width from (field at)))
+    received_in from kind type at (single (own, _)) =
+        only_if (is_scalar (scalar_of type) own && has_place kind (item_of own) (field at))
+          (single (own, received (item_of own) from (field at)))
     received_in from kind type at (struct variant places) = bind (only_if (eqb variant 0) tt) λ _.
         bind (fields_of (declaring types) type) λ fields.
           bind (all_received_in from kind fields at places) λ trees. some (struct variant trees)
 
     pub all_received_in :
-        Incoming → Kind → List (ℕ × Concrete) → (at : ℕ) → Trees Register → Option (Trees Sized)
+        Incoming → Kind → List (ℕ × Concrete) → (at : ℕ) → Trees Home → Option (Trees Sized)
     all_received_in _ _ [] _ no_trees = some no_trees
     all_received_in from kind ((more, type) ∷ fields) at (next_tree first rest) =
         bind (received_in from kind type (at + more) first) λ here.
           bind (all_received_in from kind fields at rest) λ there. some (next_tree here there)
     all_received_in _ _ _ _ _ = none
 
-  abbrev pub received_as : Incoming → Kind → Concrete → Tree Register → Option (Tree Sized)
-  received_as from (word width) _ (single (own, _)) =
-      only_if (eqb_Width width own) (single (width, received width from whole))
+  abbrev pub received_as : Incoming → Kind → Concrete → Tree Home → Option (Tree Sized)
+  received_as from (word width) type (single (own, _)) = do
+    item ← item_in width
+    only_if (is_scalar (scalar_of type) own && eqb_Width (width_for own) width)
+        (single (own, received item from whole))
   received_as _ (word _) _ unknown = some unknown
   received_as _ (word _) _ (struct _ _) = none
   received_as from (block align size) type place = received_in from (block align size) type 0 place
+
+-- The registers of a local are for scalars of its type. If they weren't, MIR would be undefined where the local gets its value, and so this
+-- only refuses what is broken.
+mod _ (types : TypeId → Option TypeDefinition) where
+  abbrev mutual
+    pub is_home : Concrete → Tree Home → Bool
+    is_home _ unknown = true
+    is_home type (single (own, _)) = is_scalar (scalar_of type) own
+    is_home type (struct variant homes) = eqb variant 0 && elim (fields_of (declaring types) type) [
+      | some fields ↦ all_homes fields homes
+      | none ↦ false
+    ]
+
+    pub all_homes : List (ℕ × Concrete) → Trees Home → Bool
+    all_homes [] no_trees = true
+    all_homes ((_, type) ∷ fields) (next_tree first rest) =
+        is_home type first && all_homes fields rest
+    all_homes _ _ = false
+
+  abbrev pub are_homes : Environment → List Ty → Places → Bool
+  are_homes environment (type ∷ others) (place ∷ places) =
+      elim (concrete_type x86_64 environment type) [ some own ↦ is_home own place | none ↦ false ]
+      && are_homes environment others places
+  are_homes _ _ _ = true
 
 -- No local but this one has this register.
 abbrev pub is_free : Places → (own : Local) → Register → Bool
@@ -679,15 +907,11 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
         is_made_for (get_elem? (local_types part.mir) to) value
         && elim (goal_of types environment places value) [
           | none ↦ false
-          | some goal ↦
-              is_loaded_for
-                (bind (get_elem? (local_types part.mir) to) (concrete (context types environment)))
-                goal
-              && elim (targets_of (place_of types environment places to) (tree_of goal)) [
-                | none ↦ false
-                | some targets ↦
-                    reaches part.code places to targets (runs environment rest) [] instructions
-              ]
+          | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
+            | none ↦ false
+            | some targets ↦
+                reaches part.code places to targets (runs environment rest) [] instructions
+          ]
         ]
     runs environment (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
           instructions =
@@ -728,6 +952,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
         all is_some environment
         && all (λ type. is_some (type_layout (context types environment) type))
             (part.mir.result ∷ local_types part.mir)
+        && are_homes types environment (local_types part.mir) places
         && enters 0 part.code.parameters parameters (runs environment part.mir.body) part.code.body
 
     abbrev pub accepts : Bool
