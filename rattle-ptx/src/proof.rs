@@ -36,14 +36,26 @@ pub struct Part<'t> {
     pub places: &'t Vec<Place>,
 }
 
-/// A table of constants: its name in the .ptx file, and the static of MIR that it holds, as upstream numbers it.
+/// A table of constants: its name and its text in the .ptx file, and the static of MIR that it holds, as upstream numbers it.
 pub struct Table<'t> {
     pub name: &'t str,
     pub id: u64,
+    pub text: &'t str,
+}
+
+/// It as a term, by its text.
+fn table(table: &Table<'_>) -> Result<String, String> {
+    let parts = table.text.strip_prefix(".global .align ").and_then(|it| it.split_once(" .b8 ")).zip(table.text.split_once("= {"));
+    let Some(((align, _), (_, bytes))) = parts else {
+        return no("a table with no bytes", table.name);
+    };
+    let bytes: Vec<&str> = bytes.trim_end_matches("};").split(",").map(|it| it.trim()).collect();
+    Ok(format!("record {{ name = \"{}\"; id = {}; align = {}; bytes = [ {} ] }}", table.name, table.id, align, bytes.join(", ")))
 }
 
 const HEAD: &str = "
 use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
 use Rattle.mir.specs.Internal.Grammar
 use Rattle.mir.specs.Internal.Nesting
 use Rattle.mir.specs.Internal.Parser
@@ -87,7 +99,8 @@ unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.fo
     Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
     Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
     Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
-    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
 ";
 
 const ARITHMETIC: [(&str, &str); 5] = [("add.", "add"), ("sub.", "sub"), ("mul.lo.", "mul_lo"), ("div.", "div"), ("rem.", "rem")];
@@ -176,12 +189,12 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>) -> Result<String, S
     out.push_str(format!("abbrev pub claims : List Claim\nclaims = [ {} ]\n", names.join(", ")).as_str());
     let mut found: Vec<String> = Vec::new();
     for table in tables {
-        found.push(format!("record {{ name = \"{}\"; id = {} }}", table.name, table.id));
+        found.push(self::table(table)?);
     }
     let list = if found.is_empty() { String::from("[]") } else { format!("[ {} ]", found.join(", ")) };
     out.push_str(format!("\nabbrev pub tables : List Table\ntables = {}\n", list).as_str());
     out.push_str(THEOREM);
-    out.push_str("theorem = refines Given.functions tables claims Given.others refl refl\n");
+    out.push_str("theorem = refines Given.functions tables claims Given.others refl refl refl λ _ _. refl\n");
     Ok(out)
 }
 

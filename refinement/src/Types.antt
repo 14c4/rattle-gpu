@@ -13,7 +13,7 @@ from RattleLanguage.Types use
     Concrete, Declarations, Environment, add_terms, array_of, as_const, concrete_term,
     concrete_type, from_args, instance_of, instantiate, lookup, maybe_uninit_of, part_of, scalar,
     simd_of, variants_of
-from RattlePtx.Statement use depth
+from RattlePtx.Statement use declaring, depth
 from native.Bool use eqb
 from native.List use length
 from std.Bool use false≢true, true
@@ -95,17 +95,6 @@ concretes one other below (Ty.generic index) = looks_up one other below index
 concretes _ _ _ _ = λ _ same. same
 
 -- ## The declarations of one file
-
--- A program that declares these types and nothing else.
-abbrev pub declaring : (types : TypeId → Option TypeDefinition) → Declarations
-declaring types = record {
-  target = x86_64;
-  limits = record { max_type_depth = depth };
-  types = types;
-  impls = λ _. none;
-  any_trait = 0;
-  thread_locals = λ _. none;
-}
 
 mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)

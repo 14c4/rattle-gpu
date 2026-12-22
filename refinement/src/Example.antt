@@ -174,7 +174,14 @@ hints = [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_intege
     places ]
 
 abbrev tables : List Table
-tables = [ record { name = "table"; id = 9 } ]
+tables = [
+  record {
+    name = "table";
+    id = 9;
+    align = 8;
+    bytes = [ 7, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0 ];
+  },
+]
 
 -- The table is at 16384. In the `.global` space that is 4096.
 abbrev globals : Globals

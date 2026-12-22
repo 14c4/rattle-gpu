@@ -1,19 +1,26 @@
 -- What the files that rattle-ptx writes end with: the hints of the checker, and that it accepts.
 
 from Prim.Native.Nat use suc, zero, ℕ
-from Prim.Native.String use String, ◌++◌
-from RattleLanguage.Options use bind
+from Prim.Native.String use String, len
+from RattleDenotation.Program use Program
+from RattleLanguage.Options use all, bind
 from RattleLanguage.Proofs.Options use bind_found
-from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Syntax use FunctionId, Static
 from RattleLanguage.Types use Concrete
+from RattleMachine.Statics use Placement
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, accept_all
-from RattlePtx.Statement use Part, Refines, Table, decode_function, decode_types, written
+from RattlePtx.Code use both
+from RattlePtx.Integers use is_not
+from RattlePtx.Statement use
+    IsTable, Part, Refines, Table, all_apart, contents_of, decode_function, decode_static,
+    decode_types, texts_of, written
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
+from native.Bool use eqb, eqb-eq-true_iff
 from native.List use get_elem?
-from std.Bool use Bool, false, false≢true, true
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, false, false≢true, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -24,6 +31,102 @@ pub record Claim : Type 0 where
   pub generic_args : List Concrete
   pub code : Function
   pub places : Places
+
+-- ## Tables
+
+-- What of `IsTable` a computer can test at once.
+abbrev pub is_right : (ptx_file : String) (declaration_bytes : List (ℕ × List ℕ)) → Table → Bool
+is_right ptx_file declaration_bytes table =
+    Text.is_name table.name
+    && eqb (Text.times_global (len ptx_file) table.name ptx_file) 1
+    && elim (decode_static declaration_bytes table.id) [
+      | some static ↦ eqb static.id table.id && not static.writable
+      | none ↦ false
+    ]
+
+abbrev pub tables_are_right :
+    (ptx_file : String) (declaration_bytes : List (ℕ × List ℕ)) → List Table → Bool
+tables_are_right ptx_file declaration_bytes tables =
+    all (is_right ptx_file declaration_bytes) tables && all_apart tables
+
+-- The rest is the same for any program and any linker, which AnTT sees by running it without knowing them.
+abbrev pub contents_in : (program : Program)
+    → Placement program.declarations.target
+    → (declaration_bytes : List (ℕ × List ℕ)) → Table
+    → Option (ℕ × List ℕ)
+contents_in program placement declaration_bytes table =
+    bind (decode_static declaration_bytes table.id)
+      (contents_of program placement (decode_types declaration_bytes))
+
+all_at : {A : Type 0} (test : A → Bool) (list : List A) (index : ℕ) (it : A)
+    → all test list ≡ true
+    → get_elem? list index ≡ some it
+    → test it ≡ true
+all_at _ [] _ it _ never = absurd (none-ne-some it never)
+all_at test (first ∷ rest) zero it passes same =
+    subst (λ own. test own ≡ true) (some-injective first it same) (both (test first) _ passes).0
+all_at test (first ∷ rest) (suc index) it passes same =
+    all_at test rest index it (both (test first) _ passes).1 same
+
+maps_at : {A B : Type 0} (f : A → B) (list : List A) (index : ℕ) (it : A)
+    → get_elem? list index ≡ some it
+    → get_elem? (map f list) index ≡ some (f it)
+maps_at _ [] _ it never = absurd (none-ne-some it never)
+maps_at f (first ∷ _) zero it same = ap (λ own. some (f own)) (some-injective first it same)
+maps_at f (_ ∷ rest) (suc index) it same = maps_at f rest index it same
+
+each_table : {ptx_file : String} {declaration_bytes : List (ℕ × List ℕ)} {tables : List Table}
+    → tables_are_right ptx_file declaration_bytes tables ≡ true
+    → ((program : Program) (placement : Placement program.declarations.target)
+        → map (contents_in program placement declaration_bytes) tables
+          ≡ map (λ table. some (table.align, table.bytes)) tables)
+    → (index : ℕ) (table : Table) → get_elem? tables index ≡ some table
+    → IsTable ptx_file declaration_bytes table
+each_table {ptx_file} {declaration_bytes} {tables} right contents index table is_table =
+    let test = is_right ptx_file declaration_bytes in
+    let (two, is_static) =
+      both (Text.is_name table.name && eqb (Text.times_global (len ptx_file) table.name ptx_file) 1)
+        _ (all_at test tables index table (both (all test tables) _ right).0 is_table) in
+    let (has_name, is_only) = both (Text.is_name table.name) _ two in
+    by_static has_name ((eqb-eq-true_iff _ 1).0 is_only) (decode_static declaration_bytes table.id)
+      refl is_static
+  where
+    expected : Table → Option (ℕ × List ℕ)
+    expected own = some (own.align, own.bytes)
+
+    by_static :
+        Text.is_name table.name ≡ true
+        → Text.times_global (len ptx_file) table.name ptx_file ≡ 1
+        → (found : Option Static) → decode_static declaration_bytes table.id ≡ found
+        → (elim found [
+          | some static ↦ eqb static.id table.id && not static.writable
+          | none ↦ false
+        ])
+          ≡ true
+        → IsTable ptx_file declaration_bytes table
+    by_static _ _ none _ never = absurd (false≢true never)
+    by_static has_name is_only (some static) is_static passes =
+        let (same_id, fixed) = both (eqb static.id table.id) (not static.writable) passes in
+        record {
+          has_name = has_name;
+          is_only = is_only;
+          static = static;
+          is_static = is_static;
+          has_id = (eqb-eq-true_iff static.id table.id).0 same_id;
+          is_fixed = is_not static.writable fixed;
+          has_contents = λ program placement.
+              ap
+                (λ found.
+                  bind found (contents_of program placement (decode_types declaration_bytes)))
+                (sym is_static)
+              ∙ some-injective (contents_in program placement declaration_bytes table)
+                  (expected table)
+                  (sym (
+                      maps_at (contents_in program placement declaration_bytes) tables index table
+                        is_table)
+                    ∙ ap (λ list. get_elem? list index) (contents program placement)
+                    ∙ maps_at expected tables index table is_table);
+        }
 
 mod _ (function_bytes : List (ℕ × List ℕ)) where
   abbrev pub part_of : Claim → Option Part
@@ -46,12 +149,12 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
     | none ↦ false
   ]
 
-  abbrev pub written_as : (others : List String) → List Claim → String
-  written_as (text ∷ others) (claim ∷ claims) =
-      text ++ Text.function claim.code ++ written_as others claims
-  written_as [] (claim ∷ claims) = Text.function claim.code ++ written_as [] claims
-  written_as (last ∷ _) [] = last
-  written_as [] [] = ""
+  -- The texts of the claims, as those of their parts.
+  abbrev pub texts_as : List Table → List Claim → List String
+  texts_as (table ∷ tables) claims =
+      Text.table table.name table.align table.bytes ∷ texts_as tables claims
+  texts_as [] (claim ∷ claims) = Text.function claim.code ∷ texts_as [] claims
+  texts_as [] [] = []
 
   part_so : (claim : Claim) (part : Part)
       → part_of claim ≡ some part
@@ -78,30 +181,20 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
   a_list = some
 
   -- The parts have the claims' text, and MIR from the file.
-  same_text : (others : List String) (claims : List Claim) (parts : List Part)
+  same_texts : (tables : List Table) (claims : List Claim) (parts : List Part)
       → parts_of claims ≡ some parts
-      → written_as others claims ≡ written others parts
-  same_text [] [] parts same = ap (written []) (some-injective [] parts same)
-  same_text (last ∷ others) [] parts same =
-      ap (written (last ∷ others)) (some-injective [] parts same)
-  same_text others (claim ∷ claims) parts same =
+      → texts_as tables claims ≡ texts_of tables parts
+  same_texts (table ∷ tables) claims parts same =
+      ap (λ rest. Text.table table.name table.align table.bytes ∷ rest)
+        (same_texts tables claims parts same)
+  same_texts [] [] parts same = ap (texts_of []) (some-injective [] parts same)
+  same_texts [] (claim ∷ claims) parts same =
       let (first, is_first, then) = bind_found (part_of claim) _ same in
       let (more, are_more, joined) =
         bind_found (parts_of claims) (λ found. a_list (first ∷ found)) then in
-      at_first others first more (part_so claim first is_first).0
-        (λ after. same_text after claims more are_more)
-      ∙ ap (written others) (some-injective (first ∷ more) parts joined)
-    where
-      at_first : (texts : List String) (first : Part) (more : List Part)
-          → first.code ≡ claim.code
-          → ((after : List String) → written_as after claims ≡ written after more)
-          → written_as texts (claim ∷ claims) ≡ written texts (first ∷ more)
-      at_first [] first more same_code again =
-          ap₂ (λ (code : Function) (rest : String). Text.function code ++ rest) (sym same_code)
-            (again [])
-      at_first (text ∷ after) first more same_code again =
-          ap₂ (λ (code : Function) (rest : String). text ++ Text.function code ++ rest)
-            (sym same_code) (again after)
+      ap₂ (λ (code : Function) rest. Text.function code ∷ rest)
+        (sym (part_so claim first is_first).0) (same_texts [] claims more are_more)
+      ∙ ap (texts_of []) (some-injective (first ∷ more) parts joined)
 
   each_mir : (claims : List Claim) (parts : List Part)
       → parts_of claims ≡ some parts
@@ -134,10 +227,14 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
   pub refines :
       {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (tables : List Table)
       (claims : List Claim) (others : List String)
-      → ptx_file ≡ written_as others claims
+      → ptx_file ≡ written others (texts_as tables claims)
       → accepts_claims type_bytes tables claims ≡ true
+      → tables_are_right ptx_file type_bytes tables ≡ true
+      → ((program : Program) (placement : Placement program.declarations.target)
+          → map (contents_in program placement type_bytes) tables
+            ≡ map (λ table. some (table.align, table.bytes)) tables)
       → Refines ptx_file function_bytes type_bytes
-  refines {ptx_file} {type_bytes} tables claims others has_text accepted =
+  refines {ptx_file} {type_bytes} tables claims others has_text accepted right contents =
       by_parts (parts_of claims) refl accepted
     where
       by_parts : (found : Option (List Part))
@@ -154,7 +251,9 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
         parts = parts;
         tables = tables;
         others = others;
-        has_code = has_text ∙ same_text others claims parts are_parts;
+        has_code = has_text ∙ ap (written others) (same_texts tables claims parts are_parts);
+        are_tables = each_table right contents;
+        are_apart = (both (all (is_right ptx_file type_bytes) tables) _ right).1;
         has_mir = each_mir claims parts are_parts;
         implements = λ setting _ contains.
             all_implement (decode_types type_bytes) tables parts (places_of claims) passes setting

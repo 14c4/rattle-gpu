@@ -1292,7 +1292,7 @@ Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
 `quarter_turns::word`, and `looked_up` and `entered` of `kernels/tables`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
 
 **What the proofs don't have yet: the tables' numbers.** They show that the code reads the right place in the right table. They don't compare the text of the `.global` with MIR's constants. Until then rattle-ptx is
-trusted for that, and for which name is which static.
+trusted for that, and for which name is which static. (Done since, in E37.)
 
 **The theorem says one thing more.** It assumes that a table's name gives the address where MIR's static is: `has_tables` in `Statement.antt`. With that, a load from a table is like any other load, by upstream's agreement
 between the two memories. What has to be read grew from 1,346 lines to 1,400.
@@ -1309,10 +1309,12 @@ that does nothing, and a `mad.lo` that keeps half of the product or adds first.
 
 | Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
 |---|---|---|---|---|
-| `looked_up` | 323 | 576 | 1,051 | 8 |
-| `entered` | 426 | 470 | 1,236 | 9 |
-| `mark` | 355 | 587 | 1,153 | 2 |
-| `word` | 64 | 62 | 227 | 1 |
+| `looked_up` | 701 | 198 | 1,051 | 8 |
+| `entered` | 739 | 157 | 1,236 | 9 |
+| `mark` | 721 | 221 | 1,153 | 2 |
+| `word` | 92 | 34 | 227 | 1 |
+
+These are the counts after a correction, which E37 explains.
 
 `tests/refinement/Alike.antt` has two new lines. The type of all that a pointer points to doesn't matter if only its address is taken, which was a list of single exceptions before. And the checker doesn't know a cast to `usize` that may lose bits, so it refuses that.
 
@@ -1322,3 +1324,43 @@ that does nothing, and a `mad.lo` that keeps half of the product or adds first.
 types, for `mad.lo.u64`. The CPU, the interpreter and the simulator agree on them. `golden/proved` has `looked_up` and `entered`. None of the four has run on a GPU yet.
 
 Rerun: `scripts/check.sh --full`, or `tests/refinement/survey.py` for the 88 functions alone
+
+## E37. Proofs with constant tables (M8, step 1b): the numbers
+
+**The theorem now checks the tables too, so rattle-ptx isn't trusted for their numbers.** For each table that the proved functions read, AnTT decodes MIR's static, works out its bytes by upstream's own semantics
+(`value_of_constant` and the type's layout), and compares the text of the `.global` with them. The same 55 functions of the pixel kernel and seventeen small kernels have a proof, with no axioms. What a table has to pass (`IsTable` in
+`Statement.antt`):
+
+- every byte, the size and `.align` are those of MIR's static, for any program and any place that the linker finds for things. Bytes that no field uses have to be 0. A NaN
+  whose bits MIR leaves open gets MIR's first choice, so a table with one may be refused. None here has any;
+- its name is a PTX name: a letter, and then letters, digits, `_` and `$`;
+- the name stands once in the file between a `.global` and the next semicolon. ptxas 12.9 refuses two plain declarations of a name itself, but it takes a second one inside a function, in a list (`.global .u32 T, U;`) or after `.extern`, as tried here.
+  This finds all of those;
+- MIR's static isn't one that a thread may write;
+- no name and no static is listed twice.
+
+**More is written with care now.** A name of a function or a table that isn't a PTX name is written as `?`, so that a term can't hide other PTX in a name. What has to be read grew from 1,400 lines to 1,566.
+
+**It is fast.** AnTT's time for one proof, from a cache with the theorem and without the proof, median of six runs on one of these machines:
+
+| Proof | Table | without the check (`62d3f54`) | with it |
+|---|---|---|---|
+| `SINES` | 2,560 bytes | 0.56 s | 0.77 s |
+| `mark` | 2,560 bytes | 0.62 s | 0.81 s |
+| `TWO_OVER_PI` | 168 bytes | 0.56 s | 0.55 s |
+| `word` | 168 bytes | 0.58 s | 0.58 s |
+| `looked_up` | 42 and 40 bytes | 0.51 s | 0.51 s |
+| `unit` | none | 0.61 s | 0.61 s |
+
+**Broken on purpose.** `tests/refinement/run.py` changes each table of `looked_up`, `entered`, `mark` and `word` in sixteen ways, and in three more where there are two tables. None gets a theorem, and the part of the theorem that fails is the one that has to.
+Among them are one wrong number in the file alone, in the file and the proof together, and in MIR, the first and the last number, a byte too many or too few, half and twice the alignment, a static that can be written,
+another static, three ways to declare the name again, a second name for one static, a name that isn't one, and code that reads the wrong table along with a proof that says so. Two changes that leave all of it right, another name
+everywhere and longer names beside it, still have a proof.
+
+**A mistake of the test, now corrected.** The test counts changed instructions that still give the same results, and fails if there are more of these than of the others. For tables there were: 576 against 323 in `looked_up`. In `62d3f54` that limit was
+doubled, with the explanation that such code is mostly moves. That was wrong. The test gave the simulator an empty memory for each run, and the tables' numbers were lost with the old one. So each load from a table gave 0, and even a wrong table
+went unnoticed. With the numbers in place there are 198 of these, and the limit is what it was. The other 378 are now among the changes that the checker has to refuse, and it refuses them all. In `entered` that is 313 more, in `mark` 366 and in `word` 28.
+No proof was affected, only what the test showed. Of the 198, most are another way to write a move, such as a conversion of an integer to its own type, a register that holds the same number, an address that nobody uses, or adding, or-ing or
+xor-ing 0. One gives another result on some of 120 more inputs: a load of `i16` for `u16`.
+
+Rerun: `scripts/check.sh --full`

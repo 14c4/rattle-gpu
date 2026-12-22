@@ -272,6 +272,10 @@ behind it:
   at one address. It assumes that, for each table that the functions read (`has_tables` in `Statement.antt`). Upstream already
   has a place for a static's address, and its agreement between the two memories says what is there. So a load from a table is proved
   as any other load is, and needs nothing new.
+- **AnTT works out a table's bytes itself.** It decodes MIR's constant and lays it out by upstream's own definitions, for a program and a linker that it doesn't
+  know, and compares the `.global`'s whole text with that. So the check has no second definition of a layout that could be wrong.
+- **A name is counted by words, not by declarations.** ptxas takes a second `.global` of one name inside a function, in a list or after `.extern`. The theorem counts each time that the name
+  stands between a `.global` and the next semicolon, which finds all of these without a parser of PTX.
 - **Two kinds of addresses.** `mov.u64` gives a variable's address in the `.global` space, and `cvta.global.u64` makes the generic one that `ld`
   takes. On a GPU the two may be the same number. The model says nothing of that, and only has a name for each.
 - **An element's address is computed modulo 2⁶⁴.** MIR's addresses have no end, and a pointer can't hold one that is too large. So MIR is undefined

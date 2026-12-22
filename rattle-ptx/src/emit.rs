@@ -590,10 +590,14 @@ impl<'p> Compiler<'p> {
         for (id, name) in &self.statics {
             let is_named = |part: &proof::Part<'_>| part.text.lines().any(|line| line.trim_end_matches(';').ends_with(format!(", {}", name).as_str()));
             if parts.iter().any(|part| is_named(part)) {
-                tables.push(proof::Table { name: name.as_str(), id: number_of(*id) });
+                for text in &self.static_text {
+                    if text.contains(format!(" {}[", name).as_str()) {
+                        tables.push(proof::Table { name: name.as_str(), id: number_of(*id), text: text.as_str() });
+                    }
+                }
             }
         }
-        tables.sort_by_key(|table| self.static_text.iter().position(|text| text.contains(format!(" {}[", table.name).as_str())));
+        tables.sort_by_key(|table| self.static_text.iter().position(|text| text.as_str() == table.text));
         proof::write(&parts, &tables)
     }
 

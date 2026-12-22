@@ -145,7 +145,7 @@ def split(term):
         values.append(Name(found[0][1:-1]) if found[0][0] == '"' else int(found[0], 0))
         return "#"
 
-    return re.sub(r'"\w+"|(?<![\w])(0x[0-9a-f]+|\d+)(?![\w])', number, term), values
+    return re.sub(r'"[^"]+"|(?<![\w])(0x[0-9a-f]+|\d+)(?![\w])', number, term), values
 
 
 def joined(name, values):

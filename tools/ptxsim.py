@@ -215,13 +215,19 @@ class Machine:
         self.memory = Memory()
         self.symbols = {}
         base = 0x600000000000
+        self.statics = statics
         for name, data in statics.items():
             self.symbols[name] = base
-            self.memory.write(base, data)
             base += (len(data) + 15) // 16 * 16 + 16
+        self.place_tables()
         self.stack = STACK
         self.steps = 0
         self.watch = None  # called before each instruction, with its position, the registers and the parameters
+
+    def place_tables(self):
+        """Puts the tables' bytes into memory, as the driver does. A new memory needs them again."""
+        for name, data in self.statics.items():
+            self.memory.write(self.symbols[name], data)
 
     def value(self, regs, token, width):
         token = token.strip()

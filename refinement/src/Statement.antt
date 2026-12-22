@@ -2,30 +2,34 @@
 --
 -- Trusted, with `Syntax`, `Text`, `Abi` and `Machine`: read these five. The rest is proof, which AnTT checks.
 
-from Prim.Native.Nat use ℕ, ◌≤◌
-from Prim.Native.String use String, ◌++◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.String use String, len, ◌++◌
 use Rattle.mir.specs.Internal.Grammar
 use Rattle.mir.specs.Internal.Shapes
 from Rattle.mir.specs.Internal.Sound use loaded
-from Rattle.mir.specs.Items use function_of, type_definition_of
+from Rattle.mir.specs.Items use function_of, static_of, type_definition_of
 from Rattle.mir.specs.Types.Items.ItemDeclaration use Declaration
 from Rattle.mir.types use item-Declaration as Declaration-variants
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Program use Program
 from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Processor use Setting, function
 from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use State
-from RattleLanguage.Options use bind
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Options use bind, ◌>>=◌
 use RattleLanguage.Syntax
-from RattleLanguage.Syntax use FunctionId, StaticId, TypeDefinition, TypeId
+from RattleLanguage.Syntax use FunctionId, Static, StaticId, TypeDefinition, TypeId
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use Concrete
-from RattleLanguage.Value use Callee
-from RattlePtx.Machine use File, Globals, generic_address, ptx
+from RattleLanguage.Types use Concrete, Declarations, instantiate
+from RattleLanguage.Value use Callee, byte, no_provenance, uninit
+from RattleMachine.Statics use Placement, value_of_constant
+from RattlePtx.Machine use File, Globals, generic_address, ptx, same_name
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
 from native.Bool use eqb
 from native.List use get_elem?
-from std.Bool use cond
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, map, none, some
 from std.Path use ◌≡◌
@@ -34,6 +38,17 @@ from std.Path use ◌≡◌
 -- allow 128.
 abbrev pub depth : ℕ
 depth = 32
+
+-- A program that declares these types and nothing else.
+abbrev pub declaring : (types : TypeId → Option TypeDefinition) → Declarations
+declaring types = record {
+  target = x86_64;
+  limits = record { max_type_depth = depth };
+  types = types;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
 
 -- One function of the .ptx file, and what it was compiled from: a function of MIR, for some generic arguments.
 pub record Part : Type 0 where
@@ -49,10 +64,13 @@ abbrev pub file_of : List Part → File
 file_of [] = []
 file_of (first ∷ rest) = first.code ∷ file_of rest
 
--- A table of constants: a `.global` variable of the .ptx file, and the static of MIR that it holds.
+-- A table of constants: a `.global` variable of the .ptx file, with its alignment and its bytes, and the static of MIR that it
+-- holds.
 pub record Table : Type 0 where
   pub name : String
   pub id : StaticId
+  pub align : ℕ
+  pub bytes : List ℕ
 
 -- What the theorem asks of the program that the functions are in, of where their code is, and of where the
 -- driver has put the tables.
@@ -106,20 +124,97 @@ decode_function [] _ = none
 decode_function ((own, bytes) ∷ rest) id =
     cond (eqb own id) (decode bytes) (decode_function rest id)
 
-abbrev pub written : (others : List String) → List Part → String
-written (text ∷ others) (part ∷ parts) = text ++ Text.function part.code ++ written others parts
-written [] (part ∷ parts) = Text.function part.code ++ written [] parts
+-- The static with this id.
+abbrev pub static_in : Declaration → Option Static
+static_in (Declaration-variants.«Static» static) = some (static_of static)
+static_in _ = none
+
+abbrev pub decode_static : List (ℕ × List ℕ) → StaticId → Option Static
+decode_static [] _ = none
+decode_static ((own, bytes) ∷ rest) id =
+    cond (eqb own id) (bind (loaded Shapes.declaration Grammar.declaration bytes) static_in)
+      (decode_static rest id)
+
+-- So many bytes of memory as numbers. MIR leaves those that no field uses uninitialized, and the .ptx file has zeros there. There is
+-- none for a part of a pointer.
+abbrev pub numbers_from : (at size : ℕ) → Bytes → Option (List ℕ)
+numbers_from _ zero _ = some []
+numbers_from at (suc size) memory = bind (numbers_from (at + 1) size memory) λ rest.
+    elim (memory at) [
+      | byte n no_provenance ↦ some (n ∷ rest)
+      | uninit ↦ some (0 ∷ rest)
+      | _ ↦ none
+    ]
+
+-- A static's alignment and its bytes as a program starts, as upstream has them (`initial_memory`): its constant's value, in its type's
+-- layout. Only what points to something depends on where the linker puts it. MIR lets the linker pick the bits of a NaN that has none, and
+-- this takes its first choice.
+abbrev pub contents_of : (program : Program)
+    → Placement program.declarations.target
+    → (declared : TypeId → Option TypeDefinition) → Static
+    → Option (ℕ × List ℕ)
+contents_of program placement declared static = do
+  environment ←
+      instantiate (declaring declared) (record { parameter_count = 0; terms = static.terms }) []
+  let context : Context = record { declarations = declaring declared; environment = environment }
+  layout ← type_layout context static.type
+  value ← value_of_constant program placement static.id context static.initial
+  memory ← layout.encode 0 value
+  bytes ← numbers_from 0 layout.size memory
+  some (layout.align, bytes)
+
+-- What makes a table the right one.
+pub record IsTable (ptx_file : String) (declaration_bytes : List (ℕ × List ℕ)) (table : Table)
+    : Type 1 where
+  pub has_name : Text.is_name table.name ≡ true
+  -- No other `.global` of the file has the name, not even one inside of a function.
+  pub is_only : Text.times_global (len ptx_file) table.name ptx_file ≡ 1
+  -- MIR's static, which no thread may write.
+  pub static : Static
+  pub is_static : decode_static declaration_bytes table.id ≡ some static
+  pub has_id : static.id ≡ table.id
+  pub is_fixed : static.writable ≡ false
+  -- The table has its alignment, its size and its bytes, wherever the linker puts what else there is.
+  pub has_contents : (program : Program) (placement : Placement program.declarations.target)
+      → contents_of program placement (decode_types declaration_bytes) static
+        ≡ some (table.align, table.bytes)
+
+-- No two have one name or one static.
+abbrev pub is_apart : Table → List Table → Bool
+is_apart _ [] = true
+is_apart table (other ∷ rest) =
+    not (same_name table.name other.name) && not (eqb table.id other.id) && is_apart table rest
+
+abbrev pub all_apart : List Table → Bool
+all_apart [] = true
+all_apart (first ∷ rest) = is_apart first rest && all_apart rest
+
+-- What the file has of these tables and functions.
+abbrev pub texts_of : List Table → List Part → List String
+texts_of (table ∷ tables) parts =
+    Text.table table.name table.align table.bytes ∷ texts_of tables parts
+texts_of [] (part ∷ parts) = Text.function part.code ∷ texts_of [] parts
+texts_of [] [] = []
+
+abbrev pub written : (others texts : List String) → String
+written (other ∷ others) (text ∷ texts) = other ++ text ++ written others texts
+written [] (text ∷ texts) = text ++ written [] texts
 written (last ∷ _) [] = last
 written [] [] = ""
 
-pub record Refines (ptx_file : String) (function_bytes type_bytes : List (ℕ × List ℕ))
+pub record Refines (ptx_file : String) (function_bytes declaration_bytes : List (ℕ × List ℕ))
     : Type 1 where
   pub parts : List Part
   -- The tables that these functions read.
   pub tables : List Table
-  -- The .ptx file is the text of these functions, in this order, with other text before, between and after them.
+  -- The .ptx file is the text of these tables and functions, in this order, with other text before, between and after them.
   pub others : List String
-  pub has_code : ptx_file ≡ written others parts
+  pub has_code : ptx_file ≡ written others (texts_of tables parts)
+  -- Each table holds what MIR's static does.
+  pub are_tables : (index : ℕ) (table : Table)
+      → get_elem? tables index ≡ some table
+      → IsTable ptx_file declaration_bytes table
+  pub are_apart : all_apart tables ≡ true
   -- The bytes are those of its MIR.
   pub has_mir : (index : ℕ) (part : Part)
       → get_elem? parts index ≡ some part
@@ -128,7 +223,7 @@ pub record Refines (ptx_file : String) (function_bytes type_bytes : List (ℕ ×
   -- until it returns: through every function that it calls, and those that they call. Nothing is assumed of the
   -- callees. `WholeSimulation` and `IsExit` are upstream's.
   pub implements : (setting : Setting) (globals : Globals)
-      → Contains setting globals parts tables (decode_types type_bytes)
+      → Contains setting globals parts tables (decode_types declaration_bytes)
       → (site : CallSite) (start : State (ptx globals (file_of parts)))
       → IsEntry (ptx globals (file_of parts)) setting site start
       → WholeSimulation
