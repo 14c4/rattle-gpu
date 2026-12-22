@@ -4,7 +4,7 @@ import re
 
 # Each instruction's term with `#` for its numbers, how it is written, and what the numbers are, in the term's order: a
 # register that it writes (B for one bit, S for 16, R for 32, D for 64 or W for a float's 64), one that it reads (b, s, r, d or w), one that
-# holds an address (a) with a constant offset (o), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw), a parameter that is a
+# holds an address (a) with a constant offset (o), a table's name (t), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw), a parameter that is a
 # number (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), or an array's alignment and size (k).
 INSTRUCTIONS = {}
 
@@ -99,6 +99,9 @@ INSTRUCTIONS.update({
     "fma_f64 # # # #": ("fma.rn.f64 %fd{0}, %fd{1}, %fd{2}, %fd{3};", "W w w w"),
     "mov_b64_f64 # #": ("mov.b64 %rd{0}, %fd{1};", "D w"),
     "mov_f64_b64 # #": ("mov.b64 %fd{0}, %rd{1};", "W d"),
+    "address_of_global # #": ("mov.u64 %rd{0}, {1};", "D t"),
+    "global_to_generic # #": ("cvta.global.u64 %rd{0}, %rd{1};", "D d"),
+    "mad_lo_u64 # # # #": ("mad.lo.u64 %rd{0}, %rd{1}, {2}, %rd{3};", "D d c64 d"),
     "selp_1_0 # #": ("selp.b32 %r{0}, 1, 0, %p{1};", "R b"),
     "begin_call": ("{{", ""),
     "end_call": ("}}", ""),
@@ -122,6 +125,16 @@ class Offset(int):
         return ("" if self == 0 else f"+{int(self)}") if how == "+" else int(self).__format__(how)
 
 
+class Name(str):
+    """A table's name, which a term has in quotes."""
+
+    def __str__(self):
+        return f'"{self[:]}"'
+
+    def __format__(self, how):
+        return self[:]
+
+
 def split(term):
     """An instruction's name in INSTRUCTIONS, and its numbers. A call's name is all of it."""
     if term.startswith("call "):
@@ -129,10 +142,10 @@ def split(term):
     values = []
 
     def number(found):
-        values.append(int(found[0], 0))
+        values.append(Name(found[0][1:-1]) if found[0][0] == '"' else int(found[0], 0))
         return "#"
 
-    return re.sub(r"(?<![\w])(0x[0-9a-f]+|\d+)(?![\w])", number, term), values
+    return re.sub(r'"[^"]+"|(?<![\w])(0x[0-9a-f]+|\d+)(?![\w])', number, term), values
 
 
 def joined(name, values):
@@ -146,7 +159,7 @@ def written_as(term):
         name, count = re.fullmatch(r'call "(\w+)" (\d+)', term).groups()
         return f"call (r), {name}, ({', '.join(f'a{i}' for i in range(int(count)))});"
     name, values = split(term)
-    return INSTRUCTIONS[name][0].format(*map(Offset, values))
+    return INSTRUCTIONS[name][0].format(*(value if isinstance(value, Name) else Offset(value) for value in values))
 
 
 def declared(kind, name):

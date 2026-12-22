@@ -1285,3 +1285,114 @@ ALL 65 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E36. Proofs with constant tables (M8, step 1b): the addresses
+
+**55 of the pixel kernel's 88 functions have a proof now, from 50,** and seventeen small kernels, from fifteen. New are `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and
+`quarter_turns::word`, and `looked_up` and `entered` of `kernels/tables`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
+
+**What the proofs don't have yet: the tables' numbers.** They show that the code reads the right place in the right table. They don't compare the text of the `.global` with MIR's constants. Until then rattle-ptx is
+trusted for that, and for which name is which static. (Done since, in E37.)
+
+**The theorem says one thing more.** It assumes that a table's name gives the address where MIR's static is: `has_tables` in `Statement.antt`. With that, a load from a table is like any other load, by upstream's agreement
+between the two memories. What has to be read grew from 1,346 lines to 1,400.
+
+**Three instructions are newly trusted,** as read in the PTX ISA 9.5 on NVIDIA's site: `mov.u64` of a variable's name, which "places the non-generic address of the variable" in the register, `cvta.global.u64`, which converts such an
+address to a generic one, and `mad.lo.u64`, the low half of the product and sum. The model doesn't say how the two kinds of addresses go together.
+
+**The simulator is stricter.** Its generic addresses are now other numbers than those in the `.global` space, so code that forgets `cvta` goes wrong. All of `golden/` still gives the CPU's bytes.
+
+**The model against the simulator.** They agree on 300 random programs, which now have tables' names, `cvta.global.u64` and `mad.lo.u64`. All 62 broken models are found out, four of them new: a name that gives the generic address, a `cvta`
+that does nothing, and a `mad.lo` that keeps half of the product or adds first.
+
+**Broken on purpose,** as in E23. The changed instructions include the name of another table, other element sizes and other offsets:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|
+| `looked_up` | 701 | 198 | 1,051 | 8 |
+| `entered` | 739 | 157 | 1,236 | 9 |
+| `mark` | 721 | 221 | 1,153 | 2 |
+| `word` | 92 | 34 | 227 | 1 |
+
+These are the counts after a correction, which E37 explains.
+
+`tests/refinement/Alike.antt` has two new lines. The type of all that a pointer points to doesn't matter if only its address is taken, which was a list of single exceptions before. And the checker doesn't know a cast to `usize` that may lose bits, so it refuses that.
+
+**One case that meets every assumption.** The function of `src/Example.antt` now reads a table too. Its memory is well-formed by upstream's definition, which the file proves for the first time, and both sides give 143.
+
+**For a run on a GPU.** `golden/kernels` has two new kernels. `table_edges` reads the first, the last and every other element of seven tables, with elements of 1, 2, 4, 6, 8 and 16 bytes. `index_edges` multiplies indices of up to 63 bits by the sizes of six
+types, for `mad.lo.u64`. The CPU, the interpreter and the simulator agree on them. `golden/proved` has `looked_up` and `entered`. All four have since run on a GPU (E38).
+
+Rerun: `scripts/check.sh --full`, or `tests/refinement/survey.py` for the 88 functions alone
+
+## E37. Proofs with constant tables (M8, step 1b): the numbers
+
+**The theorem now checks the tables too, so rattle-ptx isn't trusted for their numbers.** For each table that the proved functions read, AnTT decodes MIR's static, works out its bytes by upstream's own semantics
+(`value_of_constant` and the type's layout), and compares the text of the `.global` with them. The same 55 functions of the pixel kernel and seventeen small kernels have a proof, with no axioms. What a table has to pass (`IsTable` in
+`Statement.antt`):
+
+- every byte, the size and `.align` are those of MIR's static, for any program and any place that the linker finds for things. Bytes that no field uses have to be 0. A NaN
+  whose bits MIR leaves open gets MIR's first choice, so a table with one may be refused. None here has any;
+- its name is a PTX name: a letter, and then letters, digits, `_` and `$`;
+- the name stands once in the file between a `.global` and the next semicolon. ptxas 12.9 refuses two plain declarations of a name itself, but it takes a second one inside a function, in a list (`.global .u32 T, U;`) or after `.extern`, as tried here.
+  This finds all of those;
+- MIR's static isn't one that a thread may write;
+- no name and no static is listed twice.
+
+**More is written with care now.** A name of a function or a table that isn't a PTX name is written as `?`, so that a term can't hide other PTX in a name. What has to be read grew from 1,400 lines to 1,566.
+
+**It is fast.** AnTT's time for one proof, from a cache with the theorem and without the proof, median of six runs on one of these machines:
+
+| Proof | Table | without the check (`62d3f54`) | with it |
+|---|---|---|---|
+| `SINES` | 2,560 bytes | 0.56 s | 0.77 s |
+| `mark` | 2,560 bytes | 0.62 s | 0.81 s |
+| `TWO_OVER_PI` | 168 bytes | 0.56 s | 0.55 s |
+| `word` | 168 bytes | 0.58 s | 0.58 s |
+| `looked_up` | 42 and 40 bytes | 0.51 s | 0.51 s |
+| `unit` | none | 0.61 s | 0.61 s |
+
+**Broken on purpose.** `tests/refinement/run.py` changes each table of `looked_up`, `entered`, `mark` and `word` in sixteen ways, and in three more where there are two tables. None gets a theorem, and the part of the theorem that fails is the one that has to.
+Among them are one wrong number in the file alone, in the file and the proof together, and in MIR, the first and the last number, a byte too many or too few, half and twice the alignment, a static that can be written,
+another static, three ways to declare the name again, a second name for one static, a name that isn't one, and code that reads the wrong table along with a proof that says so. Two changes that leave all of it right, another name
+everywhere and longer names beside it, still have a proof.
+
+**A mistake of the test, now corrected.** The test counts changed instructions that still give the same results, and fails if there are more of these than of the others. For tables there were: 576 against 323 in `looked_up`. In `62d3f54` that limit was
+doubled, with the explanation that such code is mostly moves. That was wrong. The test gave the simulator an empty memory for each run, and the tables' numbers were lost with the old one. So each load from a table gave 0, and even a wrong table
+went unnoticed. With the numbers in place there are 198 of these, and the limit is what it was. The other 378 are now among the changes that the checker has to refuse, and it refuses them all. In `entered` that is 313 more, in `mark` 366 and in `word` 28.
+No proof was affected, only what the test showed. Of the 198, most are another way to write a move, such as a conversion of an integer to its own type, a register that holds the same number, an address that nobody uses, or adding, or-ing or
+xor-ing 0. One gives another result on some of 120 more inputs: a load of `i16` for `u16`.
+
+Rerun: `scripts/check.sh --full`
+
+## E38. The tenth run on a GPU: all 69 tests pass, with the tables
+
+`scripts/gpu_test.sh` at commit `c61ea6d`, on the machine of E16. The project's owner ran it. All 69 tests passed: the 65 of E35, and the four that
+E36 added. No other PTX in `golden/` has changed since E35. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T16:27Z
+commit  c61ea6d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  index_edges                  PASS  0.000 s
+  table_edges                  PASS  0.000 s
+  entered, proved              PASS  0.000 s
+  looked_up, proved            PASS  0.000 s
+  ray tracer 64x48             PASS  2.514 s
+  ray tracer 320x240           PASS  15.031 s
+  ray tracer 64x48, managed    PASS  2.451 s
+
+ALL 69 PASS
+```
+
+- **The tables are where their names say, and hold the file's bytes** (CLAIMS.md, C27), for the seven tables of `table_edges`: every element of each, the first and the last ones among them, with elements of 1 to 16 bytes.
+- **`mad.lo.u64` does what the PTX model says** for 40 indices of up to 63 bits and six sizes.
+- `looked_up` and `entered` gave the CPU's bytes for one context and 1,024 indices each. The five functions of the pixel kernel that E36 proved ran only as parts of the ray tracer, whose bytes are all right.
+- **What it doesn't show.** It is a test on one GPU, so C27 is still assumed for all other tables and GPUs. The driver compiles the PTX and may choose other instructions, so this is about each kernel as a whole.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

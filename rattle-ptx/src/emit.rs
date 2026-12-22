@@ -585,7 +585,20 @@ impl<'p> Compiler<'p> {
                 places: &self.places[*index],
             });
         }
-        proof::write(&parts)
+        // The tables that these functions name, in the order of the .ptx file.
+        let mut tables: Vec<proof::Table<'_>> = Vec::new();
+        for (id, name) in &self.statics {
+            let is_named = |part: &proof::Part<'_>| part.text.lines().any(|line| line.trim_end_matches(';').ends_with(format!(", {}", name).as_str()));
+            if parts.iter().any(|part| is_named(part)) {
+                for text in &self.static_text {
+                    if text.contains(format!(" {}[", name).as_str()) {
+                        tables.push(proof::Table { name: name.as_str(), id: number_of(*id), text: text.as_str() });
+                    }
+                }
+            }
+        }
+        tables.sort_by_key(|table| self.static_text.iter().position(|text| text.as_str() == table.text));
+        proof::write(&parts, &tables)
     }
 
     /// A type as AnTT writes it, for a proof.

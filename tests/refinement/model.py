@@ -29,7 +29,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [here, os.path.join(os.path.dirname(os.path.dirname(here)), "tools")]
 import ptxsim
 from run import antt, edited, libraries, literal, project, root
-from terms import INSTRUCTIONS, ITEMS, TYPES, WHOLE, bits_of, function_text, joined, register, split, term_of
+from terms import INSTRUCTIONS, ITEMS, TYPES, Name, WHOLE, bits_of, function_text, joined, register, split, term_of
 
 # Ways to be wrong, each of which has to be found.
 MUTANTS = [
@@ -94,12 +94,18 @@ MUTANTS = [
     ("a store drops what is beside it", "leb (offset + bytes_in item) at || leb (at + bytes_in other) offset", "leb (offset + bytes_in item) at"),
     ("a stored number is off by one", "cond (eqb at offset) (some (unsigned item, number))", "cond (eqb at offset) (some (unsigned item, number + 1))"),
     ("a call takes any number of arguments", "count ≡ length callee.parameters", "count ≡ count"),
+    ("a table's name gives its generic address", "into b64 to (globals.address name) cpu", "into b64 to (globals.generic (globals.address name)) cpu"),
+    ("an address isn't converted", "into b64 to (globals.generic (get b64 from cpu.registers.now)) cpu", "into b64 to (get b64 from cpu.registers.now) cpu"),
+    ("`mad.lo` keeps half of the product", "(get b64 left cpu.registers.now * factor + get", "(get b64 left cpu.registers.now * factor % 2 ^ 32 + get"),
+    ("`mad.lo` adds first", "(get b64 left cpu.registers.now * factor + get b64 addend cpu.registers.now)",
+     "(get b64 left cpu.registers.now * (factor + get b64 addend cpu.registers.now))"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
 USED = {}  # how often the random files have each instruction
 UNWRITTEN = 1000  # what register 0 holds before it is written; register 1 holds one more
 MEMORY = 256  # bytes
+TABLES = ["s_first_0", "s_second_1", "s_third_2"]  # each has 24 zeros, since what is in a table isn't the model's
 
 
 def number(rng, bits):
@@ -283,7 +289,8 @@ class Function:
         self.rng, self.terms = rng, []
         self.written, self.holds_address = {kind: set() for kind in self.count}, set()
         self.load("u64", "(parameter 0) whole", True)
-        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64") or key in COMPUTING]
+        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
+                                                                         "global_to_generic", "mad_lo_u64") or key in COMPUTING]
         for _ in range(rng.randrange(10, 26)):
             pick = rng.random()
             if pick < 0.005:
@@ -406,6 +413,8 @@ class Function:
             elif kind == "o":
                 size = 8 if "real" in key else bits_of(re.search(r"[ui]\d+", key)[0]) // 8
                 values.append(size * rng.randrange(64 // size) if rng.random() < 0.95 else rng.choice([4, 11, rng.randrange(1 << 30)]))
+            elif kind == "t":
+                values.append(Name(rng.choice(TABLES)))
             elif kind == "c5":
                 values.append(rng.choice([0, 1, 8, 16, 24, 31, 32, 63, 64, 100]))
             elif kind == "cw":
@@ -557,10 +566,10 @@ class Sample:
 unfolding {self.name}
 {self.name}_is_written = refl
 
-{self.name}_agrees : steps {len(rows) + 5} [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} {self.name}
+{self.name}_agrees : steps {len(rows) + 5} [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} globals {self.name}
       (start [ {given} ] {self.at} [ {', '.join(map(str, self.memory))} ])
     ≡ [ {lists} ]
-unfolding {self.name}
+unfolding {self.name} globals
 {self.name}_agrees = refl
 """
 
@@ -615,7 +624,7 @@ def main():
     rng = random.Random(options.seed)
     samples = [Sample(rng, f"s{i}") for i in range(options.count)]
     with open(f"{out}/samples.ptx", "w") as file:
-        file.write("".join(sample.text() for sample in samples))
+        file.write("".join(f".global .align 8 .b8 {name}[24];\n" for name in TABLES) + "".join(sample.text() for sample in samples))
     parsed = ptxsim.parse(f"{out}/samples.ptx")
     ran, stops, texts = {"call": 0, **{name: 0 for name in INSTRUCTIONS}}, 0, []
     for sample in samples:
@@ -628,17 +637,21 @@ def main():
     cases = f"""-- Written by tests/refinement/model.py, from what tools/ptxsim.py did.
 
 from Prim.Native.String use String, ◌++◌
-from RattlePtx.Machine use File
+from RattlePtx.Machine use File, Globals
 from RattleLanguage.Syntax use {', '.join(TYPES)}
 from RattlePtx.Syntax use b32, b64, f64, {', '.join(names)}
 from RattlePtx.Text use function
-from RattlePtxSamples.Samples use start, steps
+from RattlePtxSamples.Samples use placed, start, steps
 from std.List use [], ◌∷◌
 from std.Path use refl, ◌≡◌
 
 abbrev texts : File → String
 texts [] = ""
 texts (first ∷ rest) = function first ++ texts rest
+
+-- Where the simulator puts the tables, in the `.global` space.
+globals : Globals
+globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})' for name, at in ptxsim.Machine(*parsed).symbols.items())} ]
 """
 
     bad = 0

@@ -2,6 +2,7 @@
 -- to compare with what tools/ptxsim.py does. Not part of any theorem.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Prim.Native.String use String
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
 from RattleIntegers.Integer use ◌/ℤ◌
 from RattleLanguage.Options use bind
@@ -10,9 +11,9 @@ from RattleLanguage.Syntax use IntTy
 from RattleLanguage.Value use fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
-    File, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window, access_of,
-    address_in, cells_in, eqb_Width, execute, find_function, get, has_place, is_declared,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item
+    File, Globals, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window,
+    access_of, address_in, cells_in, eqb_Width, execute, find_function, get, has_place, is_declared,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item, same_name
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
     binary_constant, binary_f64, block, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
@@ -345,6 +346,18 @@ abbrev pub answers : List ℕ → Cells → List ℕ
 answers [] _ = []
 answers (offset ∷ rest) cells = number_in (cells offset) ∷ answers rest cells
 
+-- The tables' addresses, and how much larger a generic address is.
+abbrev pub address_in_list : List (String × ℕ) → String → ℕ
+address_in_list [] _ = 0
+address_in_list ((name, address) ∷ rest) wanted =
+    cond (same_name name wanted) address (address_in_list rest wanted)
+
+abbrev pub placed : (further : ℕ) → List (String × ℕ) → Globals
+placed further addresses = record {
+  address = address_in_list addresses;
+  generic = λ address. address + further;
+}
+
 abbrev pub is_calculation : Instruction → Bool
 is_calculation (binary_f64 _ _ _ _) = true
 is_calculation (sqrt_f64 _ _) = true
@@ -359,13 +372,15 @@ after_one (_ ∷ rest) = rest
 -- `nans` has what the simulator gave for each operation of floats and each conversion from one. If a NaN leaves the model open, it gives that.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
-abbrev pub steps : (fuel : ℕ) (offsets nans : List ℕ) → File → Cpu Registers → List (List ℕ)
-steps zero _ _ _ _ = []
-steps (suc fuel) offsets nans file cpu = elim (get_elem? file cpu.registers.now.own) [
+abbrev pub steps :
+    (fuel : ℕ) (offsets nans : List ℕ) → Globals → File → Cpu Registers → List (List ℕ)
+steps zero _ _ _ _ _ = []
+steps (suc fuel) offsets nans globals file cpu = elim (get_elem? file cpu.registers.now.own) [
   | none ↦ [ [] ]
   | some f ↦
       let instruction = get_or f.body cpu.registers.now.pc trap in
-      let after = execute file (record { window = fresh; nan = get_or nans 0 0 }) instruction cpu in
+      let after =
+        execute globals file (record { window = fresh; nan = get_or nans 0 0 }) instruction cpu in
       cond (is_declared f instruction && is_safe file f instruction cpu)
         (elim after.registers.callers [
           | [] ↦
@@ -374,8 +389,8 @@ steps (suc fuel) offsets nans file cpu = elim (get_elem? file cpu.registers.now.
                   ∷ answers offsets after.registers.now.passing.answered.cells ]
           | _ ∷ _ ↦
               (touched (access_of instruction cpu) ++ shown file after.registers.now)
-              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans) file
-                  after
+              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans) globals
+                  file after
         ])
         [ [] ]
 ]

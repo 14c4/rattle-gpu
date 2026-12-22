@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Fifteen small kernels and 50 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Seventeen small kernels and 55 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -38,8 +38,8 @@ We are on the proof track. The order:
 | 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
 | 5 | M8: floats | **`f64` arithmetic done, E32 and E33.** 66 of the 88 functions have floats. 40 have no other kind of instruction, and 38 of those have a proof |
 | 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34 and E35.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
-| 7 | M8, step 1b: constant tables, then 128-bit arithmetic | The tables bring all six functions. **58 within reach.** Overflow checks come last and are optional, since no function of the pixel kernel has one |
-| 8 | M8, step 2: branches | **68 within reach.** Alone they bring none, because each function that has one also needs step 1a or 1b |
+| 7 | M8, step 1b: constant tables, then 128-bit values | **Tables done, E36 and E37.** 128-bit values are next. Tables alone brought five functions: `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and `quarter_turns::word`. `quarter_turns::digits` returns a `u128` and `quarter_turns::part` takes one, so these two need values in two registers, and no arithmetic on them. **58 within reach**, of which 57 are expected: `Iter`'s `drop` has no result, which the PTX model doesn't have. Overflow checks are left out, since no function of the pixel kernel has one |
+| 8 | M8, step 2: branches, and 128-bit arithmetic with them | **68 within reach.** Branches alone bring none, because each function that has one also needs step 1a, 1b or 128-bit arithmetic. That arithmetic alone brings none either: only `quarter_turns::turns_of` has it, which also has a branch, and `reduce_large`, which calls that one |
 | 9 | M8, step 3a: `.local` frames, and stores with them | **81 within reach** |
 | 10 | M8, step 3b: loops and recursion | **All 88 within reach.** The three functions with a loop, and `radiance`, the only recursive one, need frames too, so this comes after them |
 | 11 | M8, step 4: the `.entry` around the function | |
@@ -99,9 +99,9 @@ one. The names 1a to 4 are M8's own steps after `f64`.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no branches or stores, with integers up to 64 bits and `f64`, and with all that they call. Fifteen small kernels have
-  one, and 50 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: constant tables and 128-bit
-  arithmetic (1b), branches (2), frames in `.local` memory with stores (3a), loops and recursion (3b), and the entry
+- So far: rattle-ptx writes the proof for functions with no branches or stores, with integers up to 64 bits, `f64` and constant tables, and with all that they call. Seventeen small kernels have
+  one, and 55 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: 128-bit
+  values (1b), branches and 128-bit arithmetic (2), frames in `.local` memory with stores (3a), loops and recursion (3b), and the entry
   around the function (4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".

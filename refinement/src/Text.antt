@@ -1,23 +1,25 @@
 -- How a function is written in a .ptx file. This is what ties a term of `Syntax` to a file: the file's
 -- text has to be the text of that term. So read each line below as "this text means this instruction".
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
-from Prim.Native.String use String, ◌++◌
+from Prim.Native.Char use Char, code
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+use Prim.Native.String
+from Prim.Native.String use String, find, len, slice, ◌++◌
 from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument,
-    arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
-    bits_xor, block, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument,
-    digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer,
-    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
-    mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred,
-    real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
-    second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of,
-    word
-from native.Bool use ltb
-from native.List use get_or
-from std.Bool use cond
+    Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global,
+    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
+    bits_and, bits_or, bits_xor, block, call, compare, compare_f64, convert, decimal,
+    declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64,
+    ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt,
+    is_ne, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
+    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 
 abbrev pub digit : ℕ → String
@@ -38,6 +40,53 @@ hexadecimal (suc size) n =
     hexadecimal size (n / 16)
     ++ get_or [ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f" ]
         (n % 16) "?"
+
+-- ## Names
+
+abbrev pub is_letter : Char → Bool
+is_letter c = leb 65 (code c) && leb (code c) 90 || leb 97 (code c) && leb (code c) 122
+
+-- PTX allows these after a name's first character.
+abbrev pub is_in_name : Char → Bool
+is_in_name c =
+    is_letter c || leb 48 (code c) && leb (code c) 57 || eqb (code c) 95 || eqb (code c) 36  -- `_`, `$`
+
+abbrev pub are_in_name : String → Bool
+are_in_name String.[] = true
+are_in_name (String.◌∷◌ first rest) = is_in_name first && are_in_name rest
+
+abbrev pub is_name : String → Bool
+is_name String.[] = false
+is_name (String.◌∷◌ first rest) = is_letter first && are_in_name rest
+
+abbrev pub starts_in_name : String → Bool
+starts_in_name String.[] = false
+starts_in_name (String.◌∷◌ first _) = is_in_name first
+
+-- Any other text isn't a name, and isn't written. Else it could hold more than a name, such as another instruction.
+abbrev pub name : String → String
+name text = cond (is_name text) text "?"
+
+-- How often a name stands in a text, and not as a part of a longer one. `find` gives more than the text's length if there is none.
+-- Each step goes past one, so as many steps as the text is long are enough.
+abbrev pub times_in : (steps : ℕ) (wanted text : String) → ℕ
+times_in zero _ _ = 0
+times_in (suc steps) wanted text =
+    let at = find text wanted in
+    let after = at + len wanted in
+    let rest = slice text after (len text) in
+    let is_whole = not (starts_in_name rest) && not (starts_in_name (slice text (at - 1) at)) in
+    cond (leb at (len text)) (cond is_whole 1 0 + times_in steps wanted rest) 0
+
+-- How often a file declares it as a `.global`: how often it stands between a `.global` and the next semicolon.
+abbrev pub times_global : (steps : ℕ) (wanted file : String) → ℕ
+times_global zero _ _ = 0
+times_global (suc steps) wanted file =
+    let at = find file ".global" in
+    let rest = slice file (at + 7) (len file) in
+    let declaration = slice rest 0 (find rest ";") in
+    cond (leb at (len file))
+      (times_in (len declaration) wanted declaration + times_global steps wanted rest) 0
 
 abbrev pub width : Width → String
 width pred = "pred"
@@ -246,6 +295,20 @@ instruction (saturate_f64 type to from) =
     ++ ", "
     ++ register f64 from
     ++ ";"
+instruction (address_of_global to variable) =
+    "mov.u64 " ++ register b64 to ++ ", " ++ name variable ++ ";"
+instruction (global_to_generic to from) =
+    "cvta.global.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ";"
+instruction (mad_lo_u64 to left factor addend) =
+    "mad.lo.u64 "
+    ++ register b64 to
+    ++ ", "
+    ++ register b64 left
+    ++ ", "
+    ++ number factor
+    ++ ", "
+    ++ register b64 addend
+    ++ ";"
 instruction (selp_1_0 to test) =
     "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred test ++ ";"
 instruction (selp_0 w to other test) =
@@ -270,8 +333,8 @@ instruction begin_call = "{"
 instruction end_call = "}"
 instruction (declare_argument n kind) = declared kind (outgoing (argument n)) ++ ";"
 instruction (declare_answer kind) = declared kind (incoming answer) ++ ";"
-instruction (call name count) =
-    "call (" ++ incoming answer ++ "), " ++ name ++ ", (" ++ arguments 0 count ++ ");"
+instruction (call callee count) =
+    "call (" ++ incoming answer ++ "), " ++ name callee ++ ", (" ++ arguments 0 count ++ ");"
 instruction ret = "ret;"
 instruction trap = "trap;"
 
@@ -294,12 +357,33 @@ registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n
 registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
 registers f64 (suc before) = "    .reg .f64 %fd<" ++ number (suc before) ++ ">;\n"
 
+-- A table's bytes, 16 to a line.
+abbrev pub numbers : (at : ℕ) → List ℕ → String
+numbers _ [] = ""
+numbers at (first ∷ rest) =
+    cond (eqb at 0) "" ", "
+    ++ cond (eqb (at % 16) 0) "\n    " ""
+    ++ number first
+    ++ numbers (at + 1) rest
+
+abbrev pub table : (own : String) (align : ℕ) (bytes : List ℕ) → String
+table own align bytes =
+    ".global .align "
+    ++ number align
+    ++ " .b8 "
+    ++ name own
+    ++ "["
+    ++ number (length bytes)
+    ++ "] = {"
+    ++ numbers 0 bytes
+    ++ "};\n"
+
 abbrev pub function : Function → String
 function f =
     ".func ("
     ++ declared f.result (outgoing retval)
     ++ ") "
-    ++ f.name
+    ++ name f.name
     ++ "("
     ++ parameters 0 f.parameters
     ++ ")\n{\n"

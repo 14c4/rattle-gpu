@@ -1,0 +1,214 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_tables__ENTRIES__promoted_0_0[48] = {
+    154, 153, 153, 153, 153, 153, 185, 63, 212, 254, 200, 1, 0, 0, 0, 0, 
+    92, 244, 249, 110, 24, 220, 198, 212, 255, 127, 1, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 8, 64, 9, 0, 255, 1, 0, 0, 0, 0};
+
+.func (.param .b64 retval) f_tables__entered_0(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_tables__ENTRIES_1();
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u32__wrapping_add_2(.param .b32 p0, .param .b32 p1);
+.func (.param .b64 retval) f_core__num__impl_f64__to_bits_3(.param .f64 p0);
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_4(.param .b64 p0, .param .b64 p1);
+.func (.param .b64 retval) f_tables__turned_by_5(.param .b64 p0, .param .b32 p1);
+
+// tables::entered
+.func (.param .b64 retval) f_tables__entered_0(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<28>;
+    .reg .f64 %fd<1>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    {
+    .param .b64 r;
+    call (r), f_tables__ENTRIES_1, ();
+    ld.param.b64 %rd4, [r];
+    }
+    ld.u32 %r3, [%rd1];
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r3;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u32__wrapping_add_2, (a0, a1);
+    ld.param.b32 %r2, [r];
+    }
+    mov.b32 %r7, 0x00000003;
+    rem.u32 %r8, %r2, %r7;
+    mov.b32 %r1, %r8;
+    cvt.u64.u32 %rd7, %r1;
+    mad.lo.u64 %rd20, %rd7, 16, %rd4;
+    add.u64 %rd21, %rd20, 0;
+    mov.b64 %rd18, %rd21;
+    add.u64 %rd22, %rd18, 0;
+    mov.b64 %rd3, %rd22;
+    ld.f64 %fd0, [%rd3];
+    {
+    .param .f64 a0;
+    st.param.f64 [a0], %fd0;
+    .param .b64 r;
+    call (r), f_core__num__impl_f64__to_bits_3, (a0);
+    ld.param.b64 %rd5, [r];
+    }
+    ld.u8 %r4, [%rd3+10];
+    cvt.u64.u32 %rd8, %r4;
+    ld.u8 %r5, [%rd3+11];
+    cvt.u64.u32 %rd10, %r5;
+    mov.b64 %rd23, 0x0000000000000100;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd10;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd23;
+    .param .b64 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_4, (a0, a1);
+    ld.param.b64 %rd9, [r];
+    }
+    xor.b64 %rd24, %rd8, %rd9;
+    mov.b64 %rd6, %rd24;
+    xor.b64 %rd25, %rd5, %rd6;
+    mov.b64 %rd11, %rd25;
+    add.u64 %rd26, %rd3, 8;
+    mov.b64 %rd13, %rd26;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd13;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .b64 r;
+    call (r), f_tables__turned_by_5, (a0, a1);
+    ld.param.b64 %rd12, [r];
+    }
+    xor.b64 %rd27, %rd11, %rd12;
+    mov.b64 %rd2, %rd27;
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// tables::ENTRIES
+.func (.param .b64 retval) f_tables__ENTRIES_1()
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<11>;
+    mov.u64 %rd9, s_f_tables__ENTRIES__promoted_0_0;
+    cvta.global.u64 %rd9, %rd9;
+    mov.b64 %rd2, %rd9;
+    add.u64 %rd10, %rd2, 0;
+    mov.b64 %rd1, %rd10;
+    st.param.b64 [retval], %rd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u32::wrapping_add
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u32__wrapping_add_2(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    add.u32 %r4, %r0, %r1;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::impl-f64::to_bits
+.func (.param .b64 retval) f_core__num__impl_f64__to_bits_3(.param .f64 p0)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<8>;
+    .reg .f64 %fd<1>;
+    ld.param.f64 %fd0, [p0];
+    mov.b64 %rd1, %fd0;
+    st.param.b64 [retval], %rd1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u64::wrapping_mul
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_4(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<11>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mul.lo.u64 %rd10, %rd1, %rd2;
+    mov.b64 %rd3, %rd10;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// tables::turned_by
+.func (.param .b64 retval) f_tables__turned_by_5(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<11>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    ld.u16 %r1, [%rd1];
+    cvt.u64.u32 %rd3, %r1;
+    cvt.u64.u32 %rd4, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd3;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd4;
+    .param .b64 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_4, (a0, a1);
+    ld.param.b64 %rd2, [r];
+    }
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry entered(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 8, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b64 ret;
+    call (ret), f_tables__entered_0, (a0, a1);
+    ld.param.b64 %rd5, [ret];
+    st.global.u64 [%rd4], %rd5;
+    }
+$DONE:
+    ret;
+}

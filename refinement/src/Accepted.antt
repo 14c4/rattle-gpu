@@ -33,11 +33,11 @@ from RattlePtx.Abi use AreRepresented, Cells, declarations_in, parameter_types
 use RattlePtx.Checker
 from RattlePtx.Checker use Places, accept_all, accepts, environment_of
 from RattlePtx.Code use both
-from RattlePtx.Machine use ptx
+from RattlePtx.Machine use Globals, ptx
 use RattlePtx.Sound
-from RattlePtx.Statement use Contains, Part, callee_of, depth, file_of
+from RattlePtx.Statement use Contains, Part, Table, callee_of, declaring, depth, file_of
 from RattlePtx.Syntax use Function
-from RattlePtx.Types use declaring, instantiates, layouts_so, same_environment
+from RattlePtx.Types use instantiates, layouts_so, same_environment
 from RattleTrees.Node use fault, op
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-node
 from RattleTrees.Tree use node, ◌>>=◌
@@ -142,19 +142,20 @@ mod _ (mir : Syntax.Function) (generic_args : List Concrete)
 
 -- ## One function
 
-mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : Setting)
-    (contains : Contains setting parts types) (index : ℕ) (part : Part)
-    (is_part : get_elem? parts index ≡ some part) (places : Places) (environment : Environment)
-    (is_environment : environment_of types parts part ≡ some environment)
+mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
+    {globals : Globals} (setting : Setting) (contains : Contains setting globals parts tables types)
+    (index : ℕ) (part : Part) (is_part : get_elem? parts index ≡ some part) (places : Places)
+    (environment : Environment)
+    (is_environment : environment_of types tables parts part ≡ some environment)
     (parameters : List Concrete)
     (are_parameters : traverse (concrete_type x86_64 environment) part.mir.parameters
       ≡ some parameters)
-    (passes : Checker.accepts_in types parts part places environment parameters ≡ true) where
+    (passes : Checker.accepts_in types tables parts part places environment parameters ≡ true) where
   abbrev given : Declarations
   given = setting.program.declarations
 
   abbrev Now : Type 0
-  Now = State (ptx (file_of parts))
+  Now = State (ptx globals (file_of parts))
 
   tests :
       (all is_some environment ≡ true)
@@ -162,8 +163,8 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
             (λ type. is_some (type_layout (Checker.context types environment) type))
             (part.mir.result ∷ local_types part.mir)
           ≡ true)
-      × (Checker.enters types parts part places 0 part.code.parameters parameters
-            (Checker.runs types parts part places environment part.mir.body)
+      × (Checker.enters types tables parts part places 0 part.code.parameters parameters
+            (Checker.runs types tables parts part places environment part.mir.body)
             part.code.body
           ≡ true)
   tests =
@@ -213,10 +214,10 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
 
   -- MIR gets to the body, and the code waits.
   mod _ (site : CallSite) (start : Now)
-      (is_entry : IsEntry (ptx (file_of parts)) setting site start)
+      (is_entry : IsEntry (ptx globals (file_of parts)) setting site start)
       (is_callee : site.callee ≡ callee_of part) (Goal : Now → Type 0) where
     abbrev Reached : Now → Type 0
-    Reached = Reaches (ptx (file_of parts)) setting Goal
+    Reached = Reaches (ptx globals (file_of parts)) setting Goal
 
     abbrev at_top : Thread → (steps : ℕ) → Now
     at_top thread steps = record start { thread = thread; steps = steps }
@@ -273,11 +274,11 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
   -- it calls returns as MIR may.
   pub implements_part : (site : CallSite) (start : Now)
       → site.callee ≡ callee_of part
-      → IsEntry (ptx (file_of parts)) setting site start
+      → IsEntry (ptx globals (file_of parts)) setting site start
       → Simulation
-          (ptx (file_of parts))
+          (ptx globals (file_of parts))
           setting start
-          (IsExit (ptx (file_of parts)) setting site start)
+          (IsExit (ptx globals (file_of parts)) setting site start)
   implements_part site start is_callee is_entry =
       elim (runs_or_faults part.mir part.generic_args types given contains.has_types
         contains.has_depth environment is_environment tests.0 tests.1 result_found.0 result_found.1
@@ -288,12 +289,13 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
             is_kept = λ now same.
                 subst
                   (λ own_state.
-                    Reaches (ptx (file_of parts)) setting
+                    Reaches (ptx globals (file_of parts)) setting
                       (λ next.
-                        IsExit (ptx (file_of parts)) setting site start next
-                        ⊎ (BothMoved (ptx (file_of parts)) setting own_state next
+                        IsExit (ptx globals (file_of parts)) setting site start next
+                        ⊎ (BothMoved (ptx globals (file_of parts)) setting own_state next
                             × ((start ≡ next)
-                                ⊎ CallsThen (ptx (file_of parts)) setting (λ it. start ≡ it) next)))
+                                ⊎ CallsThen (ptx globals (file_of parts)) setting (λ it. start ≡ it)
+                                    next)))
                       own_state)
                   same (undefined_tree site start is_entry is_callee _ is_fault);
           }
@@ -311,9 +313,9 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
                 result_found.1
                 (get_elem? site.arguments)
           → Simulation
-              (ptx (file_of parts))
+              (ptx globals (file_of parts))
               setting start
-              (IsExit (ptx (file_of parts)) setting site start)
+              (IsExit (ptx globals (file_of parts)) setting site start)
       runs_whole is_result does_run =
           let (f, found_types, is_f, at_first, are_types, represented, (caller, windows,
               has_caller)) =
@@ -334,7 +336,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
           let same_parameters : found_types ≡ parameters = some-injective found_types parameters (
             sym are_types
             ∙ ap (parameter_types setting) is_callee
-            ∙ Sound.parameters_so types parts setting contains index part parameters is_part
+            ∙ Sound.parameters_so types tables parts setting contains index part parameters is_part
                 (rw is_environment are_parameters)) in
           let represented_here : AreRepresented (Encodes (λ _. Unit) start.memory)
               (declarations_in setting) part.code.parameters parameters site.arguments
@@ -358,25 +360,25 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
                   part.code.parameters parameters site.arguments cells)
               (λ j n. start.cpu.registers.now.parameters (is_same n j)) represented_here in
           let Stops =
-            Sound.Stops types parts setting contains index part is_part places environment site
-              start starts_here is_entry caller windows has_caller result_found.0 is_result
+            Sound.Stops types tables parts setting contains index part is_part places environment
+              site start starts_here is_entry caller windows has_caller result_found.0 is_result
               result_found.1 in
           let Resumes =
-            Sound.Resumes types parts setting contains index part is_part places environment site
-              start starts_here is_entry caller windows has_caller result_found.0 is_result
+            Sound.Resumes types tables parts setting contains index part is_part places environment
+              site start starts_here is_entry caller windows has_caller result_found.0 is_result
               result_found.1 in
           let Goes =
-            Sound.Goes types parts setting contains index part is_part places environment site start
-              starts_here is_entry caller windows has_caller result_found.0 is_result
+            Sound.Goes types tables parts setting contains index part is_part places environment
+              site start starts_here is_entry caller windows has_caller result_found.0 is_result
               result_found.1 in
           let goes_on : (now : Now)
               → Goes now
-              → Reaches (ptx (file_of parts)) setting
+              → Reaches (ptx globals (file_of parts)) setting
                   (λ next.
-                    IsExit (ptx (file_of parts)) setting site start next
-                    ⊎ (BothMoved (ptx (file_of parts)) setting now next
+                    IsExit (ptx globals (file_of parts)) setting site start next
+                    ⊎ (BothMoved (ptx globals (file_of parts)) setting now next
                         × (((start ≡ next) ⊎ Resumes next)
-                            ⊎ CallsThen (ptx (file_of parts)) setting
+                            ⊎ CallsThen (ptx globals (file_of parts)) setting
                                 (λ it. (start ≡ it) ⊎ Resumes it) next)))
                   now =
             λ now goes.
@@ -398,9 +400,10 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
                 (λ own_tree. Goes (
                   at_top site start is_entry is_callee Stops (resumed own_tree site.callers) steps))
                 does_run
-                (Sound.enters_so types parts setting contains index part is_part places environment
-                  site start starts_here is_entry caller windows has_caller result_found.0 is_result
-                  result_found.1 part.code.parameters parameters site.arguments 0 part.code.body
+                (Sound.enters_so types tables parts setting contains index part is_part places
+                  environment site start starts_here is_entry caller windows has_caller
+                  result_found.0 is_result result_found.1 part.code.parameters parameters
+                  site.arguments 0 part.code.body
                   (record {
                     memory = start.memory;
                     bytes = start.cpu.bytes;
@@ -417,7 +420,7 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
             is_kept = λ now holds. goes_on now (elim holds [
               | inl same ↦ subst Goes same from_start
               | inr resumes ↦
-                  Sound.resumes_so types parts setting contains index part is_part places
+                  Sound.resumes_so types tables parts setting contains index part is_part places
                     environment site start starts_here is_entry caller windows has_caller
                     result_found.0 is_result result_found.1 now resumes
             ]);
@@ -425,79 +428,84 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : 
 
 -- ## All of them
 
-mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (hints : List Places)
-    (passes : accept_all types parts parts hints ≡ true) where
+mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
+    (hints : List Places) (passes : accept_all types tables parts parts hints ≡ true) where
   -- Each function's own test.
   accepted : (rest : List Part) (others : List Places) (index : ℕ) (part : Part)
-      → accept_all types parts rest others ≡ true
+      → accept_all types tables parts rest others ≡ true
       → get_elem? rest index ≡ some part
-      → (places : Places) × (accepts types parts part places ≡ true)
+      → (places : Places) × (accepts types tables parts part places ≡ true)
   accepted [] _ _ part _ never = absurd (none-ne-some part never)
   accepted (first ∷ _) (places ∷ _) zero part test same = (places,
-      subst (λ it. accepts types parts it places ≡ true) (some-injective first part same)
-        (both (accepts types parts first places) _ test).0)
+      subst (λ it. accepts types tables parts it places ≡ true) (some-injective first part same)
+        (both (accepts types tables parts first places) _ test).0)
   accepted (first ∷ rest) (places ∷ others) (suc index) part test same =
-      accepted rest others index part (both (accepts types parts first places) _ test).1 same
+      accepted rest others index part (both (accepts types tables parts first places) _ test).1 same
   accepted (_ ∷ _) [] _ _ never _ = absurd (false≢true never)
 
-  mod _ (setting : Setting) (contains : Contains setting parts types) where
+  mod _ {globals : Globals} (setting : Setting)
+      (contains : Contains setting globals parts tables types) where
     one_part : (index : ℕ) (part : Part) (places : Places)
         → get_elem? parts index ≡ some part
-        → accepts types parts part places ≡ true
-        → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
-        → IsEntry (ptx (file_of parts)) setting site start
+        → accepts types tables parts part places ≡ true
+        → (site : CallSite) (start : State (ptx globals (file_of parts)))
+        → site.callee ≡ callee_of part
+        → IsEntry (ptx globals (file_of parts)) setting site start
         → Simulation
-            (ptx (file_of parts))
+            (ptx globals (file_of parts))
             setting start
-            (IsExit (ptx (file_of parts)) setting site start)
+            (IsExit (ptx globals (file_of parts)) setting site start)
     one_part index part places is_part test =
-        by_environment (environment_of types parts part) refl test
+        by_environment (environment_of types tables parts part) refl test
       where
         by_parameters : (environment : Environment)
-            → environment_of types parts part ≡ some environment
+            → environment_of types tables parts part ≡ some environment
             → (found : Option (List Concrete))
             → traverse (concrete_type x86_64 environment) part.mir.parameters ≡ found
             → (elim found [
               | none ↦ false
-              | some parameters ↦ Checker.accepts_in types parts part places environment parameters
+              | some parameters ↦
+                  Checker.accepts_in types tables parts part places environment parameters
             ])
               ≡ true
-            → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
-            → IsEntry (ptx (file_of parts)) setting site start
+            → (site : CallSite) (start : State (ptx globals (file_of parts)))
+            → site.callee ≡ callee_of part
+            → IsEntry (ptx globals (file_of parts)) setting site start
             → Simulation
-                (ptx (file_of parts))
+                (ptx globals (file_of parts))
                 setting start
-                (IsExit (ptx (file_of parts)) setting site start)
+                (IsExit (ptx globals (file_of parts)) setting site start)
         by_parameters _ _ none _ never = absurd (false≢true never)
         by_parameters environment is_environment (some parameters) are_parameters test' =
-            implements_part types parts setting contains index part is_part places environment
-              is_environment parameters are_parameters test'
+            implements_part types tables parts setting contains index part is_part places
+              environment is_environment parameters are_parameters test'
 
         by_environment : (found : Option Environment)
-            → environment_of types parts part ≡ found
+            → environment_of types tables parts part ≡ found
             → (elim found [
               | none ↦ false
               | some environment ↦
                   elim (traverse (concrete_type x86_64 environment) part.mir.parameters) [
                     | none ↦ false
                     | some parameters ↦
-                        Checker.accepts_in types parts part places environment parameters
+                        Checker.accepts_in types tables parts part places environment parameters
                   ]
             ])
               ≡ true
-            → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
-            → IsEntry (ptx (file_of parts)) setting site start
+            → (site : CallSite) (start : State (ptx globals (file_of parts)))
+            → site.callee ≡ callee_of part
+            → IsEntry (ptx globals (file_of parts)) setting site start
             → Simulation
-                (ptx (file_of parts))
+                (ptx globals (file_of parts))
                 setting start
-                (IsExit (ptx (file_of parts)) setting site start)
+                (IsExit (ptx globals (file_of parts)) setting site start)
         by_environment none _ never = absurd (false≢true never)
         by_environment (some environment) is_environment test' =
             by_parameters environment is_environment
               (traverse (concrete_type x86_64 environment) part.mir.parameters) refl test'
 
     -- Each function does what its MIR says, if those that it calls do. A function with no code here is never entered.
-    pub each_implements : (id : FunctionId) → Implements (ptx (file_of parts)) setting id
+    pub each_implements : (id : FunctionId) → Implements (ptx globals (file_of parts)) setting id
     each_implements id site start _ is_entry =
         let (index, part, is_part, is_callee) =
           contains.has_no_others site.callee site.result_type site.way _ is_entry.is_call.is_at in
@@ -505,10 +513,10 @@ mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (hints : Li
         one_part index part places is_part test site start is_callee is_entry
 
     -- So a call of any of them does, through all the calls that it leads to.
-    pub all_implement : (site : CallSite) (start : State (ptx (file_of parts)))
-        → IsEntry (ptx (file_of parts)) setting site start
+    pub all_implement : (site : CallSite) (start : State (ptx globals (file_of parts)))
+        → IsEntry (ptx globals (file_of parts)) setting site start
         → WholeSimulation
-            (ptx (file_of parts))
+            (ptx globals (file_of parts))
             setting start
-            (IsExit (ptx (file_of parts)) setting site start)
+            (IsExit (ptx globals (file_of parts)) setting site start)
     all_implement = functions_compose each_implements

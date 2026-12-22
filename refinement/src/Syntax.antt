@@ -135,6 +135,9 @@ pub data Instruction : Type 0 where
   mov_f64_b64 : (to from : ℕ) → Instruction  -- `%fd` from `%rd`
   integer_to_f64 : IntTy → (to from : ℕ) → Instruction  -- rounded to nearest, ties to even
   saturate_f64 : IntTy → (to from : ℕ) → Instruction  -- to an integer: toward zero, and no further than the type goes
+  address_of_global : (to : ℕ) (name : String) → Instruction  -- where a `.global` variable is, into `%rd`
+  global_to_generic : (to from : ℕ) → Instruction  -- such an address as one that `ld` takes
+  mad_lo_u64 : (to left factor addend : ℕ) → Instruction  -- `%rd` times a constant, plus `%rd`
   selp_1_0 : (to test : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
   selp_0 : Width → (to other test : ℕ) → Instruction  -- 0 if `%p` holds, and the other register if not
   st_param : Item → (from : ℕ) → Outgoing → Spot → Instruction

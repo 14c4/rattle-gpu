@@ -33,14 +33,15 @@ from RattlePtx.Abi use
     offset_of, parameter_types, stored, unsigned
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, answer, argument, arithmetic,
-    b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor,
-    block, call, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
-    end_call, eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer, integer_to_f64, is_eq, is_ge,
-    is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real,
-    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
-    selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
+    argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
+    bits_or, bits_xor, block, call, compare, compare_f64, convert, declare_answer, declare_argument,
+    div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param, le_f64, logical, lt_f64,
+    mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64,
+    number_of, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
+    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub,
+    sub_f64, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -104,6 +105,16 @@ put b16 to value window = record window { rs = set window.rs to (value % 2 ^ 16)
 put b32 to value window = record window { r = set window.r to (value % 2 ^ 32) }
 put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64) }
 put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64) }
+
+-- Where the driver has put the file's `.global` variables. They stay there. An address in the `.global` space may be another
+-- number than the generic address of the same place, which `ld` takes, and nothing is assumed of how the two go together.
+pub record Globals : Type 0 where
+  pub address : (name : String) → ℕ  -- in the `.global` space
+  pub generic : (address : ℕ) → ℕ  -- the generic one for it
+
+-- The generic address of a variable, which `mov.u64` and then `cvta.global.u64` give.
+abbrev pub generic_address : Globals → (name : String) → ℕ
+generic_address globals name = globals.generic (globals.address name % 2 ^ 64) % 2 ^ 64
 
 -- ## Instructions
 
@@ -270,7 +281,7 @@ called (some own) unknown registers = record {
 }
 called none _ registers = registers
 
-mod _ (file : File) (unknown : Unknown) where
+mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
   -- ld.param.u8 to .u64, .s8 to .s64, .b32, .b64, .f64
   effect (ld_param item to from spot) cpu =
@@ -321,6 +332,14 @@ mod _ (file : File) (unknown : Unknown) where
   -- cvt.rzi.sat.u8.f64 to .u64.f64, and .s8.f64 to .s64.f64
   effect (saturate_f64 type to from) cpu =
       into (saturated_to type) to (saturated unknown.nan type (get f64 from cpu.registers.now)) cpu
+  -- mov.u64 of a variable's name: its address in its own space
+  effect (address_of_global to name) cpu = into b64 to (globals.address name) cpu
+  -- cvta.global.u64
+  effect (global_to_generic to from) cpu =
+      into b64 to (globals.generic (get b64 from cpu.registers.now)) cpu
+  -- mad.lo.u64: the low 64 bits of the product and sum
+  effect (mad_lo_u64 to left factor addend) cpu =
+      into b64 to (get b64 left cpu.registers.now * factor + get b64 addend cpu.registers.now) cpu
   -- selp.b32, of 1 and 0
   effect (selp_1_0 to test) cpu = into b32 to (get pred test cpu.registers.now) cpu
   -- selp.b32, selp.b64, of 0 and a register
@@ -424,6 +443,13 @@ is_declared f (saturate_f64 type to from) =
     is_number (saturated_to type)
     && has_register f (saturated_to type) to
     && has_register f f64 from
+is_declared f (address_of_global to _) = has_register f b64 to
+is_declared f (global_to_generic to from) = has_register f b64 to && has_register f b64 from
+is_declared f (mad_lo_u64 to left factor addend) =
+    has_register f b64 to
+    && has_register f b64 left
+    && ltb factor (2 ^ 64)
+    && has_register f b64 addend
 is_declared f (selp_1_0 to test) = has_register f b32 to && has_register f pred test
 is_declared f (selp_0 w to other test) =
     is_number w && has_register f w to && has_register f w other && has_register f pred test
@@ -531,14 +557,14 @@ abbrev pub fetched : File → Window → Option Instruction
 fetched file window = bind (get_elem? file window.own) λ f. get_elem? f.body window.pc
 
 -- The machine that runs the functions of a file.
-abbrev pub ptx : File → Processor
-ptx file = record {
+abbrev pub ptx : Globals → File → Processor
+ptx globals file = record {
   Registers = Registers;
   program_counter = λ registers. address_of registers.now;
   MayRun = λ _ rights cpu. Runs file rights cpu;
   Step = λ _ _ before after.
       (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
-      × (unknown : Unknown) × (execute file unknown instruction before ≡ after);
+      × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after);
   Tables = Unit;
   cache = λ _ _. no_cache;
   Passes = λ setting _ encoding _. elim [

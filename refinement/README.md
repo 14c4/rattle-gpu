@@ -2,17 +2,18 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for fifteen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers` and `kernels/conversions`), and for 50 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32 and E34, has the results.
+there are proofs for seventeen small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions` and `kernels/tables`), and for 55 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36 and E37, has the results.
 
 ## What a proof says
 
 Each `theorem` has the type `Refines ptx_file function_bytes type_bytes` (`src/Statement.antt`), for a set of functions that call only each other:
 
-1. The `.ptx` file has, character for character, the text of a list of PTX functions, with other text around them.
+1. The `.ptx` file has, character for character, the text of a list of tables and PTX functions, with other text around them.
+   Each table has the bytes, the size and the alignment of a static of MIR.
 2. Each one's MIR is what upstream's own definition of the format makes of its bytes in the verdict's file.
-3. In every program that has this MIR and declares these types, a call of any of them goes **as the MIR allows, from its
+3. In every program that has this MIR, declares these types and has its statics where the PTX has the tables, a call of any of them goes **as the MIR allows, from its
    start to its return, through every call that it makes**. Nothing is assumed of the functions that it calls.
 
 Whatever the arguments and the memory are, if the caller passes them as the ABI says, the code never does anything undefined, reads
@@ -39,8 +40,8 @@ The checker takes any moves, constants and unused registers on the way to an exp
 rattle-ptx picks those. It wants the operation itself to be the one that it knows for that MIR. A no says that the
 checker doesn't see why the code is right, not that it is wrong.
 
-`src/Example.antt` has a function that calls `line`, and one call of it that meets everything the theorem assumes, so it isn't true for lack of
-calls. Both sides give 43.
+`src/Example.antt` has a function that calls `line` and reads a table, and one call of it that meets everything the theorem assumes, of memory too, so it isn't true for lack of
+calls. Both sides give 143.
 
 ## Floats and NaN
 
@@ -60,10 +61,24 @@ different ways from there, and MIR allows both. Rattle's contracts hold for both
 `src/Floats.antt` has the lemmas. None is about how rounding works, since both sides round by the same definition. A mistake in that
 definition would be on both sides, so no proof here can find it. The comparison with the simulator can, since that uses Python's floats, and so can the GPU.
 
+## Tables
+
+MIR has a static for a table of constants, and finds its address with `static_pointer`. The PTX has a `.global` variable, whose name gives its address in the `.global` space (`mov.u64`), and
+`cvta.global.u64` makes the generic one that `ld` takes. The theorem **assumes** that this is the address of MIR's static, for each table that the functions name: `has_tables` in `src/Statement.antt`.
+
+- **What a load from a table gives** needs nothing new. When a call starts, memory has to hold what MIR's memory has, tables too, as with the scene. That is
+  upstream's `Agree`.
+- **The check wants the right name.** `tables` in a proof says which name is which static. The code has to use the name of the static that MIR asks for.
+- **The numbers are checked.** AnTT decodes MIR's static, works out its bytes by upstream's definitions, and compares the text of the `.global` with them: every byte, the size and
+  the alignment (`IsTable`). So rattle-ptx isn't trusted for a table's numbers, nor for which table is which. Bytes that no field uses have to be 0 in the file. MIR says nothing of them.
+- **It is the only one.** The name has to be a PTX name, and it may not stand between any other `.global` and the next semicolon, not even in a function or a comment. MIR's static may not be
+  one that a thread can write. No name and no static may be listed twice.
+- **An element's address** is `mad.lo.u64`: the index times the element's size, and the array's address. If MIR's address is too large for a pointer, MIR is undefined.
+
 ## What it covers
 
 Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls and a
-`return`: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field, `&*pointer`, and
+`return`: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field or an array's element, the addresses of those, constant tables, and
 
 - on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
 - on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
@@ -73,7 +88,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: branches, loops, stores, `.local` frames, constant tables, `f32`, `u128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: branches, loops, stores, `.local` frames, elements of a slice (`further`), `f32`, `u128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -82,15 +97,15 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,350 lines:
+Read these five files, about 1,570 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
-| `src/Text.antt` | How they are written in a file |
+| `src/Text.antt` | How they, and tables, are written in a file, and what a name is |
 | `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
-| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers and conversions, see below |
-| `src/Statement.antt` | What the theorem means, and what it asks of the program (`Contains`) |
+| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
+| `src/Statement.antt` | What the theorem means, and what it asks of the program and of the tables' addresses (`Contains`) |
 
 For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on NVIDIA's site. It assumes that:
 
@@ -102,6 +117,12 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 A division by zero, and the least integer by -1, can't be run in the model. Nor can a signed `rem`: the ISA leaves the sign of a negative number's remainder to the
 machine, so nothing is assumed of it, and the checker refuses `%` on signed integers. No function of the pixel kernel has one.
 
+For tables it assumes, from the same place:
+
+- `mov.u64` of a variable's name gives its address in the `.global` space, and `cvta.global.u64` the generic address for one. Nothing is assumed of how the two numbers go together;
+- `mad.lo.u64` gives the low 64 bits of a product and sum;
+- a table stays where it is, and holds the bytes of its `.global` when a call starts. The driver has to put them there.
+
 Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
 rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.
 
@@ -109,10 +130,12 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 
 ## What it doesn't say
 
+- Nothing of the text around the tables and functions. A comment that starts before a proved function and ends after it would leave the theorem true, and the function out of the file.
+  rattle-ptx writes no such comments, and nothing checks that.
 - Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 38 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 33 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
@@ -139,6 +162,7 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 
 | File | What it proves |
 |---|---|
+| `src/Names.antt` | Whether two names are the same, by AnTT's own comparison of texts |
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Integers.antt` | Two's complement: what a register holds for an integer of each type, and what each operation makes of it |
 | `src/Floats.antt` | What MIR and PTX say of floats is the same, up to which NaN an operation gives |

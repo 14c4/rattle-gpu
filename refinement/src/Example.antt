@@ -1,15 +1,15 @@
 -- The theorem isn't true for lack of calls: here is one that meets all that it assumes. The function `outer` only calls
--- `line` of kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21.
--- Its MIR is defined and gives 43, and so does the PTX.
+-- `line` of kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21. Then it adds the second number
+-- of a table, 100. Its MIR is defined and gives 143, and so does the PTX.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use
     Flow, aborting, and_then, check_result, context_of, finish_with, goes_on, or_fault,
     returned_value, run_body, run_function
 from RattleDenotation.Expressions use Locals, update
 from RattleDenotation.Operations use Invocation, Room, call, on_memory, reserve
-from RattleFunction.Agreement use Encodes
+from RattleFunction.Agreement use Encodes, IsWellFormed, is_real
 from RattleFunction.Frames use call_frame
 from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Operations use resumed
@@ -19,35 +19,39 @@ from RattleFunction.Simulation use State
 from RattleInstances.Program use enter
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, from_offset, overwrite, range, read_digits
-from RattleLanguage.MemoryOp use load
+from RattleLanguage.MemoryOp use find_static, load
 from RattleLanguage.Options use bind
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    TypeDefinition, TypeId, assign, cast, copy, deref, field_of, generic, non_null, return, skip,
-    strict, u32, u64, ◌⨾◌
+    StaticId, TypeDefinition, TypeId, assign, cast, copy, deref, field_of, generic, non_null,
+    return, skip, strict, u32, u64, ◌⨾◌
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use instance_of, no_args, scalar
 from RattleLanguage.Value use Pointer, Value, byte, from_bits, int, no_provenance, ptr, uninit
 from RattleMachine.Thread use Computation
-from RattleMemory.Memory use Block, Memory, load_bytes, new_block, pages, pointer_into
+from RattleMemory.Memory use
+    Block, Memory, has_address, holds_static, load_bytes, new_block, pages, perform_memory,
+    pointer_into, static
 from RattleMemory.Result use done
 from RattlePtx.Abi use Cells, a_pointer, an_integer, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
-from RattlePtx.Machine use Registers, Unknown, Window, execute, given_back, passes_nothing, ptx
+from RattlePtx.Machine use
+    Globals, Registers, Unknown, Window, execute, generic_address, given_back, passes_nothing, ptx
 from RattlePtx.Sound use part_found
-from RattlePtx.Statement use Contains, Part, callee_of, file_of
+from RattlePtx.Statement use Contains, Part, Table, callee_of, file_of
 from RattlePtx.Syntax use
-    Function, Instruction, add, answer, argument, arithmetic, b32, b64, begin_call, binary, convert,
-    declare_answer, declare_argument, end_call, integer, ld, ld_param, mov, mul_lo, parameter, ret,
-    retval, st_param, trap, whole, word
+    Function, Instruction, add, address_of_global, answer, argument, arithmetic, b32, b64,
+    begin_call, binary, convert, declare_answer, declare_argument, end_call, global_to_generic,
+    integer, ld, ld_param, mad_lo_u64, mov, mov_constant, mul_lo, parameter, ret, retval, st_param,
+    sub, trap, whole, word
 use RattleTrees.Node
 from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use node-bind, pure-bind
 from RattleTrees.Tree use node, pure, ◌>>=◌
 from native.Bool use eqb
 from native.List use get_elem?, get_or
-from std.Bool use cond, false
+from std.Bool use cond, false, false≢true, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -106,14 +110,36 @@ places = [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer
     single (an_integer u64, 3), single (an_integer u64, 4), single (an_integer u64, 5),
     single (an_integer u64, 6), single (an_integer u32, 1), single (an_integer u32, 2) ]
 
-abbrev outer_mir : Syntax.Function
-outer_mir = record {
+-- const TABLE: &[u64; 2] = &[7, 100], whose static has the number 9.
+abbrev after_found : Syntax.Body
+after_found =
+    assign 5
+      (Syntax.load (Syntax.element_of (deref (copy 3) (Syntax.array (Syntax.int u64) 2)) (copy 4)))
+    ⨾ assign 6 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 2) (copy 5))
+    ⨾ return (copy 6)
+    ⨾ skip
+
+abbrev after_line : Syntax.Body
+after_line =
+    assign 4 (
+      Syntax.binary (Syntax.sub strict) (Syntax.int u64) (copy 2)
+        (Syntax.constant (Syntax.int u64) 42))
+    ⨾ assign 3 (Syntax.static_pointer 9)
+    ⨾ after_found
+
+-- It calls `line`, and then does the rest.
+abbrev calling : (rest : Syntax.Body) → Syntax.Function
+calling rest = record {
   generics = record { parameter_count = 0; terms = [] };
   parameters = [ non_null, Syntax.int u32 ];
   result = Syntax.int u64;
-  variables = [ Syntax.int u64 ];
-  body = Syntax.call 2 (Syntax.function 7 []) [ copy 0, copy 1 ] ⨾ return (copy 2) ⨾ skip;
+  variables =
+      [ Syntax.int u64, Syntax.raw_pointer, Syntax.int u64, Syntax.int u64, Syntax.int u64 ];
+  body = Syntax.call 2 (Syntax.function 7 []) [ copy 0, copy 1 ] ⨾ rest;
 }
+
+abbrev outer_mir : Syntax.Function
+outer_mir = calling after_line
 
 abbrev outer_code : Function
 outer_code = record {
@@ -123,14 +149,16 @@ outer_code = record {
   p_count = 0;
   rs_count = 0;
   r_count = 1;
-  rd_count = 3;
+  rd_count = 9;
   fd_count = 0;
   body = [ ld_param (integer u64) 1 (parameter 0) whole,
       ld_param (integer u32) 0 (parameter 1) whole, begin_call, declare_argument 0 (word b64),
       st_param (integer u64) 1 (argument 0) whole, declare_argument 1 (word b32),
       st_param (integer u32) 0 (argument 1) whole, declare_answer (word b64),
       Instruction.call "line" 2, ld_param (integer u64) 2 answer whole, end_call,
-      st_param (integer u64) 2 retval whole, ret ];
+      mov_constant b64 8 42, binary (arithmetic sub u64) 4 2 8, address_of_global 3 "table",
+      global_to_generic 3 3, mad_lo_u64 6 4 8 3, ld (integer u64) 5 6 0,
+      binary (arithmetic add u64) 7 2 5, st_param (integer u64) 7 retval whole, ret ];
 }
 
 abbrev parts : List Part
@@ -140,8 +168,24 @@ parts = [
 ]
 
 abbrev hints : List Places
-hints =
-    [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2) ], places ]
+hints = [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2),
+      single (a_pointer, 3), single (an_integer u64, 4), single (an_integer u64, 5),
+      single (an_integer u64, 7) ],
+    places ]
+
+abbrev tables : List Table
+tables = [
+  record {
+    name = "table";
+    id = 9;
+    align = 8;
+    bytes = [ 7, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0 ];
+  },
+]
+
+-- The table is at 16384. In the `.global` space that is 4096.
+abbrev globals : Globals
+globals = record { address = λ _. 4096; generic = λ address. address + 12288 }
 
 -- A program with these two functions, whose numbers are 8 and 7.
 abbrev setting : Setting
@@ -167,7 +211,7 @@ setting = record {
       | function callee _ _ ↦ find_part (callee.id, callee.generic_args) parts
       | _ ↦ none
     ];
-    static_address = λ _. 0;
+    static_address = λ _. 16384;
     thread_local_offset = λ _ _ _. none;
     cache_words = range 0 0;
     table_space = range 0 0;
@@ -177,7 +221,7 @@ setting = record {
   thread_pointer = 0;
 }
 
-contains : Contains setting parts declared
+contains : Contains setting globals parts tables declared
 contains = record {
   has_functions = elim [
     | zero ↦ λ part same.
@@ -205,14 +249,31 @@ contains = record {
       let (part, is_part, same) =
         part_found (callee.id, callee.generic_args) parts address is_there in
       (address, part, is_part, λ i. record { id = (sym same i).0; generic_args = (sym same i).1 });
+  has_tables = elim [
+    | zero ↦ λ table same.
+        subst (λ (it : Table). generic_address globals it.name ≡ setting.image.static_address it.id)
+          (some-injective _ table same) refl
+    | suc _ ↦ λ table never. absurd (none-ne-some table never)
+  ];
 }
 
--- Memory holds the slope, 2, at address 8192, and then the start, 1.
+-- Memory holds the slope, 2, at address 8192, and then the start, 1. The table has 7 and 100.
 abbrev byte_at : (address : ℕ) → ℕ
-byte_at address = cond (eqb address 8192) 2 (cond (eqb address 8196) 1 0)
+byte_at address =
+    cond (eqb address 8192) 2
+      (cond (eqb address 8196) 1 (cond (eqb address 16384) 7 (cond (eqb address 16392) 100 0)))
 
 abbrev block : Block
 block = new_block pages (range 8192 8) λ address. byte (byte_at address) no_provenance
+
+abbrev table : Block
+table =
+    record (new_block (static 9) (range 16384 16) λ address. byte (byte_at address) no_provenance) {
+      writable = false;
+    }
+
+abbrev memory : Memory
+memory = [ block, table ]
 
 abbrev context : Pointer
 context = pointer_into 0 8192
@@ -245,12 +306,12 @@ given zero = stored (integer u64) 0 8192 nothing
 given (suc zero) = stored (integer u32) 0 21 nothing
 given (suc (suc _)) = nothing
 
-abbrev start : State (ptx (file_of parts))
+abbrev start : State (ptx globals (file_of parts))
 start = record {
   thread =
       resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
         site.callers;
-  memory = [ block ];
+  memory = memory;
   frames = [ call_frame ];
   touched = [];
   steps = 0;
@@ -262,17 +323,19 @@ start = record {
   instructions = 0;
 }
 
-pub is_an_entry : IsEntry (ptx (file_of parts)) setting site start
+pub is_an_entry : IsEntry (ptx globals (file_of parts)) setting site start
 is_an_entry = record {
   has_entered = refl;
   is_call = record {
     is_at = refl;
     in_sync = elim [
       | zero ↦ λ own address found _.
-          subst
-            (λ (it : Block). Encodes (λ _. Unit) [ block ] (it.contents address) (byte_at address))
+          subst (λ (it : Block). Encodes (λ _. Unit) memory (it.contents address) (byte_at address))
             (some-injective block own found) (refl, tt)
-      | suc _ ↦ λ own _ never _. absurd (none-ne-some own never)
+      | suc zero ↦ λ own address found _.
+          subst (λ (it : Block). Encodes (λ _. Unit) memory (it.contents address) (byte_at address))
+            (some-injective table own found) (refl, tt)
+      | suc (suc _) ↦ λ own _ never _. absurd (none-ne-some own never)
     ];
     passes = (outer_code, [ scalar non_null, scalar (Syntax.int u32) ], refl, refl, refl,
         ((integer u64, refl, refl, (8192, refl, omega, (context, refl, refl, (refl, refl)))),
@@ -280,23 +343,71 @@ is_an_entry = record {
         (caller, [], refl));
     stack_is_free = elim [
       | zero ↦ λ own never. absurd (none-ne-some own never)
-      | suc _ ↦ λ own never. absurd (none-ne-some own never)
+      | suc zero ↦ λ own never. absurd (none-ne-some own never)
+      | suc (suc _) ↦ λ own never. absurd (none-ne-some own never)
     ];
   };
   has_frame = refl;
 }
 
+-- And memory is as the linker leaves it, which the theorem may assume. MIR's static is where the setting says.
+is_well_formed : IsWellFormed setting memory byte_at
+is_well_formed = record {
+  has_bytes = λ address. grind_qf only;
+  has_image = λ _ n never. absurd (none-ne-some n never);
+  is_mapped = λ address there. grind only there;
+  image_is_apart = λ address never. absurd (grind only never);
+  cache_is_apart = λ address never. absurd (grind only never);
+  has_statics = elim [
+    | zero ↦ λ own item same is_static. absurd (false≢true (
+          subst (λ (it : Block). holds_static item it ≡ true) (sym (some-injective block own same))
+            is_static))
+    | suc zero ↦ λ own item same _.
+        subst (λ (it : Block). (is_real it ≡ true) × (it.addresses.start ≡ 16384))
+          (some-injective table own same) (refl, refl)
+    | suc (suc _) ↦ λ own _ never _. absurd (none-ne-some own never)
+  ];
+  are_disjoint = elim [
+    | zero ↦ elim [
+      | zero ↦ λ _ _. refl
+      | suc zero ↦ λ address both. absurd (grind only both)
+      | suc (suc _) ↦ λ address both. absurd (grind only both)
+    ]
+    | suc zero ↦ elim [
+      | zero ↦ λ address both. absurd (grind only both)
+      | suc zero ↦ λ _ _. refl
+      | suc (suc _) ↦ λ address both. absurd (grind only both)
+    ]
+    | suc (suc _) ↦ λ _ address never. absurd (false≢true never)
+  ];
+  owns_stack = elim [
+    | zero ↦ λ own address same there on_stack.
+        absurd
+          let here =
+              subst (λ (it : Block). has_address it address ≡ true)
+                (sym (some-injective block own same)) there in
+            grind only (here, on_stack)
+    | suc zero ↦ λ own address same there on_stack.
+        absurd
+          let here =
+              subst (λ (it : Block). has_address it address ≡ true)
+                (sym (some-injective table own same)) there in
+            grind only (here, on_stack)
+    | suc (suc _) ↦ λ own _ never _ _. absurd (none-ne-some own never)
+  ];
+}
+
 -- So the theorem applies to it.
 applies :
     WholeSimulation
-      (ptx (file_of parts))
+      (ptx globals (file_of parts))
       setting start
-      (IsExit (ptx (file_of parts)) setting site start)
-applies = all_implement declared parts hints refl setting contains site start is_an_entry
+      (IsExit (ptx globals (file_of parts)) setting site start)
+applies = all_implement declared tables parts hints refl setting contains site start is_an_entry
 
 -- ## Both sides, by running them
 
--- What MIR returns, if it does no more than load and call.
+-- What MIR returns, if it does no more than load, look for a table and call.
 data Gives (memory : Memory) : Computation → Value → Type 0 where
   returns : {value : Value} → Gives memory (pure value) value
   reserves : {room : Room} {next : Computation} {value : Value}
@@ -308,6 +419,10 @@ data Gives (memory : Memory) : Computation → Value → Type 0 where
       → load_bytes memory pointer size align ≡ done loaded
       → Gives memory (next loaded) value
       → Gives memory (node (op (inl (on_memory (load pointer size align))) next)) value
+  finds : {id : StaticId} {next : Pointer → Computation} {pointer : Pointer} {value : Value}
+      → perform_memory x86_64 (find_static id) tt memory ≡ done (pointer, memory)
+      → Gives memory (next pointer) value
+      → Gives memory (node (op (inl (on_memory (find_static id))) next)) value
   calls : {invocation : Invocation} {next : Value → Computation} {answer value : Value}
       → Gives memory (enter (program_in setting) invocation) answer
       → Gives memory (next answer) value
@@ -383,9 +498,9 @@ gives_sum = simp pure-bind refl
 abbrev line_call : Invocation
 line_call = call (record { id = 7; generic_args = [] }) site.arguments site.result_type
 
-line_gives_43 : Gives [ block ] (enter (program_in setting) line_call) (int u64 (pos 43))
+line_gives_43 : Gives memory (enter (program_in setting) line_call) (int u64 (pos 43))
 line_gives_43 =
-    let Is_43 : Computation → Type 0 = λ tree. Gives [ block ] tree (int u64 (pos 43)) in
+    let Is_43 : Computation → Type 0 = λ tree. Gives memory tree (int u64 (pos 43)) in
     reserves (reserves (
       subst⁻¹ Is_43 loads_slope (
         loads {loaded = loaded_at 8192} refl (
@@ -393,37 +508,82 @@ line_gives_43 =
             (loads {loaded = loaded_at 8196} refl (subst⁻¹ Is_43 gives_sum returns))))))
 
 -- `outer` once its frame is reserved, and once `line` has answered.
-abbrev outer_entered : Computation
-outer_entered = do
-  own ← or_fault (context_of setting.program.declarations outer_mir [])
-  cond (goes_on own outer_mir site.arguments site.result_type)
-      (or_fault (check_result own outer_mir site.result_type) >>= λ _.
-        run_function own outer_mir site.arguments)
+abbrev outer_entered : (rest : Syntax.Body) → Computation
+outer_entered rest = do
+  own ← or_fault (context_of setting.program.declarations (calling rest) [])
+  cond (goes_on own (calling rest) site.arguments site.result_type)
+      (or_fault (check_result own (calling rest) site.result_type) >>= λ _.
+        run_function own (calling rest) site.arguments)
       (aborting Syntax.type_overflow)
 
 abbrev outer_context : Context
 outer_context = record { declarations = setting.program.declarations; environment = [] }
 
-abbrev answered : Value → Computation
-answered value =
-    finish_with outer_context (Syntax.local_types outer_mir) at_first 2 value
-    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) (return (copy 2) ⨾ skip))
-    >>= λ flow. or_fault (returned_value outer_context outer_mir.result flow)
+abbrev outer_finish : Flow → Computation
+outer_finish flow = or_fault (returned_value outer_context outer_mir.result flow)
 
-calls_line : outer_entered ≡ node (op (inr line_call) answered)
-calls_line = simp (pure-bind, node-bind) refl
+abbrev outer_then : (to : Syntax.Local) (rest : Syntax.Body) → Locals → Value → Computation
+outer_then to rest locals value =
+    finish_with outer_context (Syntax.local_types outer_mir) locals to value
+    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) rest)
+    >>= outer_finish
 
-answers_43 : answered (int u64 (pos 43)) ≡ pure (int u64 (pos 43))
-answers_43 = simp pure-bind refl
+abbrev after_answer : Locals
+after_answer = update (update at_first 2 (int u64 (pos 43))) 4 (int u64 (pos 1))
 
-mir_gives_43 :
-    Gives
-      [ block ]
+abbrev at_load : Locals
+at_load = update after_answer 3 (ptr (pointer_into 1 16384))
+
+abbrev last : Syntax.Body
+last =
+    assign 6 (Syntax.binary (Syntax.add strict) (Syntax.int u64) (copy 2) (copy 5))
+    ⨾ return (copy 6)
+    ⨾ skip
+
+-- `outer` once the table is found, and once its number is loaded.
+abbrev found : Pointer → Computation
+found pointer = outer_then 3 after_found after_answer (ptr pointer)
+
+abbrev loaded_number : Bytes → Computation
+loaded_number loaded =
+    or_fault (bind (read_digits 8 loaded) λ n. some (int u64 (from_bits u64 n)))
+    >>= finish_with outer_context (Syntax.local_types outer_mir) at_load 5
+    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) last)
+    >>= outer_finish
+
+abbrev table_at : (address : ℕ) → Bytes
+table_at address = overwrite (range 0 8) (from_offset address table.contents) λ _. uninit
+
+calls_line : (rest : Syntax.Body)
+    → outer_entered rest ≡ node (op (inr line_call) (outer_then 2 rest at_first))
+calls_line rest = simp (pure-bind, node-bind) refl
+
+finds_table :
+    outer_then 2 after_line at_first (int u64 (pos 43))
+    ≡ node (op (inl (on_memory (find_static 9))) found)
+finds_table = simp (pure-bind, node-bind) refl
+
+loads_table :
+    found (pointer_into 1 16384)
+    ≡ node (op (inl (on_memory (load (pointer_into 1 16392) 8 8))) loaded_number)
+loads_table = simp (pure-bind, node-bind) refl
+
+adds_100 : loaded_number (table_at 16392) ≡ pure (int u64 (pos 143))
+adds_100 = simp pure-bind refl
+
+mir_gives_143 :
+    Gives memory
       (enter (program_in setting) (call site.callee site.arguments site.result_type))
-      (int u64 (pos 43))
-mir_gives_43 =
-    let Is_43 : Computation → Type 0 = λ tree. Gives [ block ] tree (int u64 (pos 43)) in
-    reserves (subst⁻¹ Is_43 calls_line (calls line_gives_43 (subst⁻¹ Is_43 answers_43 returns)))
+      (int u64 (pos 143))
+mir_gives_143 =
+    let Is_143 : Computation → Type 0 = λ tree. Gives memory tree (int u64 (pos 143)) in
+    reserves (
+      subst⁻¹ Is_143 (calls_line after_line) (
+        calls line_gives_43 (
+          subst⁻¹ Is_143 finds_table (
+            finds {pointer = pointer_into 1 16384} refl (
+              subst⁻¹ Is_143 loads_table
+                (loads {loaded = table_at 16392} refl (subst⁻¹ Is_143 adds_100 returns)))))))
 
 -- Nothing here depends on what the model leaves open.
 abbrev unknown : Unknown
@@ -433,10 +593,11 @@ abbrev after : (count : ℕ) → Cpu Registers → Cpu Registers
 after zero cpu = cpu
 after (suc count) cpu =
     let own = get_or (file_of parts) cpu.registers.now.own outer_code in
-    after count (execute (file_of parts) unknown (get_or own.body cpu.registers.now.pc trap) cpu)
+    after count
+      (execute globals (file_of parts) unknown (get_or own.body cpu.registers.now.pc trap) cpu)
 
--- The 13 instructions of each function.
-ptx_gives_43 :
-    (after 26 start.cpu).registers
-    ≡ record { now = given_back caller (stored (integer u64) 0 43 nothing); callers = [] }
-ptx_gives_43 = refl
+-- The 20 instructions of `outer` and the 13 of `line`.
+ptx_gives_143 :
+    (after 33 start.cpu).registers
+    ≡ record { now = given_back caller (stored (integer u64) 0 143 nothing); callers = [] }
+ptx_gives_143 = refl

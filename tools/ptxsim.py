@@ -124,6 +124,10 @@ def reg_width(name):
     return 32
 
 
+# What a generic address is beyond the same place's address in the `.global` space. PTX leaves it open, and on a GPU it may be 0. Here it isn't, so that code
+# that mixes the two up goes wrong.
+GLOBAL = 0x500000000000
+
 SIZE = {'u8': 1, 's8': 1, 'u16': 2, 's16': 2, 'u32': 4, 's32': 4, 'b32': 4, 'f32': 4,
         'u64': 8, 's64': 8, 'b64': 8, 'f64': 8}
 
@@ -150,12 +154,18 @@ def param_size(text):
     return name, int(count) if count else SIZE[kind]
 
 
-def parse(path):
-    text = open(path).read()
+def statics_in(text):
+    """The tables of a .ptx file: each one's bytes, by its name."""
     statics = {}
     for m in re.finditer(r'\.global \.align \d+ \.b8 (\w+)\[(\d+)\](?: = \{([^}]*)\})?;', text):
         values = bytes(int(v) for v in m.group(3).replace('\n', ' ').split(',')) if m.group(3) else bytes(int(m.group(2)))
         statics[m.group(1)] = values
+    return statics
+
+
+def parse(path):
+    text = open(path).read()
+    statics = statics_in(text)
     functions = {}
     lines = text.split('\n')
     i = 0
@@ -205,13 +215,19 @@ class Machine:
         self.memory = Memory()
         self.symbols = {}
         base = 0x600000000000
+        self.statics = statics
         for name, data in statics.items():
             self.symbols[name] = base
-            self.memory.write(base, data)
             base += (len(data) + 15) // 16 * 16 + 16
+        self.place_tables()
         self.stack = STACK
         self.steps = 0
         self.watch = None  # called before each instruction, with its position, the registers and the parameters
+
+    def place_tables(self):
+        """Puts the tables' bytes into memory, as the driver does. A new memory needs them again."""
+        for name, data in self.statics.items():
+            self.memory.write(self.symbols[name], data)
 
     def value(self, regs, token, width):
         token = token.strip()
@@ -226,12 +242,12 @@ class Machine:
         if token.startswith('0x'):
             return int(token, 16) & ((1 << width) - 1)
         if token in self.symbols:
-            return self.symbols[token]
+            return self.symbols[token] - GLOBAL
         if token == '__frame':
             return regs['__frame']
         return int(token) & ((1 << width) - 1)
 
-    def address(self, regs, params, operand):
+    def address(self, regs, params, operand, is_global=False):
         inner = operand.strip()[1:-1]
         if '+' in inner:
             base, offset = inner.split('+')
@@ -240,6 +256,8 @@ class Machine:
                 raise Trap(f'an offset beyond 32 bits: {operand}')
         else:
             base, offset = inner, 0
+        if base.startswith('%') and is_global:
+            return ('mem', (regs[base] + GLOBAL + offset) & M64)
         if base.startswith('%'):
             return ('mem', (regs[base] + offset) & M64)
         return ('param', base, offset)
@@ -307,7 +325,7 @@ class Machine:
                 ty = parts[-1]
                 size = SIZE[ty]
                 if base == 'ld':
-                    where = self.address(regs, params, ops[1])
+                    where = self.address(regs, params, ops[1], parts[1] == 'global')
                     self.aligned(where, size, ins)
                     if where[0] == 'mem':
                         data = self.memory.read(where[1], size)
@@ -318,7 +336,7 @@ class Machine:
                         v = signed(v, size * 8)
                     regs[ops[0]] = v & ((1 << reg_width(ops[0])) - 1)
                 else:
-                    where = self.address(regs, params, ops[0])
+                    where = self.address(regs, params, ops[0], parts[1] == 'global')
                     self.aligned(where, size, ins)
                     v = self.value(regs, ops[1], 64) & ((1 << (size * 8)) - 1)
                     data = v.to_bytes(size, 'little')
@@ -337,6 +355,10 @@ class Machine:
                 regs[d] = 1 if STACK - (1 << 44) <= self.value(regs, ops[1], 64) < STACK else 0
             elif base == 'mov':
                 regs[d] = V(1) & ((1 << w) - 1)
+            elif op == 'cvta.global.u64':
+                regs[d] = V(1) + GLOBAL & M64
+            elif op == 'cvta.to.global.u64':
+                regs[d] = V(1) - GLOBAL & M64
             elif base == 'cvta':
                 regs[d] = V(1)
             elif ty in ('f32', 'f64') and base in ('add', 'sub', 'mul', 'div', 'fma', 'sqrt'):

@@ -16,6 +16,7 @@ usage: run.py PROVED_DIR OUT_DIR [PROOF...]        (after tests/proved/run.py; a
 Needs scripts/setup.sh's environment.
 """
 import concurrent.futures
+import copy
 import json
 import multiprocessing
 import os
@@ -30,7 +31,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [here, f"{root}/tools"]
 import ptxsim
-from terms import INSTRUCTIONS, function_text, joined, split, written_as
+from terms import INSTRUCTIONS, Name, function_text, joined, split, written_as
 
 upstream = os.path.abspath(os.environ.get("RATTLE_SRC", os.path.expanduser("~/rattle-gpu-env/rattle/rattle")))
 extensions = ["nat", "char", "string"]
@@ -55,7 +56,7 @@ def libraries(out):
             if "antt-project.json" in names:
                 with open(f"{place}/antt-project.json") as file:
                     logic[json.load(file)["name"]] = place
-    mounts = {name: place for name, place in logic.items() if re.fullmatch(r"Rattle[A-Z]\w*|std|native", name)}
+    mounts = {name: place for name, place in logic.items() if re.fullmatch(r"Rattle[A-Z]\w*|std|native|text", name)}
 
     def add(crate, part):
         place = f"{out}/{crate}-{part}"
@@ -114,12 +115,12 @@ class Mir:
 
 
 def literal(text):
-    assert re.fullmatch(r"[ -~\n]*", text), "the PTX isn't plain ASCII"
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    assert re.fullmatch(r"[ -~\n\t]*", text), "the PTX isn't plain ASCII"
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
 
 
 def write_files(folder, ptx, texts, functions, types):
-    """The files, as a module. The functions' texts cut the PTX in pieces."""
+    """The files, as a module. The texts of the tables and functions cut the PTX in pieces."""
     def bytes_of(items):
         return "[ " + ", ".join(f"({id}, [ {', '.join(map(str, data))} ])" for id, data in items) + " ]" if items else "[]"
 
@@ -141,7 +142,7 @@ from std.List use List, [], ◌∷◌
 abbrev pub ptx : String
 ptx = {literal(ptx)}
 
--- What is before, between and after the functions in it.
+-- What is before, between and after the tables and functions in it.
 abbrev pub others : List String
 others = [ {', '.join(map(literal, others))} ]
 
@@ -149,7 +150,7 @@ others = [ {', '.join(map(literal, others))} ]
 abbrev pub functions : List (ℕ × List ℕ)
 functions = {bytes_of(functions)}
 
--- The types that the program declares, by their ids.
+-- What the program declares, by its ids: types, statics and more.
 abbrev pub types : List (ℕ × List ℕ)
 types = {bytes_of(types)}
 """)
@@ -180,13 +181,12 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("slope", "floats/floats", "slope"), ("dot", "pixel/pixel_program", "pixel"), ("unit", "pixel/pixel_program", "pixel"),
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line")]
+    (name, "tables/tables", name) for name in ("looked_up", "entered")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
 SAME_MEANING = {
-    # `deref` takes the address of all of what a pointer points to. The changed type of that has nothing to do with it.
-    ("into_iter", 1, 159, 1), ("into_iter", 1, 159, 3), ("into_iter", 1, 159, 255),
     # Another way to write the constant 0. It decodes to the same MIR.
     ("into_iter", 2, 13, 1),
     # `context.up` is read as the second field of a `Step` and not of a `Point`. Both have an `f64` there.
@@ -227,6 +227,33 @@ class Function:
         return self.terms.index("ret")
 
 
+class Table:
+    """A table of constants, as rattle-ptx wrote it in a proof."""
+
+    def __init__(self, name, id, align, bytes):
+        self.name, self.id, self.align, self.bytes = name, int(id), int(align), [int(byte) for byte in bytes.split(",")]
+
+    def text(self):
+        lines = [", ".join(map(str, self.bytes[at:at + 16])) for at in range(0, len(self.bytes), 16)]
+        return f".global .align {self.align} .b8 {self.name}[{len(self.bytes)}] = {{\n    " + ", \n    ".join(lines) + "};\n"
+
+    def term(self):
+        return f'record {{ name = "{self.name}"; id = {self.id}; align = {self.align}; bytes = [ {", ".join(map(str, self.bytes))} ] }}'
+
+    def changed(self, **fields):
+        other = copy.copy(self)
+        other.__dict__.update(fields)
+        return other
+
+
+def functions_in(proof):
+    return [Function(text) for text in re.findall(r"^abbrev pub claim_\d+ : Claim\n.*?^\}\n", proof, re.M | re.S)]
+
+
+def tables_in(proof):
+    return [Table(*found) for found in re.findall(r'record \{ name = "([^"]+)"; id = (\d+); align = (\d+); bytes = \[ ([\d, ]*) \] \}', proof)]
+
+
 class Proof:
     """A proof that rattle-ptx wrote, of one function and all that it calls."""
 
@@ -240,25 +267,105 @@ class Proof:
             self.ptx = file.read()
         with open(f"{proved}/{name}.antt") as file:
             self.text = file.read()
-        self.functions = [Function(text) for text in re.findall(r"^abbrev pub claim_\d+ : Claim\n.*?^\}\n", self.text, re.M | re.S)]
+        self.functions = functions_in(self.text)
         # The one that no other calls, which leads to all of them. Two instances of a generic function make two of these, and
         # then there is only the proof to check, since the simulator runs one.
         called = {called for function in self.functions for called in re.findall(r'^call "(\w+)"', "\n".join(function.terms), re.M)}
         roots = [function for function in self.functions if function.name not in called]
         self.first = roots[0] if len(roots) == 1 else None
+        # The file's tables, for the simulator.
+        self.statics = ptxsim.statics_in(self.ptx)
+        self.tables = tables_in(self.text)
         by_id = dict(mir.functions.values())
         # Two instances of a generic function have the same MIR.
         self.mir = [(id, by_id[id]) for id in dict.fromkeys(function.id for function in self.functions)]
         self.types = list(mir.declarations.values())
 
-    def lay_out(self, folder, ptx=None, mir=None):
-        """A project with this proof's files and the proof as rattle-ptx wrote it."""
-        write_files(f"{folder}/files", ptx or self.ptx, [function.text() for function in self.functions], mir or self.mir, self.types)
+    def lay_out(self, folder, ptx=None, mir=None, types=None, text=None):
+        """A project with this proof's files and the proof as rattle-ptx wrote it, or with some of these changed."""
+        write_files(f"{folder}/files", ptx or self.ptx, [part.text() for part in tables_in(text or self.text) + functions_in(text or self.text)],
+                    mir or self.mir, types or self.types)
         os.makedirs(f"{folder}/src")
         with open(f"{folder}/src/Lib.antt", "w") as file:
-            file.write(self.text)
+            file.write(text or self.text)
         project(folder, "Proof", {**MOUNTS, "RattlePtxFiles": f"{folder}/files"})
         return folder
+
+
+# ---- Changes to the tables
+
+# What a theorem ends with: that the file has the text, that the checker accepts the code, that each table is named once and has a static that nobody
+# writes, and that MIR's static has its alignment, size and bytes.
+PARTS = ("the text", "the code", "the names and statics", "the contents")
+
+
+def failed_part(text, report):
+    """Which of these AnTT refuses."""
+    last = next(n for n, line in enumerate(text.splitlines(), 1) if line.startswith("theorem = "))
+    line = text.splitlines()[last - 1]
+    at = [found.start() + 1 for found in re.finditer(r"(?<= )(refl|λ _ _\. refl)", line)]
+    assert len(at) == len(PARTS), line
+    where = re.search(rf"Lib\.antt:{last}:(\d+): TypeMismatch: in `theorem`", report)
+    return PARTS[max((k for k in range(len(at)) if at[k] <= int(where[1])), default=0)] if where else None
+
+
+def changed_tables(proof):
+    """Each table with something wrong: what, the .ptx file, the declarations and the proof, and which part has to refuse it, or None if it is
+    right all the same."""
+    for table in proof.tables:
+        middle = len(table.bytes) // 2
+        wrong = table.bytes[:middle] + [(table.bytes[middle] + 1) % 256] + table.bytes[middle + 1:]
+
+        def both(other):
+            return edited(proof.ptx, table.text(), other.text()), None, edited(proof.text, table.term(), other.term())
+
+        def renamed(name):
+            return tuple(re.sub(rf"\b{table.name}\b", name, text) if text else None for text in (proof.ptx, None, proof.text))
+
+        def static(change):
+            """MIR's static with a byte changed, counted from the end."""
+            return proof.ptx, [(id, change(bytes_) if id == table.id else bytes_) for id, bytes_ in proof.types], None
+
+        yield "one wrong number in the file", (edited(proof.ptx, table.text(), table.changed(bytes=wrong).text()), None, None), "the text"
+        for what, other in (("one wrong number", table.changed(bytes=wrong)), ("a wrong first number", table.changed(bytes=[table.bytes[0] ^ 1, *table.bytes[1:]])),
+                            ("a wrong last number", table.changed(bytes=[*table.bytes[:-1], table.bytes[-1] ^ 1])),
+                            ("a number too many", table.changed(bytes=[*table.bytes, 0])), ("a number too few", table.changed(bytes=table.bytes[:-1])),
+                            ("half the alignment", table.changed(align=table.align // 2)), ("twice the alignment", table.changed(align=table.align * 2))):
+            yield f"{what}, in the file and the proof", both(other), "the contents"
+        yield "one wrong number in MIR", static(lambda data: data[:-9] + bytes([data[-9] ^ 1]) + data[-8:]), "the contents"
+        yield "a static that can be written", static(lambda data: data[:-1] + b"\1"), "the names and statics"
+        for id, data in proof.types:
+            if data[0] == 3 and id not in [own.id for own in proof.tables]:
+                yield "another static, in the proof", (proof.ptx, None, edited(proof.text, table.term(), table.changed(id=id).term())), "the code"
+                break
+        elsewhere = edited(proof.ptx, table.text(), table.text() + "HERE")
+        for what, more in (("declared again", f".extern .global .align {table.align} .b8 {table.name}[{len(table.bytes)}];\n"),
+                           ("declared again in a list", f".global .u32 {table.name}_, {table.name};\n"),
+                           ("declared again in a function", f".func f() {{\n\t.global\t.u64 {table.name} = 1;\n\tret;\n}}\n")):
+            yield what, (elsewhere.replace("HERE", more), None, None), "the names and statics"
+        twin = table.changed(name="another")
+        yield "a second name for its static", (elsewhere.replace("HERE", twin.text()), None, edited(proof.text, table.term(), f"{table.term()}, {twin.term()}")), "the names and statics"
+        # The text for such a name is another one, so it may be that.
+        yield "a name that isn't one", renamed("%rd1"), "the text or the names and statics"
+        yield "another name everywhere", renamed("another$name_0"), None
+        yield "a longer name beside it", (elsewhere.replace("HERE", f".global .u32 {table.name}_, x{table.name};\n"), None, None), None
+    if len(proof.tables) > 1:
+        one, other = proof.tables[:2]
+
+        def exchanged(text):
+            return re.sub(rf"\b({one.name}|{other.name})\b", lambda found: other.name if found[0] == one.name else one.name, text)
+
+        def with_statics_of(text):
+            """The proof with each of the two tables said to hold the other's static."""
+            return edited(edited(text, one.term(), "HERE"), other.term(), other.changed(id=one.id).term()).replace("HERE", one.changed(id=other.id).term())
+
+        yield "two names exchanged", (exchanged(proof.ptx), None, None), "the text"
+        yield "two statics exchanged, in the proof", (proof.ptx, None, with_statics_of(proof.text)), "the code"
+        # The code reads the wrong table each time, and the proof agrees with it.
+        after = proof.ptx.index(other.text()) + len(other.text())
+        head, tail = proof.text.split("abbrev pub tables ")
+        yield "two names exchanged in the code, and the proof along with it", (
+            proof.ptx[:after] + exchanged(proof.ptx[after:]), None, with_statics_of(exchanged(head) + "abbrev pub tables " + tail)), "the contents"
 
 
 # ---- Changes to the code
@@ -295,6 +402,8 @@ def changes(proof, function):
                 news = range(len(function.parameters))
             elif kind == "n":
                 news = range(3)
+            elif kind == "t":
+                news = [Name(other) for other in proof.statics]
             elif kind in WRITES:
                 news = range(min(3, function.counts["BSRDW".index(kind)]))
             else:
@@ -328,10 +437,11 @@ def renumbered(function):
 def results(proof, inputs, changed=None, terms=None):
     """What the simulator gives for each input to the function that calls the others, or why it stops, with one function changed."""
     machine = ptxsim.Machine({function.name: parse_function(function.text(terms if function is changed else None))
-                              for function in proof.functions}, {})
+                              for function in proof.functions}, proof.statics)
     given = []
     for memory, arguments in inputs:
         machine.memory = ptxsim.Memory()
+        machine.place_tables()
         machine.memory.write(AT, memory)
         try:
             given.append(bytes(machine.run(proof.first.name, arguments)))
@@ -352,6 +462,8 @@ def parse_function(text):
 
 
 AT = 0x10000
+# Functions that take an index into a table, and what it is below.
+WITHIN_TABLES = {"mark": 1 << 64, "word": 21}
 
 
 def some_float(rng):
@@ -364,9 +476,11 @@ def any_float(rng):
                        (0x7FF8 << 48).to_bytes(8, "little")])
 
 
-def random_argument(kind, rng):
+def random_argument(proof, kind, rng):
     """A pointer to the memory for a 64-bit number, any 32-bit number or float, and for a struct two 64-bit numbers, three floats, or narrow
     integers."""
+    if proof.name in WITHIN_TABLES:
+        return rng.randrange(WITHIN_TABLES[proof.name]).to_bytes(8, "little")
     if kind == "word b64":
         return AT.to_bytes(8, "little")
     if kind == "word b32":
@@ -397,14 +511,14 @@ def decoder_names():
     for module in ("Parser", "Shape", "Shapes", "Grammar", "Sound", "Nesting"):
         with open(f"{upstream}/compiler/mir/specs/Internal/{module}.antt") as file:
             names += [f"{module}.{name}" for name in re.findall(r"^\s*unfoldable pub ([^\s:]+)", file.read(), re.M)]
-    return "unfolding bodies Bodies.body_of " + " ".join(names)
+    return "unfolding bodies Bodies.body_of Constants.constants_of " + " ".join(names)
 
 
 def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    inputs = [(random_memory(proof, rng), [random_argument(kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    inputs = [(random_memory(proof, rng), [random_argument(proof, kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
     right = results(proof, inputs)
     assert None not in right
 
@@ -446,7 +560,7 @@ mod Alike
 {uses}
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
-from Proof use {', '.join(function.claim for function in proof.functions)}, claims
+from Proof use {', '.join(function.claim for function in proof.functions)}, claims, tables
 from RattlePtx.Proved use Claim, accepts_claims
 from Refused.Alike use accepts_those, are_alike, bytes_at, count, has_id, has_name, nth, replaced
 {syntax}
@@ -461,7 +575,7 @@ codes = [
     {newline.join(wrong)}
   ]
 
-refuses_code : map (λ change. accepts_those (has_name change.0) Given.functions Given.types change.1) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
+refuses_code : map (λ change. accepts_those (has_name change.0) Given.functions Given.types tables change.1) codes ≡ [ {', '.join(['false'] * len(wrong))} ]
 {unfolding.replace('unfolding ', 'unfolding codes ', 1)}
 refuses_code = refl
 
@@ -469,7 +583,7 @@ refuses_code = refl
 renumbered : List (List Claim)
 renumbered = [ {newline.join(moved)} ]
 
-accepts_renumbered : map (accepts_claims Given.functions Given.types) renumbered ≡ [ {', '.join(['true'] * len(moved))} ]
+accepts_renumbered : map (accepts_claims Given.functions Given.types tables) renumbered ≡ [ {', '.join(['true'] * len(moved))} ]
 {unfolding.replace('unfolding ', 'unfolding renumbered ', 1)}
 accepts_renumbered = refl
 
@@ -492,7 +606,7 @@ bodies = [
     {newline.join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in bodies)}
   ]
 
-refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types claims) bodies ≡ map is_fine bodies
+refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types tables claims) bodies ≡ map is_fine bodies
 {decoder_names()}
 refuses_mir = refl
 
@@ -528,6 +642,17 @@ def check(proof, out, cache):
         place = proof.lay_out(f"{out}/{proof.name}_{'mir' if mir else 'ptx'}_changed", ptx, mir)
         code, report = antt(f"{place}/src", cache)
         say(f"no theorem with {name} changed", code == 1 and "TypeMismatch: in `theorem`" in report, report)
+
+    refused, taken = 0, 0
+    for number, (what, (ptx, types, text), part) in enumerate(changed_tables(proof)):
+        place = proof.lay_out(f"{out}/{proof.name}_table_{number}", ptx, None, types, text)
+        code, report = antt(f"{place}/src", cache)
+        right = accepted(code, report, "Proof") if part is None else code == 1 and (failed_part(text or proof.text, report) or "nothing") in part
+        refused, taken = refused + (part is not None), taken + (part is None)
+        if not right:
+            say(f"a table with {what}: refused by {part}" if part else f"a table with {what}: accepted", False, report[:1500])
+    if refused:
+        say(f"{refused} files and proofs with a table changed have no theorem, and {taken} with other names do", refused > 15 and taken > 1)
 
     if proof.first is None:
         return said, bad

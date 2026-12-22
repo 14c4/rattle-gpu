@@ -1,5 +1,5 @@
 // The AnTT file that proves a function and all that it calls: for each its PTX as a term, the registers of each MIR
-// local, and the claim that refinement/src/Checker.antt accepts them. Nothing here has to be trusted. AnTT prints the
+// local, the tables that they read, and the claim that refinement/src/Checker.antt accepts them. Nothing here has to be trusted. AnTT prints the
 // terms and compares them with the .ptx file, decodes the MIR itself, and runs the checker, which is proved. So a mistake
 // here, or in the PTX, makes that file fail to check.
 
@@ -36,8 +36,26 @@ pub struct Part<'t> {
     pub places: &'t Vec<Place>,
 }
 
+/// A table of constants: its name and its text in the .ptx file, and the static of MIR that it holds, as upstream numbers it.
+pub struct Table<'t> {
+    pub name: &'t str,
+    pub id: u64,
+    pub text: &'t str,
+}
+
+/// It as a term, by its text.
+fn table(table: &Table<'_>) -> Result<String, String> {
+    let parts = table.text.strip_prefix(".global .align ").and_then(|it| it.split_once(" .b8 ")).zip(table.text.split_once("= {"));
+    let Some(((align, _), (_, bytes))) = parts else {
+        return no("a table with no bytes", table.name);
+    };
+    let bytes: Vec<&str> = bytes.trim_end_matches("};").split(",").map(|it| it.trim()).collect();
+    Ok(format!("record {{ name = \"{}\"; id = {}; align = {}; bytes = [ {} ] }}", table.name, table.id, align, bytes.join(", ")))
+}
+
 const HEAD: &str = "
 use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
 use Rattle.mir.specs.Internal.Grammar
 use Rattle.mir.specs.Internal.Nesting
 use Rattle.mir.specs.Internal.Parser
@@ -52,12 +70,12 @@ from RattleLanguage.Types use
 from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
 from RattlePtx.Checker use single, struct, to_trees, unknown
 from RattlePtx.Proved use Claim, refines
-from RattlePtx.Statement use Refines
+from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
-    add, add_f64, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
+    add, add_f64, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
     bits_xor, block, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
-    eq_f64, f64, field, fma_f64, ge_f64, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param,
-    le_f64, logical, lt_f64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
+    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, ld, ld_param,
+    le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
     rem, ret, retval, saturate_f64, selp_0, selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, word
 use RattlePtxFiles as Given
 from std.List use List, [], ◌∷◌
@@ -81,7 +99,8 @@ unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.fo
     Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
     Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
     Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
-    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
 ";
 
 const ARITHMETIC: [(&str, &str); 5] = [("add.", "add"), ("sub.", "sub"), ("mul.lo.", "mul_lo"), ("div.", "div"), ("rem.", "rem")];
@@ -154,8 +173,8 @@ const FLOAT_OPERATIONS: [(&str, &str); 4] = [
     ("div.rn.f64", "div_f64"),
 ];
 
-/// The file for a function and all that it calls, in the order of the .ptx file. Fails if the model of PTX has no such instruction.
-pub fn write(parts: &Vec<Part<'_>>) -> Result<String, String> {
+/// The file for a function and all that it calls, in the order of the .ptx file, with the tables that they read. Fails if the model of PTX has no such instruction.
+pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>) -> Result<String, String> {
     let mut out = String::from("-- Written by rattle-ptx: that the PTX of these functions does what their MIR says. See refinement/README.md.\n");
     for part in parts {
         out.push_str(format!("--   {}\n", part.path).as_str());
@@ -168,8 +187,14 @@ pub fn write(parts: &Vec<Part<'_>>) -> Result<String, String> {
         names.push(name);
     }
     out.push_str(format!("abbrev pub claims : List Claim\nclaims = [ {} ]\n", names.join(", ")).as_str());
+    let mut found: Vec<String> = Vec::new();
+    for table in tables {
+        found.push(self::table(table)?);
+    }
+    let list = if found.is_empty() { String::from("[]") } else { format!("[ {} ]", found.join(", ")) };
+    out.push_str(format!("\nabbrev pub tables : List Table\ntables = {}\n", list).as_str());
     out.push_str(THEOREM);
-    out.push_str("theorem = refines Given.functions claims Given.others refl refl\n");
+    out.push_str("theorem = refines Given.functions tables claims Given.others refl refl refl λ _ _. refl\n");
     Ok(out)
 }
 
@@ -410,6 +435,17 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
             }
         }
         return no("this instruction", line);
+    }
+    // The name of a table. `.local` memory has a name too, and the model has none.
+    if op == "mov.u64" && operands[1].starts_with("s_") {
+        return Ok(format!("address_of_global {} \"{}\"", register(operands[0])?.1, operands[1]));
+    }
+    if op == "cvta.global.u64" {
+        return Ok(format!("global_to_generic {} {}", register(operands[0])?.1, register(operands[1])?.1));
+    }
+    if op == "mad.lo.u64" && operands.len() == 4 && operands[2].starts_with(|it: char| it.is_ascii_digit()) {
+        let (to, left, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[3])?.1);
+        return Ok(format!("mad_lo_u64 {} {} {} {}", to, left, operands[2], addend));
     }
     if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" {
         let (width, to) = register(operands[0])?;
