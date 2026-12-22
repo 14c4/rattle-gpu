@@ -500,8 +500,17 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       gives_one (type_given asked type)
           (result_for asked type (computed (operation_for asked type) a b))
 
+    -- `|` of two `bool`s, each 0 or 1 in 32 bits.
+    abbrev pub bool_binary : BinaryOp → (left right : Operand) → Option Goal
+    bool_binary Syntax.bit_or left right = do
+      a ← read_scalar a_bool left
+      b ← read_scalar a_bool right
+      gives_one a_bool (computed (logical bits_or b32) a b)
+    bool_binary _ _ _ = none
+
     abbrev pub binary_of : Option Scalar → BinaryOp → (left right : Operand) → Option Goal
     binary_of (some (an_integer type)) operator left right = integer_binary type operator left right
+    binary_of (some a_bool) operator left right = bool_binary operator left right
     binary_of (some a_float) operator left right = float_binary a_float operator left right
     binary_of (some a_maybe_nan) operator left right = float_binary a_maybe_nan operator left right
     binary_of _ _ _ _ = none

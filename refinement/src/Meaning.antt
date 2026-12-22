@@ -63,8 +63,8 @@ from RattlePtx.Statement use Table, declaring, depth
 use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
     Arithmetic, FloatComparison, FloatOperation, Function, Item, Logical, Operation, Width, add,
-    add_f64, arithmetic, b32, b64, bits_and, compare_f64, div_f64, f64, integer, logical, mul_f64,
-    nan_f64, real, register_for, result_of, shl, shr, sub_f64
+    add_f64, arithmetic, b32, b64, bits_and, bits_or, compare_f64, div_f64, f64, integer, logical,
+    mul_f64, nan_f64, real, register_for, result_of, shl, shr, sub_f64
 from RattlePtx.Types use layouts_so, shapes_so, variants_so
 from RattleTrees.Node use choose, fault, op, ω
 use RattleTrees.Tree
@@ -1673,6 +1673,31 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           refl (holds, refl, bit_so holds)
           (tt, Code.plain_is_allowed globals code bytes window readable a plain)
 
+    -- `|` of two `bool`s is that of the two numbers.
+    either_so : (p q : Bool)
+        → apply (logical bits_or b32) (cond p 1 0) (cond q 1 0) % 2 ^ 32 ≡ cond (p || q) 1 0
+    either_so true true = refl
+    either_so true false = refl
+    either_so false true = refl
+    either_so false false = refl
+
+    joins_bools : (readable : ℕ → Bool) (own : Ty) (left right : Operand) (a b : Expression)
+        → GivesScalar (read_as context locals own left) a_bool a
+        → GivesScalar (read context locals right) a_bool b
+        → Outcome readable
+            (Syntax.binary Syntax.bit_or own left right)
+            (single (a_bool, computed (logical bits_or b32) a b))
+    joins_bools _ _ _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
+    joins_bools _ _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl no_right) =
+        inl (rw (is_one, no_right) refl)
+    joins_bools readable own left right a b (inr (_, is_one, (p, one_is, a_is), _, plain))
+          (inr (_, is_two, (q, two_is, b_is), _, _)) =
+        gives_so readable (Syntax.binary Syntax.bit_or own left right) a_bool
+          (computed (logical bits_or b32) a b) (bool (p || q))
+          (rw (is_one, is_two, one_is, two_is) refl) refl
+          (p || q, refl, rw (a_is, b_is) (either_so p q))
+          (tt, Code.plain_is_allowed globals code bytes window readable a plain)
+
     asks_nan : (readable : ℕ → Bool) (own : Ty) (type : Scalar) (source : Operand) (it : Expression)
         → Checker.is_float type ≡ true
         → GivesScalar (read_as context locals own source) type it
@@ -2535,6 +2560,19 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         float_binaries readable own a_float operator left right goal refl same
     binaries readable own a_maybe_nan operator left right goal _ same =
         float_binaries readable own a_maybe_nan operator left right goal refl same
+    binaries readable own a_bool Syntax.bit_or left right goal _ same =
+        let (a, is_a, one) =
+          bind_found (Checker.read_scalar types environment places a_bool left) _ same in
+        let (b, is_b, is_goal) =
+          bind_found (Checker.read_scalar types environment places a_bool right)
+            (λ (it : Expression).
+              Checker.gives_one types environment places a_bool
+                (computed (logical bits_or b32) a it))
+            one in
+        one_goal readable (Syntax.binary Syntax.bit_or own left right) goal a_bool
+          (computed (logical bits_or b32) a b) is_goal
+          (joins_bools readable own left right a b (typed_so own a_bool left a is_a)
+            (scalar_so a_bool right b is_b))
     binaries _ _ a_bool _ _ _ goal _ never = absurd (none-ne-some goal never)
     binaries _ _ a_pointer _ _ _ goal _ never = absurd (none-ne-some goal never)
 

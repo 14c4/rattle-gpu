@@ -182,8 +182,8 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [("carried", "wide/wide", "carried")] + [
-    (name, "branches/branches", name) for name in ("sorted", "graded")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits")]
+    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min")]
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -537,9 +537,11 @@ AT = 0x10000
 # Functions that take an index into a table, and what it is below.
 WITHIN_TABLES = {"mark": 1 << 64, "word": 21, "digits": 1280}
 # Arguments of `looked_up` that lead to a number of 16 bits with the highest one set: with a context of 1, these indices do. It is the only
-# way to see whether the load extends it with a sign. Those of `graded` are floats that its tests tell apart, NaNs among them.
+# way to see whether the load extends it with a sign. Those of `graded` are floats that its tests tell apart, NaNs among them. Those of `limited` make
+# neither, one, the other and both of its two `bool`s true, and then give it a NaN on the left, on the right and on both sides.
 CHOSEN = {"looked_up": [((1).to_bytes(64, "little"), [index]) for index in (1, 6, 7, 19)],
-          "graded": [(bits.to_bytes(64, "little"), [1]) for bits in (0x7FF8 << 48, 0xFFF0000000000001, 0x3FE0 << 48, 0x3FF0 << 48, 0, 0xBFE0 << 48, 0xFE37E43C8800759C)]}
+          "graded": [(bits.to_bytes(64, "little"), [1]) for bits in (0x7FF8 << 48, 0xFFF0000000000001, 0x3FE0 << 48, 0x3FF0 << 48, 0, 0xBFE0 << 48, 0xFE37E43C8800759C)],
+          "limited": [((1).to_bytes(64, "little"), [index]) for index in (0, 32, 256, 288, 0x0B, 0xB0, 0xDB)]}
 
 
 def some_float(rng):
@@ -622,6 +624,9 @@ def claims(proof, rng):
             moved.append(with_code(function, terms))
     # The chosen arguments are there for this one.
     assert proof.name != "looked_up" or any(re.search(r"`ld \(integer i16\)[^`]*` for `ld \(integer u16\)", each.splitlines()[0]) for each in wrong)
+    # And for these.
+    for other in ("bits_and", "bits_xor"):
+        assert proof.name != "limited" or any(re.search(rf"__limited_\d+, `binary \(logical {other} b32\)[^`]*` for `binary \(logical bits_or b32\)", each.splitlines()[0]) for each in wrong)
     # A changed type in the function's header can leave the theorem true: a value of another type than its local's is
     # undefined in MIR. So this changes only the statements, which come last, after their count and size.
     bodies = []

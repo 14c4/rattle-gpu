@@ -1516,3 +1516,32 @@ covered either.
 **For a run on a GPU.** `golden/proved` has `sorted` and `graded`, which haven't run on one yet. They compare the CPU's bytes for 1,024 indices, and neighboring threads take different arms. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E42. Proofs with `|` on `bool` (M8, step 2, the second part)
+
+**64 of the pixel kernel's 88 functions have a proof now, from 62,** and twenty-one small kernels, from twenty. New are `f64::max` and `f64::min`, and `limited` of `kernels/branches`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
+
+**Nothing new is trusted.** `Syntax.antt`, `Text.antt`, `Machine.antt`, `Abi.antt` and `Statement.antt` are as they were. `max` tests `(x > y) | y.is_nan()`, and rattle-ptx writes that `|` as `or.b32` of two registers that hold 0 or 1. The model already had that instruction, for integers.
+Missing was only the checker's rule for it: `|` on `bool` is `or.b32` of the two operands' registers. The proof looks at each of the four cases.
+
+**Only `|`.** `&`, `^`, `!` and comparisons on `bool` are still refused. The PTX of the pixel kernel has no `&`, `^` or `!` of a `bool`.
+
+**`limited`** takes any two of 16 edge values from a table: zeros of both signs, subnormals, the largest numbers, infinities, and NaNs of both signs, one of them signaling. It gives their `max` and `min`, and `|` of two `bool`s by itself. The 1,024 indices reach all 256 pairs, and all four cases of that `|`.
+
+**Broken on purpose,** as in E41. In `limited`, `and.b32` and `xor.b32` in place of its own `or.b32` are among the refused changes, and the test fails if they aren't.
+
+| Proof | Changed instructions refused | of these, a branch by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `limited` | 1,275 | 8 | 245 | 1,824 | 3 |
+| `max` | 114 | 4 | 23 | 180 | 0 |
+| `min` | 114 | 4 | 23 | 180 | 0 |
+
+In `max` and `min` alone, `xor.b32` for `or.b32` gives the same results: `x > y` never holds if `y` is a NaN, so the two are never both true. `limited` is there to tell them apart. 16 files and proofs with its table changed have no theorem either.
+
+**The model against the simulator** has nothing new to cover. `or.b32` was in the random programs, and a model in which `or` is `xor` is among the 69 broken ones that are found out.
+
+**Left out:** as in E41, without `max` and `min`.
+
+**For a run on a GPU.** `golden/proved` has `limited`, which hasn't run on one yet, and neither have `sorted` and `graded` of E41. No other PTX in `golden/` has changed, and `golden/pixel.ptx` hasn't.
+
+Rerun: `scripts/check.sh --full`

@@ -21,9 +21,9 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
 - **It compiles the proved code.** Rattle proves the pixel kernel with no axioms, and the MIR from that proof gives the
   same PTX, byte for byte, as `golden/pixel.ptx`. rattle-ptx itself isn't proved.
-- **Twenty small kernels and 62 of the ray tracer's 88 functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
+- **Twenty-one small kernels and 64 of the ray tracer's 88 functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
-  integers up to 64 bits, `u128` without arithmetic, `f64`, structs, loads, constant tables, calls, `if`s without loops, and returns. The other 26 functions of the ray tracer have no such proof ([refinement/](refinement/README.md)).
+  integers up to 64 bits, `u128` without arithmetic, `f64`, structs, loads, constant tables, calls, `if`s without loops, and returns. The other 24 functions of the ray tracer have no such proof ([refinement/](refinement/README.md)).
 - **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 45 small kernels give the CPU's
   bytes. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
@@ -64,7 +64,7 @@ and timings, then `PASS` or the first differing pixels. It takes `--stack BYTES`
 | `rattle-ptx/src/` | The backend: `main.rs` reads MIR, `emit.rs` writes PTX, `parts.rs` keeps small structs in registers, `proof.rs` writes the proof of a simple kernel, `program.rs` stores items |
 | `launcher/gpu_run.c` | Runs a map kernel on the GPU and checks every byte |
 | `kernels/plain_gpu/` | The kernel entry added to upstream's `plain` crate, and a program for its verdict |
-| `kernels/double/`, `kernels/integers/`, `kernels/structs/`, `kernels/calls/`, `kernels/floats/`, `kernels/numbers/`, `kernels/conversions/`, `kernels/tables/`, `kernels/wide/`, `kernels/branches/` | Twenty small kernels with contracts, whose PTX is proved |
+| `kernels/double/`, `kernels/integers/`, `kernels/structs/`, `kernels/calls/`, `kernels/floats/`, `kernels/numbers/`, `kernels/conversions/`, `kernels/tables/`, `kernels/wide/`, `kernels/branches/` | Twenty-one small kernels with contracts, whose PTX is proved |
 | `kernels/filter/` | An image filter in ordinary Rust, the second kernel |
 | `refinement/` | The theorem in AnTT behind the proofs that rattle-ptx writes, and the PTX semantics that it assumes |
 | `scripts/` | `setup.sh`, `check.sh` (the gate), `gpu_test.sh` (everything on a GPU), `build_rattle_ptx.sh`, `make_kernel.sh`, `prove.py` (a verdict's MIR) |

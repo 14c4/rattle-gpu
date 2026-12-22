@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty small kernels and of 62 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of twenty-one small kernels and of 64 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -262,6 +262,8 @@ behind it:
 - **A `u128` is two `u64`s, and nothing more.** The ABI, the checker and the proof take its low and its high half as two scalars, each with its own register and its own place in a
   `.param` variable. So every lemma about a `u64` serves for them, and only the step between MIR's one number and its halves needed new ones. Arithmetic on both halves
   at once, with a carry, will need more.
+- **`|` on `bool` is `or.b32` of two registers.** Each holds 0 or 1, as the ABI and every comparison leave it, so there are four cases, and the proof looks at each. `&` and `^` would go the same way. No
+  function of the pixel kernel has them on `bool`, so the checker still refuses those.
 - **What follows a join is checked once, and proved once.** The checker says where in the code each arm of an `if` goes on. The two have to agree, and the rest is
   looked at from there. That works because it knows nothing from one statement to the next but that each local's registers hold its value, which is the same on every path. If it carried
   more, such as what an arm had computed, it would have to follow each path by itself, and its time would double with each `if`. A trial of that took 7 s for 20 of them, and past AnTT's limit for 24.

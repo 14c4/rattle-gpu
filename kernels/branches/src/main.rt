@@ -50,6 +50,36 @@ pub fn graded(context: &u64, index: u32) -> u64 {
     x.to_bits() % 1000
 }
 
+/// Zeros of both signs, subnormals, infinities and NaNs of both signs, one of them signaling.
+const EDGES: &[u64; 16] = &[
+    0x0000_0000_0000_0000,
+    0x8000_0000_0000_0000,
+    0x3ff0_0000_0000_0000,
+    0xbff8_0000_0000_0000,
+    0x0000_0000_0000_0001,
+    0x800f_ffff_ffff_ffff,
+    0x0010_0000_0000_0000,
+    0x7fef_ffff_ffff_ffff,
+    0xffef_ffff_ffff_ffff,
+    0x7ff0_0000_0000_0000,
+    0xfff0_0000_0000_0000,
+    0x7ff8_0000_0000_0000,
+    0xfff8_0000_0000_0001,
+    0x7ff0_0000_0000_0001,
+    0x3ff0_0000_0000_0001,
+    0x4008_0000_0000_0000,
+];
+
+/// `|` of two `bool`s, by itself, and in `max` and `min` of any two of the edge values.
+#[total]
+pub fn limited(context: &u64, index: u32) -> u64 {
+    let x = f64::from_bits(EDGES[(index % 16) as usize]);
+    let y = f64::from_bits(EDGES[(index / 16 % 16) as usize]);
+    let either = (x < y) | (index / 256 % 2 == 1);
+    let most = x.max(y).to_bits().wrapping_mul(*context);
+    most ^ x.min(y).to_bits() ^ either as u64
+}
+
 fn main() -> u8 {
     let context = 0x9e37_79b9_7f4a_7c15_u64;
     if sorted(&context, 1) == graded(&context, 1) { 1 } else { 0 }
