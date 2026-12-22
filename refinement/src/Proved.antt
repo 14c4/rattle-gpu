@@ -1,47 +1,160 @@
--- What the files that rattle-ptx writes end with: the two hints of the checker, and that it accepts.
+-- What the files that rattle-ptx writes end with: the hints of the checker, and that it accepts.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ
 from Prim.Native.String use String, ◌++◌
-use RattleLanguage.Syntax
-from RattleLanguage.Syntax use TypeDefinition, TypeId
-from RattlePtx.Accepted use implements
-from RattlePtx.Checker use Places, accepts
-from RattlePtx.Statement use Refines, decode, decode_types
+from RattleLanguage.Options use bind
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Types use Concrete
+from RattlePtx.Accepted use all_implement
+from RattlePtx.Checker use Places, accept_all
+from RattlePtx.Statement use Part, Refines, decode_function, decode_types, written
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
+from native.List use get_elem?
 from std.Bool use Bool, false, false≢true, true
-from std.List use List
-from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- What a file of PTX, one of MIR and the checker's two hints come to. rattle-ptx writes the hints: `code`,
--- which is the function's text as a term, and `places`.
-abbrev pub accepts_decoded :
-    Option Syntax.Function → (TypeId → Option TypeDefinition) → Function → Places → Bool
-accepts_decoded (some mir) types code places = accepts types mir code places
-accepts_decoded none _ _ _ = false
+-- What rattle-ptx writes of one function, all of which AnTT checks: its MIR by its id and generic arguments, its text as
+-- a term, and the registers of its locals.
+pub record Claim : Type 0 where
+  pub id : FunctionId
+  pub generic_args : List Concrete
+  pub code : Function
+  pub places : Places
 
-pub refines :
-    {ptx_file before after : String} {mir_bytes : List ℕ} {type_bytes : List (ℕ × List ℕ)}
-    (code : Function) (places : Places)
-    → ptx_file ≡ before ++ Text.function code ++ after
-    → accepts_decoded (decode mir_bytes) (decode_types type_bytes) code places ≡ true
-    → Refines ptx_file mir_bytes type_bytes
-refines {ptx_file} {before} {after} {mir_bytes} {type_bytes} code places has_code accepted =
-    by_mir (decode mir_bytes) refl accepted
-  where
-    by_mir : (found : Option Syntax.Function)
-        → decode mir_bytes ≡ found
-        → accepts_decoded found (decode_types type_bytes) code places ≡ true
-        → Refines ptx_file mir_bytes type_bytes
-    by_mir none _ never = absurd (false≢true never)
-    by_mir (some mir) has_mir passes = record {
-      code = code;
-      before = before;
-      after = after;
-      has_code = has_code;
-      mir = mir;
-      has_mir = has_mir;
-      implements =
-          λ _ _ contains. implements mir code places (decode_types type_bytes) passes contains;
-    }
+mod _ (function_bytes : List (ℕ × List ℕ)) where
+  abbrev pub part_of : Claim → Option Part
+  part_of claim = bind (decode_function function_bytes claim.id) λ mir.
+      some
+        (record { id = claim.id; generic_args = claim.generic_args; mir = mir; code = claim.code })
+
+  abbrev pub parts_of : List Claim → Option (List Part)
+  parts_of [] = some []
+  parts_of (first ∷ rest) =
+      bind (part_of first) λ part. bind (parts_of rest) λ others. some (part ∷ others)
+
+  abbrev pub places_of : List Claim → List Places
+  places_of [] = []
+  places_of (first ∷ rest) = first.places ∷ places_of rest
+
+  abbrev pub accepts_claims : List (ℕ × List ℕ) → List Claim → Bool
+  accepts_claims type_bytes claims = elim (parts_of claims) [
+    | some parts ↦ accept_all (decode_types type_bytes) parts parts (places_of claims)
+    | none ↦ false
+  ]
+
+  abbrev pub written_as : (others : List String) → List Claim → String
+  written_as (text ∷ others) (claim ∷ claims) =
+      text ++ Text.function claim.code ++ written_as others claims
+  written_as [] (claim ∷ claims) = Text.function claim.code ++ written_as [] claims
+  written_as (last ∷ _) [] = last
+  written_as [] [] = ""
+
+  part_so : (claim : Claim) (part : Part)
+      → part_of claim ≡ some part
+      → (part.code ≡ claim.code) × (decode_function function_bytes part.id ≡ some part.mir)
+  part_so claim part same =
+      let (mir, is_mir, is_part) =
+        bind_found (decode_function function_bytes claim.id)
+          (λ mir. a_part (record {
+            id = claim.id;
+            generic_args = claim.generic_args;
+            mir = mir;
+            code = claim.code;
+          }))
+          same in
+      subst
+        (λ (it : Part).
+          (it.code ≡ claim.code) × (decode_function function_bytes it.id ≡ some it.mir))
+        (some-injective _ part is_part) (refl, is_mir)
+    where
+      a_part : Part → Option Part
+      a_part = some
+
+  abbrev a_list : List Part → Option (List Part)
+  a_list = some
+
+  -- The parts have the claims' text, and MIR from the file.
+  same_text : (others : List String) (claims : List Claim) (parts : List Part)
+      → parts_of claims ≡ some parts
+      → written_as others claims ≡ written others parts
+  same_text [] [] parts same = ap (written []) (some-injective [] parts same)
+  same_text (last ∷ others) [] parts same =
+      ap (written (last ∷ others)) (some-injective [] parts same)
+  same_text others (claim ∷ claims) parts same =
+      let (first, is_first, then) = bind_found (part_of claim) _ same in
+      let (more, are_more, joined) =
+        bind_found (parts_of claims) (λ found. a_list (first ∷ found)) then in
+      at_first others first more (part_so claim first is_first).0
+        (λ after. same_text after claims more are_more)
+      ∙ ap (written others) (some-injective (first ∷ more) parts joined)
+    where
+      at_first : (texts : List String) (first : Part) (more : List Part)
+          → first.code ≡ claim.code
+          → ((after : List String) → written_as after claims ≡ written after more)
+          → written_as texts (claim ∷ claims) ≡ written texts (first ∷ more)
+      at_first [] first more same_code again =
+          ap₂ (λ (code : Function) (rest : String). Text.function code ++ rest) (sym same_code)
+            (again [])
+      at_first (text ∷ after) first more same_code again =
+          ap₂ (λ (code : Function) (rest : String). text ++ Text.function code ++ rest)
+            (sym same_code) (again after)
+
+  each_mir : (claims : List Claim) (parts : List Part)
+      → parts_of claims ≡ some parts
+      → (index : ℕ) (part : Part) → get_elem? parts index ≡ some part
+      → decode_function function_bytes part.id ≡ some part.mir
+  each_mir [] parts same index part is_part =
+      absurd (
+        none-ne-some part
+          (ap (λ all. get_elem? all index) (some-injective [] parts same) ∙ is_part))
+  each_mir (claim ∷ claims) parts same index part is_part =
+      let (first, is_first, then) = bind_found (part_of claim) _ same in
+      let (more, are_more, joined) =
+        bind_found (parts_of claims) (λ found. a_list (first ∷ found)) then in
+      at_index index first more (part_so claim first is_first).1
+        (ap (λ all. get_elem? all index) (some-injective (first ∷ more) parts joined) ∙ is_part)
+        λ below. each_mir claims more are_more below part
+    where
+      at_index : (at : ℕ) (first : Part) (more : List Part)
+          → decode_function function_bytes first.id ≡ some first.mir
+          → get_elem? (first ∷ more) at ≡ some part
+          → ((below : ℕ)
+              → get_elem? more below ≡ some part
+              → decode_function function_bytes part.id ≡ some part.mir)
+          → decode_function function_bytes part.id ≡ some part.mir
+      at_index zero first _ has_mir found _ =
+          subst (λ (it : Part). decode_function function_bytes it.id ≡ some it.mir)
+            (some-injective first part found) has_mir
+      at_index (suc below) _ _ _ found again = again below found
+
+  pub refines :
+      {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (claims : List Claim)
+      (others : List String)
+      → ptx_file ≡ written_as others claims
+      → accepts_claims type_bytes claims ≡ true
+      → Refines ptx_file function_bytes type_bytes
+  refines {ptx_file} {type_bytes} claims others has_text accepted =
+      by_parts (parts_of claims) refl accepted
+    where
+      by_parts : (found : Option (List Part))
+          → parts_of claims ≡ found
+          → (elim found [
+            | some parts ↦ accept_all (decode_types type_bytes) parts parts (places_of claims)
+            | none ↦ false
+          ])
+            ≡ true
+          → Refines ptx_file function_bytes type_bytes
+      by_parts none _ never = absurd (false≢true never)
+      by_parts (some parts) are_parts passes = record {
+        parts = parts;
+        others = others;
+        has_code = has_text ∙ same_text others claims parts are_parts;
+        has_mir = each_mir claims parts are_parts;
+        implements = λ setting contains.
+            all_implement (decode_types type_bytes) parts (places_of claims) passes setting
+              contains;
+      }

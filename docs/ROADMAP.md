@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Six small kernels have a Level 2 proof (C20).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Eight small kernels and 8 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -34,13 +34,19 @@ We are on the proof track. The order:
 |---|---|---|
 | 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
 | 2 | M3 | **Done, E26 to E28.** It changed how frames are laid out, so it came before any proof about them |
-| 3 | M8: `.local` frames | Needs steps 1 and 2. The next test of whether the proof track scales, but a smaller one since M3: 15 of the pixel kernel's 88 functions have a frame, and 14 of those make calls. A struct in registers is new to the checker too. If it doesn't, go to step 7 |
-| 4 | M8: calls, branches and loops | Needs step 3 for less than it did: in the pixel kernel, 14 of the 51 functions with calls have a frame, and 12 of the 20 with branches |
-| 5 | M8: floats, then the entry around the function | |
-| 6 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during steps 1 to 5 |
-| 7 | M5 | Needs only M2, so the switch to the demo track is possible at any point |
-| 8 | M6 | Needs M5, whose axioms it replaces |
-| 9 | M7 | Last. Its new kernel needs a proof of its own, and M5's host program to be timed in |
+| 3 | M8: structs in registers | **Done, E29 and E30.** A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
+| 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
+| 5 | M8: floats | 66 of the 88 functions. With these three, up to 65 are within reach |
+| 6 | M8: branches and loops, and recursion with them | A recursion needs a branch to end. Up to 73 functions |
+| 7 | M8: `.local` frames, and memory writes with them | The other 15 functions. Since M3 the last feature that a function needs, and no longer the first |
+| 8 | M8: the entry around the function | |
+| 9 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during steps 1 to 8 |
+| 10 | M5 | Needs only M2, so the switch to the demo track is possible at any point, as when a step shows that the proofs don't scale |
+| 11 | M6 | Needs M5, whose axioms it replaces |
+| 12 | M7 | Last. Its new kernel needs a proof of its own, and M5's host program to be timed in |
+
+The counts say which features a function uses. They are upper bounds, since each of its instructions also has to be in the
+checker.
 
 ### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
@@ -90,10 +96,10 @@ We are on the proof track. The order:
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no calls, branches, stores or floats, and six small kernels have
-  one (`refinement/`). What the pixel kernel needs beyond it, roughly in order: frames in `.local` memory; calls and
-  recursion; branches and loops; floats; and the entry around the function. Each also needs its operations in the
-  checker, and signed and narrower integers.
+- So far: rattle-ptx writes the proof for functions with no branches, stores or floats, with all that they call. Eight small kernels have
+  one, and 8 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: floats; branches and
+  loops, with recursion; frames in `.local` memory, with writes; and the entry around the function. Each also needs its
+  operations in the checker, and signed and narrower integers.
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 

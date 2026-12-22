@@ -6,6 +6,7 @@
 //
 // The type alone decides, so that a value and its copy, or a caller and its callee, always agree.
 
+use crate::proof::Place;
 use crate::emit::{Compiler, HALF, Kind, Lower, Scalar, Slot, bits_type, is_wide, kind_of, no};
 use layout::{Concrete, View};
 use mir::{Local, Operand};
@@ -229,6 +230,60 @@ impl<'p> Compiler<'p> {
                 self.set(target, from.as_str())
             }
         }
+    }
+
+    /// Where a local is, for a proof.
+    pub fn place_of(&mut self, slot: Slot) -> Place {
+        match slot.kind {
+            Kind::B32 => Place::Single(false, slot.reg),
+            Kind::B64 => Place::Single(true, slot.reg),
+            Kind::Mem => match self.parts(slot) {
+                Some(parts) => self.place_in(&parts, 0, slot.ty),
+                None => Place::Unknown,
+            },
+            _ => Place::Unknown,
+        }
+    }
+
+    fn place_in(&mut self, parts: &Vec<Part>, base: u64, ty: Concrete) -> Place {
+        if let View::Instance(_) = self.types.view(ty) {
+            let mut fields: Vec<(u64, Concrete)> = Vec::new();
+            {
+                let Some(shape) = self.types.try_shape(ty) else {
+                    return Place::Unknown;
+                };
+                let Some(count) = shape.field_count(0) else {
+                    return Place::Unknown;
+                };
+                let mut index = 0;
+                while index < count {
+                    let Some(field) = shape.field(0, index) else {
+                        return Place::Unknown;
+                    };
+                    fields.push(field);
+                    index += 1;
+                }
+            }
+            let mut places: Vec<Place> = Vec::new();
+            for (offset, field) in fields {
+                places.push(self.place_in(parts, base + offset, field));
+            }
+            return Place::Struct(places);
+        }
+        // A 128-bit integer has two registers, which the proofs don't have yet.
+        let Ok(scalar) = self.scalar(ty) else {
+            return Place::Unknown;
+        };
+        for part in parts {
+            if part.leaf.offset == base && part.leaf.scalar == scalar {
+                return match kind_of(scalar) {
+                    Kind::B32 => Place::Single(false, part.reg),
+                    Kind::B64 => Place::Single(true, part.reg),
+                    _ => Place::Unknown,
+                };
+            }
+        }
+        Place::Unknown
     }
 
     /// The kind and number of each register.

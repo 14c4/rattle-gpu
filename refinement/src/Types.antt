@@ -1,0 +1,314 @@
+-- What upstream computes of types with the declarations of one file, it computes in every program that has
+-- those declarations and maybe more. So the checker can run upstream's own definitions on the file.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleLanguage.Layout use
+    Layout, arrange, composite_layout, if_small, is_vector, layout_of, layout_within, shape_by,
+    shape_of
+from RattleLanguage.Options use all, bind, is_some, only_if, traverse
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use Generics, Term, Ty, TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, Environment, add_terms, array_of, as_const, concrete_term,
+    concrete_type, from_args, instance_of, instantiate, lookup, maybe_uninit_of, part_of, scalar,
+    simd_of, variants_of
+from RattlePtx.Statement use depth
+from native.Bool use eqb
+from native.List use length
+from std.Bool use false≢true, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap₂, refl, subst, ◌≡◌
+
+-- The second gives what the first does, if that gives anything.
+abbrev pub Below : {A : Type 0} → Option A → Option A → Type 0
+Below {A} one other = (a : A) → one ≡ some a → other ≡ some a
+
+pub itself : {A : Type 0} (one : Option A) → Below one one
+itself _ _ same = same
+
+nothing_is_below : {A : Type 0} (other : Option A) → Below none other
+nothing_is_below _ a never = absurd (none-ne-some a never)
+
+pub binds : {A B : Type 0} (one other : Option A) (f g : A → Option B)
+    → Below one other
+    → ((a : A) → Below (f a) (g a))
+    → Below (bind one f) (bind other g)
+binds one other f g below each b found =
+    let (a, is_a, then) = bind_found one f found in rw (below a is_a) (each a b then)
+
+pub traverses : {A B : Type 0} (f g : A → Option B)
+    → ((a : A) → Below (f a) (g a))
+    → (list : List A) → Below (traverse f list) (traverse g list)
+traverses f g each [] = itself (some [])
+traverses f g each (a ∷ rest) =
+    binds (f a) (g a) (λ b. bind (traverse f rest) λ others. some (b ∷ others))
+      (λ b. bind (traverse g rest) λ others. some (b ∷ others)) (each a)
+      λ b.
+        binds (traverse f rest) (traverse g rest) (λ others. some (b ∷ others))
+          (λ others. some (b ∷ others)) (traverses f g each rest)
+          λ others. itself (some (b ∷ others))
+
+-- ## Environments
+
+abbrev pub AreBelow : Environment → Environment → Type 0
+AreBelow [] [] = Unit
+AreBelow (one ∷ ones) (other ∷ others) = Below one other × AreBelow ones others
+AreBelow _ _ = ⊥
+
+are_themselves : (all : Environment) → AreBelow all all
+are_themselves [] = tt
+are_themselves (first ∷ rest) = (itself first, are_themselves rest)
+
+looks_up : (one other : Environment)
+    → AreBelow one other
+    → (index : ℕ) → Below (lookup one index) (lookup other index)
+looks_up [] [] _ _ = itself none
+looks_up (first ∷ _) (second ∷ _) below zero = below.0
+looks_up (_ ∷ ones) (_ ∷ others) below (suc index) = looks_up ones others below.1 index
+looks_up [] (_ ∷ _) never _ = absurd never
+looks_up (_ ∷ _) [] never _ = absurd never
+
+appends : (one other : Environment) (a b : Option Concrete)
+    → AreBelow one other
+    → Below a b
+    → AreBelow (one ++ [ a ]) (other ++ [ b ])
+appends [] [] a b _ last = (last, tt)
+appends (_ ∷ ones) (_ ∷ others) a b below last = (below.0, appends ones others a b below.1 last)
+appends [] (_ ∷ _) _ _ never _ = absurd never
+appends (_ ∷ _) [] _ _ never _ = absurd never
+
+pub concretes : (one other : Environment)
+    → AreBelow one other
+    → (type : Ty) → Below (concrete_type x86_64 one type) (concrete_type x86_64 other type)
+concretes one other below (Ty.array type count) =
+    binds (concrete_type x86_64 one type) (concrete_type x86_64 other type) _ _
+      (concretes one other below type) λ element. itself (some (array_of element count))
+concretes one other below (Ty.simd type count) =
+    binds (concrete_type x86_64 one type) (concrete_type x86_64 other type) _ _
+      (concretes one other below type) λ lane. itself (some (simd_of lane count))
+concretes one other below (Ty.maybe_uninit type) =
+    binds (concrete_type x86_64 one type) (concrete_type x86_64 other type) _ _
+      (concretes one other below type) λ inner. itself (some (maybe_uninit_of inner))
+concretes one other below (Ty.generic index) = looks_up one other below index
+concretes _ _ _ _ = λ _ same. same
+
+-- ## The declarations of one file
+
+-- A program that declares these types and nothing else.
+abbrev pub declaring : (types : TypeId → Option TypeDefinition) → Declarations
+declaring types = record {
+  target = x86_64;
+  limits = record { max_type_depth = depth };
+  types = types;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
+    (knows_types : (id : TypeId) (definition : TypeDefinition)
+      → types id ≡ some definition
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) where
+  abbrev pub alone : Declarations
+  alone = declaring types
+
+  abbrev pub here : Declarations
+  here = record given { target = x86_64 }
+
+  abbrev Parts : Type 0
+  Parts = (witness : Concrete) (index : ℕ) → Option Concrete
+
+  mod _ (part : Parts) where
+    has_no_parts : (limit : ℕ) (witness : Concrete) (index : ℕ)
+        → Below (part_of alone limit witness index) (part witness index)
+    has_no_parts zero _ _ = nothing_is_below _
+    has_no_parts (suc _) (Concrete.witness_of _ _) _ = nothing_is_below _
+    has_no_parts (suc _) (scalar _) _ = nothing_is_below _
+    has_no_parts (suc _) (array_of _ _) _ = nothing_is_below _
+    has_no_parts (suc _) (simd_of _ _) _ = nothing_is_below _
+    has_no_parts (suc _) (maybe_uninit_of _) _ = nothing_is_below _
+    has_no_parts (suc _) (instance_of _ _) _ = nothing_is_below _
+    has_no_parts (suc _) (Concrete.a_const _) _ = nothing_is_below _
+
+    abbrev parts_alone : Parts
+    parts_alone = part_of alone depth
+
+    terms_so : (one other : Environment)
+        → AreBelow one other
+        → (term : Term)
+        → Below (concrete_term x86_64 parts_alone one term) (concrete_term x86_64 part other term)
+    terms_so one other below (Term.type_term type) = concretes one other below type
+    terms_so one other below (Term.named_term id indices) =
+        binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _
+          (traverses (lookup one) (lookup other) (looks_up one other below) indices) λ _. itself _
+    terms_so one other below (Term.const_term n) = itself _
+    terms_so one other below (Term.array_term element count) =
+        binds (lookup one element) (lookup other element) _ _ (looks_up one other below element)
+          λ type.
+            binds (bind (lookup one count) as_const) (bind (lookup other count) as_const) _ _
+              (binds (lookup one count) (lookup other count) _ _ (looks_up one other below count)
+                λ _. itself _)
+              λ _. itself _
+    terms_so one other below (Term.simd_term lane count) =
+        binds (lookup one lane) (lookup other lane) _ _ (looks_up one other below lane) λ type.
+          binds (bind (lookup one count) as_const) (bind (lookup other count) as_const) _ _
+            (binds (lookup one count) (lookup other count) _ _ (looks_up one other below count)
+              λ _. itself _)
+            λ _. itself _
+    terms_so one other below (Term.impl_term id indices) =
+        binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _
+          (traverses (lookup one) (lookup other) (looks_up one other below) indices) λ _. itself _
+    terms_so one other below (Term.apply_term witness indices) =
+        binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _
+          (traverses (lookup one) (lookup other) (looks_up one other below) indices)
+          λ more.
+            binds (lookup one witness) (lookup other witness) _ _ (looks_up one other below witness)
+              λ _. itself _
+    terms_so one other below (Term.part_term witness index) =
+        binds (lookup one witness) (lookup other witness) _ _ (looks_up one other below witness)
+          λ found. has_no_parts depth found index
+
+    adds_terms : (terms : List Term) (one other : Environment)
+        → AreBelow one other
+        → AreBelow (add_terms x86_64 parts_alone terms one) (add_terms x86_64 part terms other)
+    adds_terms [] _ _ below = below
+    adds_terms (term ∷ rest) one other below =
+        adds_terms rest (one ++ [ concrete_term x86_64 parts_alone one term ])
+          (other ++ [ concrete_term x86_64 part other term ])
+          (appends one other _ _ below (terms_so one other below term))
+
+  abbrev parts_here : Parts
+  parts_here = part_of here given.limits.max_type_depth
+
+  -- What a definition's or a function's generics come to.
+  pub instantiates : (generics : Generics) (arguments : List Concrete) (one : Environment)
+      → instantiate alone generics arguments ≡ some one
+      → (other : Environment) × (instantiate here generics arguments ≡ some other)
+        × AreBelow one other
+  instantiates generics arguments one found =
+      let start = map some arguments in
+      let test = eqb (length arguments) generics.parameter_count in
+      let (fits, is_one) =
+        only_if_found test (add_terms x86_64 (parts_alone parts_here) generics.terms start) found in
+      (add_terms x86_64 parts_here generics.terms start, rw fits refl,
+        subst (λ own. AreBelow own (add_terms x86_64 parts_here generics.terms start)) is_one
+          (adds_terms parts_here generics.terms start start (are_themselves start)))
+
+  pub variants_so : (type : Concrete) → Below (variants_of alone type) (variants_of here type)
+  variants_so (array_of _ _) _ same = same
+  variants_so (simd_of _ _) _ same = same
+  variants_so (instance_of id arguments) variants found =
+      let (definition, is_definition, then) = bind_found (types id) _ found in
+      let (one, is_one, are_variants) =
+        bind_found (instantiate alone definition.generics (from_args arguments)) _ then in
+      let (other, is_other, below) =
+        instantiates definition.generics (from_args arguments) one is_one in
+      rw (knows_types id definition is_definition, is_other)
+        (traverses (traverse (concrete_type x86_64 one)) (traverse (concrete_type x86_64 other))
+          (traverses (concrete_type x86_64 one) (concrete_type x86_64 other)
+            (concretes one other below))
+          definition.variants variants are_variants)
+  variants_so (scalar _) _ same = same
+  variants_so (maybe_uninit_of _) _ same = same
+  variants_so (Concrete.a_const _) _ same = same
+  variants_so (Concrete.witness_of _ _) _ same = same
+
+  shapes_by : (one other : Concrete → Option Layout)
+      → ((type : Concrete) → Below (one type) (other type))
+      → (type : Concrete) → Below (shape_by alone one type) (shape_by here other type)
+  shapes_by one other each (array_of element count) shape found =
+      binds (one element) (other element) _ _ (each element) (λ _. itself _) shape found
+  shapes_by one other each (simd_of lane count) shape found =
+      binds (bind (only_if (is_vector lane count) lane) one)
+        (bind (only_if (is_vector lane count) lane) other) _ _
+        (binds _ _ one other (itself (only_if (is_vector lane count) lane)) each) (λ _. itself _)
+        shape found
+  shapes_by one other each (instance_of id arguments) shape found =
+      binds (types id) (given.types id) _ _ (knows_types id)
+        (λ definition.
+          binds (variants_of alone (instance_of id arguments))
+            (variants_of here (instance_of id arguments)) _ _
+            (variants_so (instance_of id arguments))
+            λ variants.
+              binds (traverse (traverse one) variants) (traverse (traverse other) variants)
+                (arrange alone definition.repr variants) (arrange here definition.repr variants)
+                (traverses (traverse one) (traverse other) (traverses one other each) variants)
+                λ _. itself _)
+        shape found
+  shapes_by _ _ _ (scalar _) shape never = absurd (none-ne-some shape never)
+  shapes_by _ _ _ (maybe_uninit_of _) shape never = absurd (none-ne-some shape never)
+  shapes_by _ _ _ (Concrete.a_const _) shape never = absurd (none-ne-some shape never)
+  shapes_by _ _ _ (Concrete.witness_of _ _) shape never = absurd (none-ne-some shape never)
+
+  layouts_after : (one other : ℕ)
+      → ((field : Concrete)
+          → Below (layout_within alone one field) (layout_within here other field))
+      → (type : Concrete)
+      → Below (layout_within alone (suc one) type) (layout_within here (suc other) type)
+  layouts_after one other fields type = by_type type
+    where
+      composites : (own : Concrete)
+          → Below
+              (composite_layout alone (λ field. layout_within alone one field) own)
+              (composite_layout here (λ field. layout_within here other field) own)
+      composites own =
+          binds
+            (bind (shape_by alone (λ field. layout_within alone one field) own) (if_small alone))
+            (bind (shape_by here (λ field. layout_within here other field) own) (if_small here)) _ _
+            (binds (shape_by alone (λ field. layout_within alone one field) own)
+              (shape_by here (λ field. layout_within here other field) own) (if_small alone)
+              (if_small here)
+              (shapes_by (λ field. layout_within alone one field)
+                (λ field. layout_within here other field) fields own)
+              λ _. itself _)
+            λ _. itself _
+
+      by_type : (own : Concrete)
+          → Below (layout_within alone (suc one) own) (layout_within here (suc other) own)
+      by_type (scalar _) _ same = same
+      by_type (maybe_uninit_of inner) layout found =
+          binds (layout_within alone one inner) (layout_within here other inner) _ _ (fields inner)
+            (λ _. itself _) layout found
+      by_type (instance_of id arguments) layout found =
+          let own = instance_of id arguments in
+          binds (types id) (given.types id) _ _ (knows_types id)
+            (λ definition.
+              binds (bind (composite_layout alone (λ field. layout_within alone one field) own) _)
+                (bind (composite_layout here (λ field. layout_within here other field) own) _) _ _
+                (binds _ _ _ _ (composites own) λ _. itself _) λ _. itself _)
+            layout found
+      by_type (array_of element count) layout found =
+          composites (array_of element count) layout found
+      by_type (simd_of lane count) layout found = composites (simd_of lane count) layout found
+      by_type (Concrete.a_const n) layout found = composites (Concrete.a_const n) layout found
+      by_type (Concrete.witness_of id arguments) layout found =
+          composites (Concrete.witness_of id arguments) layout found
+
+  layouts_within : (one other : ℕ)
+      → one ≤ other
+      → (type : Concrete) → Below (layout_within alone one type) (layout_within here other type)
+  layouts_within zero _ _ _ layout never = absurd (none-ne-some layout never)
+  layouts_within (suc _) zero never _ _ _ = absurd omega
+  layouts_within (suc one) (suc other) less type layout found =
+      layouts_after one other (layouts_within one other (omega less)) type layout found
+
+  pub layouts_so : (type : Concrete) → Below (layout_of alone type) (layout_of here type)
+  layouts_so = layouts_within (suc depth) (suc given.limits.max_type_depth) (omega is_deeper)
+
+  pub shapes_so : (type : Concrete) → Below (shape_of alone type) (shape_of here type)
+  shapes_so =
+      shapes_by (layout_within alone depth) (layout_within here given.limits.max_type_depth)
+        (layouts_within depth given.limits.max_type_depth is_deeper)
+
+  -- If every one of a function's terms has a value here, then it has the same in the program.
+  pub same_environment :
+      (one other : Environment) → AreBelow one other → all is_some one ≡ true → other ≡ one
+  same_environment [] [] _ _ = refl
+  same_environment (some first ∷ ones) (second ∷ others) (below, rest) passes =
+      ap₂ (λ a b. a ∷ b) (below first refl) (same_environment ones others rest passes)
+  same_environment (none ∷ _) (_ ∷ _) _ never = absurd (false≢true never)
+  same_environment [] (_ ∷ _) never _ = absurd never
+  same_environment (_ ∷ _) [] never _ = absurd never

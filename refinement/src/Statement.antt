@@ -1,6 +1,6 @@
--- What it means that a .ptx file does what a file of MIR says, for one function.
+-- What it means that a .ptx file does what a file of MIR says, for some functions that call each other.
 --
--- Trusted, with `Syntax`, `Text` and `Machine`: read these four. The rest is proof, which AnTT checks.
+-- Trusted, with `Syntax`, `Text`, `Abi` and `Machine`: read these five. The rest is proof, which AnTT checks.
 
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Prim.Native.String use String, ◌++◌
@@ -10,42 +10,70 @@ from Rattle.mir.specs.Internal.Sound use loaded
 from Rattle.mir.specs.Items use function_of, type_definition_of
 from Rattle.mir.specs.Types.Items.ItemDeclaration use Declaration
 from Rattle.mir.types use item-Declaration as Declaration-variants
-from RattleFunction.Function use Implements
+from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Processor use Setting, function
+from RattleFunction.Proofs.Compose use WholeSimulation
+from RattleFunction.Simulation use State
 from RattleLanguage.Options use bind
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use FunctionId, TypeDefinition, TypeId
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use Callee
-from RattlePtx.Machine use ptx
+from RattlePtx.Machine use File, ptx
 from RattlePtx.Syntax use Function
 use RattlePtx.Text
 from native.Bool use eqb
+from native.List use get_elem?
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
 from std.Option use Option, map, none, some
 from std.Path use ◌≡◌
 
--- What the theorem asks of the program that the function is in, and of where its code is.
-pub record Contains (setting : Setting) (id : FunctionId) (f : Syntax.Function)
+-- How deep types may nest, one in another, in the functions that this covers. Our verdicts' programs
+-- allow 128.
+abbrev pub depth : ℕ
+depth = 32
+
+-- One function of the .ptx file, and what it was compiled from: a function of MIR, for some generic arguments.
+pub record Part : Type 0 where
+  pub id : FunctionId
+  pub generic_args : List Concrete
+  pub mir : Syntax.Function
+  pub code : Function
+
+abbrev pub callee_of : Part → Callee
+callee_of part = record { id = part.id; generic_args = part.generic_args }
+
+abbrev pub file_of : List Part → File
+file_of [] = []
+file_of (first ∷ rest) = first.code ∷ file_of rest
+
+-- What the theorem asks of the program that the functions are in, and of where their code is.
+pub record Contains (setting : Setting) (parts : List Part)
     (declared : TypeId → Option TypeDefinition) : Type 0 where
-  pub has_function : setting.program.functions id ≡ some f
-  -- It declares the structs that the function uses, from the same file of MIR.
+  pub has_functions : (index : ℕ) (part : Part)
+      → get_elem? parts index ≡ some part
+      → setting.program.functions part.id ≡ some part.mir
+  -- It declares the types that they use, from the same file of MIR.
   pub has_types : (type : TypeId) (definition : TypeDefinition)
       → declared type ≡ some definition
       → setting.program.declarations.types type ≡ some definition
-  -- Its limit on how deep types nest leaves room for a struct of numbers. Rattle's default is far
-  -- above that.
-  pub has_depth : 1 ≤ setting.program.declarations.limits.max_type_depth
+  -- Its limit on how deep types nest is no lower than ours.
+  pub has_depth : depth ≤ setting.program.declarations.limits.max_type_depth
   -- The target that Rattle proved the program for. PTX has the same pointers and byte order.
   pub is_x86_64 : setting.program.declarations.target ≡ x86_64
   -- No specialized copy stands in for a function, since rattle-ptx makes none.
   pub has_no_instances : (callee : Callee) → setting.image.instance callee ≡ []
-  -- Its code starts at the first instruction.
-  pub is_placed : (generic_args : List Concrete) (result : Concrete) (way : ℕ)
-      → setting.image.entry (function (record { id = id; generic_args = generic_args }) result way)
-        ≡ some 0
+  -- A call of a function goes to the start of its code. These functions are all that have any.
+  pub is_placed : (index : ℕ) (part : Part)
+      → get_elem? parts index ≡ some part
+      → (result : Concrete) (way : ℕ)
+      → setting.image.entry (function (callee_of part) result way) ≡ some index
+  pub has_no_others : (callee : Callee) (result : Concrete) (way address : ℕ)
+      → setting.image.entry (function callee result way) ≡ some address
+      → (index : ℕ) × (part : Part) × (get_elem? parts index ≡ some part)
+        × (callee ≡ callee_of part)
 
 -- Upstream's own reference for how a file of MIR holds a function.
 abbrev pub decode : List ℕ → Option Syntax.Function
@@ -62,18 +90,36 @@ decode_types ((own, bytes) ∷ rest) id =
     cond (eqb own id) (bind (loaded Shapes.declaration Grammar.declaration bytes) definition_in)
       (decode_types rest id)
 
-pub record Refines (ptx_file : String) (mir_bytes : List ℕ) (type_bytes : List (ℕ × List ℕ))
+-- The functions in a file, by their ids.
+abbrev pub decode_function : List (ℕ × List ℕ) → FunctionId → Option Syntax.Function
+decode_function [] _ = none
+decode_function ((own, bytes) ∷ rest) id =
+    cond (eqb own id) (decode bytes) (decode_function rest id)
+
+abbrev pub written : (others : List String) → List Part → String
+written (text ∷ others) (part ∷ parts) = text ++ Text.function part.code ++ written others parts
+written [] (part ∷ parts) = Text.function part.code ++ written [] parts
+written (last ∷ _) [] = last
+written [] [] = ""
+
+pub record Refines (ptx_file : String) (function_bytes type_bytes : List (ℕ × List ℕ))
     : Type 1 where
-  -- The .ptx file has the text of this function.
-  pub code : Function
-  pub before : String
-  pub after : String
-  pub has_code : ptx_file ≡ before ++ Text.function code ++ after
-  -- The bytes are those of this MIR.
-  pub mir : Syntax.Function
-  pub has_mir : decode mir_bytes ≡ some mir
-  -- In any program that has the MIR, for all arguments and memory, each run of the code is one that the
-  -- MIR allows. `Implements` is upstream's, and is what its x86 backends prove of each function.
-  pub implements : (setting : Setting) (id : FunctionId)
-      → Contains setting id mir (decode_types type_bytes)
-      → Implements (ptx code) setting id
+  pub parts : List Part
+  -- The .ptx file is the text of these functions, in this order, with other text before, between and after them.
+  pub others : List String
+  pub has_code : ptx_file ≡ written others parts
+  -- The bytes are those of its MIR.
+  pub has_mir : (index : ℕ) (part : Part)
+      → get_elem? parts index ≡ some part
+      → decode_function function_bytes part.id ≡ some part.mir
+  -- In any program that has the MIR, a call of any of these functions, for all arguments and memory, goes as MIR allows
+  -- until it returns: through every function that it calls, and those that they call. Nothing is assumed of the
+  -- callees. `WholeSimulation` and `IsExit` are upstream's.
+  pub implements : (setting : Setting)
+      → Contains setting parts (decode_types type_bytes)
+      → (site : CallSite) (start : State (ptx (file_of parts)))
+      → IsEntry (ptx (file_of parts)) setting site start
+      → WholeSimulation
+          (ptx (file_of parts))
+          setting start
+          (IsExit (ptx (file_of parts)) setting site start)

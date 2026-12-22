@@ -1,0 +1,780 @@
+-- How a call passes values, on both sides. What the checker has the code store is what `Abi` asks for, and what `Abi`
+-- promises is what the code finds.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes, IsPublic
+from RattleFunction.Processor use Encoding
+from RattleLanguage.Layout use shape_of
+from RattleLanguage.Options use all, bind, only_if
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, scalar, variants_of
+from RattleLanguage.Value use
+    Provenance, Value, Values, aggregate, bool, int, next_value, no_values, ptr, to_values
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use
+    AllLie, AreRepresented, Cells, Holds, IsWord, Lies, Represents, are_apart, bits, fields_of,
+    offset_of, only_variant, stored, width_in_struct
+from RattlePtx.Checker use
+    Expression, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
+    argument_steps, declares, is_width, leaf_apart, leaves_of, next_tree, no_trees, received,
+    received_as, received_in, sent_as, single, stores_in, struct, unknown
+use RattlePtx.Code
+from RattlePtx.Code use both, same_width
+from RattlePtx.Machine use
+    HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, fits, is_number,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_on, set
+use RattlePtx.Meaning
+from RattlePtx.Meaning use AllStand, Is, Stands
+from RattlePtx.Statement use depth
+from RattlePtx.Syntax use
+    Function, Incoming, Kind, Outgoing, Spot, Width, argument, b32, b64, block, field, pred, retval,
+    whole, word
+from RattlePtx.Types use Below, binds, declaring, itself, shapes_so, variants_so
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Cells
+
+stored_here : (width : Width) (offset number : ℕ) (cells : Cells)
+    → stored width offset number cells offset ≡ some (width, number)
+stored_here width offset number cells = let same : eqb offset offset ≡ true = grind in rw same refl
+
+-- A number that isn't overlapped stays.
+stays_stored : (width : Width) (offset n : ℕ) (cells : Cells) (own : Width) (at m : ℕ)
+    → are_apart width offset own at ≡ true
+    → cells at ≡ some (own, m)
+    → stored width offset n cells at ≡ some (own, m)
+stays_stored width offset n cells own at m apart found =
+    let elsewhere : eqb at offset ≡ false = differs width own apart in
+    rw (elsewhere, found, apart) refl
+  where
+    differs : (one other : Width) → are_apart one offset other at ≡ true → eqb at offset ≡ false
+    differs pred pred test = grind_qf only test
+    differs pred b32 test = grind_qf only test
+    differs pred b64 test = grind_qf only test
+    differs b32 pred test = grind_qf only test
+    differs b32 b32 test = grind_qf only test
+    differs b32 b64 test = grind_qf only test
+    differs b64 pred test = grind_qf only test
+    differs b64 b32 test = grind_qf only test
+    differs b64 b64 test = grind_qf only test
+
+-- ## Types
+
+only_fields : (one other : Declarations) (type : Concrete)
+    → Below (shape_of one type) (shape_of other type)
+    → Below (variants_of one type) (variants_of other type)
+    → Below (fields_of one type) (fields_of other type)
+only_fields one other type shapes variants =
+    binds (bind (shape_of one type) λ shape. only_variant shape.variants)
+      (bind (shape_of other type) λ shape. only_variant shape.variants) _ _
+      (binds (shape_of one type) (shape_of other type) _ _ shapes λ _. itself _)
+      λ _.
+        binds (bind (variants_of one type) only_variant)
+          (bind (variants_of other type) only_variant) _ _
+          (binds (variants_of one type) (variants_of other type) _ _ variants λ _. itself _)
+          λ _. itself _
+
+-- A type is a scalar or has fields.
+no_width : (declarations : Declarations) (type : Concrete) (fields : List (ℕ × Concrete))
+    → fields_of declarations type ≡ some fields
+    → width_in_struct type ≡ none
+no_width _ (scalar _) fields never = absurd (none-ne-some fields never)
+no_width _ _ _ _ = refl
+
+no_fields : (declarations : Declarations) (type : Concrete) (width : Width)
+    → width_in_struct type ≡ some width
+    → fields_of declarations type ≡ none
+no_fields _ (scalar _) _ _ = refl
+no_fields _ _ width never = absurd (none-ne-some width never)
+
+has_width :
+    (found : Option Width) (width : Width) → is_width found width ≡ true → found ≡ some width
+has_width (some own) width same = ap some (same_width own width same)
+has_width none _ never = absurd (false≢true never)
+
+mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
+    (knows_types : (id : TypeId) (definition : TypeDefinition)
+      → types id ≡ some definition
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) (memory : Memory) where
+  abbrev pub here : Declarations
+  here = record given { target = x86_64 }
+
+  fields_so : (type : Concrete) → Below (fields_of (declaring types) type) (fields_of here type)
+  fields_so type =
+      only_fields (declaring types) here type (shapes_so types given knows_types is_deeper type)
+        (variants_so types given knows_types is_deeper type)
+
+  abbrev Public : Provenance → Type 0
+  Public = IsPublic (λ _. Unit) memory
+
+  abbrev pub encode : Encoding
+  encode = Encodes (λ _. Unit) memory
+
+  is_a_word : (width : Width) (value : Value) (n : ℕ)
+      → Is Public width value n
+      → n < 2 ^ bits width
+      → IsWord encode width value n
+  is_a_word pred _ _ never _ = absurd never
+  is_a_word b32 _ _ is_value small = (small, is_value)
+  is_a_word b64 value n (inl same) small = subst⁻¹ (λ it. IsWord encode b64 it n) same (small, refl)
+  is_a_word b64 value n (inr (pointer, same, address, public)) small =
+      subst⁻¹ (λ it. IsWord encode b64 it n) same (small, sym address, (refl, public))
+
+  from_word : (width : Width) (value : Value) (n : ℕ)
+      → IsWord encode width value n
+      → (n < 2 ^ bits width) × Is Public width value n
+  from_word pred _ _ never = absurd never
+  from_word b32 _ _ (small, is_value) = (small, is_value)
+  from_word b64 (ptr pointer) _ (small, address, (_, public)) =
+      (small, inr (pointer, refl, sym address, public))
+  from_word b64 (int _ _) _ (small, same) = (small, inl same)
+  from_word b64 Value.unit _ (small, same) = (small, inl same)
+  from_word b64 (bool _) _ (small, same) = (small, inl same)
+  from_word b64 (Value.float _ _) _ (small, same) = (small, inl same)
+  from_word b64 (Value.maybe_nan _ _) _ (small, same) = (small, inl same)
+  from_word b64 (Value.any_bytes _ _) _ (small, same) = (small, inl same)
+  from_word b64 (aggregate _ _ _) _ (small, same) = (small, inl same)
+
+  mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
+    abbrev number_of : Expression → ℕ
+    number_of = Code.evaluate code bytes window
+
+    abbrev StandsFor : Tree Sized → Value → Type 0
+    StandsFor = Stands Public (Meaning.stands_for Public code bytes window)
+
+    abbrev AllStandFor : Trees Sized → Values → Type 0
+    AllStandFor = AllStand Public (Meaning.stands_for Public code bytes window)
+
+    abbrev AreTotal : Tree Sized → Type 0
+    AreTotal = Meaning.AreTotal Public code bytes window
+
+    abbrev AllTotal : Trees Sized → Type 0
+    AllTotal = Meaning.AllTotal Public code bytes window
+
+    -- ## Sending
+
+    abbrev pub AreHeld : List Leaf → Cells → Type 0
+    AreHeld [] _ = Unit
+    AreHeld ((width, spot, it) ∷ rest) cells =
+        (cells (offset_of spot) ≡ some (width, number_of it)) × AreHeld rest cells
+
+    halves : (first rest : List Leaf) (cells : Cells)
+        → AreHeld (first ++ rest) cells
+        → AreHeld first cells × AreHeld rest cells
+    halves [] _ _ held = (tt, held)
+    halves (_ ∷ others) rest cells (here_it, there) =
+        let (one, two) = halves others rest cells there in ((here_it, one), two)
+
+    abbrev AllFit : Kind → List Leaf → Type 0
+    AllFit _ [] = Unit
+    AllFit kind ((width, spot, _) ∷ rest) = (fits kind width spot ≡ true) × AllFit kind rest
+
+    both_fit : (kind : Kind) (first rest : List Leaf)
+        → AllFit kind first
+        → AllFit kind rest
+        → AllFit kind (first ++ rest)
+    both_fit _ [] _ _ after = after
+    both_fit kind (_ ∷ others) rest (one, more) after = (one, both_fit kind others rest more after)
+
+    scalar_lies : (width : Width) (type : Concrete) (value : Value) (n at : ℕ) (cells : Cells)
+        → width_in_struct type ≡ some width
+        → cells at ≡ some (width, n)
+        → Is Public width value n
+        → n < 2 ^ bits width
+        → Lies encode here cells type value at
+    scalar_lies width type value n at cells is_scalar is_there is_value small =
+        by_value value is_value
+      where
+        holds :
+            (it : Value)
+            → Is Public width it n
+            → elim (width_in_struct type) [ some own ↦ Holds encode own it cells at | none ↦ ⊥ ]
+        holds it is_it =
+            subst⁻¹ (λ found. elim found [ some own ↦ Holds encode own it cells at | none ↦ ⊥ ])
+              is_scalar (n, is_there, is_a_word width it n is_it small)
+
+        not_aggregate : (own : Width) (concrete : Concrete) (variant : ℕ) (values : Values)
+            → ¬ (Is Public own (aggregate concrete variant values) n)
+        not_aggregate pred _ _ _ never = never
+        not_aggregate b32 _ _ _ (inl never) = absurd (cc only never)
+        not_aggregate b32 _ _ _ (inr (_, never, _)) = absurd (cc only never)
+        not_aggregate b64 _ _ _ (inl never) = absurd (cc only never)
+        not_aggregate b64 _ _ _ (inr (_, never, _, _)) = absurd (cc only never)
+
+        by_value : (it : Value) → Is Public width it n → Lies encode here cells type it at
+        by_value (aggregate concrete variant values) is_it =
+            absurd (not_aggregate width concrete variant values is_it)
+        by_value Value.unit is_it = holds Value.unit is_it
+        by_value (bool b) is_it = holds (bool b) is_it
+        by_value (int t i) is_it = holds (int t i) is_it
+        by_value (Value.float f b) is_it = holds (Value.float f b) is_it
+        by_value (Value.maybe_nan f b) is_it = holds (Value.maybe_nan f b) is_it
+        by_value (ptr p) is_it = holds (ptr p) is_it
+        by_value (Value.any_bytes c b) is_it = holds (Value.any_bytes c b) is_it
+
+    -- A struct whose scalars are all in their places lies there.
+    mutual
+      lies_so :
+          (kind : Kind) (type : Concrete) (at : ℕ) (tree : Tree Sized) (value : Value)
+          (leaves : List Leaf) (cells : Cells)
+          → leaves_of types kind type at tree ≡ some leaves
+          → AreHeld leaves cells
+          → StandsFor tree value
+          → AreTotal tree
+          → Lies encode here cells type value at × AllFit kind leaves
+      lies_so _ _ _ unknown _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
+      lies_so kind type at (single (width, it)) value leaves cells same held stands (small, _) =
+          let a = is_width (width_in_struct type) width in
+          let b = fits kind width (field at) in
+          let (tested, is_leaves) = only_if_found (a && b) [ (width, field at, it) ] same in
+          let (is_scalar, fit) = both a b tested in
+          let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
+          (scalar_lies width type value (number_of it) at cells
+              (has_width (width_in_struct type) width is_scalar) is_there stands small,
+            subst (AllFit kind) is_leaves (fit, tt))
+      lies_so kind type at (struct variant trees) (aggregate concrete own values) leaves cells same
+            held (is_own, stand) total =
+          let (_, is_first, more) = bind_found (only_if (eqb variant 0) tt) _ same in
+          let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in
+          let (fields, are_fields, are_leaves) =
+            bind_found (fields_of (declaring types) type)
+              (λ fields. all_leaves_of types kind fields at trees) more in
+          let (lie, fit) =
+            all_lie_so kind fields at trees values leaves cells are_leaves held stand total in
+          (rw (fields_so type fields are_fields)
+              (is_own ∙ (eqb-eq-true_iff variant 0).0 first_variant, lie),
+            fit)
+      lies_so _ _ _ (struct _ _) Value.unit _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (bool _) _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (int _ _) _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (Value.float _ _) _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (Value.maybe_nan _ _) _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (ptr _) _ _ _ _ never _ = absurd never
+      lies_so _ _ _ (struct _ _) (Value.any_bytes _ _) _ _ _ _ never _ = absurd never
+
+      all_lie_so :
+          (kind : Kind) (fields : List (ℕ × Concrete)) (at : ℕ) (trees : Trees Sized)
+          (values : Values) (leaves : List Leaf) (cells : Cells)
+          → all_leaves_of types kind fields at trees ≡ some leaves
+          → AreHeld leaves cells
+          → AllStandFor trees values
+          → AllTotal trees
+          → AllLie encode here cells fields values at × AllFit kind leaves
+      all_lie_so kind [] _ no_trees no_values leaves _ same _ _ _ =
+          (tt, subst (AllFit kind) (some-injective [] leaves same) tt)
+      all_lie_so kind ((more, type) ∷ fields) at (next_tree tree trees) (next_value value values)
+            leaves cells same held (stands, stand) (total, all_total) =
+          let (first, is_first, then) =
+            bind_found (leaves_of types kind type (at + more) tree) _ same in
+          let (rest, is_rest, joined) =
+            bind_found (all_leaves_of types kind fields at trees) (λ rest. some (first ++ rest))
+              then in
+          let is_all = some-injective (first ++ rest) leaves joined in
+          let (one, two) =
+            halves first rest cells
+              (subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_all held) in
+          let (lies, fit) =
+            lies_so kind type (at + more) tree value first cells is_first one stands total in
+          let (lie, all_fit) =
+            all_lie_so kind fields at trees values rest cells is_rest two stand all_total in
+          ((lies, lie), subst (AllFit kind) is_all (both_fit kind first rest fit all_fit))
+      all_lie_so _ [] _ no_trees (next_value _ _) _ _ _ _ never _ = absurd never
+      all_lie_so _ (_ ∷ _) _ (next_tree _ _) no_values _ _ _ _ never _ = absurd never
+      all_lie_so _ [] _ (next_tree _ _) _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
+      all_lie_so _ (_ ∷ _) _ no_trees _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
+
+    mutual
+      all_fit_so : (kind : Kind) (type : Concrete) (at : ℕ) (tree : Tree Sized) (leaves : List Leaf)
+          → leaves_of types kind type at tree ≡ some leaves
+          → AllFit kind leaves
+      all_fit_so _ _ _ unknown leaves never = absurd (none-ne-some leaves never)
+      all_fit_so kind type at (single (width, it)) leaves same =
+          let a = is_width (width_in_struct type) width in
+          let b = fits kind width (field at) in
+          let (tested, is_leaves) = only_if_found (a && b) [ (width, field at, it) ] same in
+          subst (AllFit kind) is_leaves ((both a b tested).1, tt)
+      all_fit_so kind type at (struct variant trees) leaves same =
+          let (_, _, more) = bind_found (only_if (eqb variant 0) tt) _ same in
+          let (fields, _, are_leaves) =
+            bind_found (fields_of (declaring types) type)
+              (λ fields. all_leaves_of types kind fields at trees) more in
+          all_fields_fit kind fields at trees leaves are_leaves
+
+      all_fields_fit :
+          (kind : Kind) (fields : List (ℕ × Concrete)) (at : ℕ) (trees : Trees Sized)
+          (leaves : List Leaf)
+          → all_leaves_of types kind fields at trees ≡ some leaves
+          → AllFit kind leaves
+      all_fields_fit kind [] _ no_trees leaves same =
+          subst (AllFit kind) (some-injective [] leaves same) tt
+      all_fields_fit kind ((more, type) ∷ fields) at (next_tree tree trees) leaves same =
+          let (first, is_first, then) =
+            bind_found (leaves_of types kind type (at + more) tree) _ same in
+          let (rest, is_rest, joined) =
+            bind_found (all_leaves_of types kind fields at trees) (λ rest. some (first ++ rest))
+              then in
+          subst (AllFit kind) (some-injective (first ++ rest) leaves joined) (
+            both_fit kind first rest (all_fit_so kind type (at + more) tree first is_first)
+              (all_fields_fit kind fields at trees rest is_rest))
+      all_fields_fit _ [] _ (next_tree _ _) leaves never = absurd (none-ne-some leaves never)
+      all_fields_fit _ (_ ∷ _) _ no_trees leaves never = absurd (none-ne-some leaves never)
+
+    -- What was stored in a variable that the code passes on.
+    abbrev pub cells_out : Outgoing → Passing → Cells
+    cells_out (argument n) passing = (passing.arguments n).cells
+    cells_out retval passing = passing.result
+
+    abbrev after_steps : List Step → Passing → Passing
+    after_steps = Code.after_steps code bytes window
+
+    abbrev AreReady : List Step → Passing → Type 0
+    AreReady = Code.AreReady code bytes window
+
+    passes_cells : (to : Outgoing) (width : Width) (offset n : ℕ) (passing : Passing)
+        → cells_out to (passes_on width offset n to passing)
+          ≡ stored width offset n (cells_out to passing)
+    passes_cells (argument m) width offset n passing =
+        let same : eqb m m ≡ true = grind in rw same refl
+    passes_cells retval _ _ _ _ = refl
+
+    passes_kind : (to : Outgoing) (width : Width) (offset n : ℕ) (passing : Passing)
+        → kind_of_outgoing code to (passes_on width offset n to passing)
+          ≡ kind_of_outgoing code to passing
+    passes_kind (argument m) width offset n passing =
+        let same : eqb m m ≡ true = grind in rw same refl
+    passes_kind retval _ _ _ _ = refl
+
+    apart_too : (width : Width) (offset : ℕ) (other : Width) (at : ℕ)
+        → are_apart width offset other at ≡ true
+        → are_apart other at width offset ≡ true
+    apart_too width offset other at apart = grind_qf only apart
+
+    stays_held :
+        (to : Outgoing) (leaves : List Leaf) (passing : Passing) (width : Width) (spot : Spot)
+        (it : Expression) (n : ℕ)
+        → cells_out to passing (offset_of spot) ≡ some (width, n)
+        → all (leaf_apart (width, spot, it)) leaves ≡ true
+        → cells_out to (after_steps (stores_in to leaves) passing) (offset_of spot)
+          ≡ some (width, n)
+    stays_held _ [] _ _ _ _ _ found _ = found
+    stays_held to ((own, at, other) ∷ rest) passing width spot it n found apart =
+        let (one, more) = both (leaf_apart (width, spot, it) (own, at, other)) _ apart in
+        stays_held to rest (passes_on own (offset_of at) (number_of other) to passing) width spot it
+          n
+          (ap (λ all_cells. all_cells (offset_of spot))
+              (passes_cells to own (offset_of at) (number_of other) passing)
+            ∙ stays_stored own (offset_of at) (number_of other) (cells_out to passing) width
+                (offset_of spot) n (apart_too width (offset_of spot) own (offset_of at) one) found)
+          more
+
+    -- The steps that store a struct's scalars are defined, and leave each in its place.
+    pub stores_so : (to : Outgoing) (leaves : List Leaf) (passing : Passing) (kind : Kind)
+        → kind_of_outgoing code to passing ≡ some kind
+        → AllFit kind leaves
+        → all_apart leaves ≡ true
+        → AreReady (stores_in to leaves) passing
+          × AreHeld leaves (cells_out to (after_steps (stores_in to leaves) passing))
+          × (kind_of_outgoing code to (after_steps (stores_in to leaves) passing) ≡ some kind)
+    stores_so _ [] _ _ is_kind _ _ = (tt, tt, is_kind)
+    stores_so to ((width, spot, it) ∷ rest) passing kind is_kind (fit, all_fit) apart =
+        let (from_rest, rest_apart) = both (all (leaf_apart (width, spot, it)) rest) _ apart in
+        let next = passes_on width (offset_of spot) (number_of it) to passing in
+        let (ready, held, still) =
+          stores_so to rest next kind
+            (passes_kind to width (offset_of spot) (number_of it) passing ∙ is_kind) all_fit
+            rest_apart in
+        (((kind, is_kind, fit), ready),
+          (stays_held to rest next width spot it (number_of it)
+              (ap (λ all_cells. all_cells (offset_of spot))
+                  (passes_cells to width (offset_of spot) (number_of it) passing)
+                ∙ stored_here width (offset_of spot) (number_of it) (cells_out to passing))
+              from_rest,
+            held),
+          still)
+
+    -- What was sent is there as the ABI has it.
+    pub sent_so :
+        (kind : Kind) (type : Concrete) (tree : Tree Sized) (value : Value) (leaves : List Leaf)
+        → sent_as types kind type tree ≡ some leaves
+        → StandsFor tree value
+        → AreTotal tree
+        → AllFit kind leaves
+          × (all_apart leaves ≡ true)
+          × ((cells : Cells) → AreHeld leaves cells → Represents encode here cells kind type value)
+    sent_so (word width) type (single (own, it)) value leaves same stands (small, _) =
+        let a = eqb_Width width own in
+        let (tested, is_leaves) =
+          only_if_found (a && is_number width) [ (width, whole, it) ] same in
+        let (alike, _) = both a (is_number width) tested in
+        let same_own = same_width width own alike in
+        (subst (AllFit (word width)) is_leaves (itself_alike width, tt),
+          subst (λ all_leaves. all_apart all_leaves ≡ true) is_leaves refl,
+          λ cells held.
+            let (is_there, _) = subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held in
+            (number_of it, is_there,
+              is_a_word width value (number_of it)
+                (subst⁻¹ (λ w. Is Public w value (number_of it)) same_own stands)
+                (subst⁻¹ (λ w. number_of it < 2 ^ bits w) same_own small)))
+      where
+        itself_alike : (any_width : Width) → eqb_Width any_width any_width ≡ true
+        itself_alike pred = refl
+        itself_alike b32 = refl
+        itself_alike b64 = refl
+    sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
+    sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
+    sent_so (block align size) type tree value leaves same stands total =
+        let (found, is_found, tested) =
+          bind_found (leaves_of types (block align size) type 0 tree) _ same in
+        let (apart, is_leaves) = only_if_found (all_apart found) found tested in
+        let lies : (cells : Cells)
+            → AreHeld found cells
+            → Lies encode here cells type value 0 × AllFit (block align size) found =
+          λ cells held.
+            lies_so (block align size) type 0 tree value found cells is_found held stands total in
+        (subst (AllFit (block align size)) is_leaves
+            (all_fit_so (block align size) type 0 tree found is_found),
+          subst (λ all_leaves. all_apart all_leaves ≡ true) is_leaves apart,
+          λ cells held.
+            (lies cells (subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held)).0)
+
+    pub after_both : (first rest : List Step) (passing : Passing)
+        → after_steps (first ++ rest) passing ≡ after_steps rest (after_steps first passing)
+    after_both [] _ _ = refl
+    after_both (step ∷ others) rest passing =
+        after_both others rest (Code.after_step code bytes window step passing)
+
+    pub ready_both : (first rest : List Step) (passing : Passing)
+        → AreReady first passing
+        → AreReady rest (after_steps first passing)
+        → AreReady (first ++ rest) passing
+    ready_both [] _ _ _ ready = ready
+    ready_both (step ∷ others) rest passing (one, more) ready =
+        (one, ready_both others rest (Code.after_step code bytes window step passing) more ready)
+
+    -- One argument's steps leave the others as they are.
+    stores_elsewhere : (n m : ℕ) (leaves : List Leaf) (passing : Passing)
+        → eqb m n ≡ false
+        → (after_steps (stores_in (argument n) leaves) passing).arguments m ≡ passing.arguments m
+    stores_elsewhere _ _ [] _ _ = refl
+    stores_elsewhere n m ((width, spot, it) ∷ rest) passing differs =
+        stores_elsewhere n m rest
+          (passes_on width (offset_of spot) (number_of it) (argument n) passing) differs
+        ∙ rw differs refl
+
+    -- The steps for the arguments from this one on.
+    pub arguments_so :
+        (index : ℕ) (kinds : List Kind) (others : List Concrete) (trees : Trees Sized)
+        (values : List Value) (steps : List Step) (passing : Passing)
+        → argument_steps types index kinds others trees ≡ some steps
+        → AllStandFor trees (to_values values)
+        → AllTotal trees
+        → let after = after_steps steps passing in
+          AreReady steps passing
+          × HaveKinds kinds (λ n. after.arguments (index + n))
+          × AreRepresented encode here kinds others values
+              (λ n. (after.arguments (index + n)).cells)
+          × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m)
+    arguments_so index [] [] no_trees [] steps passing same _ _ =
+        subst
+          (λ all_steps.
+            AreReady all_steps passing
+            × Unit
+            × Unit
+            × ((m : ℕ)
+                → m < index
+                → (after_steps all_steps passing).arguments m ≡ passing.arguments m))
+          (some-injective [] steps same) (tt, tt, tt, λ _ _. refl)
+    arguments_so _ [] [] no_trees (_ ∷ _) _ _ _ never _ = absurd never
+    arguments_so _ (_ ∷ _) (_ ∷ _) (next_tree _ _) [] _ _ _ never _ = absurd never
+    arguments_so _ [] [] (next_tree _ _) _ steps _ never _ _ = absurd (none-ne-some steps never)
+    arguments_so _ [] (_ ∷ _) _ _ steps _ never _ _ = absurd (none-ne-some steps never)
+    arguments_so _ (_ ∷ _) [] _ _ steps _ never _ _ = absurd (none-ne-some steps never)
+    arguments_so _ (_ ∷ _) (_ ∷ _) no_trees _ steps _ never _ _ = absurd (none-ne-some steps never)
+    arguments_so index (kind ∷ kinds) (type ∷ others) (next_tree tree trees) (value ∷ values) steps
+          passing same (stands, stand) (total, all_total) =
+        let (leaves, are_leaves, then) = bind_found (sent_as types kind type tree) _ same in
+        let (more, is_more, joined) =
+          bind_found (argument_steps types (suc index) kinds others trees)
+            (λ rest. some (declares index kind ∷ stores_in (argument index) leaves ++ rest)) then in
+        let (fit, apart, represents) =
+          sent_so kind type tree value leaves are_leaves stands total in
+        let here_index : eqb index index ≡ true = grind in
+        let one : Passing = record passing {
+          arguments = set passing.arguments index (declared kind);
+        } in
+        let own = stores_in (argument index) leaves in
+        let two = after_steps own one in
+        let last = after_steps more two in
+        let (ready, held, is_kind) =
+          stores_so (argument index) leaves one kind (rw here_index refl) fit apart in
+        let (ready_more, kinds_more, represented_more, earlier) =
+          arguments_so (suc index) kinds others trees values more two is_more stand all_total in
+        let same_last : after_steps (own ++ more) one ≡ last = after_both own more one in
+        let at_index : last.arguments index ≡ two.arguments index = earlier index omega in
+        let at_start : last.arguments (index + 0) ≡ two.arguments index =
+          ap last.arguments omega ∙ at_index in
+        let shifted : (λ n. last.arguments (suc index + n))
+            ≡ (λ n. last.arguments (index + suc n)) =
+          λ j n. last.arguments (moves n j) in
+        subst
+          (λ all_steps.
+            let after = after_steps all_steps passing in
+            AreReady all_steps passing
+            × HaveKinds (kind ∷ kinds) (λ n. after.arguments (index + n))
+            × AreRepresented encode here (kind ∷ kinds) (type ∷ others) (value ∷ values)
+                (λ n. (after.arguments (index + n)).cells)
+            × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m))
+          (some-injective (declares index kind ∷ own ++ more) steps joined)
+          (subst⁻¹
+            (λ (after : Passing).
+              AreReady (declares index kind ∷ own ++ more) passing
+              × HaveKinds (kind ∷ kinds) (λ n. after.arguments (index + n))
+              × AreRepresented encode here (kind ∷ kinds) (type ∷ others) (value ∷ values)
+                  (λ n. (after.arguments (index + n)).cells)
+              × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m))
+            same_last ((tt, ready_both own more one ready ready_more),
+              (ap (λ (it : Param). it.kind) at_start ∙ is_kind,
+                subst (HaveKinds kinds) shifted kinds_more),
+              (subst⁻¹ (λ (it : Param). Represents encode here it.cells kind type value) at_start
+                  (represents (two.arguments index).cells held),
+                subst
+                  (λ (all : ℕ → Param).
+                    AreRepresented encode here kinds others values λ n. (all n).cells)
+                  shifted represented_more),
+              λ m below.
+                let differs : eqb m index ≡ false = grind only below in
+                earlier m (omega below)
+                ∙ stores_elsewhere index m leaves one differs
+                ∙ rw differs refl))
+      where
+        moves : (n : ℕ) → suc index + n ≡ index + suc n
+        moves n = omega
+
+    -- All of them.
+    pub all_arguments_so :
+        (kinds : List Kind) (others : List Concrete) (trees : Trees Sized) (values : List Value)
+        (steps : List Step) (passing : Passing)
+        → argument_steps types 0 kinds others trees ≡ some steps
+        → AllStandFor trees (to_values values)
+        → AllTotal trees
+        → let after = after_steps steps passing in
+          AreReady steps passing
+          × HaveKinds kinds after.arguments
+          × AreRepresented encode here kinds others values λ n. (after.arguments n).cells
+    all_arguments_so kinds others trees values steps passing same stand total =
+        let after = after_steps steps passing in
+        let (ready, have_kinds, represented, _) =
+          arguments_so 0 kinds others trees values steps passing same stand total in
+        let from_zero : (λ n. after.arguments (0 + n)) ≡ after.arguments =
+          λ j n. after.arguments (is_same n j) in
+        (ready, subst (HaveKinds kinds) from_zero have_kinds,
+          subst
+            (λ (all_given : ℕ → Param).
+              AreRepresented encode here kinds others values λ n. (all_given n).cells)
+            from_zero represented)
+      where
+        is_same : (n : ℕ) → 0 + n ≡ n
+        is_same n = omega
+
+    -- ## Receiving
+
+    mod _ (readable : ℕ → Bool) (from : Incoming) (kind : Kind)
+        (is_kind : kind_of_incoming code from window ≡ some kind) where
+      abbrev Arrives : Tree Sized → Value → Type 0
+      Arrives tree value =
+          StandsFor tree value × Meaning.AreAllowed Public code bytes window readable tree
+
+      abbrev AllArrive : Trees Sized → Values → Type 0
+      AllArrive trees values =
+          AllStandFor trees values × Meaning.AllAllowed Public code bytes window readable trees
+
+      scalar_arrives : (width : Width) (spot : Spot) (value : Value)
+          → fits kind width spot ≡ true
+          → Holds encode width value (cells_in from window) (offset_of spot)
+          → Arrives (single (width, received width from spot)) value
+      scalar_arrives width spot value fit (n, is_there, is_value) =
+          let (small, stands) = from_word width value n is_value in
+          let same : number_in (cells_in from window (offset_of spot)) % 2 ^ bits width ≡ n =
+            ap (λ it. number_in it % 2 ^ bits width) is_there ∙ stays_small width n small in
+          (subst⁻¹ (Is Public width value) same stands, ((kind, is_kind, fit), (n, is_there)))
+        where
+          stays_small :
+              (any_width : Width) (m : ℕ) → m < 2 ^ bits any_width → m % 2 ^ bits any_width ≡ m
+          stays_small pred m less = omega less
+          stays_small b32 m less = omega less
+          stays_small b64 m less = omega less
+
+      scalar_in : (type : Concrete) (width : Width) (value : Value) (at : ℕ)
+          → width_in_struct type ≡ some width
+          → Lies encode here (cells_in from window) type value at
+          → Holds encode width value (cells_in from window) at
+      scalar_in type width value at is_scalar = by_value value
+        where
+          holds : (it : Value)
+              → (elim (width_in_struct type) [
+                | some own ↦ Holds encode own it (cells_in from window) at
+                | none ↦ ⊥
+              ])
+              → Holds encode width it (cells_in from window) at
+          holds it =
+              subst
+                (λ found. elim found [
+                  | some own ↦ Holds encode own it (cells_in from window) at
+                  | none ↦ ⊥
+                ])
+                is_scalar
+
+          by_value : (it : Value)
+              → Lies encode here (cells_in from window) type it at
+              → Holds encode width it (cells_in from window) at
+          by_value (aggregate _ variant values) lies = absurd (
+              subst
+                (λ found. elim found [
+                  | some fields ↦
+                      (variant ≡ 0) × AllLie encode here (cells_in from window) fields values at
+                  | none ↦ ⊥
+                ])
+                (no_fields here type width is_scalar) lies)
+          by_value Value.unit lies = holds Value.unit lies
+          by_value (bool b) lies = holds (bool b) lies
+          by_value (int t i) lies = holds (int t i) lies
+          by_value (Value.float f b) lies = holds (Value.float f b) lies
+          by_value (Value.maybe_nan f b) lies = holds (Value.maybe_nan f b) lies
+          by_value (ptr p) lies = holds (ptr p) lies
+          by_value (Value.any_bytes c b) lies = holds (Value.any_bytes c b) lies
+
+      -- A value that isn't a struct lies nowhere in a type that has fields.
+      lies_nowhere : (type : Concrete) (fields : List (ℕ × Concrete)) (value : Value) (at : ℕ)
+          → fields_of here type ≡ some fields
+          → ¬ (elim (width_in_struct type) [
+            | some own ↦ Holds encode own value (cells_in from window) at
+            | none ↦ ⊥
+          ])
+      lies_nowhere type fields value at are_fields =
+          subst
+            (λ found. elim found [
+              | some own ↦ Holds encode own value (cells_in from window) at
+              | none ↦ ⊥
+            ])
+            (no_width here type fields are_fields)
+
+      is_struct : (type : Concrete) (fields : List (ℕ × Concrete)) (value : Value) (at : ℕ)
+          → fields_of here type ≡ some fields
+          → Lies encode here (cells_in from window) type value at
+          → (concrete : Concrete) × (values : Values) × (value ≡ aggregate concrete 0 values)
+            × AllLie encode here (cells_in from window) fields values at
+      is_struct type fields (aggregate concrete variant values) at are_fields lies =
+          let (is_first, lie) =
+            subst
+              (λ found. elim found [
+                | some own ↦ (variant ≡ 0) × AllLie encode here (cells_in from window) own values at
+                | none ↦ ⊥
+              ])
+              are_fields lies in
+          (concrete, values, ap (λ it. aggregate concrete it values) is_first, lie)
+      is_struct type fields Value.unit at are_fields lies =
+          absurd (lies_nowhere type fields Value.unit at are_fields lies)
+      is_struct type fields (bool b) at are_fields lies =
+          absurd (lies_nowhere type fields (bool b) at are_fields lies)
+      is_struct type fields (int t i) at are_fields lies =
+          absurd (lies_nowhere type fields (int t i) at are_fields lies)
+      is_struct type fields (Value.float f b) at are_fields lies =
+          absurd (lies_nowhere type fields (Value.float f b) at are_fields lies)
+      is_struct type fields (Value.maybe_nan f b) at are_fields lies =
+          absurd (lies_nowhere type fields (Value.maybe_nan f b) at are_fields lies)
+      is_struct type fields (ptr p) at are_fields lies =
+          absurd (lies_nowhere type fields (ptr p) at are_fields lies)
+      is_struct type fields (Value.any_bytes c b) at are_fields lies =
+          absurd (lies_nowhere type fields (Value.any_bytes c b) at are_fields lies)
+
+      mutual
+        arrives :
+            (type : Concrete) (at : ℕ) (place : Tree Register) (tree : Tree Sized) (value : Value)
+            → received_in types from kind type at place ≡ some tree
+            → Lies encode here (cells_in from window) type value at
+            → Arrives tree value
+        arrives _ _ unknown tree value same _ =
+            subst (λ it. Arrives it value) (some-injective unknown tree same) (tt, tt)
+        arrives type at (single (width, _)) tree value same lies =
+            let a = is_width (width_in_struct type) width in
+            let b = fits kind width (field at) in
+            let (tested, is_tree) =
+              only_if_found (a && b) (single (width, received width from (field at))) same in
+            let (is_scalar, fit) = both a b tested in
+            subst (λ it. Arrives it value) is_tree
+              (scalar_arrives width (field at) value fit (
+                scalar_in type width value at (has_width (width_in_struct type) width is_scalar)
+                  lies))
+        arrives type at (struct variant places) tree value same lies =
+            let (_, is_first, one) = bind_found (only_if (eqb variant 0) tt) _ same in
+            let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in
+            let (fields, are_fields, two) = bind_found (fields_of (declaring types) type) _ one in
+            let (trees, are_trees, is_tree) =
+              bind_found (all_received_in types from kind fields at places)
+                (λ trees. some (struct variant trees)) two in
+            let (concrete, values, is_value, lie) =
+              is_struct type fields value at (fields_so type fields are_fields) lies in
+            let (stand, allowed) = all_arrive fields at places trees values are_trees lie in
+            subst (λ it. Arrives it value) (some-injective (struct variant trees) tree is_tree)
+              (subst⁻¹ (Arrives (struct variant trees)) is_value
+                ((sym ((eqb-eq-true_iff variant 0).0 first_variant), stand), allowed))
+
+        all_arrive :
+            (fields : List (ℕ × Concrete)) (at : ℕ) (places : Trees Register) (trees : Trees Sized)
+            (values : Values)
+            → all_received_in types from kind fields at places ≡ some trees
+            → AllLie encode here (cells_in from window) fields values at
+            → AllArrive trees values
+        all_arrive [] _ no_trees trees no_values same _ =
+            subst (λ it. AllArrive it no_values) (some-injective no_trees trees same) (tt, tt)
+        all_arrive ((more, type) ∷ fields) at (next_tree place places) trees
+              (next_value value values) same (lies, lie) =
+            let (tree, is_tree, then) =
+              bind_found (received_in types from kind type (at + more) place) _ same in
+            let (rest, is_rest, joined) =
+              bind_found (all_received_in types from kind fields at places)
+                (λ rest. some (next_tree tree rest)) then in
+            let (stands, allowed) = arrives type (at + more) place tree value is_tree lies in
+            let (stand, all_allowed) = all_arrive fields at places rest values is_rest lie in
+            subst (λ it. AllArrive it (next_value value values))
+              (some-injective (next_tree tree rest) trees joined)
+              ((stands, stand), (allowed, all_allowed))
+        all_arrive [] _ no_trees _ (next_value _ _) _ never = absurd never
+        all_arrive (_ ∷ _) _ (next_tree _ _) _ no_values _ never = absurd never
+        all_arrive [] _ (next_tree _ _) trees _ never _ = absurd (none-ne-some trees never)
+        all_arrive (_ ∷ _) _ no_trees trees _ never _ = absurd (none-ne-some trees never)
+
+    -- What the ABI promises is what the registers get.
+    pub received_so :
+        (readable : ℕ → Bool) (from : Incoming) (kind : Kind) (type : Concrete)
+        (place : Tree Register) (tree : Tree Sized) (value : Value)
+        → kind_of_incoming code from window ≡ some kind
+        → received_as types from kind type place ≡ some tree
+        → Represents encode here (cells_in from window) kind type value
+        → StandsFor tree value × Meaning.AreAllowed Public code bytes window readable tree
+    received_so readable from (word width) type (single (own, _)) tree value is_kind same holds =
+        let (alike, is_tree) =
+          only_if_found (eqb_Width width own) (single (width, received width from whole)) same in
+        subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
+          is_tree
+          (scalar_arrives readable from (word width) is_kind width whole value (itself_alike width)
+            holds)
+      where
+        itself_alike : (any_width : Width) → eqb_Width any_width any_width ≡ true
+        itself_alike pred = refl
+        itself_alike b32 = refl
+        itself_alike b64 = refl
+    received_so readable from (word _) _ unknown tree value _ same _ =
+        subst (λ it. StandsFor it value × Meaning.AreAllowed Public code bytes window readable it)
+          (some-injective unknown tree same) (tt, tt)
+    received_so _ _ (word _) _ (struct _ _) tree _ _ never _ = absurd (none-ne-some tree never)
+    received_so readable from (block align size) type place tree value is_kind same lies =
+        arrives readable from (block align size) is_kind type 0 place tree value same lies

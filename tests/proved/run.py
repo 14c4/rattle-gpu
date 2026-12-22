@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves kernels/double and kernels/integers, and the ray tracer's pixel kernel in a program of its own, by way of
+Proves kernels/double, kernels/integers, kernels/structs and kernels/calls, and the ray tracer's pixel kernel in a program of its own, by way of
 scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
-  - rattle-ptx writes a proof for each small kernel, which tests/refinement/run.py checks. The small kernels' PTX is
+  - rattle-ptx writes a proof for each small kernel and for some functions of the pixel kernel, which tests/refinement/run.py checks. The small kernels' PTX is
     assembled and simulated, and has to give the CPU's bytes for 1,024 indices. Both have to be what golden/proved holds for the GPU
     (scripts/gpu_test.sh)
   - with a wrong body or a false clause, neither may get a verdict
@@ -42,8 +42,14 @@ SMALL = {
         "mask": ("u32", "u32", ["0xfedcba98_u32"]),
         "half": ("u64", "u64", ["0xfffffffffffffc03_u64"]),
     },
+    "structs": {"mirror": ("u64", "Size { width, height }", ["0xfffffffd_u32", "0x80000001_u32"])},
+    "calls": {"walk": ("u64", "u32", ["0xfffffffb_u32"])},
 }
 COUNT = 1024
+# Functions of the pixel kernel that get one too.
+WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
+          "into_iter": "alloc::vec::impl-IntoIterator-for-a-Vec-T::into_iter",
+          "deref": "alloc::vec::impl-DerefSlice-for-Vec-T-A::deref"}
 
 
 def dump_program(kernels):
@@ -134,14 +140,16 @@ def main():
         bad += not ok
         print(f"  {what}: " + ("ok" if ok else f"WRONG\n{more}"), flush=True)
 
-    def compile_verdict(kernel, entry, mir, proof=False):
+    def compile_verdict(kernel, entry, mir, proof=None, of=None):
         done = subprocess.run([rattle_ptx, "--kernel", kernel, "--entry", entry, "--output", f"{out}/{entry}.ptx",
-                               *(["--proof", f"{out}/{entry}.antt"] if proof else []), "--verdict", mir],
+                               *(["--proof", f"{out}/{proof}.antt"] if proof else []), *(["--proof-of", of] if of else []),
+                               "--verdict", mir],
                               capture_output=True, text=True)
         return done.returncode == 0, done.stdout + done.stderr
 
     jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"],
-            "integers": [f"integers={root}/kernels/integers"]}
+            "integers": [f"integers={root}/kernels/integers"], "structs": [f"structs={root}/kernels/structs"],
+            "calls": [f"calls={root}/kernels/calls"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -154,7 +162,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", "double", "integers"):
+    for name in ("pixel", "double", "integers", "structs", "calls"):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),
@@ -170,14 +178,19 @@ def main():
     say(f"pixel: its PTX equals {given}", right and open(f"{out}/pixel.ptx").read() == open(given).read())
 
     # A kernel that is too much for a proof is refused one, and gets its PTX all the same.
-    _, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof=True)
-    say("pixel: no proof, since it has calls", "no proof of plain_gpu::pixel_kernel" in report, report)
+    _, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof="pixel")
+    say("pixel: no proof, since it has floats", "no proof of plain_gpu::pixel_kernel" in report, report)
+
+    # Functions that it calls, and all that they call.
+    for name, path in WITHIN.items():
+        right, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof=name, of=path)
+        say(f"{name}, of the pixel kernel: rattle-ptx writes a proof", right, report)
 
     files = {}
     for crate, kernels in SMALL.items():
         dumps = on_cpu(crate, f"{out}/crates/{crate}_cpu")
         for name in kernels:
-            right, report = compile_verdict(f"{crate}::{name}", name, f"{out}/{crate}/{crate}.mir", proof=True)
+            right, report = compile_verdict(f"{crate}::{name}", name, f"{out}/{crate}/{crate}.mir", proof=name)
             say(f"{name}: rattle-ptx compiles the verdict's MIR, and writes a proof", right, report)
             if not right:
                 continue

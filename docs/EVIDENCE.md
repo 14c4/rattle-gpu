@@ -954,3 +954,134 @@ ALL 47 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E29. Proofs with structs in registers (M8)
+
+Since M3 a small struct has one register for each scalar, and the checker of E23 knew only one register for each local. Now a local
+has a tree of them, and one MIR statement may set several. `kernels/structs` is the test. `mirror` makes a struct, makes another from its
+fields, puts both in a third, copies that, and takes it apart again. rattle-ptx writes its proof as it does for the others, and
+AnTT accepts it: proven, with no axioms. Nobody wrote anything for it by hand.
+
+- **The PTX model is the same.** `Syntax`, `Text` and `Machine` haven't changed. In `Statement`, the theorem now asks
+  that the program let types nest 32 deep, from 1 before. `tests/refinement/run.py` checks that in the file of MIR.
+- **The six earlier kernels** have the same PTX, and still pass.
+- **The theorem behind the proofs** is 333 declarations, with no axioms and no holes.
+
+**Broken on purpose,** as in E23. The checker refuses all 356 changed instructions of `mirror` that change what it gives in the
+simulator, and all 522 changed bytes of its MIR. Another 76 changed instructions give the same results on the test's 12 inputs. A copy
+of a struct leaves its numbers in two places, so many of those read the same number elsewhere.
+
+At first the checker accepted 10 of the changed bytes. Each made the MIR build a struct of another type than its local's. That is undefined in
+MIR, so the theorem was still true, with nothing to prove. The checker now compares the two types and refuses.
+
+**Checking time grows about in proportion to a function's size.** For a function that makes, copies and takes apart structs again and
+again, one run each on 4 cores, with the libraries checked before:
+
+| Instructions | Locals | AnTT |
+|---|---|---|
+| 24 | 21 | 0.5 s |
+| 108 | 63 | 0.4 s |
+| 204 | 111 | 0.6 s |
+| 396 | 207 | 0.7 s |
+| 780 | 399 | 1.0 s |
+
+About 0.4 s of each is AnTT starting. These functions were generated for the measurement and aren't in the repository.
+
+**Not covered:** a struct that a function takes or gives, a load of a whole struct, enums and `u128`. The simulator gives the CPU's bytes for
+`mirror` at 1,024 indices, and ptxas accepts it. It has since run on a GPU too (E31).
+
+Rerun: `scripts/check.sh`, whose last lines have these results
+
+## E30. Proofs of functions that call each other (M8)
+
+rattle-ptx now writes a proof for a function together with all that it calls. AnTT accepts these three, with no axioms. Nobody wrote
+anything for them by hand.
+
+| Proof | Functions | What is in it |
+|---|---|---|
+| `walk`, of `kernels/calls` | 3 | a struct as an argument and as a result, a call in a function that is called, two calls of one function |
+| `is_empty`, of the pixel kernel | 2 | a slice as an argument, a `bool` result, `==`, a generic function |
+| `into_iter`, of the pixel kernel | 4 | two calls, one of a function that calls another, structs of three numbers, loads of a pointer and of a length |
+
+The last two use the text of `golden/pixel.ptx` and the MIR of the ray tracer's verdict (E19). `is_empty` was chosen first, since it and `len`, which it calls,
+have no floats, branches, frames or loads.
+
+**What is proven** is about each set as a whole: a call of any of its functions goes as MIR allows until it returns, through all the calls that it
+leads to. Nothing is assumed of the callees. `refinement/README.md` says it in full. The theorem behind the proofs is 546 declarations,
+with no axioms and no holes.
+
+**What is newly trusted.** The PTX model now has calls, `.param` variables and predicates, and how values cross a call (`Abi.antt`).
+What has to be read grew from about 470 lines to about 890. The model has room for any number of calls, one in another, and a GPU's
+stack doesn't. For the 200 random programs of `tests/refinement/model.py`, of up to three functions that call each other with numbers and structs, the model and the
+simulator agree on every register after every step, and 30 broken models are all found out.
+
+**Broken on purpose,** as in E23:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused |
+|---|---|---|---|
+| `walk` | 347 | 64 | 717 |
+| `is_empty` | 68 | 20 | 195 |
+| `into_iter` | 544 | 175 | 1,130 |
+
+These include calls of another function, with another number of arguments, and with an argument or an answer in another place. "Same results" is on the test's 12
+inputs, and nothing is said of those. Many of them change a number that nobody uses, or exchange registers that hold the same.
+
+Four changed bytes in the MIR of `into_iter` are accepted, and have to be, since they don't change what the MIR means. Three change the type of a place in
+`deref` of which only the address is taken. The fourth is another way to write a constant 0, and decodes to the same MIR.
+`tests/refinement/run.py` lists them, so that any other fails the test.
+
+**How far it goes.** Of the pixel kernel's 88 functions, 8 have a proof: those above, and the other instances of `deref` and `from_raw_parts`,
+whose proof `scripts/check.sh` checks too, but without the changed instructions. Trying each of the
+88 gives a proof for no other. Most of the rest take, give or compute floats, and four of those tried stop first at a `.local` frame. `element` gets a file but the checker says no: it
+takes a pointer's address as a number and makes a pointer of another, which the checker doesn't know.
+
+**It scales so far.** For generated chains of functions, in which each calls the one before it and another, one run each on 4 cores with the libraries
+checked before:
+
+| Functions | Instructions | AnTT |
+|---|---|---|
+| 5 | 133 | 0.5 s |
+| 10 | 288 | 0.6 s |
+| 20 | 598 | 0.6 s |
+| 40 | 1,218 | 0.6 s |
+| 80 | 2,458 | 1.0 s |
+
+About 0.4 s of each is AnTT starting. They have one type and no loads, so this says little about larger types. They aren't in the repository.
+
+**In the simulator** `walk` gives the CPU's bytes for 1,024 indices, and since then on a GPU too (E31). `golden/pixel.ptx` hasn't changed.
+
+Rerun: `scripts/check.sh`, whose last lines have these results
+
+## E31. The seventh run on a GPU: all 49 tests pass, with the two new proved kernels
+
+`scripts/gpu_test.sh` at commit `037fd9b`, on the machine of E16. The project's owner ran it. All 49 tests passed: the 47 of E28, and `mirror` (E29) and
+`walk` (E30), which are new. No other PTX in `golden/` has changed since E28. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T06:23Z
+commit  037fd9b
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  mirror, proved               PASS  0.000 s
+  walk, proved                 PASS  0.000 s
+  ray tracer 64x48             PASS  2.303 s
+  ray tracer 320x240           PASS  14.911 s
+  ray tracer 64x48, managed    PASS  2.218 s
+
+== walk, proved (exit 0)
+kernel: 1024 results of 8 bytes
+stack per thread: 16384 bytes
+PASS: all 8192 bytes equal the CPU's
+ALL 49 PASS
+```
+
+- **`walk` is the first proved kernel with calls to run on a GPU.** Its result is right for one context and 1,024 indices, so this GPU did what the PTX
+  model says of its calls there. That is a test of the model on one small program, and not of each of its rules.
+- `is_empty`, `into_iter` and the other proved functions of the pixel kernel ran only as parts of the ray tracer, whose bytes are all right.
+- The ray tracer took 14.9 s at 320×240, from 16.1 s in E28, with the same PTX. So that is how much runs differ, and no gain.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

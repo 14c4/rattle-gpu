@@ -214,8 +214,8 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of six small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
-| The proof's PTX semantics is the simulator's | random functions, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
+| The PTX of eight small kernels and of 8 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,
@@ -228,11 +228,20 @@ the arbiter.
 
 ## 8. The proofs that rattle-ptx writes
 
-`refinement/` proves upstream's `Implements` for a `.func`. Its README says what that means and what is trusted. The choices
+`refinement/` proves upstream's `Implements` for each `.func`, and joins those that call each other. Its README says what that means and what is trusted. The choices
 behind it:
 
 - **PTX is a `Processor`.** `Implements` takes the processor as a parameter, so PTX goes where upstream puts x86. A
   function's registers, parameters and result belong to its call, and `ret` gives the caller its own back.
+- **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
+  return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
+  check needs only the types of its callees' parameters.
+- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says, though no function here writes yet.
+- **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
+  has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
+  need no arithmetic on bytes.
+- **A new call's registers hold anything.** The model takes them from a window that nothing is known of, so no proof can rest on what a
+  register held before.
 - **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
   `trap` have no meaning in the model, so the proof has to rule them out.
 - **The files are tied by AnTT.** It prints the instructions and compares them with the `.ptx` file's text, and decodes
@@ -241,7 +250,12 @@ behind it:
   in how rattle-ptx picks instructions, and tactics can fail or be slow on a function that nobody has seen. The checker is a
   computation: it takes well under a second, and a yes is a proof.
 - **The checker compares expressions, not instructions.** It works out what each register holds, so moves,
-  temporaries and where constants are loaded don't matter. rattle-ptx gives it only the register of each local.
+  temporaries and where constants are loaded don't matter. rattle-ptx gives it only the registers of each local.
+- **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
+  such as a field with no size, is `unknown`, and then nothing is claimed of it.
+- **Types are computed, not described.** The checker runs upstream's own layout functions on the types that the file
+  declares. One lemma says that whatever they give there, they give in every program that has those declarations. So
+  generic and nested structs need no proof of their own.
 - **A local's value is known only through its register.** The proof never says which number a register holds, only that
   register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
 - **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR

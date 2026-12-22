@@ -1,29 +1,37 @@
 # The PTX of small kernels does what their MIR says
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
-that proves that function, for six kernels so far: `kernels/double` and the five of `kernels/integers`. Nobody writes
-anything by hand for a kernel. `scripts/check.sh` checks all of it. EVIDENCE.md, E23, has the results.
+that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
+there are proofs for eight small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs` and `kernels/calls`), and for 8 of
+the 88 functions of the pixel kernel. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29 and E30, has the results.
 
 ## What a proof says
 
-Each kernel's `theorem` has the type `Refines ptx_file mir_bytes type_bytes` (`src/Statement.antt`):
+Each `theorem` has the type `Refines ptx_file function_bytes type_bytes` (`src/Statement.antt`), for a set of functions that call only each other:
 
-1. The `.ptx` file has, character for character, the text of a list of PTX instructions.
-2. The function's bytes in the verdict's file of MIR are those of a MIR function, by upstream's own definition of the format.
-3. In every program that has this MIR function and declares these types, those instructions **implement** it.
+1. The `.ptx` file has, character for character, the text of a list of PTX functions, with other text around them.
+2. Each one's MIR is what upstream's own definition of the format makes of its bytes in the verdict's file.
+3. In every program that has this MIR and declares these types, a call of any of them goes **as the MIR allows, from its
+   start to its return, through every call that it makes**. Nothing is assumed of the functions that it calls.
 
-The third part is upstream's `Implements`, the statement that its x86 backends prove of each function. Whatever the
-arguments and the memory are, if the caller passes them as PTX does, the code never does anything undefined, reads
-only memory that the MIR lets it read, and returns to its caller with a result that the MIR allows. If the MIR faults,
+Whatever the arguments and the memory are, if the caller passes them as the ABI says, the code never does anything undefined, reads
+only memory that the MIR lets it read, and returns with a result that the MIR allows. If the MIR faults,
 as on a bad pointer or an overflow, the theorem promises nothing. The verdict rules that out.
+
+It comes in two steps. First each function by itself, by upstream's `Implements`, the statement that its x86 backends prove of each
+function: it does what its MIR says, if each function that it calls returns as MIR allows. Then upstream's `functions_compose` joins
+them, and no such assumption is left. That holds for functions that call themselves too, though none has a proof yet, since a recursion needs a
+branch to end.
 
 ## How it works
 
 `src/Checker.antt` is a small program that takes MIR and PTX and says yes or no. It runs the PTX with unknown numbers, and
-asks of each MIR statement that the code puts the right expression in the right register, and disturbs no other local.
-`src/Accepted.antt` proves, once for all functions, that a yes means `Implements`.
+asks of each MIR statement that the code puts the right expression in the right register, or one in each register of a struct, and disturbs no other local.
+`src/Accepted.antt` proves, once for all functions, that a yes means what is above. For a call, the code has to store the arguments where the callee looks for them,
+call the function that MIR calls, and take the answer from where the callee leaves it. The checker needs only the types of the callee's parameters for that.
 
-So a kernel's own file is short: the instructions as a term, the register of each MIR local, and one line that has AnTT
+So a kernel's own file is short: for each function the instructions as a term and the registers of each MIR local, and one line that has AnTT
 run the checker. rattle-ptx writes it, and doesn't have to be trusted for it. A wrong term doesn't print as the `.ptx` file,
 and with a wrong register or a wrong instruction the checker says no.
 
@@ -31,17 +39,18 @@ The checker takes any moves, constants and unused registers on the way to an exp
 rattle-ptx picks those. It wants the operation itself to be the one that it knows for that MIR. A no says that the
 checker doesn't see why the code is right, not that it is wrong.
 
-`src/Example.antt` has one call of `line` that meets everything the theorem assumes, so it isn't true for lack of
+`src/Example.antt` has a function that calls `line`, and one call of it that meets everything the theorem assumes, so it isn't true for lack of
 calls. Both sides give 43.
 
 ## What it covers
 
-Functions with one or more parameters and a result that are `u32`, `u64` or pointers, and a body of assignments and a
-`return`: moves, `u32` to `u64`, 32-bit and 64-bit loads through a pointer or of a struct's field, and `+`, `*`, `/` on
-`u64` and `%`, `>>`, `&`, `^` on `u32`. rattle-ptx refuses to write a proof for a function with any other instruction.
+Functions whose parameters and result are `u32`, `u64`, pointers or structs of those, or `bool` by itself, and a body of assignments, calls and a
+`return`: calls of functions by name, generic ones too, moves, `u32` to `u64`, loads of a 32-bit or 64-bit integer or a pointer, through a pointer or of a struct's field, `&*pointer`, and `+`, `*`, `/`, `==` on
+`u64` and `%`, `>>`, `&`, `^` on `u32`. A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
+take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: calls, branches, loops, stores, `.local` frames, floats, narrower or signed integers, and structs inside structs or with generic
-arguments.
+Not covered: branches, loops, stores, `.local` frames, floats, narrower or signed integers, `u128`, enums, a load of a whole struct, a `bool` in a struct that
+crosses a call, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
 `Checker`, `Meaning` (one arithmetic lemma, which a tactic has proved so far), and the tables of `rattle-ptx/src/proof.rs` and
@@ -49,13 +58,14 @@ arguments.
 
 ## What is trusted
 
-Read these four files, about 470 lines:
+Read these five files, about 890 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
 | `src/Text.antt` | How they are written in a file |
-| `src/Machine.antt` | **What they do.** This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions |
+| `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
+| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program (`Contains`) |
 
 Also trusted: upstream's semantics of MIR and its `Implements`; AnTT, with its native numbers and strings, here
@@ -65,12 +75,21 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 
 ## What it doesn't say
 
+- Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
+  assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other kernel. rattle-ptx is still trusted for those, the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 80 of the pixel kernel among them.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
   and a reader puts them together.
+
+## What writes and recursion will need
+
+- **Writes.** A caller already takes nothing for granted about memory once a function that it called has returned, but this: both sides' memories
+  still agree, no block has moved, and its own stack is as it was. In `src/Sound.antt` memory is part of each step (`World`), and not fixed. So a store
+  needs its instruction and its step, and what a function keeps in its frame goes where `no_slots` is now. Calls stay as they are.
+- **Recursion.** Nothing in the theorem, only branches in the checker.
 
 ## Working on it
 
@@ -85,8 +104,9 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 |---|---|
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Code.antt` | When the code runs, the registers get what the checker's expressions stand for |
-| `src/Structs.antt` | A struct of numbers lies in memory in the same way in every program that declares it |
+| `src/Types.antt` | What upstream computes of types and their layouts with the declarations of one file, it computes in every program that has those. So the checker runs upstream's own layout on the file |
 | `src/Meaning.antt` | What upstream's semantics of MIR says of each assignment that the checker takes |
-| `src/Sound.antt` | The two side by side, for a whole body |
-| `src/Accepted.antt` | The theorem: from a call's start to its return |
+| `src/Crossing.antt` | What the code stores for a call is what the ABI asks for, and what the ABI promises is what the code finds |
+| `src/Sound.antt` | The two side by side, from a call's start or a callee's return to the next call or the function's own return |
+| `src/Accepted.antt` | The theorem for one function, and then for all of them together |
 | `src/Proved.antt` | The step from the checker's yes to `Refines`, which rattle-ptx's files use |

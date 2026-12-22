@@ -1,0 +1,140 @@
+-- How values cross a call: what is in a `.param` variable, and how it holds a MIR value.
+--
+-- Trusted, with `Machine`, for the first call, which the `.entry` makes. Of the calls between functions, the
+-- proof shows both that the caller keeps to this and that the callee may rely on it.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from RattleFunction.Processor use Encoding, Setting
+from RattleIntegers.Integer use pos
+from RattleLanguage.Layout use shape_of
+from RattleLanguage.Layout.Shapes use Field
+from RattleLanguage.Options use bind, pair_up, traverse
+from RattleLanguage.Syntax use Ty, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, concrete_type, instantiate, scalar, variants_of
+from RattleLanguage.Value use
+    Callee, Value, Values, aggregate, bool, byte, int, next_value, no_values, ptr
+from RattlePtx.Syntax use Kind, Spot, Width, b32, b64, block, field, pred, whole, word
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub bits : Width → ℕ
+bits pred = 1
+bits b32 = 32
+bits b64 = 64
+
+abbrev pub bytes_in : Width → ℕ
+bytes_in pred = 1
+bytes_in b32 = 4
+bytes_in b64 = 8
+
+-- ## A `.param` variable
+
+-- The numbers that were stored in it, by their offsets. What was never stored is unknown, and so is a number that
+-- another overlaps. A load finds a number only with the width and the offset that it was stored with. A GPU would give
+-- something for the others too, but no theorem says what.
+abbrev pub Cells : Type 0
+Cells = (offset : ℕ) → Option (Width × ℕ)
+
+abbrev pub nothing : Cells
+nothing _ = none
+
+abbrev pub are_apart : (width : Width) (offset : ℕ) (other : Width) (at : ℕ) → Bool
+are_apart width offset other at =
+    leb (offset + bytes_in width) at || leb (at + bytes_in other) offset
+
+abbrev pub unless_covered :
+    (width : Width) (offset at : ℕ) → Option (Width × ℕ) → Option (Width × ℕ)
+unless_covered _ _ _ none = none
+unless_covered width offset at (some (own, number)) =
+    cond (are_apart width offset own at) (some (own, number)) none
+
+abbrev pub stored : (width : Width) (offset number : ℕ) → Cells → Cells
+stored width offset number cells at =
+    cond (eqb at offset) (some (width, number)) (unless_covered width offset at (cells at))
+
+abbrev pub offset_of : Spot → ℕ
+offset_of whole = 0
+offset_of (field offset) = offset
+
+-- ## Values
+
+-- How a number stands for a scalar. These are the only kinds that this model knows, so the theorem says nothing of a
+-- function that takes or gives another.
+abbrev pub IsWord : Encoding → Width → Value → (number : ℕ) → Type 0
+IsWord _ b32 value number =
+    (number < 2 ^ 32)
+    × ((value ≡ int u32 (pos number)) ⊎ ((b : Bool) × (value ≡ bool b) × (number ≡ cond b 1 0)))
+IsWord encoding b64 (ptr pointer) number =
+    (number < 2 ^ 64) × (number ≡ pointer.address) × encoding (byte 0 pointer.provenance) 0
+IsWord _ b64 value number = (number < 2 ^ 64) × (value ≡ int u64 (pos number))
+IsWord _ pred _ _ = ⊥
+
+abbrev pub Holds : Encoding → Width → Value → Cells → (offset : ℕ) → Type 0
+Holds encoding width value cells offset =
+    (number : ℕ) × (cells offset ≡ some (width, number)) × IsWord encoding width value number
+
+-- The scalars that a struct can have here.
+abbrev pub width_in_struct : Concrete → Option Width
+width_in_struct (scalar (Ty.int u32)) = some b32
+width_in_struct (scalar (Ty.int u64)) = some b64
+width_in_struct (scalar Ty.raw_pointer) = some b64
+width_in_struct (scalar Ty.non_null) = some b64
+width_in_struct _ = none
+
+-- A struct's fields, each with its offset and its type.
+abbrev pub only_variant : {A : Type 0} → List (List A) → Option (List A)
+only_variant [ fields ] = some fields
+only_variant _ = none
+
+abbrev pub fields_of : Declarations → Concrete → Option (List (ℕ × Concrete))
+fields_of declarations type =
+    bind (bind (shape_of declarations type) λ shape. only_variant shape.variants) λ places.
+      bind (bind (variants_of declarations type) only_variant)
+        λ types. some (pair_up (λ (it : Field) own. (it.offset, own)) places types)
+
+mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
+  -- A struct's scalars are where they would be in memory.
+  abbrev mutual
+    pub Lies : Concrete → Value → (offset : ℕ) → Type 0
+    Lies type (aggregate _ variant values) offset = elim (fields_of declarations type) [
+      | some fields ↦ (variant ≡ 0) × AllLie fields values offset
+      | none ↦ ⊥
+    ]
+    Lies type value offset = elim (width_in_struct type) [
+      | some width ↦ Holds encoding width value cells offset
+      | none ↦ ⊥
+    ]
+
+    pub AllLie : List (ℕ × Concrete) → Values → (offset : ℕ) → Type 0
+    AllLie [] no_values _ = Unit
+    AllLie ((more, type) ∷ fields) (next_value value values) offset =
+        Lies type value (offset + more) × AllLie fields values offset
+    AllLie _ _ _ = ⊥
+
+  abbrev pub Represents : Kind → Concrete → Value → Type 0
+  Represents (word width) _ value = Holds encoding width value cells 0
+  Represents (block _ _) type value = Lies type value 0
+
+abbrev pub AreRepresented :
+    Encoding → Declarations → List Kind → List Concrete → List Value → (cells : ℕ → Cells) → Type 0
+AreRepresented _ _ [] [] [] _ = Unit
+AreRepresented encoding declarations (kind ∷ kinds) (type ∷ types) (value ∷ values) cells =
+    Represents encoding declarations (cells 0) kind type value
+    × AreRepresented encoding declarations kinds types values λ i. cells (Prim.Native.Nat.suc i)
+AreRepresented _ _ _ _ _ _ = ⊥
+
+-- The program's declarations, for the target that `Statement` asks of it.
+abbrev pub declarations_in : Setting → Declarations
+declarations_in setting = record setting.program.declarations { target = x86_64 }
+
+-- The types of a function's parameters, for these generic arguments.
+abbrev pub parameter_types : Setting → Callee → Option (List Concrete)
+parameter_types setting callee = bind (setting.program.functions callee.id) λ f.
+    bind (instantiate (declarations_in setting) f.generics callee.generic_args)
+      λ environment. traverse (concrete_type x86_64 environment) f.parameters

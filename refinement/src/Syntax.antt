@@ -1,18 +1,20 @@
--- The PTX that rattle-ptx writes for the kernels proved so far, and nothing more. Trusted, as `Machine` is.
+-- The PTX that rattle-ptx writes for the functions proved so far, and nothing more. Trusted, as `Machine` is.
 
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from std.List use List
 
--- A register or a parameter holds 32 or 64 bits.
+-- A register has one bit, 32 or 64. `pred` is PTX's name for the first kind.
 pub data Width : Type 0 where
-  b32 b64 : Width
+  pred b32 b64 : Width
 
--- An instruction with two sources. Its type gives the width of all three registers.
+-- An instruction with two sources.
 pub data Operation : Type 0 where
   add_u64 mul_lo_u64 div_u64 : Operation
   rem_u32 shr_u32 and_b32 xor_b32 : Operation
+  eq_u64 : Operation  -- a comparison, which writes a predicate
 
+-- The width of its sources.
 abbrev pub width_of : Operation → Width
 width_of add_u64 = b64
 width_of mul_lo_u64 = b64
@@ -21,23 +23,57 @@ width_of rem_u32 = b32
 width_of shr_u32 = b32
 width_of and_b32 = b32
 width_of xor_b32 = b32
+width_of eq_u64 = b64
+
+-- The width of what it gives.
+abbrev pub result_of : Operation → Width
+result_of eq_u64 = pred
+result_of o = width_of o
+
+-- How a `.param` variable is declared: one number, or an array of bytes for a struct.
+pub data Kind : Type 0 where
+  word : Width → Kind
+  block : (align size : ℕ) → Kind
+
+-- A `.param` variable that a function reads: its own parameter, or the answer of a function that it calls.
+pub data Incoming : Type 0 where
+  parameter : ℕ → Incoming
+  answer : Incoming
+
+-- One that it writes: an argument for a function that it calls, or its own result.
+pub data Outgoing : Type 0 where
+  argument : ℕ → Outgoing
+  retval : Outgoing
+
+-- What is read or written of such a variable: all of it, or a number at an offset in it.
+pub data Spot : Type 0 where
+  whole : Spot
+  field : (offset : ℕ) → Spot
 
 -- A register is given by its width and its number: `%r3` has 32 bits and `%rd3` 64, and they are two
--- registers. The destination comes first, as in PTX.
+-- registers. The destination comes first, as in PTX, but for `st_param`.
 pub data Instruction : Type 0 where
-  ld_param : Width → (to parameter : ℕ) → Instruction
+  ld_param : Width → (to : ℕ) → Incoming → Spot → Instruction
   ld : Width → (to address offset : ℕ) → Instruction  -- from the memory at `%rd` and a constant
   cvt_u64_u32 : (to from : ℕ) → Instruction  -- `%rd` from `%r`
   mov : Width → (to from : ℕ) → Instruction
   mov_constant : Width → (to number : ℕ) → Instruction
   binary : Operation → (to left right : ℕ) → Instruction
-  st_param : Width → (from : ℕ) → Instruction  -- into `retval`
+  add_constant : (to from number : ℕ) → Instruction  -- of 64 bits
+  selp_1_0 : (to from : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
+  st_param : Width → (from : ℕ) → Outgoing → Spot → Instruction
+  -- A call has a scope of its own, with a variable for each argument and one for the answer.
+  begin_call end_call : Instruction
+  declare_argument : ℕ → Kind → Instruction
+  declare_answer : Kind → Instruction
+  call : (name : String) (argument_count : ℕ) → Instruction
   ret trap : Instruction
 
 pub record Function : Type 0 where
   pub name : String
-  pub result : Width
-  pub parameters : List Width
-  pub r_count : ℕ  -- how many `%r` it declares
+  pub result : Kind
+  pub parameters : List Kind
+  pub p_count : ℕ  -- how many `%p` it declares
+  pub r_count : ℕ  -- how many `%r`
   pub rd_count : ℕ  -- how many `%rd`
   pub body : List Instruction

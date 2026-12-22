@@ -4,9 +4,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from Prim.Native.String use String, ◌++◌
 from RattlePtx.Syntax use
-    Function, Instruction, Operation, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32,
-    div_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, trap,
-    width_of, xor_b32
+    Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot, Width, add_constant, add_u64,
+    and_b32, answer, argument, b32, b64, begin_call, binary, block, call, cvt_u64_u32,
+    declare_answer, declare_argument, div_u64, end_call, eq_u64, field, ld, ld_param, mov,
+    mov_constant, mul_lo_u64, parameter, pred, rem_u32, result_of, ret, retval, selp_1_0, shr_u32,
+    st_param, trap, whole, width_of, word, xor_b32
 from native.Bool use ltb
 from native.List use get_or
 from std.Bool use cond
@@ -32,15 +34,18 @@ hexadecimal (suc size) n =
         (n % 16) "?"
 
 abbrev pub width : Width → String
+width pred = "pred"
 width b32 = "b32"
 width b64 = "b64"
 
 abbrev pub register : Width → ℕ → String
+register pred n = "%p" ++ number n
 register b32 n = "%r" ++ number n
 register b64 n = "%rd" ++ number n
 
 -- A constant has all of its register's digits.
 abbrev pub constant : Width → ℕ → String
+constant pred _ = "?"
 constant b32 n = "0x" ++ hexadecimal 8 n
 constant b64 n = "0x" ++ hexadecimal 16 n
 
@@ -56,51 +61,104 @@ operation rem_u32 = "rem.u32"
 operation shr_u32 = "shr.u32"
 operation and_b32 = "and.b32"
 operation xor_b32 = "xor.b32"
+operation eq_u64 = "setp.eq.u64"
+
+-- A `.param` variable, its kind and a part of it. rattle-ptx writes `.b64` for one that is a number, and `.u64` for a
+-- number in a struct.
+abbrev pub declared : Kind → (name : String) → String
+declared (word w) name = ".param ." ++ width w ++ " " ++ name
+declared (block align size) name =
+    ".param .align " ++ number align ++ " .b8 " ++ name ++ "[" ++ number size ++ "]"
+
+abbrev pub incoming : Incoming → String
+incoming (parameter n) = "p" ++ number n
+incoming answer = "r"
+
+abbrev pub outgoing : Outgoing → String
+outgoing (argument n) = "a" ++ number n
+outgoing retval = "retval"
+
+abbrev pub suffix : Width → Spot → String
+suffix w whole = width w
+suffix b32 (field _) = "u32"
+suffix b64 (field _) = "u64"
+suffix pred (field _) = "?"
+
+abbrev pub part : (name : String) → Spot → String
+part name whole = "[" ++ name ++ "]"
+part name (field zero) = "[" ++ name ++ "]"
+part name (field (suc before)) = "[" ++ name ++ "+" ++ number (suc before) ++ "]"
+
+-- a0, a1, a2
+abbrev pub arguments : (first count : ℕ) → String
+arguments _ zero = ""
+arguments n (suc zero) = outgoing (argument n)
+arguments n (suc (suc more)) = outgoing (argument n) ++ ", " ++ arguments (n + 1) (suc more)
 
 abbrev pub instruction : Instruction → String
-instruction (ld_param w to parameter) =
-    "ld.param." ++ width w ++ " " ++ register w to ++ ", [p" ++ number parameter ++ "]"
-instruction (ld b32 to address offset) =
-    "ld.u32 " ++ register b32 to ++ ", " ++ place address offset
-instruction (ld b64 to address offset) =
-    "ld.u64 " ++ register b64 to ++ ", " ++ place address offset
-instruction (cvt_u64_u32 to from) = "cvt.u64.u32 " ++ register b64 to ++ ", " ++ register b32 from
-instruction (mov w to from) = "mov." ++ width w ++ " " ++ register w to ++ ", " ++ register w from
+instruction (ld_param w to from spot) =
+    "ld.param." ++ suffix w spot ++ " " ++ register w to ++ ", " ++ part (incoming from) spot ++ ";"
+instruction (ld w to address offset) =
+    "ld." ++ suffix w (field 0) ++ " " ++ register w to ++ ", " ++ place address offset ++ ";"
+instruction (cvt_u64_u32 to from) =
+    "cvt.u64.u32 " ++ register b64 to ++ ", " ++ register b32 from ++ ";"
+instruction (mov w to from) =
+    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ register w from ++ ";"
 instruction (mov_constant w to n) =
-    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ constant w n
+    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ constant w n ++ ";"
 instruction (binary o to left right) =
     let w = width_of o in
-    operation o ++ " " ++ register w to ++ ", " ++ register w left ++ ", " ++ register w right
-instruction (st_param w from) = "st.param." ++ width w ++ " [retval], " ++ register w from
-instruction ret = "ret"
-instruction trap = "trap"
+    operation o
+    ++ " "
+    ++ register (result_of o) to
+    ++ ", "
+    ++ register w left
+    ++ ", "
+    ++ register w right
+    ++ ";"
+instruction (add_constant to from n) =
+    "add.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ", " ++ number n ++ ";"
+instruction (selp_1_0 to from) =
+    "selp.b32 " ++ register b32 to ++ ", 1, 0, " ++ register pred from ++ ";"
+instruction (st_param w from to spot) =
+    "st.param." ++ suffix w spot ++ " " ++ part (outgoing to) spot ++ ", " ++ register w from ++ ";"
+instruction begin_call = "{"
+instruction end_call = "}"
+instruction (declare_argument n kind) = declared kind (outgoing (argument n)) ++ ";"
+instruction (declare_answer kind) = declared kind (incoming answer) ++ ";"
+instruction (call name count) =
+    "call (" ++ incoming answer ++ "), " ++ name ++ ", (" ++ arguments 0 count ++ ");"
+instruction ret = "ret;"
+instruction trap = "trap;"
 
 abbrev pub instructions : List Instruction → String
 instructions [] = ""
-instructions (first ∷ rest) = "    " ++ instruction first ++ ";\n" ++ instructions rest
+instructions (first ∷ rest) = "    " ++ instruction first ++ "\n" ++ instructions rest
 
-abbrev pub parameters : (first : ℕ) → List Width → String
+abbrev pub parameters : (first : ℕ) → List Kind → String
 parameters _ [] = ""
-parameters n [ last ] = ".param ." ++ width last ++ " p" ++ number n
+parameters n [ last ] = declared last (incoming (parameter n))
 parameters n (one ∷ another ∷ rest) =
-    ".param ." ++ width one ++ " p" ++ number n ++ ", " ++ parameters (n + 1) (another ∷ rest)
+    declared one (incoming (parameter n)) ++ ", " ++ parameters (n + 1) (another ∷ rest)
 
 -- A function doesn't declare registers of a width that it has none of.
 abbrev pub registers : Width → (count : ℕ) → String
 registers _ zero = ""
+registers pred (suc before) = "    .reg .pred %p<" ++ number (suc before) ++ ">;\n"
 registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n"
 registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
 
 abbrev pub function : Function → String
 function f =
-    ".func (.param ."
-    ++ width f.result
-    ++ " retval) "
+    ".func ("
+    ++ declared f.result (outgoing retval)
+    ++ ") "
     ++ f.name
     ++ "("
     ++ parameters 0 f.parameters
     ++ ")\n{\n"
     ++ registers b32 f.r_count
     ++ registers b64 f.rd_count
+    ++ registers pred f.p_count
     ++ instructions f.body
     ++ "}\n"
