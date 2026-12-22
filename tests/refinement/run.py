@@ -221,11 +221,12 @@ class Function:
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
         self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
+        self.frame = int(re.search(r"^    frame = (\d+);", text, re.M)[1])
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
         self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"\((an_integer \w+|a_\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
-        return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms)
+        return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms, self.frame)
 
     def end(self):
         return self.terms.index("ret")

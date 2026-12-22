@@ -48,6 +48,7 @@ for _item, _suffix in ITEMS.items():
     add(f"ld_param {_term} # answer (field #)", f"ld.param.{_suffix} {_register}{{0}}, [r{{1:+}}];", f"{_kind.upper()} f{_kind}")
     add(f"st_param {_term} # retval (field #)", f"st.param.{_suffix} [retval{{1:+}}], {_register}{{0}};", f"{_kind} f{_kind}")
     add(f"st_param {_term} # (argument #) (field #)", f"st.param.{_suffix} [a{{1}}{{2:+}}], {_register}{{0}};", f"{_kind} n f{_kind}")
+    add(f"st {_term} # # #", f"st.{_suffix} [%rd{{1}}{{2:+}}], {_register}{{0}};", f"{_kind} a o")
     add(f"ld {_term} # # #", f"ld.{_suffix} {_register}{{0}}, [%rd{{1}}{{2:+}}];", f"{_kind.upper()} a o")
 
 COMPUTED = [name for name in TYPES if bits_of(name) >= 32]
@@ -104,6 +105,8 @@ INSTRUCTIONS.update({
     "mov_b64_f64 # #": ("mov.b64 %rd{0}, %fd{1};", "D w"),
     "mov_f64_b64 # #": ("mov.b64 %fd{0}, %rd{1};", "W d"),
     "address_of_global # #": ("mov.u64 %rd{0}, {1};", "D t"),
+    "address_of_frame #": ("mov.u64 %rd{0}, __frame;", "D"),
+    "local_to_generic # #": ("cvta.local.u64 %rd{0}, %rd{1};", "D d"),
     "global_to_generic # #": ("cvta.global.u64 %rd{0}, %rd{1};", "D d"),
     "mad_lo_u64 # # # #": ("mad.lo.u64 %rd{0}, %rd{1}, {2}, %rd{3};", "D d c64 d"),
     "mad_lo_u64_of # # # #": ("mad.lo.u64 %rd{0}, %rd{1}, %rd{2}, %rd{3};", "D d d d"),
@@ -186,10 +189,10 @@ def size_of(kind):
     return int(words[1][1:]) // 8 if words[0] == "word" else int(words[2])
 
 
-def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms):
+def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms, frame=0):
     """As rattle-ptx writes a function."""
     given = ", ".join(declared(kind, f"p{i}") for i, kind in enumerate(parameters))
     counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
     registers = "".join(f"    .reg .{kind}<{count}>;\n" for kind, count in counts if count)
     body = "".join(("" if term.startswith("label ") else "    ") + f"{written_as(term)}\n" for term in terms)
-    return f".func ({declared(result, 'retval')}) {name}({given})\n{{\n{registers}{body}}}\n"
+    return f".func ({declared(result, 'retval')}) {name}({given})\n{{\n{f"    .local .align 16 .b8 __frame[{frame}];{chr(10)}" if frame else ""}{registers}{body}}}\n"

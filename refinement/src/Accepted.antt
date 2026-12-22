@@ -15,7 +15,6 @@ from RattleFunction.Operations use HasFaulted, resumed
 from RattleFunction.Processor use Setting, function, program_in
 from RattleFunction.Proofs.Blocks use by_test
 from RattleFunction.Proofs.Compose use WholeSimulation, functions_compose, reaches_then
-from RattleFunction.Proofs.Frame use frame_at_start
 from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_step, faults
 from RattleInstances.Program use enter, or_instance
 from RattleInstances.Thread use reserves
@@ -34,6 +33,7 @@ use RattlePtx.Checker
 from RattlePtx.Checker use Places, accept_all, accepts, environment_of
 from RattlePtx.Code use both
 from RattlePtx.Machine use Globals, ptx
+from RattlePtx.Room use frame_at_start
 use RattlePtx.Sound
 from RattlePtx.Statement use Contains, Part, Table, callee_of, declaring, depth, file_of
 from RattlePtx.Syntax use Function
@@ -163,10 +163,11 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (λ type. is_some (type_layout (Checker.context types environment) type))
             (part.mir.result ∷ local_types part.mir)
           ≡ true)
-      × (Checker.enters types tables parts part places 0 part.code.parameters parameters
-            (λ instructions.
-              Checker.always_returns (
-                Checker.runs types tables parts part places environment part.mir.body instructions))
+      × (Checker.begins_frame types tables parts part places
+            (Checker.enters types tables parts part places 0 part.code.parameters parameters
+              λ instructions. Checker.always_returns (
+                Checker.runs types tables parts part places environment [] part.mir.body
+                  instructions))
             part.code.body
           ≡ true)
   tests =
@@ -319,8 +320,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               setting start
               (IsExit (ptx globals (file_of parts)) setting site start)
       runs_whole is_result does_run =
-          let (f, found_types, is_f, at_first, are_types, represented, (caller, windows,
-              has_caller)) =
+          let (f, found_types, is_f, at_first, are_types, represented,
+              (caller, windows, has_caller), _, _, _) =
             is_entry.is_call.passes in
           let starts_here : start.cpu.registers.now.own ≡ index =
             let address =
@@ -402,20 +403,49 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (λ own_tree. Goes (
                   at_top site start is_entry is_callee Stops (resumed own_tree site.callers) steps))
                 does_run
-                (Sound.enters_so types tables parts setting contains index part is_part places
+                (Sound.begins_so types tables parts setting contains index part is_part places
                   environment site start starts_here is_entry caller windows has_caller
-                  result_found.0 is_result result_found.1 part.code.parameters parameters
-                  site.arguments 0 part.code.body
+                  result_found.0 is_result result_found.1
+                  (from_locals part.mir part.generic_args types given contains.has_types
+                    contains.has_depth environment is_environment tests.0 tests.1 result_found.0
+                    result_found.1 (get_elem? site.arguments))
+                  (Checker.enters types tables parts part places 0 part.code.parameters parameters
+                    λ instructions. Checker.always_returns (
+                      Checker.runs types tables parts part places environment [] part.mir.body
+                        instructions))
+                  part.code.body
                   (record {
                     memory = start.memory;
                     bytes = start.cpu.bytes;
                     frame = frame_at_start is_entry.is_call.in_sync;
+                    distinct = tt;
                     well_formed = valid.0;
                   })
                   start.touched steps start.instructions start.cpu.registers.now tests.2
-                  (λ n. ap (get_elem? part.code.parameters) omega)
-                  (λ n. ap (get_elem? site.arguments) omega) from_zero (λ _ _ never _. absurd omega)
-                  (starts_here, ap (λ pc. drop pc part.code.body) at_first)) in
+                  (ap (λ own. (own, start.cpu.registers.now.frame)) starts_here,
+                    ap (λ pc. drop pc part.code.body) at_first)
+                  λ later after last passes_rest same_parameters framed stands.
+                    Sound.enters_so types tables parts setting contains index part is_part places
+                      environment site start starts_here is_entry caller windows has_caller
+                      result_found.0 is_result result_found.1 part.code.parameters parameters
+                      site.arguments 0 after
+                      (record {
+                        memory = start.memory;
+                        bytes = start.cpu.bytes;
+                        frame = frame_at_start is_entry.is_call.in_sync;
+                        distinct = tt;
+                        well_formed = valid.0;
+                      })
+                      start.touched steps last later passes_rest
+                      (λ n. ap (get_elem? part.code.parameters) omega)
+                      (λ n. ap (get_elem? site.arguments) omega)
+                      (subst⁻¹
+                        (λ (cells : ℕ → Cells).
+                          AreRepresented (Encodes (λ _. Unit) start.memory)
+                            (declarations_in setting) part.code.parameters parameters site.arguments
+                            λ n. cells (0 + n))
+                        same_parameters from_zero)
+                      (λ _ _ never _. absurd omega) framed stands) in
           record {
             Invariant = λ now. (start ≡ now) ⊎ Resumes now;
             at_start = inl refl;

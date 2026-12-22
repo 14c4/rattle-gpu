@@ -125,6 +125,9 @@ pub data Spot : Type 0 where
 pub data Instruction : Type 0 where
   ld_param : Item → (to : ℕ) → Incoming → Spot → Instruction
   ld : Item → (to address offset : ℕ) → Instruction  -- from the memory at `%rd` and a constant
+  st : Item → (from address offset : ℕ) → Instruction  -- to the memory at `%rd` and a constant
+  address_of_frame : (to : ℕ) → Instruction  -- where the function's `.local` variable `__frame` is, into `%rd`
+  local_to_generic : (to from : ℕ) → Instruction  -- such an address as one that `ld` and `st` take
   mov : Width → (to from : ℕ) → Instruction
   mov_constant : Width → (to : ℕ) → Literal → Instruction
   binary : Operation → (to left right : ℕ) → Instruction
@@ -162,6 +165,7 @@ pub record Function : Type 0 where
   pub name : String
   pub result : Kind
   pub parameters : List Kind
+  pub frame : ℕ  -- how many bytes its `.local` variable `__frame` has, or 0 if there is none
   pub p_count : ℕ  -- how many `%p` it declares
   pub rs_count : ℕ  -- how many `%rs`
   pub r_count : ℕ  -- how many `%r`

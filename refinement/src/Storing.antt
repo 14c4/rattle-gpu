@@ -1,0 +1,440 @@
+-- A store of MIR writes all of a value at once, and the code writes one number after another. What that leaves in memory is the same.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes, IsPublic
+from RattleFunction.Proofs.Blocks use by_test
+use RattleIeee.Bits
+from RattleIeee.Bits use nan_bits
+from RattleIeee.Float use binary64, canonical_nan
+from RattleLanguage.Bytes use Bytes, digits, in_range, range
+from RattleLanguage.Floats use is_pattern, some_nan
+from RattleLanguage.Layout use Layout, layout_of, scalar_layout
+from RattleLanguage.Layout.Scalars use
+    bool_layout, float_layout, int_layout, maybe_nan_layout, pointer_layout
+from RattleLanguage.Options use only_if
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use Ty, TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, scalar
+use RattleLanguage.Value
+from RattleLanguage.Value use Provenance, Value, byte, has_nan, no_provenance
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use
+    IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits_in, bytes_in,
+    fields_of, is_halved, item_of, offset_of, scalar_of, unsigned
+use RattlePtx.Checker
+from RattlePtx.Checker use
+    Expression, Leaf, Put, Sized, Tree, Trees, all_apart, all_leaves_of, leaf_of, leaves_of,
+    next_tree, no_trees, puts_at
+use RattlePtx.Code
+from RattlePtx.Code use both
+from RattlePtx.Machine use Globals, Window, number_at, with_number
+use RattlePtx.Meaning
+from RattlePtx.Meaning use Stands
+from RattlePtx.Statement use declaring, depth
+from RattlePtx.Syntax use Function, block
+from native.Bool use eqb, leb
+from native.Nat use
+    div-div-eq-div-mul, dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, pow-succ'
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## The bytes of one number
+
+digit_so : (i n : ℕ) (provenance : Provenance)
+    → digits n provenance i ≡ byte (n / 256 ^ i % 256) provenance
+digit_so zero n provenance = ap (λ m. byte (m % 256) provenance) grind
+digit_so (suc i) n provenance =
+    digit_so i (n / 256) provenance
+    ∙ ap (λ m. byte (m % 256) provenance)
+        (div-div-eq-div-mul n 256 (256 ^ i) ∙ ap (λ m. n / m) (sym (pow-succ' 256 i)))
+
+mod _ (memory : Memory) where
+  abbrev Shown : Provenance → Type 0
+  Shown = IsPublic (λ _. Unit) memory
+
+  shows_digits : (n size : ℕ) (provenance : Provenance) (new : Bytes) (place : ℕ) (bytes : ℕ → ℕ)
+      → digits n provenance ≡ new
+      → Shown provenance
+      → ((i : ℕ) → i < size → bytes (place + i) ≡ n / 256 ^ i % 256)
+      → (i : ℕ) → i < size
+      → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+  shows_digits n size provenance new place bytes same public there i less =
+      subst (λ it. Encodes (λ _. Unit) memory it (bytes (place + i)))
+        (sym (digit_so i n provenance) ∙ λ j. same j i) (there i less, public)
+
+  -- A number that memory has, byte for byte, stands for the bytes that MIR stores for a scalar with that number.
+  pub scalar_encodes :
+      (own : Scalar) (type : Concrete) (value : Value) (n nans : ℕ) (layout : Layout) (new : Bytes)
+      (place : ℕ) (bytes : ℕ → ℕ)
+      → scalar_of type ≡ some own
+      → elim type as (λ _. Option Layout) [ scalar ty ↦ scalar_layout x86_64 ty | _ ↦ none ]
+        ≡ some layout
+      → IsScalar Shown own (bits_in (item_of own)) value n
+      → n < 2 ^ bits_in (item_of own)
+      → (has_nan value ≡ true → nans % 2 ^ 64 ≡ n)
+      → ((i : ℕ) → i < bytes_in (item_of own) → bytes (place + i) ≡ n / 256 ^ i % 256)
+      → layout.encode nans value ≡ some new
+      → (i : ℕ) → i < bytes_in (item_of own)
+      → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+  scalar_encodes own (scalar (Ty.int kind)) value n nans layout new place bytes is_own is_layout
+        is_value small good there is_new =
+      let (_, same_own) = only_if_found (leb (Value.width kind) 64) (an_integer kind) is_own in
+      by_kind same_own
+        (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+        (subst⁻¹ (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          same_own there)
+    where
+      by_kind :
+          an_integer kind ≡ own
+          → IsScalar Shown (an_integer kind) (Value.width kind) value n
+          → ((i : ℕ) → i < Value.width kind / 8 → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of own)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_kind same_own (m, is_m, _, n_is) there' i less =
+          let encoded =
+            subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new)
+              (some-injective _ layout is_layout) is_new in
+          let (_, same_digits) =
+            only_if_found _ _
+              (subst (λ it. (int_layout x86_64 kind).encode nans it ≡ some new) is_m encoded) in
+          shows_digits n (Value.width kind / 8) no_provenance new place bytes
+            (ap (λ it. digits it no_provenance) n_is ∙ same_digits) tt there' i
+            (subst⁻¹ (λ it. i < bytes_in (item_of it)) same_own less)
+  scalar_encodes own (scalar Ty.bool) value n nans layout new place bytes is_own is_layout is_value
+        small good there is_new =
+      let same_own = some-injective a_bool own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_bool (bits_in (item_of a_bool)) value n
+          → (bool_layout x86_64).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_bool) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_bool)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value (b, is_b, n_is) encoded there' =
+          shows_digits n 1 no_provenance new place bytes
+            (ap (λ it. digits it no_provenance) n_is
+              ∙ some-injective _ new
+                  (subst (λ it. (bool_layout x86_64).encode nans it ≡ some new) is_b encoded))
+            tt there'
+  scalar_encodes own (scalar Ty.raw_pointer) value n nans layout new place bytes is_own is_layout
+        is_value small good there is_new =
+      let same_own = some-injective a_pointer own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_pointer (bits_in (item_of a_pointer)) value n
+          → (pointer_layout x86_64 0).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_pointer) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_pointer)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value (pointer, is_pointer, n_is, public) encoded there' =
+          let (_, same_digits) = only_if_found _ _ (
+            subst (λ it. (pointer_layout x86_64 0).encode nans it ≡ some new) is_pointer encoded) in
+          shows_digits n 8 pointer.provenance new place bytes
+            (ap (λ it. digits it pointer.provenance) n_is ∙ same_digits) public there'
+  scalar_encodes own (scalar Ty.non_null) value n nans layout new place bytes is_own is_layout
+        is_value small good there is_new =
+      let same_own = some-injective a_pointer own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_pointer (bits_in (item_of a_pointer)) value n
+          → (pointer_layout x86_64 1).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_pointer) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_pointer)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value (pointer, is_pointer, n_is, public) encoded there' =
+          let (_, same_digits) = only_if_found _ _ (
+            subst (λ it. (pointer_layout x86_64 1).encode nans it ≡ some new) is_pointer encoded) in
+          shows_digits n 8 pointer.provenance new place bytes
+            (ap (λ it. digits it pointer.provenance) n_is ∙ same_digits) public there'
+  scalar_encodes own (scalar (Ty.float binary64)) value n nans layout new place bytes is_own
+        is_layout is_value small good there is_new =
+      let same_own = some-injective a_float own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_float (bits_in (item_of a_float)) value n
+          → (float_layout x86_64 binary64).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_float) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_float)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value is_float encoded there' =
+          let (_, same_digits) = only_if_found _ _ (
+            subst (λ it. (float_layout x86_64 binary64).encode nans it ≡ some new) is_float
+              encoded) in
+          shows_digits n 8 no_provenance new place bytes same_digits tt there'
+  scalar_encodes own (scalar (Ty.maybe_nan binary64)) value n nans layout new place bytes is_own
+        is_layout is_value small good there is_new =
+      let same_own = some-injective a_maybe_nan own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_maybe_nan (bits_in (item_of a_maybe_nan)) value n
+          → (maybe_nan_layout x86_64 binary64).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_maybe_nan) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_maybe_nan)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value is_float encoded there' =
+          by_test (nan_bits binary64 n)
+            (λ a_nan.
+              -- MIR took the bits of its NaN from what the code has stored.
+              let is_none : value ≡ Value.maybe_nan binary64 none = is_float ∙ rw a_nan refl in
+              let chosen : some_nan binary64 nans ≡ n =
+                let same_bits : nans % 256 ^ 8 ≡ n = good (ap has_nan is_none) in
+                ap
+                  (λ bits. cond (nan_bits binary64 bits) bits (Bits.to_bits binary64 canonical_nan))
+                  same_bits
+                ∙ rw a_nan refl in
+              let (_, same_digits) = only_if_found _ _ (
+                subst (λ it. (maybe_nan_layout x86_64 binary64).encode nans it ≡ some new) is_none
+                  encoded) in
+              shows_digits n 8 no_provenance new place bytes
+                (ap (λ it. digits it no_provenance) (sym chosen) ∙ same_digits) tt there')
+            λ no_nan.
+              let is_some : value ≡ Value.maybe_nan binary64 (some n) = is_float ∙ rw no_nan refl in
+              let (_, same_digits) =
+                only_if_found (is_pattern binary64 n) (digits n no_provenance) (
+                  sym (rw no_nan refl)
+                  ∙ subst (λ it. (maybe_nan_layout x86_64 binary64).encode nans it ≡ some new)
+                      is_some encoded) in
+              shows_digits n 8 no_provenance new place bytes same_digits tt there'
+  scalar_encodes own _ _ _ _ _ _ _ _ never _ _ _ _ _ _ = absurd (none-ne-some own never)
+
+mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Globals)
+    (code : Function) (bytes : ℕ → ℕ) (window : Window) where
+  abbrev number_of : Expression → ℕ
+  number_of = Code.evaluate globals code bytes window
+
+  abbrev Public : Provenance → Type 0
+  Public = IsPublic (λ _. Unit) memory
+
+  abbrev filled : List Put → (ℕ → ℕ) → ℕ → ℕ
+  filled = Code.filled_from globals code bytes window
+
+  -- Each number is inside of what MIR stores, at a multiple of its size.
+  abbrev Inside : (align size : ℕ) → List Leaf → Type 0
+  Inside _ _ [] = Unit
+  Inside align size ((item, spot, _) ∷ rest) =
+      (align % bytes_in item ≡ 0)
+      × (offset_of spot % bytes_in item ≡ 0)
+      × (offset_of spot + bytes_in item ≤ size)
+      × Inside align size rest
+
+  -- The code may store them, and changes nothing else.
+  pub stays_inside :
+      (leaves : List Leaf) (align size : ℕ) (address : Expression) (offset place : ℕ)
+      (writable : ℕ → Bool) (before : ℕ → ℕ)
+      → Inside align size leaves
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + size < 2 ^ 64
+      → place % align ≡ 0
+      → ((i : ℕ) → i < size → writable (place + i) ≡ true)
+      → Code.AreOpen_for globals code bytes window writable (puts_at address offset leaves)
+        × ((at : ℕ)
+            → in_range (range place size) at ≡ false
+            → filled (puts_at address offset leaves) before at ≡ before at)
+  stays_inside [] _ _ _ _ _ _ _ _ _ _ _ _ = (tt, λ _ _. refl)
+  stays_inside ((item, spot, it) ∷ rest) align size address offset place writable before
+        (divides, aligned, fits, others) is_place small place_aligned may =
+      let at_spot = (number_of address + (offset + offset_of spot)) % 2 ^ 64 in
+      let there : at_spot ≡ place + offset_of spot = omega (is_place, small, fits) in
+      let (open_too, same) =
+        stays_inside rest align size address offset place writable
+          (with_number (bytes_in item) at_spot (number_of it) before) others is_place small
+          place_aligned may in
+      ((ap (λ at. at % bytes_in item) there
+            ∙ mod-eq-zero_of_dvd (bytes_in item) (
+                dvd-add (bytes_in item)
+                  (dvd_trans (bytes_in item) (dvd_of_mod-eq-zero (bytes_in item) divides)
+                    (dvd_of_mod-eq-zero align place_aligned))
+                  (dvd_of_mod-eq-zero (bytes_in item) aligned)),
+          λ i less.
+            let same_at : at_spot + i ≡ place + (offset_of spot + i) = omega there in
+            ap writable same_at ∙ may (offset_of spot + i) (omega (less, fits)),
+          open_too),
+        λ at outside. same at outside ∙ untouched at_spot there at outside)
+    where
+      untouched : (at_spot : ℕ)
+          → at_spot ≡ place + offset_of spot
+          → (at : ℕ) → in_range (range place size) at ≡ false
+          → with_number (bytes_in item) at_spot (number_of it) before at ≡ before at
+      untouched at_spot there at outside =
+          let misses : in_range (range at_spot (bytes_in item)) at ≡ false =
+            grind_qf only (there, outside, fits) in
+          rw misses refl
+
+  -- What the code has written stands for MIR's bytes. A NaN with no bits has those that the code stored.
+  pub encodes_so :
+      (given : Declarations)
+      (knows_types : (id : TypeId) (definition : TypeDefinition)
+        → types id ≡ some definition
+        → given.types id ≡ some definition)
+      (is_deeper : depth ≤ given.limits.max_type_depth) (type : Concrete) (layout : Layout)
+      (tree : Tree Sized) (value : Value) (leaves : List Leaf) (address : Expression)
+      (offset place nans : ℕ) (new : Bytes)
+      → layout_of (declaring types) type ≡ some layout
+      → leaves_of types (block layout.align layout.size) type 0 tree ≡ some leaves
+      → all_apart leaves ≡ true
+      → Stands (Meaning.stands_for Public globals code bytes window) tree value
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + layout.size < 2 ^ 64
+      → (has_nan value ≡ true
+          → nans ≡ number_at layout.size (filled (puts_at address offset leaves) bytes) place)
+      → layout.encode nans value ≡ some new
+      → (at : ℕ) → in_range (range place layout.size) at ≡ true
+      → Encodes
+          (λ _. Unit)
+          memory
+          (new (at - place))
+          (filled (puts_at address offset leaves) bytes at)
+  encodes_so given knows_types is_deeper type layout tree value leaves address offset place nans new
+        is_layout are_leaves apart stands is_place small same_nans is_new at inside =
+      ?encodes
+
+  abbrev a_list : List Leaf → Option (List Leaf)
+  a_list = some
+
+  -- Every leaf is inside, since it has a place there.
+  both_inside : (align size : ℕ) (first rest : List Leaf)
+      → Inside align size first
+      → Inside align size rest
+      → Inside align size (first ++ rest)
+  both_inside _ _ [] _ _ others = others
+  both_inside align size (_ ∷ first) rest (a, b, c, more) others =
+      (a, b, c, both_inside align size first rest more others)
+
+  leaf_inside :
+      (align size : ℕ) (type : Concrete) (at : ℕ) (own : Scalar) (it : Expression)
+      (leaves : List Leaf)
+      → leaf_of (block align size) type at own it ≡ some leaves
+      → Inside align size leaves
+  leaf_inside align size type at own it leaves same =
+      let item = unsigned (item_of own) in
+      let a = Checker.is_scalar (scalar_of type) own in
+      let b = eqb (align % bytes_in item) 0 in
+      let c = eqb (at % bytes_in item) 0 in
+      let d = leb (at + bytes_in item) size in
+      let (tests, is_it) = only_if_found (a && (b && c && d)) _ same in
+      let (_, more) = both a (b && c && d) tests in
+      let (two, fits) = both (b && c) d more in
+      let (divides, aligned) = both b c two in
+      subst (Inside align size) is_it (grind only divides, grind only aligned, grind only fits, tt)
+
+  mutual
+    pub leaves_inside :
+        (align size : ℕ) (type : Concrete) (at : ℕ) (tree : Tree Sized) (leaves : List Leaf)
+        → leaves_of types (block align size) type at tree ≡ some leaves
+        → Inside align size leaves
+    leaves_inside _ _ _ _ Checker.unknown leaves never = absurd (none-ne-some leaves never)
+    leaves_inside align size type at (Checker.single (own, it)) leaves same =
+        leaf_inside align size type at own it leaves same
+    leaves_inside align size type at (Checker.halves (one, low) (other, high)) leaves same =
+        let (_, _, first) = bind_found (only_if (is_halved type) tt) _ same in
+        let (here, is_here, second) =
+          bind_found (leaf_of (block align size) Checker.half_type at one low) _ first in
+        let (there, is_there, joined) =
+          bind_found (leaf_of (block align size) Checker.half_type (at + 8) other high)
+            (λ there. a_list (here ++ there)) second in
+        subst (Inside align size) (some-injective _ _ joined) (
+          both_inside align size here there
+            (leaf_inside align size Checker.half_type at one low here is_here)
+            (leaf_inside align size Checker.half_type (at + 8) other high there is_there))
+    leaves_inside align size type at (Checker.struct variant trees) leaves same =
+        let (_, _, first) = bind_found (only_if (eqb variant 0) tt) _ same in
+        let (fields, _, found) = bind_found (fields_of (declaring types) type) _ first in
+        all_inside align size fields at trees leaves found
+
+    all_inside :
+        (align size : ℕ) (fields : List (ℕ × Concrete)) (at : ℕ) (trees : Trees Sized)
+        (leaves : List Leaf)
+        → all_leaves_of types (block align size) fields at trees ≡ some leaves
+        → Inside align size leaves
+    all_inside align size [] _ no_trees leaves same =
+        subst (Inside align size) (some-injective [] leaves same) tt
+    all_inside align size ((more, type) ∷ fields) at (next_tree tree rest) leaves same =
+        let (here, is_here, second) =
+          bind_found (leaves_of types (block align size) type (at + more) tree) _ same in
+        let (there, is_there, joined) =
+          bind_found (all_leaves_of types (block align size) fields at rest)
+            (λ there. a_list (here ++ there)) second in
+        subst (Inside align size) (some-injective _ _ joined) (
+          both_inside align size here there
+            (leaves_inside align size type (at + more) tree here is_here)
+            (all_inside align size fields at rest there is_there))
+    all_inside _ _ [] _ (next_tree _ _) leaves never = absurd (none-ne-some leaves never)
+    all_inside _ _ (_ ∷ _) _ no_trees leaves never = absurd (none-ne-some leaves never)

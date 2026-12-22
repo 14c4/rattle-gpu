@@ -94,6 +94,7 @@ code = record {
   name = "line";
   result = word b64;
   parameters = [ word b64, word b32 ];
+  frame = 0;
   p_count = 0;
   rs_count = 0;
   r_count = 4;
@@ -147,6 +148,7 @@ outer_code = record {
   name = "outer";
   result = word b64;
   parameters = [ word b64, word b32 ];
+  frame = 0;
   p_count = 0;
   rs_count = 0;
   r_count = 1;
@@ -187,7 +189,12 @@ tables = [
 
 -- The table is at 16384. In the `.global` space that is 4096.
 abbrev globals : Globals
-globals = record { address = λ _. 4096; generic = λ address. address + 12288 }
+globals = record {
+  address = λ _. 4096;
+  generic = λ address. address + 12288;
+  generic_local = λ address. address + 65536;
+  stack = range 65536 4096;
+}
 
 -- A program with these two functions, whose numbers are 8 and 7.
 abbrev setting : Setting
@@ -299,6 +306,7 @@ caller = record {
   rd = λ _. 0;
   fd = λ _. 0;
   parameters = λ _. nothing;
+  frame = range 1024 64;
   passing = passes_nothing;
 }
 
@@ -318,7 +326,10 @@ start = record {
   touched = [];
   steps = 0;
   cpu = record {
-    registers = record { now = record caller { pc = 0; parameters = given }; callers = [ caller ] };
+    registers = record {
+      now = record caller { pc = 0; parameters = given; frame = range 2048 0 };
+      callers = [ caller ];
+    };
     bytes = byte_at;
   };
   tables = tt;
@@ -342,7 +353,9 @@ is_an_entry = record {
     passes = (outer_code, [ scalar non_null, scalar (Syntax.int u32) ], refl, refl, refl,
         ((integer u64, refl, refl, (8192, refl, omega, (context, refl, refl, (refl, refl)))),
           ((integer u32, refl, refl, (21, refl, omega, (pos 21, refl, refl, refl))), tt)),
-        (caller, [], refl));
+        (caller, [], refl), refl,
+        (omega, omega, refl, refl, λ address never. absurd (grind only never)),
+        λ address on_stack _. grind only on_stack);
     stack_is_free = elim [
       | zero ↦ λ own never. absurd (none-ne-some own never)
       | suc zero ↦ λ own never. absurd (none-ne-some own never)

@@ -2599,12 +2599,12 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     spot = some
 
     -- Code may always compute this.
-    abbrev IsFree : Expression → Type 0
+    abbrev pub IsFree : Expression → Type 0
     IsFree it = (readable : ℕ → Bool) → Code.AllowedAll globals code bytes window readable it
 
     -- A place is undefined, or is at the address where the checker has it. MIR's addresses may be larger than 2 ^ 64, and nothing
     -- is there.
-    abbrev IsAt : Place → (address : Expression) (offset : ℕ) → Concrete → Type 0
+    abbrev pub IsAt : Place → (address : Expression) (offset : ℕ) → Concrete → Type 0
     IsAt place address offset type =
         ((align : ℕ) → needed_align place align ≡ align)
         × ((next : Pointer → Concrete → Option Action)
@@ -2758,7 +2758,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         is_free (Checker.held _ _) _ _ = λ _. (tt, (tt, tt))
         is_free _ never _ = absurd (false≢true never)
 
-    locates : (place : Place) (address : Expression) (offset : ℕ) (type : Concrete)
+    pub locates : (place : Place) (address : Expression) (offset : ℕ) (type : Concrete)
         → Checker.locate types environment places place ≡ some (address, offset, type)
         → IsAt place address offset type
     locates (Syntax.deref source type) address offset own same =

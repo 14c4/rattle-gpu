@@ -8,7 +8,7 @@
 -- large enough is an assumption too.
 
 from Prim.Native.Nat use
-    bit_and, bit_or, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+    bit_and, bit_or, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 use Prim.Native.String
 from Prim.Native.String use String
 from RattleFunction.Cache use Cache
@@ -21,7 +21,7 @@ from RattleIeee.Convert use of_int, to_signed
 from RattleIeee.Float use Float, binary64, is_nan
 from RattleIntegers.Integer use
     eqb_ℤ, floor_div, leb_ℤ, ltb_ℤ, modulo, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
-from RattleLanguage.Bytes use range
+from RattleLanguage.Bytes use Range, end_of, in_range, range
 from RattleLanguage.Floats use some_nan
 from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use bind
@@ -34,16 +34,16 @@ from RattlePtx.Abi use
     offset_of, parameter_types, stored, unsigned
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_global,
-    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
-    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
-    declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
-    global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
-    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
-    pred, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
-    second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32,
-    trap, whole, width_of, word
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
+    address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
+    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
+    compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64,
+    field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt,
+    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
+    nan_f64, neu_f64, number_of, parameter, pred, real, register_for, register_of, rem, result_of,
+    ret, retval, saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr,
+    sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -82,6 +82,7 @@ pub record Window : Type 0 where
   pub rd : ℕ → ℕ
   pub fd : ℕ → ℕ  -- a float's bits
   pub parameters : ℕ → Cells
+  pub frame : Range  -- where its `.local` variable is, in the `.local` space, and how large
   pub passing : Passing
 
 pub record Registers : Type 0 where
@@ -113,10 +114,26 @@ put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64)
 pub record Globals : Type 0 where
   pub address : (name : String) → ℕ  -- in the `.global` space
   pub generic : (address : ℕ) → ℕ  -- the generic one for it
+  pub generic_local : (address : ℕ) → ℕ  -- the generic one for an address in the `.local` space
+  pub stack : Range  -- the thread's stack, in generic addresses
 
 -- The generic address of a variable, which `mov.u64` and then `cvta.global.u64` give.
 abbrev pub generic_address : Globals → (name : String) → ℕ
 generic_address globals name = globals.generic (globals.address name % 2 ^ 64) % 2 ^ 64
+
+-- The generic address of a call's frame, which `mov.u64` of `__frame` and `cvta.local.u64` give.
+abbrev pub bottom : Globals → Window → ℕ
+bottom globals window = globals.generic_local (window.frame.start % 2 ^ 64) % 2 ^ 64
+
+-- A call's frame, in generic addresses.
+abbrev pub frame_in : Globals → Window → Range
+frame_in globals window = range (bottom globals window) window.frame.size
+
+-- Whether one of these calls has the address in its frame.
+abbrev pub in_frames : Globals → List Window → (address : ℕ) → Bool
+in_frames _ [] _ = false
+in_frames globals (caller ∷ rest) address =
+    in_range (frame_in globals caller) address || in_frames globals rest address
 
 -- ## Instructions
 
@@ -124,6 +141,11 @@ generic_address globals name = globals.generic (globals.address name % 2 ^ 64) %
 abbrev pub number_at : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ) → ℕ
 number_at zero _ _ = 0
 number_at (suc size) bytes address = bytes address + 256 * number_at size bytes (address + 1)
+
+-- The bytes after a number of so many bytes was stored, the least significant first.
+abbrev pub with_number : (size address number : ℕ) (bytes : ℕ → ℕ) → ℕ → ℕ
+with_number size address number bytes at =
+    cond (in_range (range address size) at) (number / 256 ^ (at - address) % 256) (bytes at)
 
 -- What a register gets of a number that was loaded: it is extended with zeros, or for a signed type with its sign.
 abbrev pub extended : Item → (number : ℕ) → ℕ
@@ -319,6 +341,17 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
         (extended item
           (number_at (bytes_in item) cpu.bytes (address_in address offset cpu.registers.now)))
         cpu
+  -- st.u8 to .u64, .s8 to .s64, .f64: a store to a generic address
+  effect (st item from address offset) cpu = record cpu {
+    bytes =
+        with_number (bytes_in item) (address_in address offset cpu.registers.now)
+          (get (register_for item) from cpu.registers.now) cpu.bytes;
+  }
+  -- mov.u64 of `__frame`: its address in the `.local` space
+  effect (address_of_frame to) cpu = into b64 to cpu.registers.now.frame.start cpu
+  -- cvta.local.u64
+  effect (local_to_generic to from) cpu =
+      into b64 to (globals.generic_local (get b64 from cpu.registers.now)) cpu
   -- cvt.u64.u32, cvt.s64.s32, cvt.u32.u16 and so on: extends a narrower integer, and keeps the low bits of a wider one
   effect (convert to_type from_type to from) cpu =
       into (register_of to_type) to
@@ -432,6 +465,8 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
 abbrev pub access_of : Instruction → Cpu Registers → Option Access
 access_of (ld item _ address offset) cpu =
     some (reads (range (address_in address offset cpu.registers.now) (bytes_in item)))
+access_of (st item _ address offset) cpu =
+    some (writes (range (address_in address offset cpu.registers.now) (bytes_in item)))
 access_of _ _ = none
 
 -- ## What has to hold for an instruction to be defined
@@ -464,6 +499,12 @@ is_declared f (ld item to address _) =
     is_number (register_for item)
     && has_register f (register_for item) to
     && has_register f b64 address
+is_declared f (st item from address _) =
+    is_number (register_for item)
+    && has_register f (register_for item) from
+    && has_register f b64 address
+is_declared f (address_of_frame to) = has_register f b64 to && ltb 0 f.frame
+is_declared f (local_to_generic to from) = has_register f b64 to && has_register f b64 from
 is_declared f (convert to_type from_type to from) =
     is_number (register_of to_type)
     && is_number (register_of from_type)
@@ -582,6 +623,8 @@ IsSafe _ f (ld_param item _ from spot) cpu =
           ≡ some (unsigned item, number)))
 IsSafe _ _ (ld item _ address offset) cpu =
     address_in address offset cpu.registers.now % bytes_in item ≡ 0
+IsSafe _ _ (st item _ address offset) cpu =
+    address_in address offset cpu.registers.now % bytes_in item ≡ 0
 IsSafe _ _ (binary o _ left right) cpu =
     IsDefined o (get (width_of o) left cpu.registers.now)
       (get (second_of o) right cpu.registers.now)
@@ -610,6 +653,26 @@ pub record Runs (file : File) (rights : Rights) (cpu : Cpu Registers) : Type 0 w
   pub is_declared : is_declared f instruction ≡ true
   pub is_safe : IsSafe file f instruction cpu
   pub is_permitted : Permits rights (access_of instruction cpu)
+
+-- ## The stack
+
+-- A call's frame is aligned as it says, inside the thread's stack, and apart from that of every call that is under way.
+abbrev pub HasRoom : Globals → Function → (now : Window) (callers : List Window) → Type 0
+HasRoom globals f now callers =
+    (globals.stack.start ≤ bottom globals now)
+    × (bottom globals now + f.frame ≤ end_of globals.stack)
+    × (bottom globals now % 16 ≡ 0)
+    × (now.frame.size ≡ f.frame)
+    × ((address : ℕ)
+        → in_range (frame_in globals now) address ≡ true
+        → in_frames globals callers address ≡ false)
+
+-- **An assumption:** a call finds room. The model has no step for one that doesn't, so nothing is said of what happens then.
+abbrev pub FindsRoom : Globals → File → Instruction → (after : Registers) → Type 0
+FindsRoom globals file (call _ _) after =
+    (f : Function) × (get_elem? file after.now.own ≡ some f)
+    × HasRoom globals f after.now after.callers
+FindsRoom _ _ _ _ = Unit
 
 -- ## The processor
 
@@ -641,10 +704,11 @@ ptx globals file = record {
   MayRun = λ _ rights cpu. Runs file rights cpu;
   Step = λ _ _ before after.
       (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
-      × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after);
+      × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after)
+      × FindsRoom globals file instruction after.registers;
   Tables = Unit;
   cache = λ _ _. no_cache;
-  Passes = λ setting _ encoding _. elim [
+  Passes = λ setting _ encoding is_private. elim [
     | function callee _ _ ↦ λ arguments cpu.
         (f : Function) × (types : List Concrete) × (get_elem? file cpu.registers.now.own ≡ some f)
         × (cpu.registers.now.pc ≡ 0)
@@ -652,6 +716,13 @@ ptx globals file = record {
         × AreRepresented encoding (declarations_in setting) f.parameters types arguments
             cpu.registers.now.parameters
         × ((caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest))
+        × (globals.stack ≡ setting.stack)
+        × HasRoom globals f cpu.registers.now cpu.registers.callers
+        -- MIR has no block on the stack but in the frames of the calls that are under way.
+        × ((address : ℕ)
+            → in_range setting.stack address ≡ true
+            → in_frames globals cpu.registers.callers address ≡ false
+            → is_private address ≡ true)
     | _ ↦ λ _ _. ⊥
   ];
   Returns = λ setting encoding. elim [
@@ -661,7 +732,7 @@ ptx globals file = record {
         × (cpu.registers ≡ returned_to start.registers.callers cells start.registers)
     | _ ↦ λ _ _ _ _. ⊥
   ];
-  -- The callee may overwrite none of its caller's stack.
+  -- The callee may overwrite the stack, but for the frames of the calls that are under way.
   frame_top = λ setting _ _ _. setting.stack.start;
-  is_lent = λ _ _ _ _ _. false;
+  is_lent = λ _ _ _ cpu address. not (in_frames globals cpu.registers.callers address);
 }

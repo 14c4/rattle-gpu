@@ -35,16 +35,16 @@ from RattlePtx.Names use compare_names
 from RattlePtx.Statement use Part, Table, declaring, depth, file_of
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_global,
-    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
-    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
-    declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
-    global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
-    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
-    pred, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
-    second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32,
-    whole, width_of, word
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
+    address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
+    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
+    compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64,
+    field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt,
+    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
+    nan_f64, neu_f64, number_of, parameter, pred, register_for, register_of, rem, result_of, ret,
+    retval, saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64,
+    st, st_param, sub, sub_f64, sub_from_u32, whole, width_of, word
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -113,6 +113,8 @@ pub data Expression : Type 0 where
   carried : (a b c d : Expression) → Expression  -- `c + d` and the carry of `a + b`
   chosen : (test one other : Expression) → Expression  -- the first if the test holds, both of 64 bits
   generic : Expression → Expression  -- the generic address for one in that space
+  framed : Expression  -- the address of the function's frame, in the `.local` space
+  generic_local : Expression → Expression  -- the generic address for one in that space
 
 abbrev pub compare_expressions : Discrete Expression
 compare_expressions = hlevel (compare_numbers, compare_names)
@@ -780,6 +782,9 @@ writes known (selp_0 width to other test) =
       λ p. bind (choice width p (holds known width other)) λ it. some ((width, to), it)
 writes known (ld_param item to from spot) = some ((register_for item, to), received item from spot)
 writes known (address_of_global to name) = some ((b64, to), global name)
+writes known (address_of_frame to) = some ((b64, to), framed)
+writes known (local_to_generic to from) =
+    bind (exactly known b64 from) λ it. some ((b64, to), generic_local it)
 writes known (global_to_generic to from) =
     bind (exactly known b64 from) λ it. some ((b64, to), generic it)
 writes known (mad_lo_u64_of to left right addend) = bind (exactly known b64 left) λ a.
@@ -1081,6 +1086,46 @@ mod _ {A : Type 0} (bad : A) (code : Function) (places : Places) where
         ]))
         bad
 
+-- The register that has the frame's address, if the function has a frame. It is the home of a local that MIR doesn't have, the one after its last.
+abbrev pub as_pointer : Tree Home → Option ℕ
+as_pointer (single (a_pointer, n)) = some n
+as_pointer _ = none
+
+abbrev pub frame_register : Function → Places → (locals : ℕ) → Option ℕ
+frame_register code places locals =
+    cond (eqb code.frame 0) none (as_pointer (get_or places locals unknown))
+
+-- Whether a part of the frame is none of these.
+abbrev pub clear_of : (offset size : ℕ) → List (ℕ × ℕ) → Bool
+clear_of _ _ [] = true
+clear_of offset size ((other, extent) ∷ rest) =
+    (leb (offset + size) other || leb (other + extent) offset) && clear_of offset size rest
+
+-- A number that a store writes: what, the address and the offset from there, and the number.
+abbrev pub Put : Type 0
+Put = Item × Expression × ℕ × Expression
+
+abbrev pub puts_at : (address : Expression) (offset : ℕ) → List Leaf → List Put
+puts_at _ _ [] = []
+puts_at address offset ((item, spot, it) ∷ rest) =
+    (item, address, offset + offset_of spot, it) ∷ puts_at address offset rest
+
+-- The code stores these, in this order, and does nothing else. Each is in a register as the statement begins.
+abbrev pub writes_memory : {A : Type 0} (bad : A) (code : Function)
+    → List Put
+    → (next : List Instruction → A) → List Instruction
+    → A
+writes_memory _ _ [] next rest = next rest
+writes_memory bad code ((item, address, offset, it) ∷ puts) next (st own from base at ∷ rest) =
+    cond
+      (is_declared code (st own from base at)
+        && same_item item own
+        && same_by compare_expressions (held (register_for own) from) it
+        && same_by compare_expressions (held b64 base) address
+        && eqb at offset)
+      (writes_memory bad code puts next rest) bad
+writes_memory bad _ _ _ _ = bad
+
 abbrev pub returns : List Instruction → Bool
 returns (ret ∷ _) = true
 returns _ = false
@@ -1140,6 +1185,11 @@ goes_on rest (some place) exits = elim (rest place) [
     | none ↦ refused
   ]
 ]
+
+-- And after a statement that has a body, by any way out of it.
+abbrev pub continues : (rest : ℕ → Left) → Left → Left
+continues _ refused = refused
+continues rest (leads end exits) = goes_on rest end exits
 
 abbrev pub join : (rest : ℕ → Left) → Left → Left → Left
 join _ refused _ = refused
@@ -1269,25 +1319,67 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           ]
         ]
 
+    -- What a store has to write: each scalar at its place.
+    abbrev pub puts_of : Environment → Place → Operand → Option (List Put)
+    puts_of environment place source = do
+      (address, offset, type) ← locate types environment places place
+      layout ← layout_of (declaring types) type
+      _ ← only_if (ltb 0 layout.size) tt
+      leaves ←
+          leaves_of types (block layout.align layout.size) type 0
+            (read types environment places source)
+      only_if (all_apart leaves) (puts_at address offset leaves)
+
+    -- Where the next address in the frame is.
+    abbrev pub next_offset : (frame : ℕ) → List Instruction → Option ℕ
+    next_offset _ [] = none
+    next_offset frame (binary_constant (arithmetic add u64) _ left n ∷ rest) =
+        cond (eqb left frame) (some (number_of n)) (next_offset frame rest)
+    next_offset frame (_ ∷ rest) = next_offset frame rest
+
+    -- A block of memory goes in a part of the frame that no other open one has.
+    abbrev pub opening :
+        Environment
+        → (opens : List (ℕ × ℕ)) → Local
+        → Ty
+        → List Instruction
+        → Option (ℕ × ℕ × List (Register × Expression))
+    opening environment opens to type instructions = do
+      frame ← frame_register part.code places (length (local_types part.mir))
+      offset ← next_offset frame instructions
+      layout ← type_layout (context types environment) type
+      _ ←
+          only_if
+            (ltb 0 layout.size
+              && leb (offset + layout.size) part.code.frame
+              && eqb (offset % layout.align) 0
+              && eqb (16 % layout.align) 0
+              && clear_of offset layout.size opens)
+            tt
+      targets ←
+          targets_of (place_of types environment places to)
+            (single (a_pointer, computed (arithmetic add u64) (held b64 frame) (number offset)))
+      some (offset, layout.size, targets)
+
     -- Says where the code goes on after this body.
-    abbrev pub runs : Environment → Body → List Instruction → Left
-    runs _ Syntax.skip instructions = elim (place_of_rest part.code.body instructions) [
+    abbrev pub runs : Environment → (opens : List (ℕ × ℕ)) → Body → List Instruction → Left
+    runs _ _ Syntax.skip instructions = elim (place_of_rest part.code.body instructions) [
       | none ↦ refused
       | some place ↦ leads (some place) []
     ]
-    runs environment (seq (assign to value) rest) instructions =
+    runs environment opens (seq (assign to value) rest) instructions =
         cond (is_made_for (get_elem? (local_types part.mir) to) value)
           (elim (goal_of types environment places tables value) [
             | none ↦ refused
             | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
               | none ↦ refused
               | some targets ↦
-                  reaches refused part.code places to targets (runs environment rest) []
+                  reaches refused part.code places to targets (runs environment opens rest) []
                     instructions
             ]
           ])
           refused
-    runs environment (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
+    runs environment opens (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
           instructions =
         elim (plan_of environment to id arguments sources) [
           | none ↦ refused
@@ -1295,30 +1387,45 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               sends refused part.code places plan.steps
                 (calls refused (file_of parts) plan.own plan.count (
                   reaches refused part.code places to plan.targets
-                    (ends_call refused (runs environment rest)) []))
+                    (ends_call refused (runs environment opens rest)) []))
                 [] instructions
         ]
-    runs environment (seq (return source) _) instructions = elim (result_steps environment source) [
-      | none ↦ refused
-      | some steps ↦
-          sends refused part.code places steps (λ rest. cond (returns rest) (leads none []) refused)
-            [] instructions
-    ]
-    runs _ (seq (Syntax.exit depth) _) instructions =
+    runs environment opens (seq (return source) _) instructions =
+        elim (result_steps environment source) [
+          | none ↦ refused
+          | some steps ↦
+              sends refused part.code places steps
+                (λ rest. cond (returns rest) (leads none []) refused) [] instructions
+        ]
+    runs _ _ (seq (Syntax.exit depth) _) instructions =
         elim (place_of_rest part.code.body instructions) [
           | none ↦ refused
           | some place ↦ leads none (exits_at depth place)
         ]
-    runs environment (seq (Syntax.cond source on_true on_false) rest) instructions =
+    runs environment opens (seq (Syntax.cond source on_true on_false) rest) instructions =
         branches environment source
           (λ one other.
-            join (λ place. runs environment rest (drop place part.code.body))
-              (runs environment on_true one) (runs environment on_false other))
+            join (λ place. runs environment opens rest (drop place part.code.body))
+              (runs environment opens on_true one) (runs environment opens on_false other))
           instructions
-    runs environment (seq (Syntax.block body) rest) instructions =
-        enclose (λ place. runs environment rest (drop place part.code.body))
-          (runs environment body instructions)
-    runs _ _ _ = refused
+    runs environment opens (seq (Syntax.block body) rest) instructions =
+        enclose (λ place. runs environment opens rest (drop place part.code.body))
+          (runs environment opens body instructions)
+    runs environment opens (seq (Syntax.store place source) rest) instructions =
+        elim (puts_of environment place source) [
+          | none ↦ refused
+          | some puts ↦
+              writes_memory refused part.code puts (runs environment opens rest) instructions
+        ]
+    runs environment opens (seq (Syntax.with_storage to type body) rest) instructions =
+        elim (opening environment opens to type instructions) [
+          | none ↦ refused
+          | some (offset, size, targets) ↦
+              continues (λ place. runs environment opens rest (drop place part.code.body))
+                (reaches refused part.code places to targets
+                  (runs environment ((offset, size) ∷ opens) body) [] instructions)
+        ]
+    runs _ _ _ _ = refused
 
     -- The code loads the parameters into their locals' registers, from this one on.
     abbrev pub enters : (index : ℕ)
@@ -1329,13 +1436,25 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     enters _ [] [] next instructions = next instructions
     enters index (kind ∷ kinds) (type ∷ others) next instructions =
         let place = get_or places index unknown in
-        elim (bind (received_as types (parameter index) kind type place) (targets_of place)) [
-          | none ↦ false
-          | some targets ↦
-              reaches false part.code places index targets (enters (suc index) kinds others next) []
-                instructions
-        ]
+        cond (eqb index (length (local_types part.mir))) false
+          (elim (bind (received_as types (parameter index) kind type place) (targets_of place)) [
+            | none ↦ false
+            | some targets ↦
+                reaches false part.code places index targets (enters (suc index) kinds others next)
+                  [] instructions
+          ])
     enters _ _ _ _ _ = false
+
+    -- A function with a frame first gets its address. `places` has a register for that, after those of MIR's locals.
+    abbrev pub begins_frame : (next : List Instruction → Bool) → List Instruction → Bool
+    begins_frame next instructions =
+        cond (eqb part.code.frame 0) (next instructions)
+          (elim (frame_register part.code places (length (local_types part.mir))) [
+            | some frame ↦
+                reaches false part.code places (length (local_types part.mir))
+                  [ ((b64, frame), generic_local framed) ] next [] instructions
+            | none ↦ false
+          ])
 
     -- `places` has the registers for each local of MIR that the code uses.
     abbrev pub accepts_in : Environment → List Concrete → Bool
@@ -1344,8 +1463,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         && all (λ type. is_some (type_layout (context types environment) type))
             (part.mir.result ∷ local_types part.mir)
         && are_homes types environment (local_types part.mir) places
-        && enters 0 part.code.parameters parameters
-            (λ instructions. always_returns (runs environment part.mir.body instructions))
+        && begins_frame
+            (enters 0 part.code.parameters parameters
+              λ instructions. always_returns (runs environment [] part.mir.body instructions))
             part.code.body
 
     abbrev pub accepts : Bool
