@@ -1,0 +1,57 @@
+//! Small map kernels on integers, each with a contract, for the proofs that rattle-ptx writes (refinement/).
+//! They have no branches and no calls: the contracts' proofs leave no overflow check, and no index is out of bounds.
+
+/// The sum, which has 64 bits and so never overflows.
+#[total]
+pub fn add(context: &u32, index: u32) -> u64
+    ensures { result ≡ context.now + index }
+{
+    *context as u64 + index as u64
+}
+
+/// The bits of the context from number `index % 32` on.
+#[total]
+pub fn shift(context: &u32, index: u32) -> u32
+    ensures { result ≡ context.now / 2 ^ (index % 32) }
+{
+    *context >> (index % 32)
+}
+
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub slope: u32,
+    pub start: u32,
+}
+
+/// Two loads from a struct, the second one after arithmetic.
+#[total]
+pub fn line(context: &Line, index: u32) -> u64
+    ensures { result ≡ context.now.slope * index + context.now.start }
+{
+    context.slope as u64 * index as u64 + context.start as u64
+}
+
+/// The context's low half, with the index's bits flipped in it.
+#[total]
+pub fn mask(context: &u32, index: u32) -> u32
+    ensures { result ≡ bit_xor (bit_and context.now 0xffff) index }
+{
+    (*context & 0xffff) ^ index
+}
+
+/// A 64-bit load, and a division by a constant.
+#[total]
+pub fn half(context: &u64, index: u32) -> u64
+    ensures { result ≡ context.now / 2 + index }
+{
+    *context / 2 + index as u64
+}
+
+fn main() -> u8 {
+    let right = add(&2, 21) == 23
+        && shift(&2, 33) == 1
+        && line(&Line { slope: 2, start: 1 }, 21) == 43
+        && mask(&0x10002, 21) == 23
+        && half(&7, 21) == 24;
+    if right { 0 } else { 1 }
+}

@@ -18,6 +18,7 @@
 // Anything unsupported becomes `trap;` and a line in the report.
 
 use crate::program::Program;
+use crate::proof;
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{
@@ -142,6 +143,8 @@ pub struct Compiler<'p> {
     statics: HashMap<ItemId, String>,
     static_text: Vec<String>,
     unsupported: Vec<String>,
+    /// The register of each of the kernel's own locals, for its proof.
+    places: Vec<proof::Register>,
     f: Func,
 }
 
@@ -466,8 +469,18 @@ impl<'p> Compiler<'p> {
             statics: HashMap::new(),
             static_text: Vec::new(),
             unsupported: Vec::new(),
+            places: Vec::new(),
             f: Func::new(),
         }
+    }
+
+    /// The AnTT file that proves the kernel's own function, once `module` has compiled it. A function that it
+    /// calls has no proof, so a kernel that calls one is refused.
+    pub fn proof(&self, name: &str) -> Lower<String> {
+        if self.insts.len() != 1 || self.unsupported_count() > 0 {
+            return no("the model of PTX in refinement/ doesn't have calls");
+        }
+        proof::write(name, self.bodies[0].as_str(), &self.places)
     }
 
     pub fn unsupported_count(&self) -> usize {
@@ -821,6 +834,15 @@ impl<'p> Compiler<'p> {
             position += 1;
         }
         t.push_str("}\n");
+        if index == 0 {
+            for slot in &self.f.locals {
+                self.places.push(match slot.kind {
+                    Kind::B32 => Some((false, slot.reg)),
+                    Kind::B64 => Some((true, slot.reg)),
+                    _ => None,
+                });
+            }
+        }
         self.bodies.push(t);
         self.f = saved;
     }

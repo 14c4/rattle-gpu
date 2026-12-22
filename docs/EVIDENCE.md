@@ -547,6 +547,8 @@ Rerun: `python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved` (about a 
 
 ## E20. A toy function proved from MIR to PTX
 
+**E23 replaces this proof** by one that rattle-ptx writes. The files named here are in commit `8417bde`.
+
 The first step of M8. AnTT proves that the `.func` that rattle-ptx writes for `kernels/double` implements the MIR of its
 verdict. `refinement/README.md` says what the theorem means and what it leaves out.
 
@@ -584,9 +586,8 @@ ptxas, the driver and the GPU. It was compared by reading with `tools/ptxsim.py`
 The entry around the function isn't covered, nor is any other function, and the proof was written by hand: rattle-ptx
 is still trusted (C12). AnTT is rattleup's unofficial build.
 
-Rerun, after `scripts/check.sh` or `tests/proved/run.py`:
-`python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement` (20 s; part of
-`scripts/check.sh`)
+Rerun, at that commit, after `scripts/check.sh`:
+`python3.13 tests/refinement/run.py out/proved/double.ptx out/proved/double/double.mir out/refinement` (20 s)
 
 ## E21. The proof's model of PTX against the simulator
 
@@ -665,3 +666,66 @@ ALL 39 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E23. Proofs that rattle-ptx writes
+
+E20's proof was written by hand for one function. Now `rattle-ptx --proof` writes a file of AnTT for each kernel, and nobody
+writes anything for a kernel by hand. A theorem proved once stands behind it: a checker, written in AnTT, runs the PTX
+with unknown numbers against the MIR, and whatever it accepts implements that MIR, by upstream's `Implements`.
+`refinement/README.md` says how, and what it covers.
+
+| Kernel | What is new in it | Result |
+|---|---|---|
+| `double` | the one of E20, whose own proof is gone | proven |
+| `add` | another operation | proven |
+| `shift` | a constant, `%` and `>>` on `u32`, a 32-bit result | proven |
+| `line` | two loads from a struct, the second one after arithmetic | proven |
+| `mask` | `&` with a constant, and `^` | proven |
+| `half` | a 64-bit load, and a division | proven |
+
+The five new ones are in `kernels/integers`, each with a contract. Rattle proved those with no lemma by hand, and their
+verdict has no axioms.
+
+The theorem behind the proofs is 271 declarations, with no axioms and no holes. It and the libraries under it check from
+nothing in 3 s, and each kernel's own file in 0.3 s more.
+
+**Broken on purpose**, for each of the six:
+
+| Change | Result |
+|---|---|
+| one digit of the `.ptx` file, and the proof as it is | no theorem: the text differs |
+| one byte of the MIR, and the proof as it is | no theorem |
+| one instruction, in the file and in the proof: left out, another operation of its kind, or another operand | the checker refuses all 373 that change what the function gives in the simulator |
+| each byte of the MIR's statements, in three ways | the checker refuses all 975 |
+| two registers exchanged that hold no local | **still accepted**, since the meaning is the same |
+
+Of the changed instructions, 10 more made no difference on the 12 inputs that the test tries, and it says nothing of them. A changed byte in the types
+that a function's header gives its locals can leave the theorem true, since MIR with a value of a wrong type is
+undefined, and then there is nothing to prove. The verdict rules such MIR out.
+
+**The assumptions can be met.** `src/Example.antt` has a program, a memory and a call of `line` that meet all of them. Its
+MIR, step by step, and its PTX both give 43.
+
+**The model grew** from 8 kinds of instruction to 9, and to 20 as `tests/refinement/terms.py` counts them, by width and operation.
+E21's test runs all of them: 200 random functions agree with the simulator at every step, and 19 broken models don't. A register is
+now cut to its width when it is read too, not only when it is written.
+
+**The theorem asks for two more things** of the program than E20's: that it declares the structs that the function uses,
+as the same file of MIR has them, and that its limit on nested types is at least 1, which `tests/refinement/run.py`
+checks in the file.
+
+**What this doesn't show.** The six functions have no branches, calls, stores, frames or floats, and neither has the
+theorem. What the PTX instructions do is still an assumption (E21 has its limits), the entry around each function isn't
+covered, and AnTT is rattleup's unofficial build. The five new kernels are assembled for sm_75 and sm_89 and simulated, and
+**haven't run on a GPU**.
+
+**What it says about scaling.** The work is per kind of operation and not per function: a function whose operations the checker
+knows costs nothing. One more operation that is one instruction takes a line in each of about ten places. Of the
+pixel kernel's 88 functions, 2 have only instructions that the model has, and nobody has tried those: a proof is written only for
+a kernel's own function. Of its 94 kinds of instruction, the model has 16. The proof isn't there for what most of
+the 88 need: 60 have a frame, which means stores, and this theorem uses that memory never changes. So this shows
+that generated proofs work and that operations are cheap. Whether memory, calls and loops are is open, and frames are
+the next test of it (ROADMAP.md).
+
+Rerun, after `scripts/check.sh` or `tests/proved/run.py`: `python3.13 tests/refinement/run.py out/proved out/refinement` (6 s; part
+of `scripts/check.sh`)

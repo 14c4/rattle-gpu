@@ -3,28 +3,47 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
-from RattlePtx.Machine use IsSafe, Registers, Window, access_of, execute, is_declared
+from RattlePtx.Machine use
+    IsDefined, IsSafe, Registers, Window, access_of, address_in, bytes_in, execute, get, is_declared
 from RattlePtx.Syntax use
-    Function, Instruction, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret, st_param_b64,
-    trap
-from native.Bool use eqb, leb
+    Function, Instruction, Operation, binary, div_u64, ld, rem_u32, ret, trap, width_of
+from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
--- `IsSafe` as a test.
+-- `IsDefined` and `IsSafe` as tests.
+abbrev pub is_defined : Operation → (right : ℕ) → Bool
+is_defined div_u64 right = ltb 0 right
+is_defined rem_u32 right = ltb 0 right
+is_defined _ _ = true
+
 abbrev pub is_safe : Instruction → Cpu Registers → Bool
-is_safe (ld_u32 _ address) cpu = eqb (cpu.registers.now.rd address % 4) 0
+is_safe (ld width _ address offset) cpu =
+    eqb (address_in address offset cpu.registers.now % bytes_in width) 0
+is_safe (binary o _ _ right) cpu = is_defined o (get (width_of o) right cpu.registers.now)
 is_safe ret cpu = leb 1 (length cpu.registers.callers)
 is_safe trap _ = false
 is_safe _ _ = true
 
+defined_if : (o : Operation) (right : ℕ) → is_defined o right ≡ true → IsDefined o right
+defined_if div_u64 _ holds = grind only holds
+defined_if rem_u32 _ holds = grind only holds
+defined_if _ _ _ = tt
+
+only_if_defined : (o : Operation) (right : ℕ) → IsDefined o right → is_defined o right ≡ true
+only_if_defined div_u64 _ holds = grind only holds
+only_if_defined rem_u32 _ holds = grind only holds
+only_if_defined _ _ _ = refl
+
 pub safe_if : (instruction : Instruction) (cpu : Cpu Registers)
     → is_safe instruction cpu ≡ true
     → IsSafe instruction cpu
-safe_if (ld_u32 _ _) _ holds = grind only holds
+safe_if (ld _ _ _ _) _ holds = grind only holds
+safe_if (binary o _ _ right) cpu holds =
+    defined_if o (get (width_of o) right cpu.registers.now) holds
 safe_if ret cpu holds = has_caller cpu.registers.callers holds
   where
     has_caller : (callers : List Window)
@@ -33,23 +52,17 @@ safe_if ret cpu holds = has_caller cpu.registers.callers holds
     has_caller (one ∷ rest) _ = (one, rest, refl)
     has_caller [] never = absurd (false≢true never)
 safe_if trap _ holds = false≢true holds
-safe_if (ld_param _ _ _) _ _ = tt
-safe_if (cvt_u64_u32 _ _) _ _ = tt
-safe_if (mul_lo_u64 _ _ _) _ _ = tt
-safe_if (mov_b64 _ _) _ _ = tt
-safe_if (st_param_b64 _) _ _ = tt
+safe_if _ _ _ = tt
 
 pub only_if_safe : (instruction : Instruction) (cpu : Cpu Registers)
     → IsSafe instruction cpu
     → is_safe instruction cpu ≡ true
-only_if_safe (ld_u32 _ _) _ holds = grind only holds
+only_if_safe (ld _ _ _ _) _ holds = grind only holds
+only_if_safe (binary o _ _ right) cpu holds =
+    only_if_defined o (get (width_of o) right cpu.registers.now) holds
 only_if_safe ret cpu (one, rest, same) = rw same (grind only)
 only_if_safe trap _ never = absurd never
-only_if_safe (ld_param _ _ _) _ _ = refl
-only_if_safe (cvt_u64_u32 _ _) _ _ = refl
-only_if_safe (mul_lo_u64 _ _ _) _ _ = refl
-only_if_safe (mov_b64 _ _) _ _ = refl
-only_if_safe (st_param_b64 _) _ _ = refl
+only_if_safe _ _ _ = refl
 
 abbrev pub first : (count : ℕ) → (ℕ → ℕ) → List ℕ
 first zero _ = []

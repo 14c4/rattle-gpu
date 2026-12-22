@@ -3,11 +3,13 @@
 // The function is the body of a map kernel: `fn(context: &C, index: u32) -> T`. The PTX module
 // gets an entry that runs it for every index below `n` and stores each result in `out[index]`.
 //
-// Unverified: no theorem covers the PTX this writes. See docs/DESIGN.md and docs/ROADMAP.md.
+// Unverified: no theorem covers this program. But for a simple kernel, --proof writes an AnTT file with the
+// PTX, which proves that function if AnTT accepts it. See refinement/README.md, docs/DESIGN.md and docs/ROADMAP.md.
 // The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
 
 mod emit;
 mod program;
+mod proof;
 
 use base::{ItemId, Name};
 use crate::program::Program;
@@ -19,10 +21,12 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...
-       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx --verdict FILE
+       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx [--proof FILE.antt] --verdict FILE
 
 MIR is what `rattle mir` writes for each crate, which nobody has proved. The --verdict FILE is what
-`rattle verdict --mir` writes: the MIR of a whole program, all of which the verdict covers.";
+`rattle verdict --mir` writes: the MIR of a whole program, all of which the verdict covers.
+--proof writes the proof that the kernel's function does what its MIR says, for tests/refinement/run.py to check. It is
+refused if the function has more than integers, loads and a return.";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -51,11 +55,12 @@ fn run() -> Result<ExitCode, String> {
     let mut entry = String::new();
     let mut output = String::new();
     let mut verdict = String::new();
+    let mut proof = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" {
+        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" || word == "--proof" {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
@@ -63,6 +68,8 @@ fn run() -> Result<ExitCode, String> {
                 kernel = words[at + 1].clone();
             } else if word == "--entry" {
                 entry = words[at + 1].clone();
+            } else if word == "--proof" {
+                proof = words[at + 1].clone();
             } else if word == "--verdict" {
                 verdict = words[at + 1].clone();
             } else {
@@ -114,6 +121,15 @@ fn run() -> Result<ExitCode, String> {
     let _ = std::io::stderr().write_all(report.as_bytes());
     if compiler.unsupported_count() > 0 {
         return Ok(ExitCode::FAILURE);
+    }
+    if !proof.is_empty() {
+        let written = match compiler.proof(kernel.as_str()) {
+            Ok(written) => written,
+            Err(reason) => return Err(format!("error: no proof of {}: {}", kernel, reason)),
+        };
+        if std::fs::write(proof.as_str(), written.as_bytes()).is_err() {
+            return Err(format!("error: can't write {}", proof));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -4,8 +4,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from Prim.Native.String use String, ◌++◌
 from RattlePtx.Syntax use
-    Function, Instruction, Width, b32, b64, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret,
-    st_param_b64, trap
+    Function, Instruction, Operation, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32,
+    div_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, trap,
+    width_of, xor_b32
 from native.Bool use ltb
 from native.List use get_or
 from std.Bool use cond
@@ -22,27 +23,55 @@ decimal (suc size) n = cond (ltb n 10) (digit n) (decimal size (n / 10) ++ digit
 abbrev pub number : ℕ → String
 number = decimal 20
 
-abbrev pub r : ℕ → String
-r n = "%r" ++ number n
-
-abbrev pub rd : ℕ → String
-rd n = "%rd" ++ number n
+-- The last `size` digits in base 16.
+abbrev pub hexadecimal : (size n : ℕ) → String
+hexadecimal zero _ = ""
+hexadecimal (suc size) n =
+    hexadecimal size (n / 16)
+    ++ get_or [ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f" ]
+        (n % 16) "?"
 
 abbrev pub width : Width → String
 width b32 = "b32"
 width b64 = "b64"
 
+abbrev pub register : Width → ℕ → String
+register b32 n = "%r" ++ number n
+register b64 n = "%rd" ++ number n
+
+-- A constant has all of its register's digits.
+abbrev pub constant : Width → ℕ → String
+constant b32 n = "0x" ++ hexadecimal 8 n
+constant b64 n = "0x" ++ hexadecimal 16 n
+
+abbrev pub place : (address offset : ℕ) → String
+place address zero = "[" ++ register b64 address ++ "]"
+place address (suc before) = "[" ++ register b64 address ++ "+" ++ number (suc before) ++ "]"
+
+abbrev pub operation : Operation → String
+operation add_u64 = "add.u64"
+operation mul_lo_u64 = "mul.lo.u64"
+operation div_u64 = "div.u64"
+operation rem_u32 = "rem.u32"
+operation shr_u32 = "shr.u32"
+operation and_b32 = "and.b32"
+operation xor_b32 = "xor.b32"
+
 abbrev pub instruction : Instruction → String
-instruction (ld_param b32 to parameter) =
-    "ld.param.b32 " ++ r to ++ ", [p" ++ number parameter ++ "]"
-instruction (ld_param b64 to parameter) =
-    "ld.param.b64 " ++ rd to ++ ", [p" ++ number parameter ++ "]"
-instruction (ld_u32 to address) = "ld.u32 " ++ r to ++ ", [" ++ rd address ++ "]"
-instruction (cvt_u64_u32 to from) = "cvt.u64.u32 " ++ rd to ++ ", " ++ r from
-instruction (mul_lo_u64 to left right) =
-    "mul.lo.u64 " ++ rd to ++ ", " ++ rd left ++ ", " ++ rd right
-instruction (mov_b64 to from) = "mov.b64 " ++ rd to ++ ", " ++ rd from
-instruction (st_param_b64 from) = "st.param.b64 [retval], " ++ rd from
+instruction (ld_param w to parameter) =
+    "ld.param." ++ width w ++ " " ++ register w to ++ ", [p" ++ number parameter ++ "]"
+instruction (ld b32 to address offset) =
+    "ld.u32 " ++ register b32 to ++ ", " ++ place address offset
+instruction (ld b64 to address offset) =
+    "ld.u64 " ++ register b64 to ++ ", " ++ place address offset
+instruction (cvt_u64_u32 to from) = "cvt.u64.u32 " ++ register b64 to ++ ", " ++ register b32 from
+instruction (mov w to from) = "mov." ++ width w ++ " " ++ register w to ++ ", " ++ register w from
+instruction (mov_constant w to n) =
+    "mov." ++ width w ++ " " ++ register w to ++ ", " ++ constant w n
+instruction (binary o to left right) =
+    let w = width_of o in
+    operation o ++ " " ++ register w to ++ ", " ++ register w left ++ ", " ++ register w right
+instruction (st_param w from) = "st.param." ++ width w ++ " [retval], " ++ register w from
 instruction ret = "ret"
 instruction trap = "trap"
 
@@ -56,6 +85,12 @@ parameters n [ last ] = ".param ." ++ width last ++ " p" ++ number n
 parameters n (one ∷ another ∷ rest) =
     ".param ." ++ width one ++ " p" ++ number n ++ ", " ++ parameters (n + 1) (another ∷ rest)
 
+-- A function doesn't declare registers of a width that it has none of.
+abbrev pub registers : Width → (count : ℕ) → String
+registers _ zero = ""
+registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n"
+registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
+
 abbrev pub function : Function → String
 function f =
     ".func (.param ."
@@ -64,10 +99,8 @@ function f =
     ++ f.name
     ++ "("
     ++ parameters 0 f.parameters
-    ++ ")\n{\n    .reg .b32 %r<"
-    ++ number f.r_count
-    ++ ">;\n    .reg .b64 %rd<"
-    ++ number f.rd_count
-    ++ ">;\n"
+    ++ ")\n{\n"
+    ++ registers b32 f.r_count
+    ++ registers b64 f.rd_count
     ++ instructions f.body
     ++ "}\n"

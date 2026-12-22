@@ -198,7 +198,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | The model is right | the GPU, through `launcher/gpu_run` | `scripts/gpu_test.sh`, by hand on an NVIDIA GPU |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of `double` does what its MIR says, for every input | a proof in AnTT, under a PTX semantics that is assumed | `tests/refinement`, in `scripts/check.sh` |
+| The PTX of six small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -208,19 +208,26 @@ and x86's differs from NVIDIA's. Each dump names its results' scalars so that bo
 The simulator and rattle-ptx share an author, so a misreading of the PTX ISA can sit in both. The GPU run is
 the arbiter.
 
-## 8. The proof of `double`
+## 8. The proofs that rattle-ptx writes
 
-`refinement/` proves upstream's `Implements` for one `.func`. Its README says what that means and what is trusted. The
-choices behind it:
+`refinement/` proves upstream's `Implements` for a `.func`. Its README says what that means and what is trusted. The choices
+behind it:
 
 - **PTX is a `Processor`.** `Implements` takes the processor as a parameter, so PTX goes where upstream puts x86. A
   function's registers, parameters and result belong to its call, and `ret` gives the caller its own back.
-- **What PTX leaves undefined can't be run.** A misaligned load, a register that isn't declared and a `trap` have no
-  meaning in the model, so the proof has to rule them out.
+- **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
+  `trap` have no meaning in the model, so the proof has to rule them out.
 - **The files are tied by AnTT.** It prints the instructions and compares them with the `.ptx` file's text, and decodes
   the MIR's bytes with upstream's own reference. So no tool that translates either file has to be trusted.
-- **The proof runs the code.** It never names an instruction, but takes each from the function. Another choice of
-  registers passes unchanged, and code that computes something else fails where its result is wrong.
+- **A checker that is proved once, and no proof script for each function.** A script would have to follow each change
+  in how rattle-ptx picks instructions, and tactics can fail or be slow on a function that nobody has seen. The checker is a
+  computation: it takes well under a second, and a yes is a proof.
+- **The checker compares expressions, not instructions.** It works out what each register holds, so moves,
+  temporaries and where constants are loaded don't matter. rattle-ptx gives it only the register of each local.
+- **A local's value is known only through its register.** The proof never says which number a register holds, only that
+  register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
+- **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR
+  faults and nothing is left to prove. So the checker doesn't follow the types of locals or look for overflow.
 
 ## 9. References
 

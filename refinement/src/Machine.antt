@@ -5,7 +5,7 @@
 --
 -- Where PTX leaves something undefined, `MayRun` is empty. So a proof has to show that it doesn't happen.
 
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use bit_and, bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Cache use Cache
 from RattleFunction.Processor use
     Access, Cpu, Encoding, Processor, Rights, atomic, plain, reads, updates, writes
@@ -14,8 +14,9 @@ from RattleLanguage.Bytes use range
 from RattleLanguage.Syntax use u32, u64
 from RattleLanguage.Value use Value, byte, int, ptr
 from RattlePtx.Syntax use
-    Function, Instruction, Width, b32, b64, cvt_u64_u32, ld_param, ld_u32, mov_b64, mul_lo_u64, ret,
-    st_param_b64, trap
+    Function, Instruction, Operation, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32,
+    div_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, trap,
+    width_of, xor_b32
 from native.Bool use eqb, ltb
 from native.List use get_elem?
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -29,8 +30,13 @@ abbrev pub bits : Width → ℕ
 bits b32 = 32
 bits b64 = 64
 
+abbrev pub bytes_in : Width → ℕ
+bytes_in b32 = 4
+bytes_in b64 = 8
+
 -- One call that is under way. Virtual registers and `.param` variables belong to a call, so a callee
--- can't touch its caller's. What they hold before they are written is unknown, not zero.
+-- can't touch its caller's. What they hold before they are written is unknown, not zero, and may
+-- even be too large here: `get` and `put` take the low bits.
 pub record Window : Type 0 where
   pub pc : ℕ  -- the next instruction's position in the function's body
   pub r : ℕ → ℕ
@@ -46,45 +52,66 @@ pub record Registers : Type 0 where
 abbrev pub set : (values : ℕ → ℕ) (at value : ℕ) → ℕ → ℕ
 set values at value other = cond (eqb other at) value (values other)
 
--- A register keeps the low bits.
-abbrev pub put_r : (to value : ℕ) → Cpu Registers → Cpu Registers
-put_r to value cpu = record cpu { registers.now.r = set cpu.registers.now.r to (value % 2 ^ 32) }
+abbrev pub get : Width → (from : ℕ) → Window → ℕ
+get b32 from window = window.r from % 2 ^ 32
+get b64 from window = window.rd from % 2 ^ 64
 
-abbrev pub put_rd : (to value : ℕ) → Cpu Registers → Cpu Registers
-put_rd to value cpu = record cpu { registers.now.rd = set cpu.registers.now.rd to (value % 2 ^ 64) }
+abbrev pub put : Width → (to value : ℕ) → Window → Window
+put b32 to value window = record window { r = set window.r to (value % 2 ^ 32) }
+put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64) }
 
 -- ## Instructions
 
--- Four bytes of memory, the least significant first.
-abbrev pub word_at : (bytes : ℕ → ℕ) (address : ℕ) → ℕ
-word_at bytes address =
-    bytes address
-    + 256 * bytes (address + 1)
-    + 65536 * bytes (address + 2)
-    + 16777216 * bytes (address + 3)
+-- The number in some bytes of memory, the least significant first.
+abbrev pub number_at : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ) → ℕ
+number_at zero _ _ = 0
+number_at (suc size) bytes address = bytes address + 256 * number_at size bytes (address + 1)
+
+-- What each gives for two numbers of its width. The register keeps the low bits.
+abbrev pub apply : Operation → (left right : ℕ) → ℕ
+apply add_u64 a b = a + b
+apply mul_lo_u64 a b = a * b  -- the low half of the product
+apply div_u64 a b = a / b
+apply rem_u32 a b = a % b
+apply shr_u32 a b = a / 2 ^ min b 32  -- a larger amount counts as 32
+apply and_b32 a b = bit_and a b
+apply xor_b32 a b = bit_xor a b
+
+-- PTX leaves a division by zero open.
+abbrev pub IsDefined : Operation → (right : ℕ) → Type 0
+IsDefined div_u64 right = 0 < right
+IsDefined rem_u32 right = 0 < right
+IsDefined _ _ = Unit
 
 -- `ret` goes back to the caller, whose window is as it was at the call.
 abbrev pub returned_to : List Window → (word : ℕ) → Registers → Registers
 returned_to (caller ∷ rest) word _ = record { now = caller; callers = rest; returned = word }
 returned_to [] _ registers = registers
 
+-- An address wraps, as any 64-bit number does.
+abbrev pub address_in : (from offset : ℕ) → Window → ℕ
+address_in from offset window = (get b64 from window + offset) % 2 ^ 64
+
+abbrev pub into : Width → (to value : ℕ) → Cpu Registers → Cpu Registers
+into w to value cpu = record cpu { registers.now = put w to value cpu.registers.now }
+
 abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
 -- ld.param.b32, ld.param.b64
-effect (ld_param b32 to parameter) cpu = put_r to (cpu.registers.now.parameters parameter) cpu
-effect (ld_param b64 to parameter) cpu = put_rd to (cpu.registers.now.parameters parameter) cpu
--- ld.u32: a load from a generic address
-effect (ld_u32 to address) cpu = put_r to (word_at cpu.bytes (cpu.registers.now.rd address)) cpu
+effect (ld_param w to parameter) cpu = into w to (cpu.registers.now.parameters parameter) cpu
+-- ld.u32, ld.u64: a load from a generic address
+effect (ld w to address offset) cpu =
+    into w to (number_at (bytes_in w) cpu.bytes (address_in address offset cpu.registers.now)) cpu
 -- cvt.u64.u32: zero-extends
-effect (cvt_u64_u32 to from) cpu = put_rd to (cpu.registers.now.r from) cpu
--- mul.lo.u64: the product's low 64 bits
-effect (mul_lo_u64 to left right) cpu =
-    put_rd to (cpu.registers.now.rd left * cpu.registers.now.rd right) cpu
--- mov.b64
-effect (mov_b64 to from) cpu = put_rd to (cpu.registers.now.rd from) cpu
--- st.param.b64, to the result
-effect (st_param_b64 from) cpu = record cpu {
-  registers.now.retval = cpu.registers.now.rd from % 2 ^ 64;
-}
+effect (cvt_u64_u32 to from) cpu = into b64 to (get b32 from cpu.registers.now) cpu
+-- mov.b32, mov.b64
+effect (mov w to from) cpu = into w to (get w from cpu.registers.now) cpu
+effect (mov_constant w to number) cpu = into w to number cpu
+effect (binary o to left right) cpu =
+    into (width_of o) to
+      (apply o (get (width_of o) left cpu.registers.now) (get (width_of o) right cpu.registers.now))
+      cpu
+-- st.param.b32, st.param.b64, to the result
+effect (st_param w from) cpu = record cpu { registers.now.retval = get w from cpu.registers.now }
 effect ret cpu = record cpu {
   registers = returned_to cpu.registers.callers cpu.registers.now.retval cpu.registers;
 }
@@ -97,7 +124,8 @@ abbrev pub execute : Instruction → Cpu Registers → Cpu Registers
 execute instruction cpu = effect instruction (advance cpu)
 
 abbrev pub access_of : Instruction → Cpu Registers → Option Access
-access_of (ld_u32 _ address) cpu = some (reads (range (cpu.registers.now.rd address) 4))
+access_of (ld w _ address offset) cpu =
+    some (reads (range (address_in address offset cpu.registers.now) (bytes_in w)))
 access_of _ _ = none
 
 -- ## What has to hold for an instruction to be defined
@@ -111,18 +139,23 @@ abbrev pub has_width : Option Width → Width → Bool
 has_width (some own) width = eqb_Width own width
 has_width none _ = false
 
+abbrev pub has_register : Function → Width → ℕ → Bool
+has_register f b32 n = ltb n f.r_count
+has_register f b64 n = ltb n f.rd_count
+
 -- It names only what the function declares, at the declared width.
 abbrev pub is_declared : Function → Instruction → Bool
-is_declared f (ld_param b32 to parameter) =
-    ltb to f.r_count && has_width (get_elem? f.parameters parameter) b32
-is_declared f (ld_param b64 to parameter) =
-    ltb to f.rd_count && has_width (get_elem? f.parameters parameter) b64
-is_declared f (ld_u32 to address) = ltb to f.r_count && ltb address f.rd_count
-is_declared f (cvt_u64_u32 to from) = ltb to f.rd_count && ltb from f.r_count
-is_declared f (mul_lo_u64 to left right) =
-    ltb to f.rd_count && ltb left f.rd_count && ltb right f.rd_count
-is_declared f (mov_b64 to from) = ltb to f.rd_count && ltb from f.rd_count
-is_declared f (st_param_b64 from) = ltb from f.rd_count && eqb_Width f.result b64
+is_declared f (ld_param w to parameter) =
+    has_register f w to && has_width (get_elem? f.parameters parameter) w
+is_declared f (ld w to address _) = has_register f w to && has_register f b64 address
+is_declared f (cvt_u64_u32 to from) = has_register f b64 to && has_register f b32 from
+is_declared f (mov w to from) = has_register f w to && has_register f w from
+is_declared f (mov_constant w to _) = has_register f w to
+is_declared f (binary o to left right) =
+    has_register f (width_of o) to
+    && has_register f (width_of o) left
+    && has_register f (width_of o) right
+is_declared f (st_param w from) = has_register f w from && eqb_Width f.result w
 is_declared _ ret = true
 is_declared _ trap = true
 
@@ -138,7 +171,8 @@ Permits (atomic expected) actual = actual ≡ some expected
 -- A load's address has to be a multiple of its size. `trap` ends the whole launch, so it never may run.
 -- Nor may a `ret` with nobody to return to, which no `.func` meets.
 abbrev pub IsSafe : Instruction → Cpu Registers → Type 0
-IsSafe (ld_u32 _ address) cpu = cpu.registers.now.rd address % 4 ≡ 0
+IsSafe (ld w _ address offset) cpu = address_in address offset cpu.registers.now % bytes_in w ≡ 0
+IsSafe (binary o _ _ right) cpu = IsDefined o (get (width_of o) right cpu.registers.now)
 IsSafe ret cpu = (caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest)
 IsSafe trap _ = ⊥
 IsSafe _ _ = Unit
