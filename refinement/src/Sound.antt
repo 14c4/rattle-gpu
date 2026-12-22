@@ -44,7 +44,7 @@ from RattleLanguage.Proofs.Options use bind_found, only_if_found
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     Body, FunctionId, GenericArg, Local, Operand, Rvalue, StaticId, Ty, TypeDefinition, TypeId,
-    assign, i128, i16, i32, i64, i8, local_types, return, seq, u128, u16, u32, u64, u8
+    assign, local_types, return, seq, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, Environment, concrete_type
 use RattleLanguage.Value
@@ -84,6 +84,7 @@ from RattlePtx.Room use
     stays_private, with_slot, with_slot_here
 from RattlePtx.Statement use Contains, Part, Table, callee_of, declaring, file_of
 use RattlePtx.Storing
+from RattlePtx.Storing use item_fits, number_below
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Item, Kind, Width, add, answer, arithmetic, b16, b32, b64,
     block as bytes_of, compare, f64, is_ne, pred, register_for, retval
@@ -94,8 +95,7 @@ use RattleTrees.Tree
 from RattleTrees.Tree use node, pure, ◌>>=◌
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
-from native.Nat use
-    dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, mod-eq_of_lt, pow-suc
+from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, mod-eq_of_lt
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -115,35 +115,6 @@ numbers_agree (suc size) bytes address =
   where
     shifted : (i : ℕ) → address + suc i ≡ address + 1 + i
     shifted i = omega
-
-number_below : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
-    → ((at : ℕ) → bytes at < 256)
-    → number_at size bytes address < 256 ^ size
-number_below zero _ _ _ = omega
-number_below (suc size) bytes address small =
-    let first = small address in
-    let rest = number_below size bytes (address + 1) small in
-    subst⁻¹ (λ it. bytes address + 256 * number_at size bytes (address + 1) < it) (pow-suc 256 size)
-      (grind_qf only (first, rest))
-
--- What a scalar has in memory: some whole bytes, and at least one.
-item_fits : (type : Scalar)
-    → Fine type
-    → (256 ^ bytes_in (item_of type) ≡ 2 ^ bits_in (item_of type)) × (0 < bytes_in (item_of type))
-item_fits (an_integer u8) _ = (refl, omega)
-item_fits (an_integer u16) _ = (refl, omega)
-item_fits (an_integer u32) _ = (refl, omega)
-item_fits (an_integer u64) _ = (refl, omega)
-item_fits (an_integer i8) _ = (refl, omega)
-item_fits (an_integer i16) _ = (refl, omega)
-item_fits (an_integer i32) _ = (refl, omega)
-item_fits (an_integer i64) _ = (refl, omega)
-item_fits (an_integer u128) never = absurd (false≢true never)
-item_fits (an_integer i128) never = absurd (false≢true never)
-item_fits a_bool _ = (refl, omega)
-item_fits a_pointer _ = (refl, omega)
-item_fits a_float _ = (refl, omega)
-item_fits a_maybe_nan _ = (refl, omega)
 
 -- What a load leaves in a register has no more bits than that.
 extended_is_small : (type : Scalar) (m : ℕ)
@@ -2470,9 +2441,14 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (Checker.leaves_of types (bytes_of layout.align layout.size) located.2 0
               (Checker.read types environment places source))
             _ three in
-        let (apart, same_puts) = only_if_found (Checker.all_apart leaves) _ four in
+        let source_tree = Checker.read types environment places source in
+        let (tests, same_puts) =
+          only_if_found
+            (Checker.all_apart leaves && Checker.has_no_tags types located.2 source_tree) _ four in
+        let (apart, no_tags) =
+          both (Checker.all_apart leaves) (Checker.has_no_tags types located.2 source_tree) tests in
         by_value located.0 located.1 located.2 layout leaves is_located is_layout
-          (grind only (only_if_found _ tt is_positive).0) are_leaves apart same_puts
+          (grind only (only_if_found _ tt is_positive).0) are_leaves apart no_tags same_puts
           (Meaning.read_so types given contains.has_types contains.has_depth environment
             (Public world.memory) tables places locals globals code world.bytes window holds.0
             source)
@@ -2501,6 +2477,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (Checker.read types environment places source)
               ≡ some leaves
             → Checker.all_apart leaves ≡ true
+            → Checker.has_no_tags types type (Checker.read types environment places source) ≡ true
             → Checker.puts_at address offset leaves ≡ puts
             → Meaning.Gives types given contains.has_types contains.has_depth environment
                 (Public world.memory)
@@ -2509,7 +2486,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (Checker.read types environment places source)
             → Goes (at tree world touched steps count window)
         by_value address offset type layout leaves is_located is_layout positive are_leaves apart
-              same_puts gives_it =
+              no_tags same_puts gives_it =
             by_read gives_it
           where
             final : ℕ → ℕ
@@ -2538,9 +2515,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                     (Meaning.stands_for (Public world.memory) globals code world.bytes window)
                     (Checker.read types environment places source)
                     value
+                → Meaning.AreTotal
+                    (Public world.memory)
+                    globals code world.bytes window
+                    (Checker.read types environment places source)
                 → (has_nan value ≡ true → nans ≡ chosen)
                 → Goes (at (after_choice nans) world touched steps_now count window)
-            goes_with value nans steps_now is_read stands_value good =
+            goes_with value nans steps_now is_read stands_value total good =
                 elim ((Meaning.locates types given contains.has_types contains.has_depth environment
                     (Public world.memory) tables places locals globals code world.bytes window
                     holds.0 place address offset type is_located).1
@@ -2614,10 +2595,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         window final positive public
                         (λ below aligned.
                           (Storing.encodes_so types world.memory globals code world.bytes window
-                              given contains.has_types contains.has_depth type layout
-                              (Checker.read types environment places source) value leaves address
-                              offset pointer.address nans new is_layout are_leaves apart
-                              stands_value (is_there below) (omega only below)
+                              type layout (Checker.read types environment places source) value
+                              leaves address offset pointer.address nans new
+                              world.well_formed.has_bytes is_layout are_leaves apart no_tags
+                              stands_value total (is_there below) (omega only below)
                               (λ a_nan.
                                 good a_nan
                                 ∙ ap (λ from. number_at layout.size final from)
@@ -2743,7 +2724,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         (nowhere nothing_there)
                     ∙ simp fault-bind refl)
                   world touched steps count window
-            by_read (inr (value, is_read, stands_value, _)) =
+            by_read (inr (value, is_read, stands_value, total)) =
                 by_test (has_nan value)
                   (λ a_nan.
                     let later : ℕ → Computation = λ nans. pure nans >>= after_choice in
@@ -2766,11 +2747,12 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                           subst⁻¹
                             (λ own_tree. Goes (at own_tree world touched (suc steps) count window))
                             (pure-bind chosen after_choice)
-                            (goes_with value chosen (suc steps) is_read stands_value λ _. refl)))))
+                            (goes_with value chosen (suc steps) is_read stands_value total
+                              λ _. refl)))))
                   λ no_nan.
                     subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps count window))
                       (by_choice (pure 0) (rw (is_read, no_nan) refl) ∙ chose_zero)
-                      (goes_with value 0 steps is_read stands_value
+                      (goes_with value 0 steps is_read stands_value total
                         λ has_one. absurd (false≢true (sym no_nan ∙ has_one)))
 
     -- A part of the frame that no open block has.

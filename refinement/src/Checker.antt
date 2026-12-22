@@ -13,6 +13,7 @@ from Prim.Native.String use String
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleIeee.Float use binary64
 from RattleLanguage.Layout use layout_of, layout_within, shape_of
+from RattleLanguage.Layout.Shapes use tag_of_variant
 from RattleLanguage.Options use all, any, bind, is_some, only_if, traverse, ◌>>=◌
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
@@ -21,8 +22,8 @@ from RattleLanguage.Syntax use
     i8, int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, array_of, compare_numbers, concrete_type, instantiate, lookup, scalar,
-    variants_of
+    Concrete, Environment, array_of, compare_numbers, concrete_type, instance_of, instantiate,
+    lookup, scalar, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, is_signed
 from RattlePtx.Abi use
@@ -958,6 +959,32 @@ mod _ (types : TypeId → Option TypeDefinition) where
           λ here. bind (all_leaves_of kind fields at rest) λ there. some (here ++ there)
     all_leaves_of _ _ _ _ = none
 
+  -- Whether a struct in memory has nothing but its fields. MIR stores a number for the variant of some enums too.
+  abbrev pub writes_no_tag : Concrete → Bool
+  writes_no_tag (instance_of id arguments) =
+      elim (shape_of (declaring types) (instance_of id arguments)) [
+        | some shape ↦ not (is_some (tag_of_variant shape 0))
+        | none ↦ false
+      ]
+  writes_no_tag _ = false
+
+  -- And the structs in it, too. A `u128` isn't stored yet.
+  abbrev mutual
+    pub has_no_tags : {A : Type 0} → Concrete → Tree A → Bool
+    has_no_tags _ (single _) = true
+    has_no_tags type (struct _ trees) =
+        writes_no_tag type && elim (fields_of (declaring types) type) [
+          | some fields ↦ have_no_tags fields trees
+          | none ↦ false
+        ]
+    has_no_tags _ _ = false
+
+    pub have_no_tags : {A : Type 0} → List (ℕ × Concrete) → Trees A → Bool
+    have_no_tags [] no_trees = true
+    have_no_tags ((_, type) ∷ fields) (next_tree first rest) =
+        has_no_tags type first && have_no_tags fields rest
+    have_no_tags _ _ = false
+
   abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
   sent_as (word width) type (single (own, it)) = do
     item ← item_in width
@@ -1325,10 +1352,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       (address, offset, type) ← locate types environment places place
       layout ← layout_of (declaring types) type
       _ ← only_if (ltb 0 layout.size) tt
-      leaves ←
-          leaves_of types (block layout.align layout.size) type 0
-            (read types environment places source)
-      only_if (all_apart leaves) (puts_at address offset leaves)
+      let tree = read types environment places source
+      leaves ← leaves_of types (block layout.align layout.size) type 0 tree
+      only_if (all_apart leaves && has_no_tags types type tree) (puts_at address offset leaves)
 
     -- Where the next address in the frame is.
     abbrev pub next_offset : (frame : ℕ) → List Instruction → Option ℕ

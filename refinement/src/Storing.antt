@@ -1,47 +1,179 @@
 -- A store of MIR writes all of a value at once, and the code writes one number after another. What that leaves in memory is the same.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Proofs.Blocks use by_test
 use RattleIeee.Bits
 from RattleIeee.Bits use nan_bits
 from RattleIeee.Float use binary64, canonical_nan
-from RattleLanguage.Bytes use Bytes, digits, in_range, range
+from RattleLanguage.Bytes use Bytes, digits, from_offset, in_range, range, read_number
 from RattleLanguage.Floats use is_pattern, some_nan
-from RattleLanguage.Layout use Layout, layout_of, scalar_layout
+from RattleLanguage.Layout use
+    Layout, composite_layout, extent_of, if_small, is_supported, layout_of, layout_within,
+    scalar_layout, shape_by, shape_from, shape_of
+from RattleLanguage.Layout.Rules use arrangement_of
 from RattleLanguage.Layout.Scalars use
-    bool_layout, float_layout, int_layout, maybe_nan_layout, pointer_layout
-from RattleLanguage.Options use only_if
+    bool_layout, float_layout, int_layout, maybe_nan_layout, pointer_layout, restricted
+from RattleLanguage.Layout.Shapes use
+    Field, Shape, aggregate_layout, encode_fields, tag_of_variant, tags_differ, with_tag
+from RattleLanguage.Options use all, bind, is_some, only_if, pair_up, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
-from RattleLanguage.Syntax use Ty, TypeDefinition, TypeId
-from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use Concrete, Declarations, scalar
+from RattleLanguage.Syntax use
+    Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
+from RattleLanguage.Target use max_type_size, x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, GenericArgs, array_of, instance_of, maybe_uninit_of, same_type, scalar,
+    simd_of, variants_of
 use RattleLanguage.Value
-from RattleLanguage.Value use Provenance, Value, byte, has_nan, no_provenance
+from RattleLanguage.Value use
+    Provenance, Value, Values, aggregate, byte, has_nan, have_nan, next_value, no_provenance,
+    no_values, uninit
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
     IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits_in, bytes_in,
-    fields_of, is_halved, item_of, offset_of, scalar_of, unsigned
+    fields_of, is_halved, item_of, offset_of, only_variant, scalar_of, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Leaf, Put, Sized, Tree, Trees, all_apart, all_leaves_of, leaf_of, leaves_of,
-    next_tree, no_trees, puts_at
+    Expression, Leaf, Put, Sized, Tree, Trees, all_apart, all_leaves_of, leaf_apart, leaf_of,
+    leaves_of, next_tree, no_trees, puts_at
 use RattlePtx.Code
 from RattlePtx.Code use both
-from RattlePtx.Machine use Globals, Window, number_at, with_number
+use RattlePtx.Crossing
+from RattlePtx.Machine use Globals, Window, has_place, number_at, with_number
 use RattlePtx.Meaning
-from RattlePtx.Meaning use Stands
+from RattlePtx.Meaning use AllStand, Fine, Stands
 from RattlePtx.Statement use declaring, depth
-from RattlePtx.Syntax use Function, block
+from RattlePtx.Syntax use Function, block, field
+from RattlePtx.Types use shapes_within
+from native.Bits use two-pow-pos
 from native.Bool use eqb, leb
+from native.List use get_elem?
 from native.Nat use
-    div-div-eq-div-mul, dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, pow-succ'
-from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+    add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, dvd-add, dvd_of_mod-eq-zero, dvd_trans,
+    mod-eq-zero_of_dvd, mod-eq_of_lt, mod-lt, mod-mod, pow-add, pow-suc, pow-succ'
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
--- ## The bytes of one number
+-- ## Bytes and numbers
+
+pub number_below : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
+    → ((at : ℕ) → bytes at < 256)
+    → number_at size bytes address < 256 ^ size
+number_below zero _ _ _ = omega
+number_below (suc size) bytes address small =
+    let first = small address in
+    let rest = number_below size bytes (address + 1) small in
+    subst⁻¹ (λ it. bytes address + 256 * number_at size bytes (address + 1) < it) (pow-suc 256 size)
+      (grind_qf only (first, rest))
+
+is_positive : (size : ℕ) → 0 < 256 ^ size
+is_positive zero = omega
+is_positive (suc size) = subst⁻¹ (λ it. 0 < it) (pow-suc 256 size) (omega (is_positive size))
+
+-- The lowest byte of a number, and what is above it.
+splits_mod : (n size : ℕ) → n % 256 ^ suc size ≡ n % 256 + 256 * (n / 256 % 256 ^ size)
+splits_mod n size =
+    let much = 256 ^ size in
+    let q = n / 256 in
+    let low : n % 256 < 256 = mod-lt n omega in
+    let mid : q % much < much = mod-lt q (is_positive size) in
+    let whole : n ≡ (n % 256 + 256 * (q % much)) + (256 * much) * (q / much) =
+      sym (div-add-mod n 256) ∙ ap (λ it. 256 * it + n % 256) (sym (div-add-mod q much)) ∙ omega in
+    ap (λ it. n % it) (pow-suc 256 size ∙ omega)
+    ∙ ap (λ it. it % (256 * much)) whole
+    ∙ add-mul-mod_self_left (n % 256 + 256 * (q % much)) (256 * much) (q / much)
+    ∙ mod-eq_of_lt (grind_qf only (low, mid))
+
+power_above : (i n : ℕ) → n / 256 ^ suc i ≡ n / 256 / 256 ^ i
+power_above i n =
+    ap (λ it. n / it) (pow-suc 256 i ∙ omega) ∙ sym (div-div-eq-div-mul n 256 (256 ^ i))
+
+byte_above : (a rest : ℕ) → a < 256 → (a + 256 * rest) / 256 ≡ rest
+byte_above a rest small = omega small
+
+-- What is left of a number modulo a power has the same bytes.
+same_bytes : (n size i : ℕ) → i < size → n % 256 ^ size / 256 ^ i % 256 ≡ n / 256 ^ i % 256
+same_bytes n zero i never = absurd omega
+same_bytes n (suc size) zero _ = ap (λ it. it / 1 % 256) (splits_mod n size) ∙ grind_qf
+same_bytes n (suc size) (suc i) less =
+    ap (λ it. it % 256)
+      (power_above i (n % 256 ^ suc size)
+        ∙ ap (λ it. it / 256 / 256 ^ i) (splits_mod n size)
+        ∙ ap (λ it. it / 256 ^ i) (byte_above (n % 256) (n / 256 % 256 ^ size) (mod-lt n omega)))
+    ∙ same_bytes (n / 256) size i (omega less)
+    ∙ ap (λ it. it % 256) (sym (power_above i n))
+
+-- The number in some bytes, by what each is.
+number_is : (size n : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
+    → ((i : ℕ) → i < size → bytes (address + i) ≡ n / 256 ^ i % 256)
+    → number_at size bytes address ≡ n % 256 ^ size
+number_is zero n _ _ _ = sym grind
+number_is (suc size) n bytes address each =
+    ap₂ (λ a b. a + 256 * b) (ap bytes omega ∙ each 0 omega ∙ grind_qf)
+      (number_is size (n / 256) bytes (address + 1) λ i less.
+        ap bytes omega ∙ each (suc i) (omega less) ∙ ap (λ it. it % 256) (power_above i n))
+    ∙ sym (splits_mod n size)
+
+-- The number in some of the bytes of a number.
+number_after : (count at : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
+    → ((i : ℕ) → bytes i < 256)
+    → number_at (count + at) bytes address / 256 ^ at ≡ number_at count bytes (address + at)
+number_after count zero bytes address _ = grind_qf
+number_after count (suc at) bytes address small =
+    let one_more : count + suc at ≡ suc (count + at) = omega in
+    ap (λ it. number_at it bytes address / 256 ^ suc at) one_more
+    ∙ power_above at (number_at (suc (count + at)) bytes address)
+    ∙ ap (λ it. it / 256 ^ at)
+        (byte_above (bytes address) (number_at (count + at) bytes (address + 1)) (small address))
+    ∙ number_after count at bytes (address + 1) small
+    ∙ ap (number_at count bytes) omega
+
+number_before : (more count : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
+    → ((i : ℕ) → bytes i < 256)
+    → number_at (more + count) bytes address % 256 ^ count ≡ number_at count bytes address
+number_before more zero bytes address _ = grind
+number_before more (suc count) bytes address small =
+    let rest = number_at (more + count) bytes (address + 1) in
+    let one_more : more + suc count ≡ suc (more + count) = omega in
+    ap (λ it. number_at it bytes address % 256 ^ suc count) one_more
+    ∙ splits_mod (bytes address + 256 * rest) count
+    ∙ ap₂ (λ a b. a + 256 * (b % 256 ^ count)) (omega (small address))
+        (byte_above (bytes address) rest (small address))
+    ∙ ap (λ it. bytes address + 256 * it) (number_before more count bytes (address + 1) small)
+
+pub number_within : (size at count : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
+    → ((i : ℕ) → bytes i < 256)
+    → at + count ≤ size
+    → number_at size bytes address / 256 ^ at % 256 ^ count ≡ number_at count bytes (address + at)
+number_within size at count bytes address small fits =
+    let more = size - at - count in
+    let whole : size ≡ (more + count) + at = omega fits in
+    ap (λ it. number_at it bytes address / 256 ^ at % 256 ^ count) whole
+    ∙ ap (λ it. it % 256 ^ count) (number_after (more + count) at bytes address small)
+    ∙ number_before more count bytes (address + at) small
+
+-- What a scalar has in memory: some whole bytes, and at least one.
+pub item_fits : (type : Scalar)
+    → Fine type
+    → (256 ^ bytes_in (item_of type) ≡ 2 ^ bits_in (item_of type)) × (0 < bytes_in (item_of type))
+item_fits (an_integer u8) _ = (refl, omega)
+item_fits (an_integer u16) _ = (refl, omega)
+item_fits (an_integer u32) _ = (refl, omega)
+item_fits (an_integer u64) _ = (refl, omega)
+item_fits (an_integer i8) _ = (refl, omega)
+item_fits (an_integer i16) _ = (refl, omega)
+item_fits (an_integer i32) _ = (refl, omega)
+item_fits (an_integer i64) _ = (refl, omega)
+item_fits (an_integer u128) never = absurd (false≢true never)
+item_fits (an_integer i128) never = absurd (false≢true never)
+item_fits a_bool _ = (refl, omega)
+item_fits a_pointer _ = (refl, omega)
+item_fits a_float _ = (refl, omega)
+item_fits a_maybe_nan _ = (refl, omega)
+
+-- ## The bytes of one number in MIR
 
 digit_so : (i n : ℕ) (provenance : Provenance)
     → digits n provenance i ≡ byte (n / 256 ^ i % 256) provenance
@@ -338,34 +470,6 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
             grind_qf only (there, outside, fits) in
           rw misses refl
 
-  -- What the code has written stands for MIR's bytes. A NaN with no bits has those that the code stored.
-  pub encodes_so :
-      (given : Declarations)
-      (knows_types : (id : TypeId) (definition : TypeDefinition)
-        → types id ≡ some definition
-        → given.types id ≡ some definition)
-      (is_deeper : depth ≤ given.limits.max_type_depth) (type : Concrete) (layout : Layout)
-      (tree : Tree Sized) (value : Value) (leaves : List Leaf) (address : Expression)
-      (offset place nans : ℕ) (new : Bytes)
-      → layout_of (declaring types) type ≡ some layout
-      → leaves_of types (block layout.align layout.size) type 0 tree ≡ some leaves
-      → all_apart leaves ≡ true
-      → Stands (Meaning.stands_for Public globals code bytes window) tree value
-      → place ≡ (number_of address + offset) % 2 ^ 64
-      → place + layout.size < 2 ^ 64
-      → (has_nan value ≡ true
-          → nans ≡ number_at layout.size (filled (puts_at address offset leaves) bytes) place)
-      → layout.encode nans value ≡ some new
-      → (at : ℕ) → in_range (range place layout.size) at ≡ true
-      → Encodes
-          (λ _. Unit)
-          memory
-          (new (at - place))
-          (filled (puts_at address offset leaves) bytes at)
-  encodes_so given knows_types is_deeper type layout tree value leaves address offset place nans new
-        is_layout are_leaves apart stands is_place small same_nans is_new at inside =
-      ?encodes
-
   abbrev a_list : List Leaf → Option (List Leaf)
   a_list = some
 
@@ -438,3 +542,617 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
             (all_inside align size fields at rest there is_there))
     all_inside _ _ [] _ (next_tree _ _) leaves never = absurd (none-ne-some leaves never)
     all_inside _ _ (_ ∷ _) _ no_trees leaves never = absurd (none-ne-some leaves never)
+
+  -- ### What the code has stored
+
+  -- Memory has each of these numbers, byte for byte.
+  abbrev AreWritten : List Leaf → (place : ℕ) (final : ℕ → ℕ) → Type 0
+  AreWritten [] _ _ = Unit
+  AreWritten ((item, spot, it) ∷ rest) place final =
+      ((i : ℕ)
+        → i < bytes_in item
+        → final (place + offset_of spot + i) ≡ number_of it / 256 ^ i % 256)
+      × AreWritten rest place final
+
+  parts_written : (first rest : List Leaf) (place : ℕ) (final : ℕ → ℕ)
+      → AreWritten (first ++ rest) place final
+      → AreWritten first place final × AreWritten rest place final
+  parts_written [] _ _ _ written = (tt, written)
+  parts_written (_ ∷ others) rest place final (one, more) =
+      let (mine, after) = parts_written others rest place final more in ((one, mine), after)
+
+  -- What is stored later leaves it as it is.
+  stays_written :
+      (first : Leaf) (rest : List Leaf) (align size : ℕ) (address : Expression) (offset place : ℕ)
+      (before : ℕ → ℕ)
+      → Inside align size rest
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + size < 2 ^ 64
+      → all (leaf_apart first) rest ≡ true
+      → (i : ℕ) → i < bytes_in first.0
+      → filled (puts_at address offset rest) before (place + offset_of first.1 + i)
+        ≡ before (place + offset_of first.1 + i)
+  stays_written _ [] _ _ _ _ _ _ _ _ _ _ _ _ = refl
+  stays_written first ((item, spot, it) ∷ rest) align size address offset place before
+        (_, _, fits, others) is_place small apart i less =
+      let at_spot = (number_of address + (offset + offset_of spot)) % 2 ^ 64 in
+      let there : at_spot ≡ place + offset_of spot = omega (is_place, small, fits) in
+      let (here, more) =
+        both (leaf_apart first (item, spot, it)) (all (leaf_apart first) rest) apart in
+      let misses : in_range (range at_spot (bytes_in item)) (place + offset_of first.1 + i)
+          ≡ false =
+        grind_qf only (there, here, less) in
+      stays_written first rest align size address offset place
+        (with_number (bytes_in item) at_spot (number_of it) before) others is_place small more i
+        less
+      ∙ rw misses refl
+
+  are_written :
+      (leaves : List Leaf) (align size : ℕ) (address : Expression) (offset place : ℕ)
+      (before : ℕ → ℕ)
+      → Inside align size leaves
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + size < 2 ^ 64
+      → all_apart leaves ≡ true
+      → AreWritten leaves place (filled (puts_at address offset leaves) before)
+  are_written [] _ _ _ _ _ _ _ _ _ _ = tt
+  are_written ((item, spot, it) ∷ rest) align size address offset place before (_, _, fits, others)
+        is_place small apart =
+      let at_spot = (number_of address + (offset + offset_of spot)) % 2 ^ 64 in
+      let there : at_spot ≡ place + offset_of spot = omega (is_place, small, fits) in
+      let next = with_number (bytes_in item) at_spot (number_of it) before in
+      let (from_rest, more) =
+        both (all (leaf_apart (item, spot, it)) rest) (all_apart rest) apart in
+      (λ i less.
+          let hits : in_range (range at_spot (bytes_in item)) (place + offset_of spot + i) ≡ true =
+            grind_qf only (there, less) in
+          let same : place + offset_of spot + i - at_spot ≡ i = omega there in
+          stays_written (item, spot, it) rest align size address offset place next others is_place
+            small from_rest i less
+          ∙ rw hits (ap (λ k. number_of it / 256 ^ k % 256) same),
+        are_written rest align size address offset place next others is_place small more)
+
+  are_bytes : (puts : List Put) (before : ℕ → ℕ)
+      → ((at : ℕ) → before at < 256)
+      → (at : ℕ) → filled puts before at < 256
+  are_bytes [] _ small at = small at
+  are_bytes ((item, address, offset, it) ∷ rest) before small at =
+      are_bytes rest
+        (with_number (bytes_in item) ((number_of address + offset) % 2 ^ 64) (number_of it) before)
+        (λ other.
+          by_test (in_range (range ((number_of address + offset) % 2 ^ 64) (bytes_in item)) other)
+            (λ inside.
+              rw inside (
+                mod-lt (number_of it / 256 ^ (other - (number_of address + offset) % 2 ^ 64))
+                  omega))
+            λ outside. rw outside (small other))
+        at
+
+  -- ### What MIR stores, one part after another
+
+  abbrev alone : Declarations
+  alone = declaring types
+
+  abbrev StandsFor : Tree Sized → Value → Type 0
+  StandsFor = Stands (Meaning.stands_for Public globals code bytes window)
+
+  abbrev AllStandFor : Trees Sized → Values → Type 0
+  AllStandFor = AllStand (Meaning.stands_for Public globals code bytes window)
+
+  abbrev AreTotal : Tree Sized → Type 0
+  AreTotal = Meaning.AreTotal Public globals code bytes window
+
+  abbrev AllTotal : Trees Sized → Type 0
+  AllTotal = Meaning.AllTotal Public globals code bytes window
+
+  -- A scalar's layout is the one for its type, and has the size of its item.
+  has_scalar_layout : (type : Concrete) (own : Scalar) (limit : ℕ) (layout : Layout)
+      → scalar_of type ≡ some own
+      → layout_within alone limit type ≡ some layout
+      → ((elim type as (λ _. Option Layout) [ scalar ty ↦ scalar_layout x86_64 ty | _ ↦ none ])
+          ≡ some layout)
+        × (layout.size ≡ bytes_in (item_of own))
+  has_scalar_layout _ _ zero layout _ never = absurd (none-ne-some layout never)
+  has_scalar_layout (scalar (Ty.int kind)) own (suc _) layout is_own is_layout =
+      let (_, same) = only_if_found (leb (Value.width kind) 64) (an_integer kind) is_own in
+      (is_layout,
+        ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+          ∙ ap (λ it. bytes_in (item_of it)) same)
+  has_scalar_layout (scalar Ty.bool) own (suc _) layout is_own is_layout = (is_layout,
+      ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+        ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_bool own is_own))
+  has_scalar_layout (scalar Ty.raw_pointer) own (suc _) layout is_own is_layout = (is_layout,
+      ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+        ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_pointer own is_own))
+  has_scalar_layout (scalar Ty.non_null) own (suc _) layout is_own is_layout = (is_layout,
+      ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+        ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_pointer own is_own))
+  has_scalar_layout (scalar (Ty.float binary64)) own (suc _) layout is_own is_layout = (is_layout,
+      ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+        ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_float own is_own))
+  has_scalar_layout (scalar (Ty.maybe_nan binary64)) own (suc _) layout is_own is_layout =
+      (is_layout,
+        ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+          ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_maybe_nan own is_own))
+  has_scalar_layout _ own _ _ never _ = absurd (none-ne-some own never)
+
+  -- Only a float may be a NaN.
+  nan_is_wide : (own : Scalar) (width : ℕ) (value : Value) (n : ℕ)
+      → IsScalar Public own width value n
+      → has_nan value ≡ true
+      → bits_in (item_of own) ≡ 64
+  nan_is_wide (an_integer _) _ _ _ (_, same, _, _) a_nan =
+      absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
+  nan_is_wide a_bool _ _ _ (_, same, _) a_nan = absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
+  nan_is_wide a_pointer _ _ _ (_, same, _, _) a_nan =
+      absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
+  nan_is_wide a_float _ _ _ _ _ = refl
+  nan_is_wide a_maybe_nan _ _ _ _ _ = refl
+
+  one_variant : {A : Type 0} (variants : List (List A)) (own : List A)
+      → only_variant variants ≡ some own
+      → variants ≡ [ own ]
+  one_variant [] own never = absurd (none-ne-some own never)
+  one_variant [ first ] own same = ap (λ it. [ it ]) (some-injective first own same)
+  one_variant (_ ∷ _ ∷ _) own never = absurd (none-ne-some own never)
+
+  one_traversed : {A B : Type 0} (f : A → Option B) (own : List A) (found : List (List B))
+      → traverse (traverse f) [ own ] ≡ some found
+      → (layouts : List B) × (traverse f own ≡ some layouts) × ([ layouts ] ≡ found)
+  one_traversed f own found same =
+      let (layouts, are_layouts, rest) =
+        bind_found (traverse f own) (λ b. bind (some []) λ others. some (b ∷ others)) same in
+      (layouts, are_layouts, some-injective [ layouts ] found rest)
+
+  one_paired :
+      {A B C : Type 0} (f : A → B → C) (offsets : List (List A)) (own : List B) (places : List C)
+      → only_variant (pair_up (pair_up f) offsets [ own ]) ≡ some places
+      → (first : List A) × (get_elem? (pair_up (pair_up f) offsets [ own ]) 0
+          ≡ some (pair_up f first own))
+        × (places ≡ pair_up f first own)
+  one_paired _ [] _ places never = absurd (none-ne-some places never)
+  one_paired f [ first ] own places same =
+      (first, refl, sym (some-injective (pair_up f first own) places same))
+  one_paired f (first ∷ _ ∷ _) own places same =
+      (first, refl, sym (some-injective (pair_up f first own) places same))
+
+  mod _ (align size place : ℕ) (final : ℕ → ℕ) (has_bytes : (at : ℕ) → final at < 256) where
+    -- MIR's choice for the bits of a NaN, as a part of the value at this offset sees it.
+    abbrev IsGood : Value → (nans at : ℕ) → Type 0
+    IsGood value nans at = has_nan value ≡ true → nans ≡ number_at size final place / 256 ^ at
+
+    leaf_encodes :
+        (type : Concrete) (at : ℕ) (own : Scalar) (it : Expression) (value : Value)
+        (leaves : List Leaf) (limit : ℕ) (layout : Layout) (nans : ℕ) (new : Bytes)
+        → leaf_of (block align size) type at own it ≡ some leaves
+        → AreWritten leaves place final
+        → layout_within alone limit type ≡ some layout
+        → Meaning.stands_for Public globals code bytes window own it value
+        → Meaning.IsTotal Public globals code bytes window own it
+        → IsGood value nans at
+        → layout.encode nans value ≡ some new
+        → (i : ℕ) → i < layout.size
+        → Encodes (λ _. Unit) memory (new i) (final (place + at + i))
+    leaf_encodes type at own it value leaves limit layout nans new same written is_layout stands
+          (small, plain) good is_new i less =
+        let item = unsigned (item_of own) in
+        let a = Checker.is_scalar (scalar_of type) own in
+        let b = has_place (block align size) item (field at) in
+        let (tested, is_leaves) = only_if_found (a && b) [ (item, field at, it) ] same in
+        let (scalar_is, placed) = both a b tested in
+        let is_own = Crossing.has_scalar (scalar_of type) own scalar_is in
+        let fine = Meaning.is_fine type own is_own in
+        let (bare_layout, is_size) = has_scalar_layout type own limit layout is_own is_layout in
+        let (there, _) =
+          subst⁻¹ (λ all_leaves. AreWritten all_leaves place final) is_leaves written in
+        let same_bits : bits_in item ≡ bits_in (item_of own) =
+          Crossing.unsigned_size (item_of own) in
+        let same_size : bytes_in item ≡ bytes_in (item_of own) = ap (λ n. n / 8) same_bits in
+        let count = bytes_in (item_of own) in
+        let (powers, _) = item_fits own fine in
+        let n = number_of it % 2 ^ bits_in (item_of own) in
+        let is_n : n ≡ number_of it % 256 ^ count = ap (λ m. number_of it % m) (sym powers) in
+        let each : (j : ℕ) → j < count → final (place + at + j) ≡ n / 256 ^ j % 256 = λ j within.
+          there j (subst⁻¹ (λ m. j < m) same_size within)
+          ∙ sym (same_bytes (number_of it) count j within)
+          ∙ ap (λ m. m / 256 ^ j % 256) (sym is_n) in
+        let fits_in : at + count ≤ size =
+          let (_, fits) =
+            both (eqb (align % bytes_in item) 0 && eqb (at % bytes_in item) 0)
+              (leb (at + bytes_in item) size) placed in
+          subst (λ m. at + m ≤ size) same_size (grind only fits) in
+        let is_value : Meaning.Is Public own value (number_of it) =
+          Meaning.shown Public globals code bytes window (Checker.certainty it) own value
+            (number_of it) (Code.plain_is_exact globals code bytes window it plain) stands in
+        scalar_encodes memory own type value n nans layout new (place + at) final is_own bare_layout
+          (Crossing.public_is_sent types alone (λ _ _ same_type. same_type) le_itself memory own
+            (bits_in (item_of own)) value n
+            (Crossing.packs types alone (λ _ _ same_type. same_type) le_itself memory own value
+              (number_of it) fine small is_value))
+          (mod-lt (number_of it) (two-pow-pos (bits_in (item_of own))))
+          (λ a_nan.
+            ap (λ m. m % 2 ^ 64) (good a_nan)
+            ∙ ap (λ m. number_at size final place / 256 ^ at % m)
+                (sym (
+                  powers ∙ ap (λ m. 2 ^ m) (nan_is_wide own _ value (number_of it) is_value a_nan)))
+            ∙ number_within size at count final place has_bytes fits_in
+            ∙ number_is count n final (place + at) each
+            ∙ ap (λ m. n % m) powers
+            ∙ mod-mod (number_of it) (2 ^ bits_in (item_of own)))
+          each is_new i (subst (λ m. i < m) is_size less)
+      where
+        le_itself : depth ≤ depth
+        le_itself = omega
+
+    abbrev field_at : (offset : ℕ) → Layout → Field
+    field_at offset own = record { offset = offset; layout = own }
+
+    is_nothing : {A : Type 0} (found : Option A) → not (is_some found) ≡ true → found ≡ none
+    is_nothing none _ = refl
+    is_nothing (some _) never = absurd (false≢true never)
+
+    -- A struct that has only some numbers has the bytes that it would have without that.
+    without_range :
+        (valid : Option (ℕ × ℕ)) (plain : Layout) (nans : ℕ) (value : Value) (new : Bytes)
+        → (restricted x86_64 valid plain).encode nans value ≡ some new
+        → plain.encode nans value ≡ some new
+    without_range none _ _ _ _ same = same
+    without_range (some (first, last)) plain nans value new same =
+        let (found, is_found, inside) = bind_found (plain.encode nans value) _ same in
+        let (number, _, tested) =
+          bind_found (read_number x86_64.endianness plain.size (from_offset 0 found)) _ inside in
+        is_found ∙ ap some (only_if_found _ found tested).1
+
+    -- With no number for the variant, there is nothing but the fields.
+    struct_bytes :
+        (type : Concrete) (shape : Shape) (places : List Field) (nans : ℕ) (own : Concrete)
+        (values : Values) (new : Bytes)
+        → get_elem? shape.variants 0 ≡ some places
+        → tag_of_variant shape 0 ≡ none
+        → (aggregate_layout x86_64 type shape).encode nans (aggregate own 0 values) ≡ some new
+        → encode_fields nans places values ≡ some new
+    struct_bytes type shape places nans own values new is_first untagged same =
+        by_test (same_type own type)
+          (λ here.
+            let (fields, are_fields, one) =
+              bind_found (get_elem? shape.variants 0) _ (rw here at same) in
+            let (written, is_written, tagged) =
+              bind_found (encode_fields nans fields values) _ one in
+            ap (λ it. encode_fields nans it values)
+              (some-injective places fields (sym is_first ∙ are_fields))
+            ∙ is_written
+            ∙ ap some
+                (only_if_found _ written (
+                  subst (λ tag. with_tag x86_64 type shape 0 written tag ≡ some new) untagged
+                    tagged)).1)
+          λ other. absurd (none-ne-some new (rw other at same))
+
+    -- A struct's layout is made of the layouts of its fields, and this is all that has to do with how. The checker looks at the same shape.
+    record IsStruct (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+        (fields : List (ℕ × Concrete)) : Type 0 where
+      offsets : List ℕ
+      types_in : List Concrete
+      layouts : List Layout
+      have_layouts : traverse (λ own. layout_within alone limit own) types_in ≡ some layouts
+      are_fields :
+          fields ≡ pair_up
+            (λ (it : Field) own. (it.offset, own))
+            (pair_up field_at offsets layouts)
+            types_in
+      encodes : (nans : ℕ) (own : Concrete) (values : Values) (new : Bytes)
+          → layout.encode nans (aggregate own 0 values) ≡ some new
+          → encode_fields nans (pair_up field_at offsets layouts) values ≡ some new
+
+    is_struct :
+        (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+        (fields : List (ℕ × Concrete))
+        → limit ≤ depth
+        → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
+        → fields_of alone (instance_of id arguments) ≡ some fields
+        → Checker.writes_no_tag types (instance_of id arguments) ≡ true
+        → IsStruct id arguments limit layout fields
+    is_struct id arguments limit layout fields less is_layout are_fields no_tag =
+        let type = instance_of id arguments in
+        let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
+        let (definition, is_definition, one) = bind_found (types id) _ is_layout in
+        let (inner, is_inner, is_outer) =
+          bind_found
+            (bind (composite_layout alone layouts_at type)
+              λ plain. some (restricted x86_64 definition.repr.valid plain))
+            _ one in
+        let (plain, is_plain, is_restricted) =
+          bind_found (composite_layout alone layouts_at type) _ is_inner in
+        let (shape, small_shape, is_aggregate) =
+          bind_found (bind (shape_by alone layouts_at type) (if_small alone)) _ is_plain in
+        let (whole, is_whole, is_small) =
+          bind_found (shape_by alone layouts_at type) (if_small alone) small_shape in
+        let same_shape : whole ≡ shape =
+          (only_if_found (leb whole.size (max_type_size x86_64)) whole is_small).1 in
+        let is_shape : shape_by alone layouts_at type ≡ some shape =
+          is_whole ∙ ap some same_shape in
+        let (again, _, two) = bind_found (types id) _ is_shape in
+        let (variants, are_variants, three) = bind_found (variants_of alone type) _ two in
+        let (found, are_found, four) =
+          bind_found (traverse (traverse layouts_at) variants) _ three in
+        let (places, are_places, five) =
+          bind_found (bind (shape_of alone type) λ it. only_variant it.variants) _ are_fields in
+        let (types_in, are_types, six) =
+          bind_found (bind (variants_of alone type) only_variant) _ five in
+        let is_whole_shape : shape_of alone type ≡ some shape =
+          shapes_within types alone (λ _ _ same. same) omega limit less type shape is_shape in
+        let one_places : only_variant shape.variants ≡ some places =
+          rw is_whole_shape at are_places in
+        let one_types : variants ≡ [ types_in ] =
+          one_variant variants types_in (rw are_variants at are_types) in
+        let (layouts, have_layouts, one_found) =
+          one_traversed layouts_at types_in found
+            (subst (λ it. traverse (traverse layouts_at) it ≡ some found) one_types are_found) in
+        let arrangement = arrangement_of x86_64 again.repr (map (map extent_of) found) in
+        let is_arranged : shape_from arrangement found ≡ shape =
+          (only_if_found
+            (tags_differ (shape_from arrangement found).tags
+              && is_supported x86_64 again.repr variants (shape_from arrangement found))
+            (shape_from arrangement found) four).1 in
+        let variants_are : pair_up (pair_up field_at) arrangement.offsets [ layouts ]
+            ≡ shape.variants =
+          ap (λ it. pair_up (pair_up field_at) arrangement.offsets it) one_found
+          ∙ ap (λ (it : Shape). it.variants) is_arranged in
+        let (offsets, is_first, places_are) =
+          one_paired field_at arrangement.offsets layouts places
+            (ap only_variant variants_are ∙ one_places) in
+        let untagged : tag_of_variant shape 0 ≡ none =
+          is_nothing (tag_of_variant shape 0) (rw is_whole_shape at no_tag) in
+        record {
+          offsets = offsets;
+          types_in = types_in;
+          layouts = layouts;
+          have_layouts = have_layouts;
+          are_fields =
+              some-injective _ _ (sym six)
+              ∙ ap (λ it. pair_up (λ (it' : Field) own. (it'.offset, own)) it types_in) places_are;
+          encodes = λ nans own values new is_new.
+              let value = aggregate own 0 values in
+              let from_inner : inner.encode nans value ≡ some new =
+                subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                  (some-injective _ layout is_outer) is_new in
+              let from_plain : plain.encode nans value ≡ some new =
+                without_range definition.repr.valid plain nans value new (
+                  subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                    (some-injective _ inner is_restricted) from_inner) in
+              let from_shape : (aggregate_layout x86_64 type shape).encode nans value ≡ some new =
+                subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                  (some-injective _ plain is_aggregate) from_plain in
+              struct_bytes type shape (pair_up field_at offsets layouts) nans own values new
+                (ap (λ it. get_elem? it 0) (sym variants_are) ∙ is_first) untagged from_shape;
+        }
+
+    nothing_there : (nans : ℕ) (values : Values) (new : Bytes)
+        → encode_fields nans [] values ≡ some new
+        → (i actual : ℕ) → Encodes (λ _. Unit) memory (new i) actual
+    nothing_there _ no_values new same i actual =
+        subst (λ (it : Bytes). Encodes (λ _. Unit) memory (it i) actual)
+          (some-injective (λ _. uninit) new same) tt
+    nothing_there _ (next_value _ _) new never _ _ = absurd (none-ne-some new never)
+
+    head_is : {A : Type 0} (one other : A) (ones others : List A)
+        → one ∷ ones ≡ other ∷ others
+        → one ≡ other
+    head_is _ _ _ _ same = cc
+
+    tail_is : {A : Type 0} (one other : A) (ones others : List A)
+        → one ∷ ones ≡ other ∷ others
+        → ones ≡ others
+    tail_is _ _ _ _ same = cc
+
+    either : (first second : Bool) → second ≡ true → (first || second) ≡ true
+    either true _ _ = refl
+    either false _ yes_it = yes_it
+
+    mutual
+      type_encodes :
+          (type : Concrete) (at : ℕ) (tree : Tree Sized) (value : Value) (leaves : List Leaf)
+          (limit : ℕ) (layout : Layout) (nans : ℕ) (new : Bytes)
+          → limit ≤ suc depth
+          → layout_within alone limit type ≡ some layout
+          → leaves_of types (block align size) type at tree ≡ some leaves
+          → Checker.has_no_tags types type tree ≡ true
+          → AreWritten leaves place final
+          → StandsFor tree value
+          → AreTotal tree
+          → IsGood value nans at
+          → layout.encode nans value ≡ some new
+          → (i : ℕ) → i < layout.size
+          → Encodes (λ _. Unit) memory (new i) (final (place + at + i))
+      type_encodes _ _ Checker.unknown _ leaves _ _ _ _ _ _ never _ _ _ _ _ _ =
+          absurd (none-ne-some leaves never)
+      type_encodes type at (Checker.single (own, it)) value leaves limit layout nans new _ is_layout
+            same _ written stands total good is_new =
+          leaf_encodes type at own it value leaves limit layout nans new same written is_layout
+            stands total good is_new
+      type_encodes _ _ (Checker.halves _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (instance_of id arguments) at (Checker.struct variant trees)
+            (aggregate own own_variant values) leaves (suc limit) layout nans new less is_layout
+            same no_tags written (is_own, stand) total good is_new =
+          let type = instance_of id arguments in
+          let (_, is_first, more) = bind_found (only_if (eqb variant 0) tt) _ same in
+          let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in
+          let (fields, are_fields, are_leaves) = bind_found (fields_of alone type) _ more in
+          let (no_tag, rest_too) = both (Checker.writes_no_tag types type) _ no_tags in
+          let in_fields : Checker.have_no_tags types fields trees ≡ true =
+            rw are_fields at rest_too in
+          let made =
+            is_struct id arguments limit layout fields (omega less) is_layout are_fields no_tag in
+          let is_0 : own_variant ≡ 0 = is_own ∙ grind only first_variant in
+          let encoded : encode_fields nans (pair_up field_at made.offsets made.layouts) values
+              ≡ some new =
+            made.encodes nans own values new
+              (subst (λ n. layout.encode nans (aggregate own n values) ≡ some new) is_0 is_new) in
+          λ i _.
+            fields_encode made.offsets made.types_in made.layouts at trees values leaves limit nans
+              new (omega less) made.have_layouts
+              (subst
+                (λ all_fields.
+                  all_leaves_of types (block align size) all_fields at trees ≡ some leaves)
+                made.are_fields are_leaves)
+              (subst (λ all_fields. Checker.have_no_tags types all_fields trees ≡ true)
+                made.are_fields in_fields)
+              written stand total good encoded i
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (aggregate _ _ _) _ zero layout _ _ _
+            never _ _ _ _ _ _ _ =
+          absurd (none-ne-some layout never)
+      type_encodes (scalar _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (array_of _ _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (simd_of _ _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (maybe_uninit_of _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (Concrete.a_const _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _ _ =
+          absurd (false≢true never)
+      type_encodes (Concrete.witness_of _ _) _ (Checker.struct _ _) _ _ _ _ _ _ _ _ _ never _ _ _ _
+            _ =
+          absurd (false≢true never)
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) Value.unit _ _ _ _ _ _ _ _ _ _ never _ _
+            _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.bool _) _ _ _ _ _ _ _ _ _ _ never
+            _ _ _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.int _ _) _ _ _ _ _ _ _ _ _ _
+            never _ _ _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.float _ _) _ _ _ _ _ _ _ _ _ _
+            never _ _ _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.maybe_nan _ _) _ _ _ _ _ _ _ _ _
+            _ never _ _ _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.ptr _) _ _ _ _ _ _ _ _ _ _ never
+            _ _ _ =
+          absurd never
+      type_encodes (instance_of _ _) _ (Checker.struct _ _) (Value.any_bytes _ _) _ _ _ _ _ _ _ _ _
+            _ never _ _ _ =
+          absurd never
+
+      fields_encode :
+          (offsets : List ℕ) (types_in : List Concrete) (layouts : List Layout) (at : ℕ)
+          (trees : Trees Sized) (values : Values) (leaves : List Leaf) (limit nans : ℕ)
+          (new : Bytes)
+          → limit ≤ suc depth
+          → traverse (λ own. layout_within alone limit own) types_in ≡ some layouts
+          → all_leaves_of types
+              (block align size)
+              (pair_up
+                (λ (it : Field) own. (it.offset, own))
+                (pair_up field_at offsets layouts)
+                types_in)
+              at trees
+            ≡ some leaves
+          → Checker.have_no_tags types
+              (pair_up
+                (λ (it : Field) own. (it.offset, own))
+                (pair_up field_at offsets layouts)
+                types_in)
+              trees
+            ≡ true
+          → AreWritten leaves place final
+          → AllStandFor trees values
+          → AllTotal trees
+          → (have_nan values ≡ true → nans ≡ number_at size final place / 256 ^ at)
+          → encode_fields nans (pair_up field_at offsets layouts) values ≡ some new
+          → (i : ℕ) → Encodes (λ _. Unit) memory (new i) (final (place + at + i))
+      fields_encode [] _ _ at _ values _ _ nans new _ _ _ _ _ _ _ _ is_new i =
+          nothing_there nans values new is_new i (final (place + at + i))
+      fields_encode (_ ∷ _) _ [] at _ values _ _ nans new _ _ _ _ _ _ _ _ is_new i =
+          nothing_there nans values new is_new i (final (place + at + i))
+      fields_encode (_ ∷ _) [] (_ ∷ _) _ _ _ _ _ _ _ _ never _ _ _ _ _ _ _ _ = absurd cc
+      fields_encode (offset ∷ offsets) (own ∷ types_in) (layout ∷ layouts) at (next_tree tree trees)
+            (next_value value values) leaves limit nans new less have_layouts same no_tags written
+            (stands, stand) (total, all_total) good is_new i =
+          let (first, is_first, one) = bind_found (layout_within alone limit own) _ have_layouts in
+          let (others, are_others, joined) =
+            bind_found (traverse (λ it. layout_within alone limit it) types_in)
+              (λ others. some (first ∷ others)) one in
+          let both_same = some-injective (first ∷ others) (layout ∷ layouts) joined in
+          let same_first : first ≡ layout = head_is first layout others layouts both_same in
+          let same_others : others ≡ layouts = tail_is first layout others layouts both_same in
+          let rest_of =
+            pair_up (λ (it : Field) own_type. (it.offset, own_type))
+              (pair_up field_at offsets layouts) types_in in
+          let (here, is_here, two) =
+            bind_found (leaves_of types (block align size) own (at + offset) tree) _ same in
+          let (there, is_there, all_leaves) =
+            bind_found (all_leaves_of types (block align size) rest_of at trees)
+              (λ there. a_list (here ++ there)) two in
+          let (mine, theirs) = parts_written here there place final (
+            subst⁻¹ (λ it. AreWritten it place final)
+              (some-injective (here ++ there) leaves all_leaves) written) in
+          let (no_tag, no_others) =
+            both (Checker.has_no_tags types own tree) (Checker.have_no_tags types rest_of trees)
+              no_tags in
+          let (bytes_here, are_here, three) =
+            bind_found (layout.encode (nans / 256 ^ offset) value) _ is_new in
+          let (bytes_there, are_there, is_all) =
+            bind_found (encode_fields nans (pair_up field_at offsets layouts) values) _ three in
+          let field_is =
+            type_encodes own (at + offset) tree value here limit layout (nans / 256 ^ offset)
+              bytes_here less (is_first ∙ ap (λ (it : Layout). some it) same_first) is_here no_tag
+              mine stands total
+              (λ a_nan.
+                ap (λ n. n / 256 ^ offset) (good (rw a_nan refl))
+                ∙ div-div-eq-div-mul (number_at size final place) (256 ^ at) (256 ^ offset)
+                ∙ ap (λ n. number_at size final place / n) (sym (pow-add 256 at offset)))
+              are_here in
+          let rest_is =
+            fields_encode offsets types_in layouts at trees values there limit nans bytes_there less
+              (are_others ∙ ap some same_others) is_there no_others theirs stand all_total
+              (λ a_nan. good (either (has_nan value) (have_nan values) a_nan)) are_there i in
+          subst (λ (it : Bytes). Encodes (λ _. Unit) memory (it i) (final (place + at + i)))
+            (some-injective _ new is_all)
+            (by_test (in_range (range offset layout.size) i)
+              (λ inside. rw inside (
+                subst (λ spot. Encodes (λ _. Unit) memory (bytes_here (i - offset)) (final spot))
+                  (grind only inside) (field_is (i - offset) (grind only inside))))
+              λ outside. rw outside rest_is)
+      fields_encode (_ ∷ _) (_ ∷ _) (_ ∷ _) _ no_trees _ leaves _ _ _ _ _ never _ _ _ _ _ _ _ =
+          absurd (none-ne-some leaves never)
+      fields_encode (_ ∷ _) (_ ∷ _) (_ ∷ _) _ (next_tree _ _) no_values _ _ _ _ _ _ _ _ _ never _ _
+            _ _ =
+          absurd never
+
+  -- What the code has written stands for MIR's bytes. A NaN with no bits has those that the code stored.
+  pub encodes_so :
+      (type : Concrete) (layout : Layout) (tree : Tree Sized) (value : Value) (leaves : List Leaf)
+      (address : Expression) (offset place nans : ℕ) (new : Bytes)
+      → ((at : ℕ) → bytes at < 256)
+      → layout_of alone type ≡ some layout
+      → leaves_of types (block layout.align layout.size) type 0 tree ≡ some leaves
+      → all_apart leaves ≡ true
+      → Checker.has_no_tags types type tree ≡ true
+      → StandsFor tree value
+      → AreTotal tree
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + layout.size < 2 ^ 64
+      → (has_nan value ≡ true
+          → nans ≡ number_at layout.size (filled (puts_at address offset leaves) bytes) place)
+      → layout.encode nans value ≡ some new
+      → (at : ℕ) → in_range (range place layout.size) at ≡ true
+      → Encodes
+          (λ _. Unit)
+          memory
+          (new (at - place))
+          (filled (puts_at address offset leaves) bytes at)
+  encodes_so type layout tree value leaves address offset place nans new has_bytes is_layout
+        are_leaves apart no_tags stands total is_place small good is_new at inside =
+      let final = filled (puts_at address offset leaves) bytes in
+      let same : place + 0 + (at - place) ≡ at = grind only inside in
+      subst (λ it. Encodes (λ _. Unit) memory (new (at - place)) (final it)) same
+        (type_encodes layout.align layout.size place final
+          (are_bytes (puts_at address offset leaves) bytes has_bytes) type 0 tree value leaves
+          (suc depth) layout nans new omega is_layout are_leaves no_tags
+          (are_written leaves layout.align layout.size address offset place bytes
+            (leaves_inside layout.align layout.size type 0 tree leaves are_leaves) is_place small
+            apart)
+          stands total (λ a_nan. good a_nan ∙ grind_qf) is_new (at - place) (grind only inside))
