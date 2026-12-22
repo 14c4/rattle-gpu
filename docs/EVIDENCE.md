@@ -1439,6 +1439,33 @@ the refused ones, and the test fails if it isn't.
 **Left out:** `Iter`'s `drop`, which has no result, and the 30 functions that have a branch or a `.local` frame, or that call one that does. A `u128` that is loaded from memory, a constant of that type, and `i128` have no proof either. No function that is without
 branches and frames needs them.
 
-**For a run on a GPU.** `golden/proved` has `carried`, which hasn't run on one yet. No other PTX in `golden/` has changed. No new kernel was needed in `golden/kernels`: `wide_integers` passes `u128`s with both halves full through calls, and has the decimal constants.
+**For a run on a GPU.** `golden/proved` has `carried`, which has since run on one (E40). No other PTX in `golden/` has changed. No new kernel was needed in `golden/kernels`: `wide_integers` passes `u128`s with both halves full through calls, and has the decimal constants.
 
 Rerun: `scripts/check.sh --full`
+
+## E40. The eleventh run on a GPU: all 70 tests pass, with 128-bit values
+
+`scripts/gpu_test.sh` at commit `e1f7278`, on the machine of E16. The project's owner ran it. All 70 tests passed: the 69 of E38, and `carried`, which E39 added. No other PTX in `golden/` has changed since E38. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T17:51Z
+commit  e1f7278
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  wide_integers                PASS  0.000 s
+  carried, proved              PASS  0.000 s
+  ray tracer 64x48             PASS  2.505 s
+  ray tracer 320x240           PASS  15.457 s
+  ray tracer 64x48, managed    PASS  2.435 s
+
+ALL 70 PASS
+```
+
+- **`carried` gave the CPU's bytes** for one context and 1,024 indices. Its result depends only on the low halves of its `u128`s, so it says nothing of the high ones. `wide_integers`, which passed before too, has calls that pass both halves.
+- **What it doesn't show.** It is a test on one GPU, of each kernel as a whole. `digits` and `part` ran only as parts of `sines`, whose large angles lead to them.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
