@@ -27,7 +27,7 @@ from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use IntTy
 from RattleLanguage.Types use Concrete
 use RattleLanguage.Value
-from RattleLanguage.Value use eqb_IntTy, fits, from_bits
+from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
 from RattlePtx.Abi use
     AreRepresented, Cells, Represents, bits, bits_in, bytes_in, declarations_in, item_in, nothing,
     offset_of, parameter_types, stored, unsigned
@@ -124,7 +124,7 @@ calculate_integer add a b = a +ℤ b
 calculate_integer sub a b = a -ℤ b
 calculate_integer mul_lo a b = a *ℤ b
 calculate_integer div a b = a /ℤ b  -- rounded toward zero
-calculate_integer rem a b = a %ℤ b  -- so it has the sign of `a`
+calculate_integer rem a b = a %ℤ b
 
 abbrev pub combine : Logical → (left right : ℕ) → ℕ
 combine bits_and = bit_and
@@ -197,11 +197,11 @@ saturated any type n =
       (modulo (clamp type (to_signed (Value.width type) x)) (2 ^ bits (saturated_to type)))
 
 -- PTX leaves a division of integers by zero open, and doesn't mention a quotient that is too large, as of the least integer by -1.
+-- It leaves the sign of a negative number's remainder to the machine, so nothing is assumed of a signed `rem` here: none can be run.
 abbrev pub IsDefined : Operation → (left right : ℕ) → Type 0
 IsDefined (arithmetic div type) a b =
     (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
-IsDefined (arithmetic rem type) a b =
-    (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
+IsDefined (arithmetic rem type) _ b = (is_signed type ≡ false) × (0 < b)
 IsDefined _ _ _ = Unit
 
 -- An address wraps, as any 64-bit number does.

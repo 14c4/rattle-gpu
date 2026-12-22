@@ -18,10 +18,10 @@ use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     IntTy, i128, i16, i32, i64, i8, strict, u128, u16, u32, u64, u8, wrapping
 use RattleLanguage.Value
-from RattleLanguage.Value use Value, bool, fits, from_bits, int, to_bits
+from RattleLanguage.Value use Value, bool, fits, from_bits, int, is_signed, to_bits
 from RattlePtx.Abi use bits
 from RattlePtx.Checker use
-    Asked, asked_by, calculates, combines, compares, is_shift, operation_for, shifts_left,
+    Asked, asked_by, calculates, combines, compares, is_open, is_shift, operation_for, shifts_left,
     shifts_right, wide
 from RattlePtx.Machine use IsDefined, apply, calculate_integer, combine, holds_for
 from RattlePtx.Syntax use
@@ -33,7 +33,7 @@ from native.Bits use
     two-pow-pos
 from native.Bool use eqb, leb, ltb
 from native.Nat use div-le_self, min-eq_left, mod-eq_of_lt, mod-le, mod-lt, mul-mod
-from std.Bool use Bool, cond, false, false≢true, true
+from std.Bool use Bool, cond, false, false≢true, not, true
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -300,6 +300,17 @@ zero_is : (type : IntTy) → from_bits type 0 ≡ pos 0
 zero_is u8 = refl
 zero_is _ = refl
 
+pub is_not : (b : Bool) → not b ≡ true → b ≡ false
+is_not false _ = refl
+is_not true never = absurd (false≢true never)
+
+wide_sign : (type : IntTy) → is_signed (wide type) ≡ is_signed type
+wide_sign u8 = refl
+wide_sign u16 = refl
+wide_sign i8 = refl
+wide_sign i16 = refl
+wide_sign _ = refl
+
 remainder_fits : (type : IntTy) (a b : ℤ) → fits type a ≡ true → fits type (a %ℤ b) ≡ true
 remainder_fits type a b small =
     let bounds = (fits_iff type a).0 small in
@@ -362,18 +373,20 @@ mod _ (type : IntTy) (short : IsShort type) (a b : ℤ) (fits_a : fits type a �
 
   divides :
       Result (calculates div) type (int_binary (Syntax.div strict) type a b) m n
-      × Result (calculates rem) type (int_binary (Syntax.rem strict) type a b) m n
+      × (is_signed type ≡ false
+          → Result (calculates rem) type (int_binary (Syntax.rem strict) type a b) m n)
   divides =
-      by_test (eqb_ℤ b (pos 0)) (λ is_zero. (inl (rw is_zero refl), inl (rw is_zero refl)))
+      by_test (eqb_ℤ b (pos 0)) (λ is_zero. (inl (rw is_zero refl), λ _. inl (rw is_zero refl)))
         λ differs.
           by_test (fits type (a /ℤ b))
             (λ small.
               let defined = quotient_is_defined differs small in
               (inr (a /ℤ b, rw (differs, small) refl, small,
                   calculates_so div type a b short fits_a fits_b, defined),
-                inr (a %ℤ b, rw (differs, small) refl, remainder_fits type a b fits_a,
-                  calculates_so rem type a b short fits_a fits_b, defined)))
-            λ large. (inl (rw (differs, large) refl), inl (rw (differs, large) refl))
+                λ unsigned. inr (a %ℤ b, rw (differs, small) refl, remainder_fits type a b fits_a,
+                  calculates_so rem type a b short fits_a fits_b, (wide_sign type ∙ unsigned,
+                  defined.0))))
+            λ large. (inl (rw (differs, large) refl), λ _. inl (rw (differs, large) refl))
 
   combined : (o : Logical)
       → Result
@@ -396,33 +409,37 @@ mod _ (type : IntTy) (short : IsShort type) (a b : ℤ) (fits_a : fits type a �
   pub integers_so : (operator : Syntax.BinaryOp) (asked : Asked)
       → asked_by operator ≡ some asked
       → is_shift asked ≡ false
+      → is_open asked type ≡ false
       → Result asked type (int_binary operator type a b) m n
-  integers_so (Syntax.add strict) asked same _ = of (calculates add) asked same (exactly add tt)
-  integers_so (Syntax.add wrapping) asked same _ =
+  integers_so (Syntax.add strict) asked same _ _ = of (calculates add) asked same (exactly add tt)
+  integers_so (Syntax.add wrapping) asked same _ _ =
       of (calculates add) asked same (wrapping_too add tt)
-  integers_so (Syntax.sub strict) asked same _ = of (calculates sub) asked same (exactly sub tt)
-  integers_so (Syntax.sub wrapping) asked same _ =
+  integers_so (Syntax.sub strict) asked same _ _ = of (calculates sub) asked same (exactly sub tt)
+  integers_so (Syntax.sub wrapping) asked same _ _ =
       of (calculates sub) asked same (wrapping_too sub tt)
-  integers_so (Syntax.mul strict) asked same _ =
+  integers_so (Syntax.mul strict) asked same _ _ =
       of (calculates mul_lo) asked same (exactly mul_lo tt)
-  integers_so (Syntax.mul wrapping) asked same _ =
+  integers_so (Syntax.mul wrapping) asked same _ _ =
       of (calculates mul_lo) asked same (wrapping_too mul_lo tt)
-  integers_so (Syntax.div strict) asked same _ = of (calculates div) asked same divides.0
-  integers_so (Syntax.rem strict) asked same _ = of (calculates rem) asked same divides.1
-  integers_so Syntax.bit_and asked same _ = of (combines bits_and) asked same (combined bits_and)
-  integers_so Syntax.bit_or asked same _ = of (combines bits_or) asked same (combined bits_or)
-  integers_so Syntax.bit_xor asked same _ = of (combines bits_xor) asked same (combined bits_xor)
-  integers_so Syntax.eq asked same _ = of (compares is_eq) asked same (compared is_eq)
-  integers_so Syntax.ne asked same _ = of (compares is_ne) asked same (compared is_ne)
-  integers_so Syntax.lt asked same _ = of (compares is_lt) asked same (compared is_lt)
-  integers_so Syntax.le asked same _ = of (compares is_le) asked same (compared is_le)
-  integers_so Syntax.gt asked same _ = of (compares is_gt) asked same (compared is_gt)
-  integers_so Syntax.ge asked same _ = of (compares is_ge) asked same (compared is_ge)
-  integers_so (Syntax.shl strict) asked same not_shift = absurd (false≢true
+  integers_so (Syntax.div strict) asked same _ _ = of (calculates div) asked same divides.0
+  integers_so (Syntax.rem strict) asked same _ closed =
+      of (calculates rem) asked same (
+        divides.1
+          (ap (λ it. is_open it type) (some-injective (calculates rem) asked same) ∙ closed))
+  integers_so Syntax.bit_and asked same _ _ = of (combines bits_and) asked same (combined bits_and)
+  integers_so Syntax.bit_or asked same _ _ = of (combines bits_or) asked same (combined bits_or)
+  integers_so Syntax.bit_xor asked same _ _ = of (combines bits_xor) asked same (combined bits_xor)
+  integers_so Syntax.eq asked same _ _ = of (compares is_eq) asked same (compared is_eq)
+  integers_so Syntax.ne asked same _ _ = of (compares is_ne) asked same (compared is_ne)
+  integers_so Syntax.lt asked same _ _ = of (compares is_lt) asked same (compared is_lt)
+  integers_so Syntax.le asked same _ _ = of (compares is_le) asked same (compared is_le)
+  integers_so Syntax.gt asked same _ _ = of (compares is_gt) asked same (compared is_gt)
+  integers_so Syntax.ge asked same _ _ = of (compares is_ge) asked same (compared is_ge)
+  integers_so (Syntax.shl strict) asked same not_shift _ = absurd (false≢true
         (sym not_shift ∙ ap is_shift (sym (some-injective shifts_left asked same))))
-  integers_so (Syntax.shr strict) asked same not_shift = absurd (false≢true
+  integers_so (Syntax.shr strict) asked same not_shift _ = absurd (false≢true
         (sym not_shift ∙ ap is_shift (sym (some-injective shifts_right asked same))))
-  integers_so _ asked never _ = absurd (none-ne-some asked never)
+  integers_so _ asked never _ _ = absurd (none-ne-some asked never)
 
 size_is_enough :
     (type : IntTy) → IsShort type → (Value.width type ≤ size_for type) × (size_for type ≤ 64)

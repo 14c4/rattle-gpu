@@ -917,7 +917,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → (tree : Tree Sized) × (gives tree ≡ goal)
           × Outcome readable (Syntax.binary operator own left right) tree
     integer_binaries readable own type operator left right goal short same =
-        let (asked, is_asked, one) = bind_found (asked_by operator) _ same in
+        let (asked, is_asked, guarded) = bind_found (asked_by operator) _ same in
+        let (_, may, one) = bind_found (only_if (not (Checker.is_open asked type)) tt) _ guarded in
+        let closed = Integers.is_not (Checker.is_open asked type) (only_if_found _ tt may).0 in
         let (a, is_a, two) =
           bind_found (Checker.read_scalar types environment places (an_integer type) left) _ one in
         let (b, is_b, three) =
@@ -929,7 +931,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                 (result_for asked type (computed (operation_for asked type) a it)))
             two in
         (IntegerGoal asked type a b, some-injective (gives (IntegerGoal asked type a b)) goal three,
-          by_left asked a b is_asked (typed_so own (an_integer type) left a is_a) (
+          by_left asked a b is_asked closed (typed_so own (an_integer type) left a is_a) (
             by_test (Checker.is_shift asked)
               (λ shifts. inl (shifts, amount_so b (rw shifts at is_b)))
               λ others. inr (others, scalar_so (an_integer type) right b (rw others at is_b))))
@@ -982,17 +984,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
 
         by_left : (asked : Asked) (a b : Expression)
             → asked_by operator ≡ some asked
+            → Checker.is_open asked type ≡ false
             → GivesScalar (read_as context locals own left) (an_integer type) a
             → (Checker.is_shift asked ≡ true) × Amount b
               ⊎ (Checker.is_shift asked ≡ false)
                 × GivesScalar (read context locals right) (an_integer type) b
             → Outcome readable (Syntax.binary operator own left right) (IntegerGoal asked type a b)
-        by_left _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
-        by_left _ _ _ _ (inr (_, is_one, _, _, _)) (inl (_, inl no_right)) =
+        by_left _ _ _ _ _ (inl no_left) _ = inl (rw no_left refl)
+        by_left _ _ _ _ _ (inr (_, is_one, _, _, _)) (inl (_, inl no_right)) =
             inl (rw (is_one, no_right) refl)
-        by_left _ _ _ _ (inr (_, is_one, _, _, _)) (inr (_, inl no_right)) =
+        by_left _ _ _ _ _ (inr (_, is_one, _, _, _)) (inr (_, inl no_right)) =
             inl (rw (is_one, no_right) refl)
-        by_left asked a b is_asked (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
+        by_left asked a b is_asked _ (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
               (inl (shifts, inr (other, k, is_two, b_is))) =
             let takes : Operators.is_shift operator ≡ true =
               same_shift operator asked is_asked ∙ shifts in
@@ -1008,7 +1011,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                   (Integers.Result asked type (Operators.int_binary operator type i k)
                     (modulo i (2 ^ Integers.size_for type)))
                   b_is (Integers.shifts_so type short i fits_i operator asked k is_asked shifts)))
-        by_left asked a b is_asked (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
+        by_left asked a b is_asked closed (inr (_, is_one, (i, one_is, fits_i, a_is), _, plain))
               (inr (others, inr (_, is_two, (j, two_is, fits_j, b_is), _, _))) =
             both_so readable operator asked type own left right a b i (int type j)
               (Operators.int_binary operator type i j) is_asked short plain
@@ -1023,8 +1026,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                   (Integers.Result asked type (Operators.int_binary operator type i j)
                     (modulo i (2 ^ Integers.size_for type)))
                   b_is
-                  (Integers.integers_so type short i j fits_i fits_j operator asked is_asked
-                    others)))
+                  (Integers.integers_so type short i j fits_i fits_j operator asked is_asked others
+                    closed)))
 
     -- ## Casts
 

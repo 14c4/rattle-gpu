@@ -200,6 +200,11 @@ is_shift shifts_left = true
 is_shift shifts_right = true
 is_shift _ = false
 
+-- PTX doesn't say what a signed remainder is, so the model can't run one.
+abbrev pub is_open : Asked → IntTy → Bool
+is_open (calculates rem) type = is_signed type
+is_open _ _ = false
+
 -- A comparison gives a `bool`, and any other operation an integer of its operands' type.
 abbrev pub type_given : Asked → IntTy → Scalar
 type_given (compares _) _ = a_bool
@@ -442,6 +447,7 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     abbrev pub integer_binary : IntTy → BinaryOp → (left right : Operand) → Option Goal
     integer_binary type operator left right = do
       asked ← asked_by operator
+      _ ← only_if (not (is_open asked type)) tt
       a ← read_scalar (an_integer type) left
       b ← cond (is_shift asked) (read_amount right) (read_scalar (an_integer type) right)
       gives_one (type_given asked type)

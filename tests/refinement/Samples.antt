@@ -7,7 +7,7 @@ from RattleIntegers.Integer use ◌/ℤ◌
 from RattleLanguage.Options use bind
 from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy, eqb_IntTy_refl
 from RattleLanguage.Syntax use IntTy
-from RattleLanguage.Value use fits, from_bits
+from RattleLanguage.Value use fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
     File, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window, access_of,
@@ -19,7 +19,7 @@ from RattlePtx.Syntax use
     pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -31,7 +31,7 @@ divides type a b = ltb 0 b && fits type (from_bits type a /ℤ from_bits type b)
 
 abbrev pub is_defined : Operation → (left right : ℕ) → Bool
 is_defined (arithmetic div type) a b = divides type a b
-is_defined (arithmetic rem type) a b = divides type a b
+is_defined (arithmetic rem type) _ b = not (is_signed type) && ltb 0 b
 is_defined _ _ _ = true
 
 abbrev pub eqb_Kind : Kind → Kind → Bool
@@ -172,6 +172,10 @@ positive n holds = grind only holds
 is_positive : (n : ℕ) → 0 < n → ltb 0 n ≡ true
 is_positive n holds = grind only holds
 
+is_not : (b : Bool) → not b ≡ true → b ≡ false
+is_not false _ = refl
+is_not true never = absurd (false≢true never)
+
 divides_if : (type : IntTy) (a b : ℕ)
     → divides type a b ≡ true
     → (0 < b) × (fits type (from_bits type a /ℤ from_bits type b) ≡ true)
@@ -182,13 +186,15 @@ divides_if type a b holds =
 defined_if :
     (o : Operation) (left right : ℕ) → is_defined o left right ≡ true → IsDefined o left right
 defined_if (arithmetic div type) a b holds = divides_if type a b holds
-defined_if (arithmetic rem type) a b holds = divides_if type a b holds
+defined_if (arithmetic rem type) _ b holds =
+    let (one, two) = both (not (is_signed type)) (ltb 0 b) holds in
+    (is_not (is_signed type) one, positive b two)
 defined_if _ _ _ _ = tt
 
 only_if_defined :
     (o : Operation) (left right : ℕ) → IsDefined o left right → is_defined o left right ≡ true
 only_if_defined (arithmetic div type) a b (one, two) = rw (is_positive b one) two
-only_if_defined (arithmetic rem type) a b (one, two) = rw (is_positive b one) two
+only_if_defined (arithmetic rem type) _ b (one, two) = rw (one, is_positive b two) refl
 only_if_defined _ _ _ _ = refl
 
 pub safe_if : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)

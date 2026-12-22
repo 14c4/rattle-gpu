@@ -65,7 +65,7 @@ definition would be on both sides, so no proof here can find it. The comparison 
 Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls and a
 `return`: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field, `&*pointer`, and
 
-- on integers `+`, `-`, `*`, wrapping or not, `/`, `%`, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
+- on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
 - on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
 - from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does.
@@ -73,7 +73,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: branches, loops, stores, `.local` frames, constant tables, `f32`, `u128`, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: branches, loops, stores, `.local` frames, constant tables, `f32`, `u128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -98,9 +98,9 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 - `cvt.rn.f64` of an integer rounds to the nearest, ties to even;
 - `cvt.rzi.sat` drops the fraction and stops at the ends of the range. What it gives for a NaN is left open, so no proof rests on it;
 - a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs;
-- **`rem` of a negative number has the sign of the dividend.** The ISA calls that machine-dependent. The GPU run of `signed_division` shows it for one GPU.
 
-A division by zero, and the least integer by -1, can't be run in the model.
+A division by zero, and the least integer by -1, can't be run in the model. Nor can a signed `rem`: the ISA leaves the sign of a negative number's remainder to the
+machine, so nothing is assumed of it, and the checker refuses `%` on signed integers. No function of the pixel kernel has one.
 
 Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
 rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.

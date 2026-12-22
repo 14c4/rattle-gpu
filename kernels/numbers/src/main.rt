@@ -35,12 +35,12 @@ pub fn bytes(given: Bytes, by: i8) -> Bytes {
     }
 }
 
-/// The same on 16 bits, with a quotient, a remainder and a shift.
+/// The same on 16 bits, with two quotients and a shift.
 #[total]
 pub fn halves(given: Halves, by: u16) -> Halves {
     Halves {
         half: (given.half.wrapping_add(by) / 7) << 3_u32,
-        turned: given.turned.wrapping_mul(1237) % 1000,
+        turned: given.turned.wrapping_mul(1237) / 10,
     }
 }
 
@@ -53,13 +53,13 @@ pub fn narrow(context: &Sizes, index: u32) -> i64 {
     (one.byte as i64 * 0x1_0000_0000 + one.small as i64) ^ (two.half as i64 * 0x1_0000 + two.turned as i64) | one.odd as i64
 }
 
-/// Signed integers of 32 and 64 bits: a quotient toward zero, a remainder with its sign, a shift that keeps the sign, and comparisons.
+/// Signed integers of 32 and 64 bits: quotients toward zero, a shift that keeps the sign, and comparisons.
 #[total]
 pub fn signed(context: &Sizes, index: u32) -> i64 {
     let wide = context.wide.wrapping_add((index % 65536) as i32 * 30_011);
     let far = context.far.wrapping_sub(wide as i64);
     let less = (wide < 1000) as i64 + (far >= wide as i64) as i64 * 2 + (wide != -1) as i64 * 4;
-    (far / 1000 ^ (wide % 77) as i64).wrapping_add((wide >> (index % 32)) as i64 * less)
+    (far / 1000 ^ (wide / 77) as i64).wrapping_add((wide >> (index % 32)) as i64 * less)
 }
 
 fn main() -> u8 {

@@ -1206,12 +1206,13 @@ hand. New are integers of 8 and 16 bits and signed ones, the remaining operation
 belongs to step 1b. `golden/pixel_proofs.txt` has what stops each of the others.
 
 **What is newly trusted.** What has to be read grew from about 1,030 lines to about 1,350. `refinement/README.md` lists what the model now assumes of a GPU (CLAIMS.md, C26). It was read in
-the PTX ISA 9.5 on NVIDIA's site. The ISA leaves the sign of a remainder of negative numbers to the machine, so there the model rests on the GPU's results for `signed_division`. It leaves
+the PTX ISA 9.5 on NVIDIA's site. The ISA leaves the sign of a remainder of negative numbers to the machine, so
+the model can't run a signed `rem`, and the checker refuses `%` on signed integers. No function of the pixel kernel has one. The model leaves
 open what `cvt.rzi.sat` gives for a NaN, though the ISA says it. The model of the ABI now goes by the type of each scalar and not only its width. The wording of the theorem hasn't changed.
 The theorem behind the proofs is 805 declarations, from 638.
 
 **The model against the simulator.** They agree on 300 random programs. Operands are often at or beside the ends of their type's range, and each conversion to an integer gets NaNs, values inside the
-range, and values too large and too small. All 57 broken models are found out. `tools/ptxsim.py` now traps when a signed quotient doesn't fit, which the ISA doesn't define.
+range, and values too large and too small. All 58 broken models are found out. `tools/ptxsim.py` now traps when a signed quotient doesn't fit, which the ISA doesn't define.
 
 **Broken on purpose,** as in E23. The changed instructions include wrong widths, wrong signs and other comparisons:
 

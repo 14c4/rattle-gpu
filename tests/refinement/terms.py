@@ -55,6 +55,9 @@ BITS = {"b32": ("r", "%r", "0x{2:08x}", "c32"), "b64": ("d", "%rd", "0x{2:016x}"
 for _name in COMPUTED:
     _kind, _register = exact(_name)
     for _term, _text in (("add", "add"), ("sub", "sub"), ("mul_lo", "mul.lo"), ("div", "div"), ("rem", "rem")):
+        # Machine.antt leaves out a signed remainder, since the ISA leaves its sign to the machine.
+        if _term == "rem" and _name[0] == "i":
+            continue
         add(f"binary (arithmetic {_term} {_name}) # # #", f"{_text}.{TYPES[_name]} {_register}{{0}}, {_register}{{1}}, {_register}{{2}};", f"{_kind.upper()} {_kind} {_kind}")
     for _text in ("eq", "ne", "lt", "le", "gt", "ge"):
         add(f"binary (compare is_{_text} {_name}) # # #", f"setp.{_text}.{TYPES[_name]} %p{{0}}, {_register}{{1}}, {_register}{{2}};", f"B {_kind} {_kind}")
