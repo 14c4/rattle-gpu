@@ -1218,8 +1218,8 @@ range, and values too large and too small. All 58 broken models are found out. `
 
 | Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused | that leave the code right |
 |---|---|---|---|---|
-| `narrow` | 2,584 | 477 | 2,371 | 20 |
-| `signed` | 1,371 | 223 | 1,390 | 17 |
+| `narrow` | 2,568 | 474 | 2,371 | 20 |
+| `signed` | 1,356 | 223 | 1,390 | 17 |
 | `rounded` | 783 | 148 | 1,277 | 7 |
 | `clamped` | 1,805 | 350 | 2,549 | 10 |
 | `ordered` | 1,682 | 413 | 2,022 | 12 |
