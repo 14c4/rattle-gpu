@@ -3,8 +3,8 @@
 
 Compiles the kernels of main.rs with rattle-ptx and compares four answers for every index:
 the CPU's (Rattle's x86 backend), Rattle's interpreter's, the simulated PTX's, and, by way of
-golden/kernels, a GPU's (launcher/gpu_run). Checks too that panics.rs traps where the CPU panics, and that
-refused.rs is refused.
+golden/kernels, a GPU's (launcher/gpu_run). Checks too that panics.rs traps where the CPU panics, that writes.rs
+traps where it writes shared memory, and that refused.rs is refused.
 
 usage: run.py [OUT_DIR] [--update-golden] [--full]     (default: out/regen, after scripts/make_kernel.sh)
 
@@ -30,6 +30,9 @@ LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
 home = os.environ.get("RATTLE_HOME", os.path.expanduser("~/.rattle"))
 rattle = os.path.join(home, "bin", "rattle")
 rattle_ptx = os.environ.get("RATTLE_PTX", os.path.join(root, "build", "rattle-ptx"))
+
+
+WRITES = "kernel {} 8 u32\ncontext 10000 8\n0500000009000000\n"
 
 
 def run(*command, **options):
@@ -133,6 +136,33 @@ def panics(name, mir, out):
     return bad
 
 
+def writes(name, wanted, mir, out):
+    """Checks where a kernel of writes.rs traps, and that its context stays as it was."""
+    ptx = f"{out}/{name}.writes.ptx"
+    done = compile_kernel("writes", name, mir, ptx)
+    problem = f"rattle-ptx: {done.stdout}{done.stderr}" if done.returncode else assemble(name, ptx, out)
+    if problem:
+        print(f"  {name}: {problem}")
+        return 1
+    dump = ptxsim.read_dump(WRITES.format(name) + f"results {'00' * 32}\n")
+    address, context = dump.regions[0]
+    trapped, changed = [], 0
+    for index in range(8):
+        machine = ptxsim.Machine(*ptxsim.parse(ptx))
+        machine.memory.write(address, context)
+        try:
+            ptxsim.run_entry(machine, dump, [index])
+        except ptxsim.Trap as trap:
+            if not str(trap).startswith("trap in "):
+                print(f"  {name}: {trap}")
+                return 1
+            trapped.append(index)
+        changed += machine.memory.read(address, len(context)) != context
+    bad = trapped != wanted or changed > 0
+    print(f"  {name}: traps for {trapped}, " + (f"WRONG: not {wanted}, or the context changed" if bad else "and writes nothing shared"))
+    return int(bad)
+
+
 def filter_part(ptx, path, indices):
     """How many scalars of these pixels are wrong."""
     machine = ptxsim.Machine(*ptxsim.parse(ptx))
@@ -233,6 +263,9 @@ def main():
             "--library-crates", ",".join(LIBRARIES), *library, "panics=panics.rs,core,std", cwd=here)
         names = re.findall(r"(?m)^pub fn (\w+)", open(os.path.join(here, "panics.rs")).read())
         jobs += [pool.submit(panics, name, mir, out) for name in names]
+        mir = make_mir("writes", "writes.rs", regen)
+        found = re.findall(r"// traps: ([\d ]*)\npub fn (\w+)", open(os.path.join(here, "writes.rs")).read())
+        jobs += [pool.submit(writes, name, [int(i) for i in wanted.split()], mir, out) for wanted, name in found]
         filter_files, wrong = filtered(pool, regen, library, "--full" in options)
         bad += wrong + sum(job.result() for job in jobs)
 
@@ -243,11 +276,13 @@ def main():
         print(f"  {name}: " + ("refused" if right else f"NOT REFUSED for '{reason}': {done.stdout}{done.stderr}"))
         bad += not right
 
-    # A kernel that has to fail on a GPU, for the launcher.
+    # Kernels that have to fail on a GPU, for the launcher.
     failing = "index_out_of_bounds"
     panic_files = {
         f"{failing}.ptx": open(f"{out}/{failing}.panics.ptx").read(),
         f"{failing}.dump": f"kernel {failing} 8 u32\ncontext 10000 4\n05000000\npanics\n",
+        "write_cell.ptx": open(f"{out}/write_cell.writes.ptx").read(),
+        "write_cell.dump": WRITES.format("write_cell") + "panics\n",
     }
     kernel_files = {f"{name}.{kind}": open(f"{out}/{name}.{kind}").read() for name in cpu for kind in ("ptx", "dump")}
     update = update and not bad

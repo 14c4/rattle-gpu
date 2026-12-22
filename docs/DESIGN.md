@@ -35,10 +35,10 @@ A **map kernel** is a Rattle function `fn(context: &C, index: u32) -> T`. A laun
   report), memory mapping or heap allocation.
 - No two threads touch the same memory. Each thread needs only sequential semantics, so a launch means the same
   as a CPU loop over `i`, and the kernel's existing MIR proof applies unchanged.
-- rattle-ptx checks part of this. It refuses an index that isn't a `u32`, a context that isn't a pointer, atomics, and
-  statics that can be written. It doesn't see a write through `context`, as to a `Cell` in it, or by `unsafe` code. Nor
-  can it tell a `char` index from a `u32`, or `&mut C` from `&C`, because MIR has one type for both. Those are up to
-  the kernel's author.
+- rattle-ptx refuses an index that isn't a `u32`, a context that isn't a pointer, atomics, and statics that can be
+  written. It can't tell a `char` index from a `u32`, or `&mut C` from `&C`, because MIR has one type for both.
+- A write through `context`, as to a `Cell` in it or by `unsafe` code, traps (section 4.4), so the launch fails. It
+  isn't refused at compile time, since MIR doesn't say which pointers lead to the context.
 - The memory model matters only at the launch boundary: host writes happen before the launch, and host reads
   after synchronization.
 - This covers ray tracing, image filters, per-element math, fractals, and step functions of simulations.
@@ -126,6 +126,10 @@ Every argument and the result travel through `.param` variables, and an aggregat
   through a body ends in a panic (`always_fails()`), the trap takes the place of the whole body, since nobody can see
   what it would compute first. That drops the code that formats the message, which needs a heap and locks. One
   difference is allowed: a body that would loop forever before it panics traps instead.
+- **Stores:** a thread may write only its own stack. `frame_pointers()` finds the pointers that always lead to the
+  function's own frame. A store through any other checks its address with `isspacep.local`, and traps if that isn't
+  on the stack. The ray tracer has two such checks. This relies on pointer arithmetic staying inside its object, as
+  proven and safe code does.
 - **Shifts:** PTX clamps an amount at or above the width, and MIR's `wrapping` shifts take it modulo the width, so
   those mask the amount first. `strict` amounts are always below the width.
 - **128-bit integers:** add, sub and mul inline on pairs of `u64`, using `add.cc/addc` and `mul.lo/hi`.

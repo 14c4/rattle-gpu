@@ -11,7 +11,7 @@
  *   - a kernel, from tests/kernels or kernels/filter (golden/kernels, golden/filter, golden/panics):
  *     the bytes of a context and of any buffer it points to, and the CPU's result for each index, or
  *     `panics` if the launch has to fail
- * This program copies each region into fresh memory, rewrites the first one's pointers to match, runs the
+ * This program copies each region into fresh memory, rewrites the pointers that the dump lists in the first, runs the
  * kernel once for each index, and compares every byte with the CPU's. Any NaN equals any other, since
  * MIR lets arithmetic give any NaN, and x86's differs from NVIDIA's.
  *
@@ -41,6 +41,7 @@ typedef unsigned long long CUdeviceptr;
 #define CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR 75
 #define CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR 76
 #define CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS 88
+#define CUDA_ERROR_LAUNCH_FAILED 719 /* what a trap gave on an RTX 4080 SUPER */
 #define CU_LIMIT_STACK_SIZE 0x00
 #define CU_MEM_ATTACH_GLOBAL 0x1
 #define CU_JIT_INFO_LOG_BUFFER 3
@@ -114,6 +115,8 @@ typedef struct {
 
 static Region regions[8];
 static int region_count;
+static size_t pointers[8]; /* where in the first region they are */
+static int pointer_count;
 static unsigned char *expected;
 static size_t expected_length;
 static unsigned width, height; /* of a scene */
@@ -202,6 +205,11 @@ static void read_dump(const char *path) {
             if (fscanf(file, "%*s %u %255s", &count, list) != 2) exit(2);
             fgetc(file);
             read_scalars(list);
+        } else if (strcmp(word, "pointers") == 0) {
+            if (fscanf(file, "%d", &pointer_count) != 1 || pointer_count < 0 || pointer_count > 8) exit(2);
+            for (int i = 0; i < pointer_count; i++)
+                if (fscanf(file, "%zu", &pointers[i]) != 1) exit(2);
+            fgetc(file);
         } else if (strcmp(word, "panics") == 0) {
             has_to_fail = 1;
         } else if (strcmp(word, "pixels") == 0 || strcmp(word, "results") == 0) {
@@ -244,8 +252,8 @@ static void *allocate(size_t size, int managed) {
     return (void *)(uintptr_t)pointer;
 }
 
-/* Copies each region, and gives the address of the first, the context. If there are others, it points
- * to them, so any aligned word of it that pointed into a region is rewritten. */
+/* Copies each region, and gives the address of the first, the context. The dump says where that one
+ * points to the others: a number in it can equal a region's address, so it can't be told from a pointer. */
 static unsigned char *place_regions(int managed) {
     Region *scene = &regions[0];
     for (int i = 0; i < region_count; i++) {
@@ -253,21 +261,53 @@ static unsigned char *place_regions(int managed) {
         memcpy(regions[i].copy, regions[i].bytes, regions[i].length);
     }
     if (region_count == 1) return scene->copy;
-    int moved = 0;
-    for (size_t at = 0; at + 8 <= scene->length; at += 8) {
-        uint64_t word;
-        memcpy(&word, scene->copy + at, 8);
-        for (int i = 0; i < region_count; i++) {
+    for (int p = 0; p < pointer_count; p++) {
+        uint64_t word = 0;
+        int found = 0;
+        if (pointers[p] + 8 <= scene->length) memcpy(&word, scene->copy + pointers[p], 8);
+        for (int i = 1; i < region_count && !found; i++) {
             Region *r = &regions[i];
-            if (word >= r->address && word < r->address + (r->length ? r->length : 1)) {
+            if (word >= r->address && word < r->address + r->length) {
                 uint64_t now = (uint64_t)(uintptr_t)r->copy + (word - r->address);
-                memcpy(scene->copy + at, &now, 8);
-                moved++;
+                memcpy(scene->copy + pointers[p], &now, 8);
+                found = 1;
             }
         }
+        if (!found) {
+            fprintf(stderr, "gpu_run: the dump has a pointer that leads to no region\n");
+            exit(2);
+        }
     }
-    printf("regions: %d, pointers in the scene rewritten: %d\n", region_count, moved);
+    if (!pointer_count) {
+        fprintf(stderr, "gpu_run: the dump has regions that nothing points to\n");
+        exit(2);
+    }
+    printf("regions: %d, pointers in the context rewritten: %d\n", region_count, pointer_count);
     return scene->copy;
+}
+
+/* Prints the first values that differ from the CPU's, and gives how many do. */
+static size_t compare(const unsigned char *out) {
+    size_t wrong = 0;
+    size_t at = 0;
+    for (size_t i = 0; i < count; i++) {
+        for (int s = 0; s < scalar_count; s++) {
+            size_t size = scalar_size(scalars[s]);
+            if (memcmp(out + at, expected + at, size) != 0
+                && !(is_nan(scalars[s], out + at) && is_nan(scalars[s], expected + at))) {
+                if (wrong < 10) {
+                    uint64_t got = 0, want = 0;
+                    memcpy(&got, out + at, size);
+                    memcpy(&want, expected + at, size);
+                    printf("  index %zu, scalar %d (%s): GPU 0x%llx, CPU 0x%llx\n", i, s, scalars[s],
+                           (unsigned long long)got, (unsigned long long)want);
+                }
+                wrong++;
+            }
+            at += size;
+        }
+    }
+    return wrong;
 }
 
 static double seconds(void) {
@@ -371,40 +411,26 @@ int main(int argc, char **argv) {
     uint64_t context_pointer = (uint64_t)(uintptr_t)scene, out_pointer = (uint64_t)(uintptr_t)out;
     void *params[] = {&context_pointer, &out_pointer, &n};
     unsigned grid = (n + block - 1) / block;
-    for (int run = 1; run <= 2; run++) {
-        memset(out, 0, expected_length);
+    size_t wrong = 0;
+    for (int run = 1; run <= 2 && wrong == 0; run++) {
+        /* So that a result nobody wrote can't pass for the CPU's zero, nor for the last run's. */
+        memset(out, run == 1 ? 0xa5 : 0x5a, expected_length);
         double t = seconds();
         check(cuLaunchKernel(function, grid, 1, 1, block, 1, 1, 0, NULL, params, NULL), "cuLaunchKernel");
         CUresult finished = cuCtxSynchronize();
         if (has_to_fail) {
             const char *text = "unknown error";
             cuGetErrorString(finished, &text);
-            printf("%s: the kernel panics, and the launch gave: %s (%d)\n", finished ? "PASS" : "FAIL", text, finished);
-            return finished ? 0 : 1;
+            /* Others, such as a bad address or a timeout, are failures of another kind. */
+            int trapped = finished == CUDA_ERROR_LAUNCH_FAILED;
+            printf("%s: the kernel has to trap, and the launch gave: %s (%d)\n", trapped ? "PASS" : "FAIL", text, finished);
+            return trapped ? 0 : 1;
         }
         check(finished, "the kernel (it may have panicked, which is a trap)");
         printf("run %d: %u blocks of %u threads, %.3f s\n", run, grid, block, seconds() - t);
+        wrong = compare(out);
     }
 
-    size_t wrong = 0;
-    size_t at = 0;
-    for (size_t i = 0; i < n; i++) {
-        for (int s = 0; s < scalar_count; s++) {
-            size_t size = scalar_size(scalars[s]);
-            if (memcmp(out + at, expected + at, size) != 0
-                && !(is_nan(scalars[s], out + at) && is_nan(scalars[s], expected + at))) {
-                if (wrong < 10) {
-                    uint64_t got = 0, want = 0;
-                    memcpy(&got, out + at, size);
-                    memcpy(&want, expected + at, size);
-                    printf("  index %zu, scalar %d (%s): GPU 0x%llx, CPU 0x%llx\n", i, s, scalars[s],
-                           (unsigned long long)got, (unsigned long long)want);
-                }
-                wrong++;
-            }
-            at += size;
-        }
-    }
     if (out_path) {
         FILE *file = fopen(out_path, "wb");
         fprintf(file, "P6 %u %u 255\n", width, height);

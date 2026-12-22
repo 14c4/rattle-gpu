@@ -527,6 +527,16 @@ pub fn no_size_address(_: &Pairs, _: u32) -> u32 {
     (a != 0) as u32 + 2 * (b != 0) as u32 + 4 * (b % 8 == 0) as u32
 }
 
+pub struct Angles {
+    x: [f64; 16],
+}
+
+/// Large angles take the library's 128-bit argument reduction, which the ray tracer's never reach.
+pub fn sines(c: &Angles, i: u32) -> [f64; 2] {
+    let (sine, cosine) = c.x[i as usize].sin_cos();
+    [sine, cosine]
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -587,6 +597,12 @@ fn main() {
     for i in 0..32 {
         singles.x[i] = f32::from_bits(bits[i]);
     }
+    let angles = Angles {
+        x: [
+            1.0e300, 123456789.0, 1.0e22, 5.0e15, 3.0e9, 1.0e100, 7.5e200, 0.5, -1.0e300, -3.0e9, 6.25, -0.0,
+            1.0e-310, f64::MAX, f64::INFINITY, f64::NAN,
+        ],
+    };
     dump("wrapping_shifts", "u64*24", 64, &pairs, wrapping_shifts);
     dump("small_integers", "s32*14", 64, &pairs, small_integers);
     dump("saturating_casts", "s64*8", 16, &floats, saturating_casts);
@@ -614,6 +630,7 @@ fn main() {
     dump("whole_doubles", "f64*9", 256, &floats, whole_doubles);
     dump("whole_singles", "f32*9", 1024, &singles, whole_singles);
     dump("single_comparisons", "u32*8", 1024, &singles, single_comparisons);
+    dump("sines", "f64*2", 16, &angles, sines);
     dump("no_size_option", "u32", 12, &pairs, no_size_option);
     dump("no_size_trait", "u32", 12, &pairs, no_size_trait);
     dump("no_size_address", "u32", 2, &pairs, no_size_address);

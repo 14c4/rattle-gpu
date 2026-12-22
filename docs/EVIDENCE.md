@@ -256,8 +256,8 @@ Rerun: `python3.13 tests/kernels/run.py` (part of `scripts/check.sh`)
 `kernels/filter/main.rs` is a bilateral filter: each pixel becomes an average of its 5x5 neighbors, weighted by `exp`
 of their distance and color difference, in `f32`. It was written as ordinary Rust before trying it. rattle-ptx refused
 three functions of its 102, all for rounding a float to a whole number, in `round` and in the library's `exp`. With
-rounding, `min`, `max` and `copysign` added (`whole_doubles` and `whole_singles` in `tests/kernels`), nothing is
-refused, and ptxas accepts it for sm_75 and sm_89.
+rounding, `min`, `max` and `copysign` added, nothing is refused (`whole_doubles` and `whole_singles` in `tests/kernels`
+test rounding and `copysign`; the library's `min` and `max` are comparisons, so MIR's own are untested), and ptxas accepts it for sm_75 and sm_89.
 
 | Input | Compared with the CPU |
 |---|---|
@@ -431,3 +431,32 @@ ALL 36 PASS
 ```
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E17. Writes to the context, pointers in dumps, and a second review
+
+**Writes to the context.** Until now, a kernel that wrote through its context ran, and its threads raced. Such a store
+now traps (DESIGN.md, 4.4). The six kernels of `tests/kernels/writes.rs` write by a `Cell`, a cast, `&mut`, an unaligned
+write, a call and a struct that holds a local pointer too. Simulated, each traps for exactly the indices that write,
+and the context stays as it was. With the check taken out of `write_cell`'s PTX, the context changes. `golden/pixel.ptx`
+gained two checks, 0.2% more simulated instructions, and no stack.
+
+**Pointers in dumps.** `gpu_run` took any number equal to a region's address for a pointer (E16). Dumps now list where
+the context's pointers are, and it rewrites only those. The two scene dumps got that line by hand, from the addresses
+in them, and nothing else in them changed.
+
+**Large angles.** The small kernel `sines` takes `sin_cos` at 16 angles, up to `f64::MAX`, infinity and NaN. It runs
+every function of its PTX but the one for an index out of bounds. `scripts/gpu_test.sh` runs it, which E7's test can't.
+
+**A second review**, short and by an AI agent that had no part in the code, covered float rounding, `min`, `max`,
+`copysign`, and the launcher. It read `emit.rs` against upstream's semantics and found no wrong code. It found that:
+
+| `gpu_run` | Now |
+|---|---|
+| took any error for a panic, a timeout or a bad address included | only 719, which the traps of E16 gave |
+| cleared the output to 0, so a zero that nobody wrote passed | fills it with other bytes, new ones for each run |
+| compared only the second run | compares both |
+
+It also found that MIR's own float `min`, `max` and `Canonical` are in no test: the library's `min` and `max` compile to
+comparisons. It checked those by reading only.
+
+Rerun: `scripts/check.sh`. The GPU run of E16 came before these changes, so `scripts/gpu_test.sh` should run again.

@@ -196,6 +196,9 @@ def parse(path):
     return functions, statics
 
 
+STACK = 0x700000000000  # frames go down from here
+
+
 class Machine:
     def __init__(self, functions, statics):
         self.functions = functions
@@ -206,7 +209,7 @@ class Machine:
             self.symbols[name] = base
             self.memory.write(base, data)
             base += (len(data) + 15) // 16 * 16 + 16
-        self.stack = 0x700000000000
+        self.stack = STACK
         self.steps = 0
 
     def value(self, regs, token, width):
@@ -326,7 +329,10 @@ class Machine:
             ty = parts[-1]
             def V(k):
                 return self.value(regs, ops[k], 64 if ty in ('u64', 's64', 'b64', 'f64') else 32)
-            if base == 'mov':
+            if op == 'isspacep.local':
+                # A thread's stack gets a window of its own, of 16 TiB, and nothing else is in it.
+                regs[d] = 1 if STACK - (1 << 44) <= self.value(regs, ops[1], 64) < STACK else 0
+            elif base == 'mov':
                 regs[d] = V(1) & ((1 << w) - 1)
             elif base == 'cvta':
                 regs[d] = V(1)
@@ -502,11 +508,13 @@ class Dump:
     a kernel: kernel NAME COUNT SCALARS, regions, results HEX, or `panics` if the launch has to fail,
               and size WIDTH HEIGHT too, if the results are an image
 
-    A region is NAME ADDRESS(hex) LENGTH and a line of hex. The first one is the context. SCALARS
+    A region is NAME ADDRESS(hex) LENGTH and a line of hex. The first one is the context. If there are
+    others, `pointers COUNT OFFSET...` gives the bytes of the context at which it points to them. SCALARS
     names the scalars in one result, in order, as in "u8*3" or "f64,s32*2".
     """
     def __init__(self):
         self.scalars, self.count, self.regions, self.results = 'u8*3', 0, [], b''
+        self.pointers = []
 
 
 def read_dump(text):
@@ -522,6 +530,9 @@ def read_dump(text):
             dump.count = int(fields[1]) * int(fields[2])
         elif fields[0] == 'kernel':
             dump.count, dump.scalars = int(fields[2]), fields[3]
+        elif fields[0] == 'pointers':
+            dump.pointers = [int(field) for field in fields[2:]]
+            assert len(dump.pointers) == int(fields[1])
         elif fields[0] == 'panics':
             dump.results = bytes(dump.count * element_size(dump.scalars))
         elif fields[0] in ('pixels', 'results'):
@@ -531,6 +542,10 @@ def read_dump(text):
             i += 1
             assert len(data) == int(fields[2])
             dump.regions.append((int(fields[1], 16), data))
+    for at in dump.pointers:
+        word = int.from_bytes(dump.regions[0][1][at:at + 8], 'little')
+        assert any(address <= word < address + len(data) for address, data in dump.regions[1:])
+    assert bool(dump.pointers) == (len(dump.regions) > 1)
     assert dump.regions and len(dump.results) == dump.count * element_size(dump.scalars)
     return dump
 
