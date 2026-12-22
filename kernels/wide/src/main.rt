@@ -1,6 +1,4 @@
-//! A small map kernel with 128-bit integers, for the proofs that rattle-ptx writes (refinement/). It has no branches.
-//! Each `u128` starts as a `u64`, and only its low half is used again, since the proofs have no arithmetic on them yet. Between that it is
-//! copied, crosses calls by itself and in structs, and is a field at another offset than 0.
+//! Small map kernels with 128-bit integers, for the proofs that rattle-ptx writes (refinement/). They have no branches.
 
 #[derive(Clone, Copy)]
 pub struct Pair {
@@ -34,12 +32,55 @@ pub fn turned(pair: Pair) -> Pair
     Pair { first: second, second: first, tag: tag.wrapping_add(1) }
 }
 
+/// Moves only. Each `u128` starts as a `u64`, and only its low half is used again. Between that it is copied, crosses calls by itself and in
+/// structs, and is a field at another offset than 0.
 #[total]
 pub fn carried(context: &u64, index: u32) -> u64 {
     let first = widened(*context, index);
     let second = widened((*context).wrapping_add(0x9e37_79b9_7f4a_7c15), index ^ 5);
     let Pair { first, second, tag } = turned(Pair { first, second, tag: index });
     low(first) ^ low(second).wrapping_mul(3) ^ tag as u64
+}
+
+/// Halves at which a sum, a product or a shift could go wrong.
+const ENDS: &[u64; 8] = &[
+    0,
+    1,
+    0x7fff_ffff_ffff_ffff,
+    0x8000_0000_0000_0000,
+    0xffff_ffff_ffff_ffff,
+    0xffff_ffff_ffff_fffe,
+    0x0000_0001_0000_0000,
+    0x0123_4567_89ab_cdef,
+];
+
+#[total]
+pub fn joined(high: u64, low: u64) -> u128 {
+    ((high as u128) << 64).wrapping_add(low as u128)
+}
+
+/// Both halves, so that a wrong bit in either changes the result.
+#[total]
+pub fn mixed(digits: u128) -> u64 {
+    let low = (digits << 64 >> 64) as u64;
+    let high = (digits >> 64) as u64;
+    low ^ high.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
+/// A sum with a carry and one without, and a product of which each part counts.
+#[total]
+pub fn added(context: &u64, index: u32) -> u64 {
+    let x = joined(ENDS[(index % 8) as usize], ENDS[(index / 8 % 8) as usize]);
+    let y = joined(ENDS[(index / 512 % 8) as usize] ^ *context, ENDS[(index / 64 % 8) as usize]);
+    mixed(x.wrapping_add(y)) ^ mixed(x.wrapping_mul(y)).wrapping_mul(3)
+}
+
+/// Shifts by every amount below 128.
+#[total]
+pub fn shifted(context: &u64, index: u32) -> u64 {
+    let amount = index / 8 % 128;
+    let x = joined(ENDS[(index % 8) as usize], ENDS[(index.wrapping_add(index / 8) % 8) as usize] ^ *context);
+    mixed(x << amount) ^ mixed(x >> amount).wrapping_mul(3)
 }
 
 fn main() -> u8 {

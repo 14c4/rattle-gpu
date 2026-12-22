@@ -253,7 +253,7 @@ shifted_so type a k short =
     ∙ ap (λ it. it * (2 ^ k % N) % N) (low_bits type a short)
     ∙ sym (modulo-mul N (two-pow-pos (Value.width type)) a (pos (2 ^ k)))
 
-divided_fits :
+pub divided_fits :
     (type : IntTy) (a : ℤ) (k : ℕ) → fits type a ≡ true → fits type (floor_div a k) ≡ true
 divided_fits type (pos m) k small =
     let bounds = (fits_iff type (pos m)).0 small in
@@ -571,7 +571,7 @@ narrows from to n short is_64 is_32 =
     low_half (negsuc _) = omega
 
 -- And of 32 bits in 64: with zeros or the sign, by the type that it comes from.
-wrapped_in_64 : (to : IntTy) (n : ℤ)
+pub wrapped_in_64 : (to : IntTy) (n : ℤ)
     → size_for to ≡ 64
     → modulo (wrap to n) (2 ^ size_for to) ≡ modulo n (2 ^ 64)
 wrapped_in_64 u64 n _ = to_bits-from_bits u64 (modulo n (2 ^ 64)) (to_bits-lt u64 n)

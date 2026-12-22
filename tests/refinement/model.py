@@ -102,6 +102,19 @@ MUTANTS = [
     ("`mad.lo` keeps half of the product", "(get b64 left cpu.registers.now * factor + get", "(get b64 left cpu.registers.now * factor % 2 ^ 32 + get"),
     ("`mad.lo` adds first", "(get b64 left cpu.registers.now * factor + get b64 addend cpu.registers.now)",
      "(get b64 left cpu.registers.now * (factor + get b64 addend cpu.registers.now))"),
+    ("a carry is lost", "get b64 d after + sum / 2 ^ 64) after", "get b64 d after) after"),
+    ("a carry is always there", "get b64 d after + sum / 2 ^ 64) after", "get b64 d after + 1) after"),
+    ("a carry comes one too early", "get b64 d after + sum / 2 ^ 64) after", "get b64 d after + (sum + 1) / 2 ^ 64) after"),
+    ("`addc` reads its first source too early", "(get b64 c after + get b64 d after", "(get b64 c cpu.registers.now + get b64 d after"),
+    ("`addc` reads its second source too early", "(get b64 c after + get b64 d after", "(get b64 c after + get b64 d cpu.registers.now"),
+    ("the low half of a sum goes to the high one's register", "put b64 low sum cpu.registers.now", "put b64 high sum cpu.registers.now"),
+    ("`mul.hi` gives the low half", "apply mul_hi_u64 a b = a * b / 2 ^ 64", "apply mul_hi_u64 a b = a * b"),
+    ("`mul.hi` takes its operands as signed", "apply mul_hi_u64 a b = a * b / 2 ^ 64",
+     "apply mul_hi_u64 a b = modulo (floor_div (from_bits RattleLanguage.Syntax.i64 a *ℤ from_bits RattleLanguage.Syntax.i64 b) (2 ^ 64)) (2 ^ 64)"),
+    ("`mad.lo` of registers takes one factor twice", "(get b64 left cpu.registers.now * get b64 right cpu.registers.now", "(get b64 left cpu.registers.now * get b64 left cpu.registers.now"),
+    ("`mad.lo` of registers forgets its addend", "          + get b64 addend cpu.registers.now)\n        cpu", "          + 0 * get b64 addend cpu.registers.now)\n        cpu"),
+    ("a constant less a register is turned around", "(apply (arithmetic sub u32) n (get b32 right cpu.registers.now))", "(apply (arithmetic sub u32) (get b32 right cpu.registers.now) n)"),
+    ("a choice of two registers is upside down", "(cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)", "(cond (eqb (get pred test cpu.registers.now) 0) (get b64 one cpu.registers.now)"),
     ("a jump goes one too far", "jumped (some at) cpu = record cpu { registers.now.pc = at }", "jumped (some at) cpu = record cpu { registers.now.pc = suc at }"),
     ("a jump stays where it is", "effect (bra n) cpu = jumped (target_in file cpu.registers.now.own n) cpu", "effect (bra n) cpu = cpu"),
     ("a guard is upside down", "cond (eqb (get pred test cpu.registers.now) 1) cpu\n", "cond (eqb (get pred test cpu.registers.now) 0) cpu\n"),
@@ -110,6 +123,7 @@ MUTANTS = [
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
+SUMS = [0]  # how many of `add_u128` have operands at an edge
 USED = {}  # how often the random files have each instruction
 UNWRITTEN = 1000  # what register 0 holds before it is written; register 1 holds one more
 MEMORY = 256  # bytes
@@ -218,6 +232,17 @@ def edges(rng, key):
         width = int(re.search(r"\d+", name)[0])
         amount = rng.choice([0, 1, width // 2, width - 1, width, width + 1, 31, 32, 33, (1 << 32) - 1, rng.randrange(width)])
         return [an_integer(rng, f"{rng.choice('ui')}{width}"), amount]
+    if name == "add_u128":
+        # By turns: the low halves add up to one less than 2^64, to 2^64, and to anything. The high halves add up to 2^64 - 1 half of the time, so that
+        # only the carry makes them wrap. These turns count only the sums made here, or others would take some of them.
+        SUMS[0] += 1
+        turn, top = SUMS[0], 1 << 64
+        a, c = an_integer(rng, "u64"), an_integer(rng, "u64")
+        b = [an_integer(rng, "u64"), top - 1 - a, (top - a) % top][turn % 3]
+        return [a, b, c, top - 1 - c if turn % 2 == 0 else an_integer(rng, "u64")]
+    if name in ("binary mul_hi_u64", "mad_lo_u64_of", "selp_b64"):
+        values = [an_integer(rng, rng.choice(["u64", "i64"])) for _ in range(3)]
+        return values[:2] if "mul_hi" in name else [*values[:2], None] if name == "selp_b64" else values
     if "logical" in name or "selp" in name:
         own = f"{rng.choice('ui')}{int(re.search(r'b(32|64)', name)[1])}"
         return [an_integer(rng, own), None if "selp" in name else an_integer(rng, own)]
@@ -275,7 +300,7 @@ def a_nan(rng):
 FLOATING = ("binary_f64", "sqrt_f64", "fma_f64")
 CALCULATIONS = FLOATING + ("saturate_f64",)
 # What computes from registers, which is where an edge matters.
-COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0")]
+COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_b64", "add_u128", "mad_lo_u64_of")]
 SIZES = {item: bits_of(item) // 8 for item in ITEMS}
 ITEM_OF = {width: item for item, width in WHOLE.items()}
 PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
@@ -300,12 +325,12 @@ class Function:
         self.kinds = ["word b64"] + [self.kind(rng) for _ in range(rng.randrange(1, 4))]
         self.result = self.kind(rng)
         self.leaves = [self.parts(kind) for kind in self.kinds]
-        self.count = {"b": rng.randrange(1, 3), "s": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(3, 6), "w": rng.randrange(3, 6)}
+        self.count = {"b": rng.randrange(1, 3), "s": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(4, 7), "w": rng.randrange(3, 6)}
         self.rng, self.terms = rng, []
         self.written, self.holds_address = {kind: set() for kind in self.count}, set()
         self.load("u64", "(parameter 0) whole", True)
         may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
-                                                                         "global_to_generic", "mad_lo_u64") or key in COMPUTING]
+                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32") or key in COMPUTING]
         self.labels, self.depth = 0, 0
         self.some(rng.randrange(10, 26), may, callees)
         for width, spot in self.parts(self.result):
@@ -393,7 +418,9 @@ class Function:
 
     def at_edge(self, key):
         """An instruction after constants that are its operands, in registers of their own."""
-        kinds, sources = INSTRUCTIONS[key][1].split()[1:], []
+        # An instruction writes one register, or the two halves of a sum.
+        targets = [kind for kind in INSTRUCTIONS[key][1].split() if kind.isupper()]
+        kinds, sources = INSTRUCTIONS[key][1].split()[len(targets):], []
         for kind, value in zip(kinds, edges(self.rng, key)):
             free = [n for n in range(self.count[kind]) if (kind, n) not in sources]
             if value is None:  # a predicate
@@ -412,7 +439,7 @@ class Function:
             else:
                 form = "digits" if kind == "w" else self.rng.choice(["digits", "decimal"])
                 self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} ({form} {value})")
-        self.put(joined(key, [self.target(INSTRUCTIONS[key][1][0].lower()), *(n for _, n in sources)]))
+        self.put(joined(key, [*(self.target(kind.lower()) for kind in targets), *(n for _, n in sources)]))
 
     def put(self, term):
         key = split(term)[0]
@@ -574,7 +601,9 @@ class Sample:
         read, run = machine.memory.read, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
         # The simulator's code has no labels, so its positions are others.
-        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ")] for function in self.functions}
+        # An `add_u128` is two instructions there, and one step in the model.
+        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ") for _ in range(2 if term.startswith("add_u128 ") else 1)]
+                  for function in self.functions}
 
         def reading(address, size):
             touched.append((address, size))
@@ -589,7 +618,9 @@ class Sample:
         def watch(pc, regs, params):
             # Before an instruction, so after the last one. That is a call before a function's first.
             index, function = own[stack[-1]]
-            pc = places[stack[-1]][pc]
+            at, pc = pc, places[stack[-1]][pc]
+            if at and places[stack[-1]][at - 1] == pc:
+                return  # between the two halves of a sum
             if ran:
                 if ran[-1].split()[0] in CALCULATIONS:
                     self.watch_nan(ran[-1], regs)
@@ -598,6 +629,9 @@ class Sample:
                     is_nan = "f64" in ran[-1] and any(kind_of(self.before[f"%fd{n}"]) == "NaN" for n in operands)
                     holds = regs[f"%p{self.last[1][0]}"]
                     self.kinds.append((ran[-1].split(" #")[0].split(" ", 1)[1], ("holds" if holds else "fails") + (" for a NaN" if is_nan else "")))
+                elif ran[-1].startswith("add_u128"):
+                    a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
+                    self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
                 row = [n for address, size in touched for n in (1, address, size)]
                 touched.clear()
                 # A jump goes to its label, and each label is a step in the model.
@@ -764,7 +798,7 @@ globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"]}
+    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"], "add_u128": ["a carry", "just no carry", "no carry"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):

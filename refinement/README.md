@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for twenty small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide` and `kernels/branches`), and for 62 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39 and E41, has the results.
+there are proofs for twenty-three small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide` and `kernels/branches`), and for 67 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41, E42 and E43, has the results.
 
 ## What a proof says
 
@@ -75,8 +75,14 @@ rest of the body around it.
 A `u128` has two registers, one for each half. It crosses a call in a `.param` array of 16 bytes that is aligned to 16, as two `.u64`: the low half at 0 and the high half at 8. In a struct both
 are further on by the field's offset. `Abi.antt` says so (`HoldsHalves`), and each half has to be there as a `u64` by itself would be.
 
-The proof needs nothing else of it. A `u64` as a `u128` is itself and a high half of 0, and a `u128` as a `u64` is its low half. The two halves are never computed with together, so
-there is no lemma yet about a carry, a shift or a comparison of 128 bits. A load of a `u128` from memory, a constant, and an `i128` aren't covered either.
+A `u64` as a `u128` is itself and a high half of 0, and a `u128` as a `u64` is its low half. `src/Wide.antt` has the rest:
+
+- **A sum** is `add.cc.u64` of the low halves and `addc.u64` of the high ones on the next line. The carry between them is in no register, so the model has the two lines as one instruction, `add_u128`. Nothing can stand between them.
+- **A product** is `mul.lo.u64` and `mul.hi.u64` of the low halves, and two of `mad.lo.u64` that add the other two products to the high half.
+- **A shift** by `n` is made of shifts by `n`, `64 - n` and `n - 64`, and `|`, without a branch. One of the three amounts wraps, or is 64 or more, and then gives 0. The proof is for every amount below 128. With a sign, the code chooses by `selp.b64`.
+- **An `i128`** has the same halves, and the high one is an `i64`. It can be made from a `u128`, shifted to the right, and cast to an `i64`. It can't cross a call, since `Abi.antt` doesn't say how.
+
+Not covered: differences, comparisons, quotients, negation, `&`, `|` and `^` of 128 bits, sums that ask whether they overflowed, and a load of one from memory.
 
 ## Tables
 
@@ -100,13 +106,14 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 - on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
 - on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
 - from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
+- on `bool` `|`;
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
-- on `u128` only moves, calls, fields of structs in registers, and the casts from `u64` and to it.
+- on `u128` moves, calls, fields of structs in registers, constants, casts from `u64` and to it, `+` and `*`, wrapping or not, and shifts by less than 128; and on `i128` the shift to the right, and the casts from `u128` and to `i64`.
 
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: loops, `switch`, a panic, `|` on `bool`, stores, `.local` frames, elements of a slice (`further`), `f32`, arithmetic on `u128`, `i128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: loops, `switch`, a panic, `&`, `^`, `!` and comparisons on `bool`, stores, `.local` frames, elements of a slice (`further`), `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -115,7 +122,7 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,630 lines:
+Read these five files, about 1,720 lines:
 
 | File | What it says |
 |---|---|
@@ -131,6 +138,8 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 - `cvt.rn.f64` of an integer rounds to the nearest, ties to even;
 - `cvt.rzi.sat` drops the fraction and stops at the ends of the range. What it gives for a NaN is left open, so no proof rests on it;
 - a constant in an instruction stands for its number, in decimal as in base 16;
+- `mul.hi.u64` gives the high 64 bits of the product of two unsigned numbers, `mad.lo.u64` the low 64 bits of a product and sum, `sub.u32` takes a constant as its first operand too, and `selp.b64` gives its first register if the predicate holds, and else its second;
+- `add.cc.u64` and the `addc.u64` on the next line add 128 bits: `d = a + b`, with the carry-out in a condition code, and `d = a + b + CC.CF`. "No other instructions access the condition code" (9.7.2);
 - `bra` goes on at its label, and with a guard `@!%p` it does so if the predicate doesn't hold, and else goes on after it. A label does nothing. The function has to have the label exactly once;
 - a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs;
 
@@ -155,7 +164,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 26 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 21 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
@@ -185,6 +194,7 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 | `src/Names.antt` | Whether two names are the same, by AnTT's own comparison of texts |
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Integers.antt` | Two's complement: what a register holds for an integer of each type, and what each operation makes of it |
+| `src/Wide.antt` | Integers of 128 bits in two registers: what the sum with its carry, the product and the shifts leave in each |
 | `src/Floats.antt` | What MIR and PTX say of floats is the same, up to which NaN an operation gives |
 | `src/Code.antt` | When the code runs, the registers get what the checker's expressions stand for |
 | `src/Types.antt` | What upstream computes of types and their layouts with the declarations of one file, it computes in every program that has those. So the checker runs upstream's own layout on the file |

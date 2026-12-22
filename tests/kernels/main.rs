@@ -964,6 +964,33 @@ fn dump<C, T>(name: &str, scalars: &str, count: u32, context: &C, kernel: fn(&C,
     println!("results {}", str::from_utf8(&line).unwrap());
 }
 
+/// 0, 1, 2^32, the ends of the signed range and those beside them, and one with bits everywhere: halves at which a 128-bit operation could go wrong.
+const HALVES: [u32; 8] = [0, 1, 19, 20, 21, 23, 24, 29];
+
+fn halves(c: &Numbers, high: u32, low: u32) -> u128 {
+    let (high, low) = (number(c, HALVES[high as usize % 8]), number(c, HALVES[low as usize % 8]));
+    (high as u128).wrapping_shl(64) | low as u128
+}
+
+fn low_and_high(x: u128) -> [u64; 2] {
+    [x as u64, x.wrapping_shr(64) as u64]
+}
+
+/// Sums and products of 128 bits, on every pair of 64 numbers. The proofs of refinement/ assume that `add.cc` and the `addc` after it add 128 bits.
+pub fn wide_edges(c: &Numbers, i: u32) -> [u64; 4] {
+    let (x, y) = (halves(c, i, i / 8), halves(c, i / 64, i / 512));
+    let (sum, product) = (low_and_high(x.wrapping_add(y)), low_and_high(x.wrapping_mul(y)));
+    [sum[0], sum[1], product[0], product[1]]
+}
+
+/// Shifts of 128 bits by every amount, with a sign and without, on 32 numbers.
+pub fn wide_shift_edges(c: &Numbers, i: u32) -> [u64; 6] {
+    let (x, by) = (halves(c, i, i / 8 % 4 * 2 + 1), i / 32);
+    let (left, right) = (low_and_high(x.wrapping_shl(by)), low_and_high(x.wrapping_shr(by)));
+    let signed = low_and_high((x as i128).wrapping_shr(by) as u128);
+    [left[0], left[1], right[0], right[1], signed[0], signed[1]]
+}
+
 fn main() {
     let values: [u64; 4] = [0x8123_4567_89ab_cdef, 0x7edc_ba98_7654_3280, 5, 0x8000_0000_8000_8080];
     let amounts: [u32; 16] = [0, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 4294967295];
@@ -1084,6 +1111,8 @@ fn main() {
     dump("struct_bytes", "u64*10", 64, &pairs, struct_bytes);
     dump("unsigned_edges", "u64*36", 1024, &at_numbers, unsigned_edges);
     dump("signed_edges", "u64*36", 1024, &at_numbers, signed_edges);
+    dump("wide_edges", "u64*4", 4096, &at_numbers, wide_edges);
+    dump("wide_shift_edges", "u64*6", 4096, &at_numbers, wide_shift_edges);
     dump("rounded_edges", "f64*8", 40, &at_numbers, rounded_edges);
     dump("narrow_edges", "s64*9", 40, &at_numbers, narrow_edges);
     dump("clamped_edges", "s64*8", 48, &at_ends, clamped_edges);

@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Twenty small kernels and 62 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Twenty-three small kernels and 67 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -39,7 +39,7 @@ We are on the proof track. The order:
 | 5 | M8: floats | **`f64` arithmetic done, E32 and E33.** 66 of the 88 functions have floats. 40 have no other kind of instruction, and 38 of those have a proof |
 | 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34 and E35.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
 | 7 | M8, step 1b: constant tables, then 128-bit values | **Done, E36, E37 and E39.** Tables brought five functions: `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and `quarter_turns::word`. 128-bit values brought two: `quarter_turns::digits` returns a `u128` and `quarter_turns::part` takes one, and neither computes with it. 58 were within reach, and **57 have a proof**: `Iter`'s `drop` has no result, which the PTX model doesn't have. Overflow checks are left out, since no function of the pixel kernel has one |
-| 8 | M8, step 2: branches, and 128-bit arithmetic with them | **Branches done, E41.** They brought five functions: `aim`, `nonzero`, `slab`, `reduce_small` and `double::to_bits`, so **62 have a proof**. `max` and `min` also need `\|` on `bool`, which is next, and then 128-bit arithmetic for `turns_of`, `reduce_large` and `reduce`. **68 within reach** with all of it. That arithmetic alone brings none: only `quarter_turns::turns_of` has it, which also has a branch, and `reduce_large`, which calls that one |
+| 8 | M8, step 2: branches, and 128-bit arithmetic with them | **Branches done, E41.** They brought five functions: `aim`, `nonzero`, `slab`, `reduce_small` and `double::to_bits`, so 62 had a proof. **`\|` on `bool` done, E42.** It brought `max` and `min`, so 64 had one. **128-bit arithmetic done, E43.** It brought `turns_of`, `reduce_large` and `reduce`, so **67 have a proof**. The 68th that was within reach is `Iter`'s `drop`. It has no result, which the PTX model doesn't have, and no step has that yet |
 | 9 | M8, step 3a: `.local` frames, and stores with them | **81 within reach** |
 | 10 | M8, step 3b: loops and recursion | **All 88 within reach.** The three functions with a loop, and `radiance`, the only recursive one, need frames too, so this comes after them |
 | 11 | M8, step 4: the `.entry` around the function | |
@@ -99,8 +99,8 @@ one. The names 1a to 4 are M8's own steps after `f64`.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no loops or stores, with integers up to 64 bits, `u128` values without arithmetic, `f64` and constant tables, and with all that they call. Twenty small kernels have
-  one, and 62 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: `|` on `bool` and 128-bit arithmetic (2), frames in `.local` memory with stores (3a), loops and recursion (3b), and the entry
+- So far: rattle-ptx writes the proof for functions with no loops or stores, with integers up to 64 bits, `u128` with sums, products and shifts, `f64` and constant tables, and with all that they call. Twenty-three small kernels have
+  one, and 67 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: frames in `.local` memory with stores (3a), loops and recursion (3b), and the entry
   around the function (4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".

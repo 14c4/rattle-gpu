@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 import run
-from run import Proof, accepted, antt
+from run import Proof, accepted, antt, refusal
 
 rattle_ptx = os.environ.get("RATTLE_PTX", os.path.join(run.root, "build", "rattle-ptx"))
 golden = os.path.join(run.root, "golden", "pixel_proofs.txt")
@@ -28,14 +28,6 @@ def reason(said):
     if what == "this instruction":
         return f"the instruction {text.split('%')[0].split(' __')[0].strip()}"
     return what if what == "a function with no result" else f"{what}, as {re.sub(r'%[a-z]+[0-9]+', '%', text)}"
-
-
-def refusal(proof):
-    """The same file, with a theorem that the checker refuses it."""
-    head, theorem = proof.split("pub theorem : ")
-    unfolding = theorem[theorem.index("unfolding "):theorem.index("\ntheorem = ")]
-    return (head + "refused : Proved.accepts_claims Given.functions Given.types tables claims ≡ Bool.false\n" + unfolding + "\nrefused = refl\n").replace(
-        "from std.List use", "use RattlePtx.Proved\nuse std.Bool\nfrom std.List use").replace("from std.Path use refl", "from std.Path use refl, ◌≡◌")
 
 
 def survey(proved, out, cache):

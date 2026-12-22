@@ -1,0 +1,472 @@
+-- 128-bit integers in two registers of 64 bits: what the instructions make of the two halves is what MIR's operation makes of the whole.
+
+from Prim.Native.Nat use bit_or, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Proofs.Blocks use by_test
+from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
+from RattleIntegers.Proofs.Modulo use modulo-add, modulo-lt, modulo-mul
+from RattleLanguage.Proofs.Value use from_bits-to_bits, to_bits-from_bits, to_bits-lt
+from RattleLanguage.Syntax use i128, i64, u128, u32, u64
+from RattleLanguage.Value use fits, from_bits, to_bits
+from RattlePtx.Machine use apply
+from RattlePtx.Syntax use add, arithmetic, b64, compare, is_lt, mul_hi_u64, mul_lo, shl, shr, sub
+from native.Bits use digit_laws, eq_of_test_bit-eq, two-pow-le-two-pow, two-pow-pos
+from native.Bool use eqb, ltb
+from native.Nat use
+    add-mul-div_right, add_comm, div-add-mod', div-div-eq-div-mul, div-eq_of_lt, div-le_self,
+    div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-mod-mod, pow-add
+from std.Bool use cond, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The two halves of a number
+
+-- What the registers hold for an integer: the low 64 bits, and the 64 above them.
+abbrev pub Halved : ℤ → (low high : ℕ) → Type 0
+Halved n low high = (low ≡ modulo n (2 ^ 64)) × (high ≡ modulo (floor_div n (2 ^ 64)) (2 ^ 64))
+
+-- They are those of its 128 bits.
+pub of_whole : (n : ℤ) → Halved n (modulo n (2 ^ 128) % 2 ^ 64) (modulo n (2 ^ 128) / 2 ^ 64)
+of_whole (pos m) = (omega, omega)
+of_whole (negsuc m) = (omega, omega)
+
+-- So two numbers with the same 128 bits have the same halves.
+pub halved_by : (n : ℤ) (whole low high : ℕ)
+    → modulo n (2 ^ 128) ≡ whole
+    → low ≡ whole % 2 ^ 64
+    → high ≡ whole / 2 ^ 64
+    → Halved n low high
+halved_by n whole low high same is_low is_high =
+    let (one, two) = of_whole n in
+    (is_low ∙ ap (λ m. m % 2 ^ 64) (sym same) ∙ one,
+      is_high ∙ ap (λ m. m / 2 ^ 64) (sym same) ∙ two)
+
+pub joined : (n : ℤ) (low high : ℕ) → Halved n low high → modulo n (2 ^ 128) ≡ low + 2 ^ 64 * high
+joined n low high (is_low, is_high) =
+    let (one, two) = of_whole n in omega (one, two, is_low, is_high)
+
+pub are_small : (n : ℤ) (low high : ℕ) → Halved n low high → (low < 2 ^ 64) × (high < 2 ^ 64)
+are_small n low high (is_low, is_high) =
+    (subst (λ m. m < 2 ^ 64) (sym is_low) (modulo-lt (2 ^ 64) omega n),
+      subst (λ m. m < 2 ^ 64) (sym is_high) (modulo-lt (2 ^ 64) omega (floor_div n (2 ^ 64))))
+
+pub same_halves : (n r : ℤ) (low high : ℕ)
+    → modulo n (2 ^ 128) ≡ modulo r (2 ^ 128)
+    → Halved n low high
+    → Halved r low high
+same_halves n r low high same (is_low, is_high) =
+    let (one, two) = of_whole n in
+    halved_by r (modulo n (2 ^ 128)) low high (sym same) (is_low ∙ sym one) (is_high ∙ sym two)
+
+-- What an integer keeps when it is wrapped.
+pub wraps : (n : ℤ) → modulo (from_bits u128 (to_bits u128 n)) (2 ^ 128) ≡ modulo n (2 ^ 128)
+wraps n = to_bits-from_bits u128 (to_bits u128 n) (to_bits-lt u128 n)
+
+pub wraps_signed : (n : ℤ) → modulo (from_bits i128 (to_bits i128 n)) (2 ^ 128) ≡ modulo n (2 ^ 128)
+wraps_signed n = to_bits-from_bits i128 (to_bits i128 n) (to_bits-lt i128 n)
+
+-- The high half fits a register.
+pub high_fits : (n : ℤ) → fits u128 n ≡ true → fits u64 (floor_div n (2 ^ 64)) ≡ true
+high_fits (pos m) fine =
+    let less : m < 2 ^ 128 = grind_qf only fine in
+    let small : m / 2 ^ 64 < 2 ^ 64 = omega less in grind_qf only small
+high_fits (negsuc _) never = absurd (grind_qf only never)
+
+pub high_fits_signed : (n : ℤ) → fits i128 n ≡ true → fits i64 (floor_div n (2 ^ 64)) ≡ true
+high_fits_signed (pos m) fine =
+    let less : m < 2 ^ 127 = grind_qf only fine in
+    let small : m / 2 ^ 64 < 2 ^ 63 = omega less in grind_qf only small
+high_fits_signed (negsuc m) fine =
+    let less : m < 2 ^ 127 = grind_qf only fine in
+    let small : m / 2 ^ 64 < 2 ^ 63 = omega less in grind_qf only small
+
+-- ## What single instructions give
+
+plain : (m : ℕ) → m < 2 ^ 64 → from_bits u64 m ≡ pos m
+plain m small = grind_qf only small
+
+pub adds_64 :
+    (m n : ℕ) → m < 2 ^ 64 → n < 2 ^ 64 → apply (arithmetic add u64) m n % 2 ^ 64 ≡ (m + n) % 2 ^ 64
+adds_64 m n one two = rw (plain m one, plain n two) omega
+
+pub multiplies_64 : (m n : ℕ)
+    → m < 2 ^ 64
+    → n < 2 ^ 64
+    → apply (arithmetic mul_lo u64) m n % 2 ^ 64 ≡ m * n % 2 ^ 64
+multiplies_64 m n one two = rw (plain m one, plain n two) omega
+
+pub right_64 : (m k : ℕ) → m < 2 ^ 64 → apply (shr u64) m k % 2 ^ 64 ≡ m / 2 ^ min k 64
+right_64 m k small =
+    let less = div-le_self m (2 ^ min k 64) in rw (plain m small) (omega (less, small))
+
+pub signed_64 : (h : ℤ) (m k : ℕ)
+    → fits i64 h ≡ true
+    → m ≡ modulo h (2 ^ 64)
+    → apply (shr i64) m k % 2 ^ 64 ≡ modulo (floor_div h (2 ^ min k 64)) (2 ^ 64)
+signed_64 h m k fine same =
+    ap (λ it. modulo (floor_div (from_bits i64 it) (2 ^ min k 64)) (2 ^ 64) % 2 ^ 64) same
+    ∙ ap (λ it. modulo (floor_div it (2 ^ min k 64)) (2 ^ 64) % 2 ^ 64)
+        (from_bits-to_bits i64 h fine)
+    ∙ mod-eq_of_lt (modulo-lt (2 ^ 64) omega (floor_div h (2 ^ min k 64)))
+
+-- ## Sums and products
+
+pub sums : (i j r : ℤ) (a b c d : ℕ)
+    → Halved i a b
+    → Halved j c d
+    → modulo r (2 ^ 128) ≡ modulo (i +ℤ j) (2 ^ 128)
+    → Halved r (apply (arithmetic add u64) a c % 2 ^ 64) ((b + d + (a + c) / 2 ^ 64) % 2 ^ 64)
+sums i j r a b c d one two same =
+    let (a_small, _) = are_small i a b one in
+    let (c_small, _) = are_small j c d two in
+    let whole : modulo r (2 ^ 128) ≡ (a + 2 ^ 64 * b + (c + 2 ^ 64 * d)) % 2 ^ 128 =
+      same
+      ∙ modulo-add (2 ^ 128) omega i j
+      ∙ ap₂ (λ m n. (m + n) % 2 ^ 128) (joined i a b one) (joined j c d two) in
+    halved_by r _ _ _ whole (adds_64 a c a_small c_small ∙ omega) omega
+
+-- `mul.lo` and `mul.hi` of the low halves, and then two of `mad.lo`.
+pub products : (i j r : ℤ) (a b c d : ℕ)
+    → Halved i a b
+    → Halved j c d
+    → modulo r (2 ^ 128) ≡ modulo (i *ℤ j) (2 ^ 128)
+    → Halved r (apply (arithmetic mul_lo u64) a c % 2 ^ 64) (
+        apply (arithmetic add u64) (apply (arithmetic mul_lo u64) b c % 2 ^ 64) (
+          apply
+            (arithmetic add u64)
+            (apply (arithmetic mul_lo u64) a d % 2 ^ 64)
+            (apply mul_hi_u64 a c % 2 ^ 64)
+          % 2 ^ 64)
+        % 2 ^ 64)
+products i j r a b c d one two same =
+    let W = 2 ^ 64 in
+    let (a_small, b_small) = are_small i a b one in
+    let (c_small, d_small) = are_small j c d two in
+    let whole : modulo r (2 ^ 128) ≡ (a + W * b) * (c + W * d) % 2 ^ 128 =
+      same
+      ∙ modulo-mul (2 ^ 128) omega i j
+      ∙ ap₂ (λ m n. m * n % 2 ^ 128) (joined i a b one) (joined j c d two) in
+    let parts : (a + W * b) * (c + W * d) ≡ a * c + W * (a * d + b * c) + 2 ^ 128 * (b * d) =
+      omega in
+    let low = multiplies_64 a c a_small c_small in
+    let inner =
+      adds_64 (apply (arithmetic mul_lo u64) a d % W) (apply mul_hi_u64 a c % W) omega omega
+      ∙ ap (λ m. (m + a * c / W % W) % W) (multiplies_64 a d a_small d_small) in
+    let outer =
+      adds_64 (apply (arithmetic mul_lo u64) b c % W)
+        (apply (arithmetic add u64) (apply (arithmetic mul_lo u64) a d % W)
+            (apply mul_hi_u64 a c % W)
+          % W)
+        omega omega
+      ∙ ap₂ (λ m n. (m + n) % W) (multiplies_64 b c b_small c_small) inner in
+    halved_by r _ _ _ whole (low ∙ omega parts) (outer ∙ omega parts)
+
+-- ## Shifts
+
+-- What `sub.u32` leaves of `64 - k` and of `k - 64`, one of which wraps.
+abbrev pub rest_of : (k : ℕ) → ℕ
+rest_of k = apply (arithmetic sub u32) 64 k % 2 ^ 32
+
+abbrev pub beyond : (k : ℕ) → ℕ
+beyond k = apply (arithmetic sub u32) k 64 % 2 ^ 32
+
+rest_is : (k : ℕ) → k < 128 → rest_of k ≡ (64 + (2 ^ 32 - k)) % 2 ^ 32
+rest_is k small = grind_qf only small
+
+beyond_is : (k : ℕ) → k < 128 → beyond k ≡ (k + (2 ^ 32 - 64)) % 2 ^ 32
+beyond_is k small = grind_qf only small
+
+-- `|` of three numbers, as the code computes it.
+abbrev pub any_of : (one two three : ℕ) → ℕ
+any_of one two three = bit_or (bit_or one two % 2 ^ 64) three % 2 ^ 64
+
+-- To the left, of a number of 128 bits.
+left_whole : (n k : ℕ)
+    → k < 128
+    → (n % 2 ^ 64 * 2 ^ min k 64 % 2 ^ 64 ≡ n * 2 ^ k % 2 ^ 128 % 2 ^ 64)
+      × (any_of
+            (n / 2 ^ 64 * 2 ^ min k 64 % 2 ^ 64)
+            (n % 2 ^ 64 / 2 ^ min (rest_of k) 64)
+            (n % 2 ^ 64 * 2 ^ min (beyond k) 64 % 2 ^ 64)
+          ≡ n * 2 ^ k % 2 ^ 128 / 2 ^ 64)
+left_whole n k small =
+    by_test (ltb k 64)
+      (λ less.
+        let near : k < 64 = grind only less in
+        let one : min k 64 ≡ k = grind only near in
+        let two : min (rest_of k) 64 ≡ 64 - k =
+          ap (λ m. min m 64) (rest_is k small) ∙ grind only near in
+        let three : min (beyond k) 64 ≡ 64 =
+          ap (λ m. min m 64) (beyond_is k small) ∙ grind only near in
+        rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf,
+            eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf))
+      λ more.
+        let far : 64 ≤ k = grind only more in
+        let one : min k 64 ≡ 64 = grind only far in
+        let three : min (beyond k) 64 ≡ k - 64 =
+          ap (λ m. min m 64) (beyond_is k small) ∙ grind only (far, small) in
+        by_test (ltb 64 k)
+          (λ over.
+            let two : min (rest_of k) 64 ≡ 64 =
+              ap (λ m. min m 64) (rest_is k small) ∙ grind only (over, small) in
+            rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf,
+                eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf))
+          λ same.
+            let is_64 : k ≡ 64 = grind only (same, far) in
+            let two : min (rest_of k) 64 ≡ 0 =
+              ap (λ m. min m 64) (rest_is k small) ∙ grind only is_64 in
+            rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf,
+                eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf)
+
+pub shifts_left : (i r : ℤ) (a b k : ℕ)
+    → Halved i a b
+    → k < 128
+    → modulo r (2 ^ 128) ≡ modulo (i *ℤ pos (2 ^ k)) (2 ^ 128)
+    → Halved r (apply (shl b64) a k % 2 ^ 64) (
+        any_of
+          (apply (shl b64) b k % 2 ^ 64)
+          (apply (shr u64) a (rest_of k) % 2 ^ 64)
+          (apply (shl b64) a (beyond k) % 2 ^ 64))
+shifts_left i r a b k halved small same =
+    let n = a + 2 ^ 64 * b in
+    let (a_small, b_small) = are_small i a b halved in
+    let low : n % 2 ^ 64 ≡ a = omega a_small in
+    let high : n / 2 ^ 64 ≡ b = omega a_small in
+    let whole : modulo r (2 ^ 128) ≡ n * 2 ^ k % 2 ^ 128 =
+      same
+      ∙ modulo-mul (2 ^ 128) omega i (pos (2 ^ k))
+      ∙ ap (λ m. m * (2 ^ k % 2 ^ 128) % 2 ^ 128) (joined i a b halved)
+      ∙ mul-mod-mod n (2 ^ k) (2 ^ 128) in
+    let (one, two) = left_whole n k small in
+    halved_by r _ _ _ whole (ap (λ m. m * 2 ^ min k 64 % 2 ^ 64) (sym low) ∙ one) (
+      ap₂ (λ x y. any_of (y * 2 ^ min k 64 % 2 ^ 64) x (a * 2 ^ min (beyond k) 64 % 2 ^ 64))
+        (right_64 a (rest_of k) a_small) (sym high)
+      ∙ ap
+          (λ m.
+            any_of (n / 2 ^ 64 * 2 ^ min k 64 % 2 ^ 64) (m / 2 ^ min (rest_of k) 64)
+              (m * 2 ^ min (beyond k) 64 % 2 ^ 64))
+          (sym low)
+      ∙ two)
+
+-- To the right. By less than 64, the low half gets bits of both.
+near_whole : (n k : ℕ)
+    → k < 64
+    → bit_or (n % 2 ^ 64 / 2 ^ min k 64) (n / 2 ^ 64 % 2 ^ 64 * 2 ^ min (rest_of k) 64 % 2 ^ 64)
+        % 2 ^ 64
+      ≡ n / 2 ^ k % 2 ^ 64
+near_whole n k near =
+    let one : min k 64 ≡ k = grind only near in
+    let two : min (rest_of k) 64 ≡ 64 - k =
+      ap (λ m. min m 64) (rest_is k omega) ∙ grind only near in
+    rw (one, two) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf)
+
+right_whole : (any k : ℕ)
+    → k < 128
+    → let n = any % 2 ^ 128 in
+      any_of
+        (n % 2 ^ 64 / 2 ^ min k 64)
+        (n / 2 ^ 64 * 2 ^ min (rest_of k) 64 % 2 ^ 64)
+        (n / 2 ^ 64 / 2 ^ min (beyond k) 64)
+      ≡ n / 2 ^ k % 2 ^ 64
+right_whole any k small =
+    by_test (ltb k 64)
+      (λ less.
+        let near : k < 64 = grind only less in
+        let one : min k 64 ≡ k = grind only near in
+        let two : min (rest_of k) 64 ≡ 64 - k =
+          ap (λ m. min m 64) (rest_is k small) ∙ grind only near in
+        let three : min (beyond k) 64 ≡ 64 =
+          ap (λ m. min m 64) (beyond_is k small) ∙ grind only near in
+        rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf))
+      λ more.
+        let far : 64 ≤ k = grind only more in
+        let one : min k 64 ≡ 64 = grind only far in
+        let three : min (beyond k) 64 ≡ k - 64 =
+          ap (λ m. min m 64) (beyond_is k small) ∙ grind only (far, small) in
+        by_test (ltb 64 k)
+          (λ over.
+            let two : min (rest_of k) 64 ≡ 64 =
+              ap (λ m. min m 64) (rest_is k small) ∙ grind only (over, small) in
+            rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf))
+          λ same.
+            let is_64 : k ≡ 64 = grind only (same, far) in
+            let two : min (rest_of k) 64 ≡ 0 =
+              ap (λ m. min m 64) (rest_is k small) ∙ grind only is_64 in
+            rw (one, two, three) (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf)
+
+high_whole :
+    (any k : ℕ) → k < 128 → let n = any % 2 ^ 128 in n / 2 ^ 64 / 2 ^ min k 64 ≡ n / 2 ^ k / 2 ^ 64
+high_whole any k small =
+    by_test (ltb k 64)
+      (λ less.
+        let one : min k 64 ≡ k = grind only less in
+        rw one (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf))
+      λ more.
+        let one : min k 64 ≡ 64 = grind only more in
+        rw one (eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf)
+
+pub shifts_right : (i : ℤ) (a b k : ℕ)
+    → fits u128 i ≡ true
+    → Halved i a b
+    → k < 128
+    → Halved
+        (floor_div i (2 ^ k))
+        (any_of
+          (apply (shr u64) a k % 2 ^ 64)
+          (apply (shl b64) b (rest_of k) % 2 ^ 64)
+          (apply (shr u64) b (beyond k) % 2 ^ 64))
+        (apply (shr u64) b k % 2 ^ 64)
+shifts_right (negsuc _) _ _ _ never _ _ = absurd (grind_qf only never)
+shifts_right (pos n) a b k fine halved small =
+    let below : n < 2 ^ 128 = grind_qf only fine in
+    let (a_small, b_small) = are_small (pos n) a b halved in
+    let whole : n % 2 ^ 128 ≡ n = mod-eq_of_lt below in
+    let is_low : a ≡ n % 2 ^ 64 = halved.0 in
+    let is_high : b ≡ n / 2 ^ 64 = halved.1 ∙ mod-eq_of_lt omega in
+    let less = div-le_self n (2 ^ k) in
+    let high_less = div-le_self b (2 ^ min k 64) in
+    let one = right_whole n k small in
+    let two = high_whole n k small in
+    halved_by (pos (n / 2 ^ k)) (n / 2 ^ k) _ _ (mod-eq_of_lt (omega (less, below)))
+      (ap₂ (λ x y. any_of x (b * 2 ^ min (rest_of k) 64 % 2 ^ 64) y) (right_64 a k a_small)
+          (right_64 b (beyond k) b_small)
+        ∙ ap₂
+            (λ x y.
+              any_of (x / 2 ^ min k 64) (y * 2 ^ min (rest_of k) 64 % 2 ^ 64)
+                (y / 2 ^ min (beyond k) 64))
+            is_low is_high
+        ∙ subst
+            (λ m.
+              any_of (m % 2 ^ 64 / 2 ^ min k 64) (m / 2 ^ 64 * 2 ^ min (rest_of k) 64 % 2 ^ 64)
+                (m / 2 ^ 64 / 2 ^ min (beyond k) 64)
+              ≡ m / 2 ^ k % 2 ^ 64)
+            whole one)
+      (right_64 b k b_small
+        ∙ ap (λ m. m / 2 ^ min k 64) is_high
+        ∙ subst (λ m. m / 2 ^ 64 / 2 ^ min k 64 ≡ m / 2 ^ k / 2 ^ 64) whole two)
+
+-- ## The signed shift to the right
+
+floor_twice : (n : ℤ) (first second : ℕ)
+    → floor_div (floor_div n (2 ^ first)) (2 ^ second) ≡ floor_div n (2 ^ (first + second))
+floor_twice (pos m) first second = rw (div-div-eq-div-mul, pow-add) refl
+floor_twice (negsuc m) first second = rw (div-div-eq-div-mul, pow-add) refl
+
+-- Counting down from a multiple of the divisor.
+turned_down : (y c k : ℕ) → y < c * 2 ^ k → (c * 2 ^ k - suc y) / 2 ^ k ≡ c - suc (y / 2 ^ k)
+turned_down y c k less =
+    let P = 2 ^ k in
+    let q = y / P in
+    let r = y % P in
+    let is_y : q * P + r ≡ y = div-add-mod' y P in
+    let r_less : r < P = mod-lt y (two-pow-pos k) in
+    let q_less : q < c = (div-lt_iff_lt-mul (two-pow-pos k)).1 less in
+    let d = c - suc q in
+    let is_c : c ≡ d + suc q = omega q_less in
+    let whole : c * P ≡ d * P + (q * P + P) = ap (λ m. m * P) is_c ∙ omega in
+    let left : c * P - suc y ≡ (P - suc r) + d * P = omega (whole, is_y, r_less) in
+    ap (λ m. m / P) left
+    ∙ add-mul-div_right (P - suc r) d (two-pow-pos k)
+    ∙ ap (λ m. m + d) (div-eq_of_lt {n = P - suc r} {m = P} (omega r_less))
+    ∙ omega
+
+-- The low half after a shift by less than 64 doesn't see the sign.
+unsigned_near : (n : ℤ) (k : ℕ)
+    → k < 64
+    → modulo (floor_div n (2 ^ k)) (2 ^ 64) ≡ modulo n (2 ^ 128) / 2 ^ k % 2 ^ 64
+unsigned_near (pos m) k near = eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf
+unsigned_near (negsuc m) k near =
+    let y = m % 2 ^ 128 in
+    let c = 2 ^ (128 - k) in
+    let whole : 2 ^ 128 ≡ c * 2 ^ k =
+      ap (λ e. 2 ^ e) {x = 128} {y = 128 - k + k} (omega near) ∙ pow-add 2 (128 - k) k in
+    let below : y < c * 2 ^ k = subst (λ e. y < e) whole omega in
+    let turned = ap (λ e. (e - suc y) / 2 ^ k) whole ∙ turned_down y c k below in
+    let q_less : y / 2 ^ k < c = (div-lt_iff_lt-mul (two-pow-pos k)).1 below in
+    let even : c ≡ 2 ^ (64 - k) * 2 ^ 64 =
+      ap (λ e. 2 ^ e) {x = 128 - k} {y = 64 - k + 64} (omega near) ∙ pow-add 2 (64 - k) 64 in
+    let same : m / 2 ^ k % 2 ^ 64 ≡ y / 2 ^ k % 2 ^ 64 =
+      eq_of_test_bit-eq _ _ λ place. simp digit_laws grind_qf in
+    ap (λ e. 2 ^ 64 - suc e) same
+    ∙ sym (
+        ap (λ e. e % 2 ^ 64) (turned ∙ ap (λ e. e - suc (y / 2 ^ k)) even)
+        ∙ counted (y / 2 ^ k) (2 ^ (64 - k)) (subst (λ e. y / 2 ^ k < e) even q_less))
+  where
+    counted : (q times : ℕ)
+        → q < times * 2 ^ 64
+        → (times * 2 ^ 64 - suc q) % 2 ^ 64 ≡ 2 ^ 64 - suc (q % 2 ^ 64)
+    counted q times less = omega less
+
+-- The high half's own shift stops at 64, and then only the sign is left.
+stops : (h : ℤ) (k : ℕ) → fits i64 h ≡ true → floor_div h (2 ^ min k 64) ≡ floor_div h (2 ^ k)
+stops h k fine =
+    by_test (ltb k 64) (λ less. ap (λ e. floor_div h (2 ^ e)) (grind only less))
+      λ more.
+        let far : 64 ≤ k = grind only more in
+        let one : min k 64 ≡ 64 = grind only far in
+        ap (λ e. floor_div h (2 ^ e)) one ∙ same h fine (two-pow-le-two-pow 64 k far)
+  where
+    same : (own : ℤ)
+        → fits i64 own ≡ true
+        → 2 ^ 64 ≤ 2 ^ k
+        → floor_div own (2 ^ 64) ≡ floor_div own (2 ^ k)
+    same (pos m) small large =
+        let less : m < 2 ^ 64 = grind_qf only small in
+        ap pos (div-eq_of_lt less ∙ sym (div-eq_of_lt {n = m} {m = 2 ^ k} (omega (less, large))))
+    same (negsuc m) small large =
+        let less : m < 2 ^ 64 = grind_qf only small in
+        ap negsuc (div-eq_of_lt less ∙ sym (div-eq_of_lt {n = m} {m = 2 ^ k} (omega (less, large))))
+
+pub shifts_right_signed : (i : ℤ) (a b k : ℕ)
+    → fits i64 (floor_div i (2 ^ 64)) ≡ true
+    → Halved i a b
+    → k < 128
+    → Halved
+        (floor_div i (2 ^ k))
+        (cond
+            (eqb (apply (compare is_lt u32) k 64 % 2 ^ 1) 1)
+            (bit_or (apply (shr u64) a k % 2 ^ 64) (apply (shl b64) b (rest_of k) % 2 ^ 64)
+              % 2 ^ 64)
+            (apply (shr i64) b (beyond k) % 2 ^ 64)
+          % 2 ^ 64)
+        (apply (shr i64) b k % 2 ^ 64)
+shifts_right_signed i a b k fine halved small =
+    let W = 2 ^ 64 in
+    let h = floor_div i W in
+    let n = modulo i (2 ^ 128) in
+    let (a_small, _) = are_small i a b halved in
+    let (low_is, high_is) = of_whole i in
+    let is_a : a ≡ n % W = halved.0 ∙ sym low_is in
+    let is_b : b ≡ n / W % W =
+      halved.1
+      ∙ sym high_is
+      ∙ sym (mod-eq_of_lt (subst (λ m. m < W) (sym high_is) (modulo-lt W omega h))) in
+    let high : apply (shr i64) b k % W ≡ modulo (floor_div (floor_div i (2 ^ k)) W) W =
+      signed_64 h b k fine halved.1
+      ∙ ap (λ it. modulo it W)
+          (stops h k fine
+            ∙ floor_twice i 64 k
+            ∙ ap (λ e. floor_div i (2 ^ e)) (add_comm 64 k)
+            ∙ sym (floor_twice i k 64)) in
+    let within : modulo (floor_div i (2 ^ k)) W < W = modulo-lt W omega (floor_div i (2 ^ k)) in
+    by_test (ltb k 64)
+      (λ less.
+        let near : k < 64 = grind only less in
+        let holds : apply (compare is_lt u32) k 64 % 2 ^ 1 ≡ 1 = grind_qf only near in
+        let low : bit_or (apply (shr u64) a k % W) (apply (shl b64) b (rest_of k) % W) % W
+            ≡ modulo (floor_div i (2 ^ k)) W =
+          ap (λ x. bit_or x (b * 2 ^ min (rest_of k) 64 % W) % W) (right_64 a k a_small)
+          ∙ ap₂ (λ x y. bit_or (x / 2 ^ min k 64) (y * 2 ^ min (rest_of k) 64 % W) % W) is_a is_b
+          ∙ near_whole n k near
+          ∙ sym (unsigned_near i k near) in
+        (rw holds (ap (λ m. m % W) low ∙ mod-eq_of_lt within), high))
+      λ more.
+        let far : 64 ≤ k = grind only more in
+        let fails : apply (compare is_lt u32) k 64 % 2 ^ 1 ≡ 0 = grind_qf only (far, small) in
+        let three : min (beyond k) 64 ≡ k - 64 =
+          ap (λ m. min m 64) (beyond_is k small) ∙ grind only (far, small) in
+        let low : apply (shr i64) b (beyond k) % W ≡ modulo (floor_div i (2 ^ k)) W =
+          signed_64 h b (beyond k) fine halved.1
+          ∙ ap (λ e. modulo (floor_div h (2 ^ e)) W) three
+          ∙ ap (λ it. modulo it W)
+              (floor_twice i 64 (k - 64)
+                ∙ ap (λ e. floor_div i (2 ^ e)) {x = 64 + (k - 64)} {y = k} (omega far)) in
+        (rw fails (ap (λ m. m % W) low ∙ mod-eq_of_lt within), high)

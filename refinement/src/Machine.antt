@@ -7,7 +7,8 @@
 -- There is room for any number of calls, one in another. A GPU's stack is finite, so that the launch sets one that is
 -- large enough is an assumption too.
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use
+    bit_and, bit_or, bit_xor, eq, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 use Prim.Native.String
 from Prim.Native.String use String
 from RattleFunction.Cache use Cache
@@ -24,7 +25,7 @@ from RattleLanguage.Bytes use range
 from RattleLanguage.Floats use some_nan
 from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use bind
-from RattleLanguage.Syntax use IntTy
+from RattleLanguage.Syntax use IntTy, u32
 from RattleLanguage.Types use Concrete
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
@@ -33,15 +34,16 @@ from RattlePtx.Abi use
     offset_of, parameter_types, stored, unsigned
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
-    argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
-    bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, declare_answer,
-    declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_global,
+    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
+    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
+    declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
     global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
-    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
-    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, trap, whole, width_of, word
+    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
+    pred, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
+    second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32,
+    trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -163,6 +165,7 @@ holds_for_floats nan_f64 a b = is_nan a || is_nan b
 abbrev pub apply : Operation → (left right : ℕ) → ℕ
 apply (arithmetic o type) a b =
     Value.to_bits type (calculate_integer o (from_bits type a) (from_bits type b))
+apply mul_hi_u64 a b = a * b / 2 ^ 64
 apply (logical o _) a b = combine o a b
 apply (shl w) a b = a * 2 ^ min b (bits w)
 apply (shr type) a b =
@@ -363,11 +366,32 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   -- mad.lo.u64: the low 64 bits of the product and sum
   effect (mad_lo_u64 to left factor addend) cpu =
       into b64 to (get b64 left cpu.registers.now * factor + get b64 addend cpu.registers.now) cpu
+  effect (mad_lo_u64_of to left right addend) cpu =
+      into b64 to
+        (get b64 left cpu.registers.now * get b64 right cpu.registers.now
+          + get b64 addend cpu.registers.now)
+        cpu
+  -- sub.u32
+  effect (sub_from_u32 to n right) cpu =
+      into b32 to (apply (arithmetic sub u32) n (get b32 right cpu.registers.now)) cpu
+  -- add.cc.u64, which leaves the carry in a register of its own, and then addc.u64, which adds it. The second reads its sources when the first is done.
+  effect (add_u128 low high a b c d) cpu =
+      let sum = get b64 a cpu.registers.now + get b64 b cpu.registers.now in
+      let after = put b64 low sum cpu.registers.now in
+      record cpu {
+        registers.now = put b64 high (get b64 c after + get b64 d after + sum / 2 ^ 64) after;
+      }
   -- selp.b32, of 1 and 0
   effect (selp_1_0 to test) cpu = into b32 to (get pred test cpu.registers.now) cpu
   -- selp.b32, selp.b64, of 0 and a register
   effect (selp_0 w to other test) cpu =
       into w to (cond (eqb (get pred test cpu.registers.now) 1) 0 (get w other cpu.registers.now))
+        cpu
+  -- selp.b64, of two registers
+  effect (selp_b64 to one other test) cpu =
+      into b64 to
+        (cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)
+          (get b64 other cpu.registers.now))
         cpu
   -- st.param.u8 to .u64, .b32, .b64, .f64: keeps as many low bits as the item has
   effect (st_param item from to spot) cpu = record cpu {
@@ -481,9 +505,28 @@ is_declared f (mad_lo_u64 to left factor addend) =
     && has_register f b64 left
     && ltb factor (2 ^ 64)
     && has_register f b64 addend
+is_declared f (mad_lo_u64_of to left right addend) =
+    has_register f b64 to
+    && has_register f b64 left
+    && has_register f b64 right
+    && has_register f b64 addend
+is_declared f (sub_from_u32 to n right) =
+    has_register f b32 to && ltb n (2 ^ 32) && has_register f b32 right
+is_declared f (add_u128 low high a b c d) =
+    has_register f b64 low
+    && has_register f b64 high
+    && has_register f b64 a
+    && has_register f b64 b
+    && has_register f b64 c
+    && has_register f b64 d
 is_declared f (selp_1_0 to test) = has_register f b32 to && has_register f pred test
 is_declared f (selp_0 w to other test) =
     is_number w && has_register f w to && has_register f w other && has_register f pred test
+is_declared f (selp_b64 to one other test) =
+    has_register f b64 to
+    && has_register f b64 one
+    && has_register f b64 other
+    && has_register f pred test
 is_declared f (st_param item from _ _) =
     is_number (register_for item) && has_register f (register_for item) from
 is_declared f (bra_unless test _) = has_register f pred test

@@ -8,7 +8,7 @@
 -- operands, one for each scalar that it assigns, and the code has to put those in the registers of the local. It may
 -- get there by any moves, constants and unused registers.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from Prim.Native.String use String
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleIeee.Float use binary64
@@ -17,8 +17,8 @@ from RattleLanguage.Options use all, any, bind, is_some, only_if, traverse, ◌>
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, StaticId, Ty,
-    TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i16, i32, i64, i8,
-    int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
+    TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i128, i16, i32, i64,
+    i8, int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
     Concrete, Environment, array_of, compare_numbers, concrete_type, instantiate, lookup, scalar,
@@ -35,15 +35,16 @@ from RattlePtx.Names use compare_names
 from RattlePtx.Statement use Part, Table, declaring, depth, file_of
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
-    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, address_of_global, answer,
-    argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and,
-    bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, declare_answer,
-    declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
+    Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_global,
+    answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64,
+    bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert,
+    declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
     global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
-    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mov, mov_b64_f64, mov_constant,
-    mov_f64_b64, mul_f64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, shl, shr, sqrt_f64, st_param, sub, sub_f64, whole, width_of, word
+    label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
+    pred, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to,
+    second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32,
+    whole, width_of, word
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -62,7 +63,7 @@ mutual
   pub data Tree (A : Type 0) : Type 0 where
     unknown : Tree A
     single : A → Tree A
-    halves : (low high : A) → Tree A  -- a `u128`, each half as a `u64`
+    halves : (low high : A) → Tree A  -- a `u128`, each half as a `u64`, or an `i128`, whose high half is an `i64`
     struct : (variant : ℕ) → Trees A → Tree A
 
   pub data Trees (A : Type 0) : Type 0 where
@@ -109,6 +110,8 @@ pub data Expression : Type 0 where
   loaded : Item → (address : Expression) (offset : ℕ) → Expression
   received : Item → Incoming → Spot → Expression  -- a parameter, or the answer of the last call
   global : (name : String) → Expression  -- the address of a `.global` variable in its own space
+  carried : (a b c d : Expression) → Expression  -- `c + d` and the carry of `a + b`
+  chosen : (test one other : Expression) → Expression  -- the first if the test holds, both of 64 bits
   generic : Expression → Expression  -- the generic address for one in that space
 
 abbrev pub compare_expressions : Discrete Expression
@@ -286,6 +289,12 @@ scalar_type (Ty.float binary64) = some a_float
 scalar_type (Ty.maybe_nan binary64) = some a_maybe_nan
 scalar_type _ = none
 
+-- For an integer of 128 bits, the type of its high half.
+abbrev pub high_type : Ty → Option Scalar
+high_type (int u128) = some (an_integer u64)
+high_type (int i128) = some (an_integer i64)
+high_type _ = none
+
 -- A constant has its bits, and a narrow one that is signed its sign above them. Those of pointers aren't covered.
 abbrev pub constant_as : Scalar → (n : ℕ) → Option ℕ
 constant_as a_bool n = only_if (ltb n 2) n
@@ -350,6 +359,57 @@ abbrev pub as_one : Tree Sized → Option Sized
 as_one (single it) = some it
 as_one _ = none
 
+-- ## 128 bits in two registers
+
+-- The type of the high half says which type the two are together.
+abbrev pub whole_type : (high : Scalar) → IntTy
+whole_type (an_integer i64) = i128
+whole_type _ = u128
+
+abbrev pub as_halves : (high : Scalar) → Tree Sized → Option (Expression × Expression)
+as_halves high (halves (one, a) (other, b)) =
+    only_if (same_scalar one (an_integer u64) && same_scalar other high) (a, b)
+as_halves _ _ = none
+
+-- The sum, with the carry of the low halves in the high one.
+abbrev pub wide_sum : (a b c d : Expression) → Expression × Expression
+wide_sum a b c d = (computed (arithmetic add u64) a c, carried a c b d)
+
+abbrev pub wide_product : (a b c d : Expression) → Expression × Expression
+wide_product a b c d =
+    let product = computed (arithmetic mul_lo u64) in
+    let sum = computed (arithmetic add u64) in
+    (product a c, sum (product b c) (sum (product a d) (computed mul_hi_u64 a c)))
+
+-- A shift takes no branch. Of `64 - amount` and `amount - 64` one wraps, and a shift by that gives 0.
+abbrev pub before_64 : (amount : Expression) → Expression
+before_64 amount = computed (arithmetic sub u32) (number 64) amount
+
+abbrev pub after_64 : (amount : Expression) → Expression
+after_64 amount = computed (arithmetic sub u32) amount (number 64)
+
+abbrev pub either : (one other : Expression) → Expression
+either = computed (logical bits_or b64)
+
+abbrev pub wide_left : (a b amount : Expression) → Expression × Expression
+wide_left a b amount = (computed (shl b64) a amount,
+    either (either (computed (shl b64) b amount) (computed (shr u64) a (before_64 amount)))
+      (computed (shl b64) a (after_64 amount)))
+
+abbrev pub wide_right : (a b amount : Expression) → Expression × Expression
+wide_right a b amount =
+    (either (either (computed (shr u64) a amount) (computed (shl b64) b (before_64 amount)))
+        (computed (shr u64) b (after_64 amount)),
+      computed (shr u64) b amount)
+
+-- With a sign, a shift by too much doesn't give 0, so here the code chooses.
+abbrev pub signed_right : (a b amount : Expression) → Expression × Expression
+signed_right a b amount =
+    (chosen (computed (compare is_lt u32) amount (number 64))
+        (either (computed (shr u64) a amount) (computed (shl b64) b (before_64 amount)))
+        (computed (shr i64) b (after_64 amount)),
+      computed (shr i64) b amount)
+
 mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) where
   -- The function's generic arguments and the types of its file, in a program that has no others.
   abbrev pub context : Context
@@ -384,9 +444,18 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     ]
     constant_of none _ = unknown
 
+    -- One of type `u128`, in its halves.
+    abbrev pub wide_constant : ℕ → Tree Sized
+    wide_constant n =
+        cond (ltb n (2 ^ 128))
+          (halves (an_integer u64, number (n % 2 ^ 64)) (an_integer u64, number (n / 2 ^ 64)))
+          unknown
+
     abbrev pub read : Operand → Tree Sized
     read (copy local) = held_in (place_of local)
-    read (constant type n) = constant_of (scalar_type type) n
+    read (constant type n) =
+        cond (same_by compare_types type (int u128)) (wide_constant n)
+          (constant_of (scalar_type type) n)
 
     -- An operand of this type.
     abbrev pub read_scalar : (type : Scalar) → Operand → Option Expression
@@ -500,8 +569,17 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       gives_one (type_given asked type)
           (result_for asked type (computed (operation_for asked type) a b))
 
+    -- `|` of two `bool`s, each 0 or 1 in 32 bits.
+    abbrev pub bool_binary : BinaryOp → (left right : Operand) → Option Goal
+    bool_binary Syntax.bit_or left right = do
+      a ← read_scalar a_bool left
+      b ← read_scalar a_bool right
+      gives_one a_bool (computed (logical bits_or b32) a b)
+    bool_binary _ _ _ = none
+
     abbrev pub binary_of : Option Scalar → BinaryOp → (left right : Operand) → Option Goal
     binary_of (some (an_integer type)) operator left right = integer_binary type operator left right
+    binary_of (some a_bool) operator left right = bool_binary operator left right
     binary_of (some a_float) operator left right = float_binary a_float operator left right
     binary_of (some a_maybe_nan) operator left right = float_binary a_maybe_nan operator left right
     binary_of _ _ _ _ = none
@@ -542,30 +620,68 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
         bind (read_scalar (an_integer u64) source)
           λ it. some (gives (halves (an_integer u64, it) (an_integer u64, number 0)))
 
+    abbrev pub read_halves : (high : Scalar) → Operand → Option (Expression × Expression)
+    read_halves high source = as_halves high (read source)
+
+    abbrev pub gives_halves : (high : Scalar) → Expression × Expression → Option Goal
+    gives_halves high (a, b) = some (gives (halves (an_integer u64, a) (high, b)))
+
     -- And back, which leaves the low half. MIR has a cast that may lose the high half, and one that is undefined if it does.
-    abbrev pub low_of : Tree Sized → Option Goal
-    low_of (halves (own, it) _) =
-        bind (only_if (same_scalar own (an_integer u64)) tt) λ _. gives_one (an_integer u64) it
-    low_of _ = none
+    abbrev pub low_of : (type : IntTy) (high : Scalar) → Operand → Option Goal
+    low_of type high source =
+        bind (read_halves high source)
+          λ (pair : Expression × Expression). gives_one (an_integer type) pair.0
+
+    -- From a `u128` to an `i128`, which has the same bits.
+    abbrev pub with_sign : Operand → Option Goal
+    with_sign source = bind (read_halves (an_integer u64) source) (gives_halves (an_integer i64))
+
+    -- Either cast.
+    abbrev pub cast_any : (from to : Ty) → Operand → Option Goal
+    cast_any from to source = cond (are_types from (int u64) to (int u128)) (widened source) (
+        cond (are_types from (int u128) to (int u64)) (low_of u64 (an_integer u64) source) (
+          cond (are_types from (int u128) to (int i128)) (with_sign source) (
+            cond (are_types from (int i128) to (int i64)) (low_of i64 (an_integer i64) source)
+              (cast_from from to source))))
+
+    abbrev pub wide_binary : (high : Scalar) → Asked → (left right : Operand) → Option Goal
+    wide_binary (an_integer u64) (calculates add) left right = do
+      (a, b) ← read_halves (an_integer u64) left
+      (c, d) ← read_halves (an_integer u64) right
+      gives_halves (an_integer u64) (wide_sum a b c d)
+    wide_binary (an_integer u64) (calculates mul_lo) left right = do
+      (a, b) ← read_halves (an_integer u64) left
+      (c, d) ← read_halves (an_integer u64) right
+      gives_halves (an_integer u64) (wide_product a b c d)
+    wide_binary (an_integer u64) shifts_left left right = do
+      (a, b) ← read_halves (an_integer u64) left
+      amount ← read_amount right
+      gives_halves (an_integer u64) (wide_left a b amount)
+    wide_binary (an_integer u64) shifts_right left right = do
+      (a, b) ← read_halves (an_integer u64) left
+      amount ← read_amount right
+      gives_halves (an_integer u64) (wide_right a b amount)
+    wide_binary (an_integer i64) shifts_right left right = do
+      (a, b) ← read_halves (an_integer i64) left
+      amount ← read_amount right
+      gives_halves (an_integer i64) (signed_right a b amount)
+    wide_binary _ _ _ _ = none
 
     abbrev pub goal_of : List Table → Rvalue → Option Goal
     goal_of _ (Syntax.operand source) = some (gives (read source))
-    goal_of _ (Syntax.cast from to source) =
-        cond (are_types from (int u64) to (int u128)) (widened source) (
-          cond (are_types from (int u128) to (int u64)) (low_of (read source))
-            (cast_from from to source))
+    goal_of _ (Syntax.cast from to source) = cast_any from to source
     goal_of _ (Syntax.truncating_cast (int from) (int to) source) =
-        cond (are_types (int from) (int u64) (int to) (int u128)) (widened source) (
-          cond (are_types (int from) (int u128) (int to) (int u64)) (low_of (read source))
-            (cast_from (int from) (int to) source))
+        cast_any (int from) (int to) source
     goal_of _ (Syntax.truncating_cast Ty.bool (int to) source) = cast_from Ty.bool (int to) source
     goal_of _ (Syntax.saturating_cast from to source) = do
       own ← scalar_type from
       other ← scalar_type to
       it ← read_scalar own source
       saturating_from own other it
-    goal_of _ (Syntax.binary operator type left right) =
-        binary_of (scalar_type type) operator left right
+    goal_of _ (Syntax.binary operator type left right) = elim (high_type type) [
+      | some high ↦ bind (asked_by operator) λ asked. wide_binary high asked left right
+      | none ↦ binary_of (scalar_type type) operator left right
+    ]
     goal_of _ (Syntax.unary operator type source) = unary_of (scalar_type type) operator source
     goal_of _ (Syntax.mul_add strict (Ty.maybe_nan binary64) left right addend) = do
       a ← read_scalar a_maybe_nan left
@@ -666,6 +782,15 @@ writes known (ld_param item to from spot) = some ((register_for item, to), recei
 writes known (address_of_global to name) = some ((b64, to), global name)
 writes known (global_to_generic to from) =
     bind (exactly known b64 from) λ it. some ((b64, to), generic it)
+writes known (mad_lo_u64_of to left right addend) = bind (exactly known b64 left) λ a.
+    bind (exactly known b64 right) λ b.
+      bind (exactly known b64 addend) λ c.
+        some ((b64, to), computed (arithmetic add u64) (computed (arithmetic mul_lo u64) a b) c)
+writes known (sub_from_u32 to n right) =
+    bind (exactly known b32 right) λ b. some ((b32, to), computed (arithmetic sub u32) (number n) b)
+writes known (selp_b64 to one other test) = bind (exactly known pred test) λ p.
+    bind (exactly known b64 one)
+      λ a. bind (exactly known b64 other) λ b. some ((b64, to), chosen p a b)
 -- As its two steps.
 writes known (mad_lo_u64 to left factor addend) = bind (exactly known b64 left) λ a.
     bind (exactly known b64 addend) λ c. some ((b64, to),
@@ -680,6 +805,17 @@ writes known (binary_f64 o to left right) =
     bind (exactly known f64 left)
       λ a. bind (exactly known f64 right) λ b. some ((f64, to), calculated o a b)
 writes _ _ = none
+
+-- The two registers of a sum of 128 bits. The high half is computed when the low one is there.
+abbrev pub writes_two :
+    Known → Instruction → Option ((Register × Expression) × (Register × Expression))
+writes_two known (add_u128 low high a b c d) = bind (exactly known b64 a) λ one.
+    bind (exactly known b64 b) λ two.
+      let first : Register × Expression = ((b64, low), computed (arithmetic add u64) one two) in
+      bind (exactly (first ∷ known) b64 c) λ three.
+        bind (exactly (first ∷ known) b64 d)
+          λ four. some (first, ((b64, high), carried one two three four))
+writes_two _ _ = none
 
 -- Whether a local has this register.
 abbrev mutual
@@ -866,6 +1002,10 @@ mod _ (types : TypeId → Option TypeDefinition) where
   received_as _ (word _) _ _ = none
   received_as from (block align size) type place = received_in from (block align size) type 0 place
 
+abbrev pub high_half_of : Concrete → Option Scalar
+high_half_of (scalar type) = high_type type
+high_half_of _ = none
+
 -- The registers of a local are for scalars of its type. If they weren't, MIR would be undefined where the local gets its value, and so this
 -- only refuses what is broken.
 mod _ (types : TypeId → Option TypeDefinition) where
@@ -874,7 +1014,8 @@ mod _ (types : TypeId → Option TypeDefinition) where
     is_home _ unknown = true
     is_home type (single (own, _)) = is_scalar (scalar_of type) own
     is_home type (halves (one, _) (other, _)) =
-        is_halved type && same_scalar one (an_integer u64) && same_scalar other (an_integer u64)
+        same_scalar one (an_integer u64)
+        && elim (high_half_of type) [ some high ↦ same_scalar other high | none ↦ false ]
     is_home type (struct variant homes) = eqb variant 0 && elim (fields_of (declaring types) type) [
       | some fields ↦ all_homes fields homes
       | none ↦ false
@@ -912,11 +1053,16 @@ mod _ {A : Type 0} (bad : A) (code : Function) (places : Places) where
   reaches to targets next known (first ∷ rest) =
       cond (all (is_reached known) targets) (next (first ∷ rest)) (
         cond (is_declared code first)
-          (elim (writes known first) [
-            | none ↦ bad
-            | some (place, it) ↦
-                cond (is_free places to place && (is_total it || any (is_for it) targets))
-                  (reaches to targets next ((place, it) ∷ known) rest) bad
+          (elim (writes_two known first) [
+            | some ((place, it), (other, high)) ↦
+                cond (is_free places to place && is_free places to other)
+                  (reaches to targets next ((other, high) ∷ (place, it) ∷ known) rest) bad
+            | none ↦ elim (writes known first) [
+              | none ↦ bad
+              | some (place, it) ↦
+                  cond (is_free places to place && (is_total it || any (is_for it) targets))
+                    (reaches to targets next ((place, it) ∷ known) rest) bad
+            ]
           ])
           bad)
 

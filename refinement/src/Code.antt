@@ -1,7 +1,7 @@
 -- What the checker finds about code holds when it runs: the registers get the numbers that the
 -- expressions stand for, no other local changes, arguments and results are passed on, and nothing undefined happens.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Operations use is_readable
 from RattleFunction.Processor use Cpu, Setting
 from RattleFunction.Proofs.Blocks use by_test
@@ -22,12 +22,13 @@ from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bits, bits_in, bytes_in, offset_of, unsigned
 from RattlePtx.Checker use
     Certainty, Expression, Known, Left, Places, Register, Step, begins, but_for_its_nan, calculated,
-    calls, certainty, choice, clamped, compare_expressions, compare_kinds, compare_outgoing,
-    compare_spots, computed, conversion, converted, declares, declares_answer, ends_call, every_bit,
-    exactly, floating, fused, generic, global, has, held, holds, is_certain, is_exact, is_for,
-    is_free, is_narrow, is_plain, is_reached, is_step, is_total, is_within, leads, loaded, number,
-    place_of_rest, reaches, received, refused, returns, root, same_by, same_register, saturated,
-    sends, settled, splits, stores, target, unknown, unless_nan, writes
+    calls, carried, certainty, choice, chosen, clamped, compare_expressions, compare_kinds,
+    compare_outgoing, compare_spots, computed, conversion, converted, declares, declares_answer,
+    ends_call, every_bit, exactly, floating, fused, generic, global, has, held, holds, is_certain,
+    is_exact, is_for, is_free, is_narrow, is_plain, is_reached, is_step, is_total, is_within, leads,
+    loaded, number, place_of_rest, reaches, received, refused, returns, root, same_by,
+    same_register, saturated, sends, settled, splits, stores, target, unknown, unless_nan, writes,
+    writes_two
 from RattlePtx.Floats use
     SameNumber, clamped_fits, integer_of_float, same_fma, same_result, same_root
 from RattlePtx.Integers use widens_16
@@ -39,13 +40,14 @@ from RattlePtx.Machine use
     is_declared, jumped, kind_of_incoming, kind_of_outgoing, number_at, number_in, passes_on, ptx,
     put, returned_to, same_item, set, sqrt_bits, target_in, times_label, undeclared
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, address_of_global,
-    answer, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bra,
-    bra_unless, call, compare_f64, convert, declare_answer, declare_argument, div, end_call, f64,
-    fma_f64, global_to_generic, integer, integer_to_f64, label, ld, ld_param, mad_lo_u64, mov,
-    mov_b64_f64, mov_constant, mov_f64_b64, mul_lo, nan_f64, number_of, parameter, pred, real,
-    register_for, register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, sqrt_f64, st_param, width_of
+    Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, add_u128,
+    address_of_global, answer, arithmetic, b16, b32, b64, begin_call, binary, binary_constant,
+    binary_f64, bra, bra_unless, call, compare_f64, convert, declare_answer, declare_argument, div,
+    end_call, f64, fma_f64, global_to_generic, integer, integer_to_f64, label, ld, ld_param,
+    mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_hi_u64, mul_lo,
+    nan_f64, number_of, parameter, pred, real, register_for, register_of, rem, result_of, ret,
+    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, sqrt_f64, st_param, sub,
+    sub_from_u32, width_of
 from native.Bits use two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-drop
@@ -209,6 +211,10 @@ mod _ (globals : Globals) (code : Function) (bytes : ℕ → ℕ) (window : Wind
       extended item (number_at (bytes_in item) bytes ((evaluate address + offset) % 2 ^ 64))
       % 2 ^ bits (register_for item)
   evaluate (global name) = globals.address name % 2 ^ 64
+  evaluate (carried a b c d) =
+      (evaluate c + evaluate d + (evaluate a + evaluate b) / 2 ^ 64) % 2 ^ 64
+  evaluate (chosen test one other) =
+      cond (eqb (evaluate test) 1) (evaluate one) (evaluate other) % 2 ^ 64
   evaluate (generic it) = globals.generic (evaluate it) % 2 ^ 64
   evaluate (received item from spot) =
       extended item (number_in (cells_in from window (offset_of spot)))
@@ -262,6 +268,8 @@ mod _ (globals : Globals) (code : Function) (bytes : ℕ → ℕ) (window : Wind
   total_is_allowed _ (fused _ _ _) _ = tt
   total_is_allowed _ (global _) _ = tt
   total_is_allowed _ (generic _) _ = tt
+  total_is_allowed _ (chosen _ _ _) _ = tt
+  total_is_allowed _ (carried _ _ _ _) _ = tt
   total_is_allowed _ (loaded _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (received _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (computed (arithmetic div _) _ _) never = absurd (false≢true never)
@@ -883,6 +891,69 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
             λ instructions _ is_known is_next rest.
               executes (at now instructions) (global_to_generic to from) same_own is_next is_known
                 tt tt rest)
+    writes_so known now (mad_lo_u64_of to left right addend) knows same_own _ _ =
+        let first = mad_lo_u64_of to left right addend in
+        let whole = λ (a b c : Expression).
+          computed (arithmetic add u64) (computed (arithmetic mul_lo u64) a b) c in
+        with_exact known now first b64 left
+          (λ a.
+            bind (exactly known b64 right)
+              λ b. bind (exactly known b64 addend) λ c. some ((b64, to), whole a b c))
+          knows
+          λ a one.
+            with_exact known now first b64 right
+              (λ b. bind (exactly known b64 addend) λ c. some ((b64, to), whole a b c)) knows
+              λ b two.
+                with_exact known now first b64 addend (λ c. some ((b64, to), whole a b c)) knows
+                  λ c three.
+                    (λ _.
+                        get b64 left (moved now) * get b64 right (moved now)
+                        + get b64 addend (moved now),
+                      λ _.
+                        ap₂ (λ m n. (m + n) % 2 ^ 64)
+                          (ap₂ (λ m n. m * n) (get_at b64 left (suc now.pc) now.passing now ∙ one)
+                            (get_at b64 right (suc now.pc) now.passing now ∙ two))
+                          (get_at b64 addend (suc now.pc) now.passing now ∙ three)
+                        ∙ multiplies_and_adds (stands_for a) (stands_for b) (stands_for c),
+                      λ instructions _ is_known is_next rest.
+                        executes (at now instructions) first same_own is_next is_known tt tt rest)
+    writes_so known now (sub_from_u32 to n right) knows same_own _ _ =
+        let first = sub_from_u32 to n right in
+        with_exact known now first b32 right
+          (λ b. some ((b32, to), computed (arithmetic sub u32) (number n) b)) knows
+          λ b same. (λ _. apply (arithmetic sub u32) n (get b32 right (moved now)),
+            λ _.
+              ap (λ m. apply (arithmetic sub u32) n m % 2 ^ 32)
+                (get_at b32 right (suc now.pc) now.passing now ∙ same),
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) first same_own is_next is_known tt tt rest)
+    writes_so known now (selp_b64 to one other test) knows same_own _ _ =
+        let first = selp_b64 to one other test in
+        with_exact known now first pred test
+          (λ p.
+            bind (exactly known b64 one)
+              λ a. bind (exactly known b64 other) λ b. some ((b64, to), chosen p a b))
+          knows
+          λ p test_is.
+            with_exact known now first b64 one
+              (λ a. bind (exactly known b64 other) λ b. some ((b64, to), chosen p a b)) knows
+              λ a one_is.
+                with_exact known now first b64 other (λ b. some ((b64, to), chosen p a b)) knows
+                  λ b other_is.
+                    (λ _.
+                        cond (eqb (get pred test (moved now)) 1) (get b64 one (moved now))
+                          (get b64 other (moved now)),
+                      λ _.
+                        ap
+                          (λ m.
+                            cond (eqb m 1) (get b64 one (moved now)) (get b64 other (moved now))
+                            % 2 ^ 64)
+                          (get_at pred test (suc now.pc) now.passing now ∙ test_is)
+                        ∙ ap₂ (λ m n. cond (eqb (stands_for p) 1) m n % 2 ^ 64)
+                            (get_at b64 one (suc now.pc) now.passing now ∙ one_is)
+                            (get_at b64 other (suc now.pc) now.passing now ∙ other_is),
+                      λ instructions _ is_known is_next rest.
+                        executes (at now instructions) first same_own is_next is_known tt tt rest)
     writes_so known now (mad_lo_u64 to left factor addend) knows same_own _ _ =
         let first = mad_lo_u64 to left factor addend in
         let whole = λ (a c : Expression).
@@ -1038,6 +1109,103 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
             (get_at other m (suc now.pc) now.passing now)
         ∙ keeps local differs other m is_its
 
+    -- An instruction that writes two registers.
+    abbrev WritesTwo :
+        Known
+        → Window
+        → Instruction
+        → Option ((Register × Expression) × (Register × Expression))
+        → Type 0
+    WritesTwo known now first (some (((width, m), it), ((other, n), high))) =
+        (a b : ℕ) × Matches globals code start.cpu.bytes began it (a % 2 ^ bits width)
+        × Matches globals code start.cpu.bytes began high (b % 2 ^ bits other)
+        × ((instructions : ℕ)
+            → is_declared code first ≡ true
+            → get_elem? code.body now.pc ≡ some first
+            → Goes (at (put other n b (put width m a (moved now))) (suc instructions))
+            → Goes (at now instructions))
+    WritesTwo _ _ _ none = Unit
+
+    -- A register that an instruction reads, now or after it wrote another.
+    exactly_there :
+        (known : Known) (now : Window) (first : Instruction) (more : Known) (there : Window) (n : ℕ)
+        (next : Expression → Option ((Register × Expression) × (Register × Expression)))
+        → KnowsNow more there
+        → ((it : Expression)
+            → get b64 n there ≡ stands_for it
+            → WritesTwo known now first (next it))
+        → WritesTwo known now first (bind (exactly more b64 n) next)
+    exactly_there known now first more there n next knows then =
+        let it = holds more b64 n in
+        by_test (is_exact it)
+          (λ exact. rw exact (
+            then it (
+              is_exactly globals code start.cpu.bytes began it (get b64 n there) exact
+                (knows b64 n))))
+          λ inexact. rw inexact tt
+
+    keeps_put : (places : Places) (to : Local) (there : Window) (width : Width) (n value : ℕ)
+        → is_free places to (width, n) ≡ true
+        → Keeps places to there
+        → Keeps places to (put width n value there)
+    keeps_put places to there width n value free keeps local differs other m is_its =
+        get_put other width m n value there
+        ∙ rw (free_is_apart places to local (width, n) (other, m) free differs is_its)
+            (keeps local differs other m is_its)
+
+    writes_two_so : (known : Known) (now : Window) (first : Instruction)
+        → KnowsNow known now
+        → now.own ≡ own
+        → WritesTwo known now first (writes_two known first)
+    writes_two_so known now (add_u128 low high a b c d) knows same_own =
+        let first = add_u128 low high a b c d in
+        let here = moved now in
+        let sum = get b64 a here + get b64 b here in
+        let after = put b64 low sum here in
+        let knows_here : KnowsNow known here = moves_on known now now.passing knows in
+        exactly_there known now first known here a
+          (λ one. bind (exactly known b64 b) λ two.
+            let low_half : Register × Expression =
+              ((b64, low), computed (arithmetic add u64) one two) in
+            bind (exactly (low_half ∷ known) b64 c) λ three.
+              bind (exactly (low_half ∷ known) b64 d)
+                λ four. some (low_half, ((b64, high), carried one two three four)))
+          knows_here
+          λ one one_is.
+            exactly_there known now first known here b
+              (λ two.
+                let low_half : Register × Expression =
+                  ((b64, low), computed (arithmetic add u64) one two) in
+                bind (exactly (low_half ∷ known) b64 c) λ three.
+                  bind (exactly (low_half ∷ known) b64 d)
+                    λ four. some (low_half, ((b64, high), carried one two three four)))
+              knows_here
+              λ two two_is.
+                let it = computed (arithmetic add u64) one two in
+                let more : Known = ((b64, low), it) ∷ known in
+                let is_it : sum % 2 ^ 64 ≡ stands_for it =
+                  ap₂ (λ m n. (m + n) % 2 ^ 64) one_is two_is
+                  ∙ sym (adds (stands_for one) (stands_for two)) in
+                let knows_after : KnowsNow more after =
+                  knows_more globals code start.cpu.bytes began known here b64 low sum it knows_here
+                    is_it in
+                exactly_there known now first more after c
+                  (λ three.
+                    bind (exactly more b64 d)
+                      λ four. some (((b64, low), it), ((b64, high), carried one two three four)))
+                  knows_after
+                  λ three three_is.
+                    exactly_there known now first more after d
+                      (λ four. some (((b64, low), it), ((b64, high), carried one two three four)))
+                      knows_after
+                      λ four four_is. (sum, get b64 c after + get b64 d after + sum / 2 ^ 64, is_it,
+                        ap₂ (λ m n. (m + n) % 2 ^ 64) (ap₂ (λ m n. m + n) three_is four_is)
+                          (ap₂ (λ m n. (m + n) / 2 ^ 64) one_is two_is),
+                        λ instructions is_known is_next rest.
+                          executes (at now instructions) first same_own is_next is_known tt tt
+                            λ _. rest)
+    writes_two_so _ _ _ _ _ = tt
+
     are_reached : (known : Known) (now : Window) (targets : List (Register × Expression))
         → KnowsNow known now
         → all (is_reached known) targets ≡ true
@@ -1118,10 +1286,19 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
           λ not_done.
             let (is_known, wrote) =
               through bad wanted fails (is_declared code first) _ (rw not_done at passes) in
-            by_write (writes known first)
-              (writes_so known now first knows is_here.same_own is_here.same_parameters λ _. same)
+            by_two (writes_two known first) (writes_two_so known now first knows is_here.same_own)
               wrote is_known is_next again
       where
+        Again : Type 0
+        Again =
+            (more : Known) (later : Window) (count : ℕ)
+            → reaches bad code places to targets next more rest ≡ wanted
+            → KnowsNow more later
+            → Keeps places to later
+            → IsHere later rest
+            → later.passing ≡ began.passing
+            → Goes (at later count)
+
         by_write : (write : Option (Register × Expression))
             → Writes known now first write
             → (elim write [
@@ -1161,6 +1338,63 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
                   (knows_more globals code start.cpu.bytes began known (moved now) width m
                     (value fresh) it (moves_on known now now.passing knows) (is_it fresh))
                   (keeps_on places to now width m (value fresh) free keeps) after.0 (after.1 ∙ same)
+
+        by_two : (write : Option ((Register × Expression) × (Register × Expression)))
+            → WritesTwo known now first write
+            → (elim write [
+              | some ((place, it), (other, high)) ↦
+                  cond
+                    (is_free places to place && is_free places to other)
+                    (reaches bad code places to targets next
+                      ((other, high) ∷ (place, it) ∷ known)
+                      rest)
+                    bad
+              | none ↦ elim (writes known first) [
+                | none ↦ bad
+                | some (place, it) ↦
+                    cond
+                      (is_free places to place && (is_total it || any (is_for it) targets))
+                      (reaches bad code places to targets next ((place, it) ∷ known) rest)
+                      bad
+              ]
+            ])
+              ≡ wanted
+            → is_declared code first ≡ true
+            → get_elem? code.body now.pc ≡ some first
+            → Again
+            → Goes (at now instructions)
+        by_two none _ wrote is_known is_next again =
+            by_write (writes known first)
+              (writes_so known now first knows is_here.same_own is_here.same_parameters λ _. same)
+              wrote is_known is_next again
+        by_two (some (((width, m), it), ((other, n), high))) (a, b, is_it, is_high, runs) passes'
+              is_known is_next again =
+            let (two, more) =
+              through bad wanted fails
+                (is_free places to (width, m) && is_free places to (other, n)) _ passes' in
+            let (free, other_free) =
+              both (is_free places to (width, m)) (is_free places to (other, n)) two in
+            let (here, still) = after_put now width m a first rest is_here in
+            let between = put width m a (moved now) in
+            let same_others = put_others other n b between in
+            runs instructions is_known is_next (
+              again (((other, n), high) ∷ ((width, m), it) ∷ known) (put other n b between)
+                (suc instructions) more
+                (knows_more globals code start.cpu.bytes began (((width, m), it) ∷ known) between
+                  other n b high
+                  (knows_more globals code start.cpu.bytes began known (moved now) width m a it
+                    (moves_on known now now.passing knows) is_it)
+                  is_high)
+                (keeps_put places to between other n b other_free
+                  (keeps_on places to now width m a free keeps))
+                (record {
+                  same_own = ap (λ (own_it : Others). own_it.0) same_others ∙ here.same_own;
+                  same_parameters =
+                      ap (λ (own_it : Others). own_it.2) same_others ∙ here.same_parameters;
+                  is_next =
+                      ap (λ (own_it : Others). drop own_it.1 code.body) same_others ∙ here.is_next;
+                })
+                (ap (λ (own_it : Others). own_it.3) same_others ∙ still ∙ same))
 
     -- ## Code for a call or a return
 

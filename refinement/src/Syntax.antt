@@ -58,6 +58,7 @@ pub data FloatComparison : Type 0 where
 -- An instruction with two sources.
 pub data Operation : Type 0 where
   arithmetic : Arithmetic → IntTy → Operation
+  mul_hi_u64 : Operation  -- the high 64 bits of a product of 128
   logical : Logical → Width → Operation
   shl : Width → Operation
   shr : IntTy → Operation
@@ -67,6 +68,7 @@ pub data Operation : Type 0 where
 -- The width of its first source.
 abbrev pub width_of : Operation → Width
 width_of (arithmetic _ type) = register_of type
+width_of mul_hi_u64 = b64
 width_of (logical _ width) = width
 width_of (shl width) = width
 width_of (shr type) = register_of type
@@ -138,8 +140,13 @@ pub data Instruction : Type 0 where
   address_of_global : (to : ℕ) (name : String) → Instruction  -- where a `.global` variable is, into `%rd`
   global_to_generic : (to from : ℕ) → Instruction  -- such an address as one that `ld` takes
   mad_lo_u64 : (to left factor addend : ℕ) → Instruction  -- `%rd` times a constant, plus `%rd`
+  mad_lo_u64_of : (to left right addend : ℕ) → Instruction  -- `%rd` times `%rd`, plus `%rd`
+  sub_from_u32 : (to number right : ℕ) → Instruction  -- a constant less `%r`
+  -- `add.cc.u64 low, a, b;` and on the next line `addc.u64 high, c, d;`. The carry is in no register, so the two are one instruction here.
+  add_u128 : (low high a b c d : ℕ) → Instruction
   selp_1_0 : (to test : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
   selp_0 : Width → (to other test : ℕ) → Instruction  -- 0 if `%p` holds, and the other register if not
+  selp_b64 : (to one other test : ℕ) → Instruction  -- the first `%rd` if `%p` holds, and the other if not
   st_param : Item → (from : ℕ) → Outgoing → Spot → Instruction
   -- A call has a scope of its own, with a variable for each argument and one for the answer.
   begin_call end_call : Instruction
