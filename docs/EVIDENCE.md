@@ -608,7 +608,7 @@ The script fails if `Syntax.antt` has an instruction that it doesn't test.
 
 `double` also joined the tests for a GPU. `golden/proved/double.ptx` is what rattle-ptx makes of the verdict's MIR, and
 `double.dump` has the CPU's results for 1,024 indices with a context of 0xfffffffe. `tests/proved/run.py` checks that
-both are current and that the simulator gives the CPU's bytes. **It hasn't run on a GPU yet.**
+both are current and that the simulator gives the CPU's bytes. E22 has its run on a GPU.
 
 **What this doesn't show.** This is agreement between two models that one project wrote, so a misreading of the PTX ISA
 that both share would pass. Three parts of the model aren't compared, because the simulator has nothing like them: that a
@@ -618,3 +618,48 @@ instructions can give more than that yet, so leaving out the cut would go unnoti
 
 Rerun: `python3.13 tests/refinement/model.py out/model` (half a minute; part of `scripts/check.sh`). More functions:
 `--count 1000 --seed 1 --no-mutants`
+
+## E22. The third run on a GPU, with `double`
+
+`scripts/gpu_test.sh` at commit `70dc870`, on the machine of E16. The project's owner ran it. All 39 tests passed: E18's 38,
+and `double`. From the report, where each kernel left out here says `PASS  0.000 s`:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T02:22Z
+commit  70dc870
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  double, proved               PASS  0.000 s
+  a kernel that panics         PASS
+  a write to the context       PASS
+  filter 64x48                 PASS  0.000 s
+  filter 320x240               PASS  0.005 s
+  ray tracer 64x48             PASS  4.418 s
+  ray tracer 320x240           PASS  80.452 s
+  ray tracer 64x48, managed    PASS  4.721 s
+
+== double, proved (exit 0)
+kernel: 1024 results of 8 bytes
+run 1: 8 blocks of 128 threads, 0.035 s
+run 2: 8 blocks of 128 threads, 0.000 s
+PASS: all 8192 bytes equal the CPU's
+
+== ray tracer 320x240 (exit 0)
+run 1: 600 blocks of 128 threads, 78.592 s
+run 2: 600 blocks of 128 threads, 80.452 s
+PASS: all 230400 bytes equal the CPU's
+ALL 39 PASS
+```
+
+- **`double`** is the PTX that E20 proves, and it gives the CPU's bytes for 1,024 indices and one context, 0xfffffffe. Each
+  instruction of the proof's model but `trap` is in the code that runs. This tests the function as a whole, after the
+  driver has compiled it, and not each instruction by itself. So it is one point of agreement between the model and
+  hardware, and doesn't validate the model.
+- **Time:** the ray tracer at 320x240 took 80.5 s, against 55.7 s in E18. `golden/pixel.ptx`, the dump, the launcher and the
+  driver's version are the same in both, so the cause is outside of this repository's files. It is unknown.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
