@@ -988,7 +988,7 @@ again, one run each on 4 cores, with the libraries checked before:
 About 0.4 s of each is AnTT starting. These functions were generated for the measurement and aren't in the repository.
 
 **Not covered:** a struct that a function takes or gives, a load of a whole struct, enums and `u128`. The simulator gives the CPU's bytes for
-`mirror` at 1,024 indices, and ptxas accepts it. It hasn't run on a GPU.
+`mirror` at 1,024 indices, and ptxas accepts it. It has since run on a GPU too (E31).
 
 Rerun: `scripts/check.sh`, whose last lines have these results
 
@@ -1048,6 +1048,40 @@ checked before:
 
 About 0.4 s of each is AnTT starting. They have one type and no loads, so this says little about larger types. They aren't in the repository.
 
-**Not shown:** `walk` hasn't run on a GPU. In the simulator it gives the CPU's bytes for 1,024 indices. `golden/pixel.ptx` hasn't changed.
+**In the simulator** `walk` gives the CPU's bytes for 1,024 indices, and since then on a GPU too (E31). `golden/pixel.ptx` hasn't changed.
 
 Rerun: `scripts/check.sh`, whose last lines have these results
+
+## E31. The seventh run on a GPU: all 49 tests pass, with the two new proved kernels
+
+`scripts/gpu_test.sh` at commit `037fd9b`, on the machine of E16. The project's owner ran it. All 49 tests passed: the 47 of E28, and `mirror` (E29) and
+`walk` (E30), which are new. No other PTX in `golden/` has changed since E28. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T06:23Z
+commit  037fd9b
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  mirror, proved               PASS  0.000 s
+  walk, proved                 PASS  0.000 s
+  ray tracer 64x48             PASS  2.303 s
+  ray tracer 320x240           PASS  14.911 s
+  ray tracer 64x48, managed    PASS  2.218 s
+
+== walk, proved (exit 0)
+kernel: 1024 results of 8 bytes
+stack per thread: 16384 bytes
+PASS: all 8192 bytes equal the CPU's
+ALL 49 PASS
+```
+
+- **`walk` is the first proved kernel with calls to run on a GPU.** Its result is right for one context and 1,024 indices, so this GPU did what the PTX
+  model says of its calls there. That is a test of the model on one small program, and not of each of its rules.
+- `is_empty`, `into_iter` and the other proved functions of the pixel kernel ran only as parts of the ray tracer, whose bytes are all right.
+- The ray tracer took 14.9 s at 320×240, from 16.1 s in E28, with the same PTX. So that is how much runs differ, and no gain.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
