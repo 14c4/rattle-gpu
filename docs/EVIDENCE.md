@@ -716,8 +716,8 @@ checks in the file.
 
 **What this doesn't show.** The six functions have no branches, calls, stores, frames or floats, and neither has the
 theorem. What the PTX instructions do is still an assumption (E21 has its limits), the entry around each function isn't
-covered, and AnTT is rattleup's unofficial build. The five new kernels are assembled for sm_75 and sm_89 and simulated, and
-**haven't run on a GPU**.
+covered, and AnTT is rattleup's unofficial build. The five new kernels are assembled for sm_75 and sm_89 and simulated. E24
+has their run on a GPU.
 
 **What it says about scaling.** The work is per kind of operation and not per function: a function whose operations the checker
 knows costs nothing. One more operation that is one instruction takes a line in each of about ten places. Of the
@@ -729,3 +729,47 @@ the next test of it (ROADMAP.md).
 
 Rerun, after `scripts/check.sh` or `tests/proved/run.py`: `python3.13 tests/refinement/run.py out/proved out/refinement` (6 s; part
 of `scripts/check.sh`)
+
+## E24. The fourth run on a GPU, with all six proved kernels
+
+`scripts/gpu_test.sh` at commit `b01de77`, on the machine of E16. The project's owner ran it. All 44 tests passed: E22's 39,
+and the five kernels of `kernels/integers`. From the report, where each kernel left out here says `PASS  0.000 s`:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-22T03:17Z
+commit  b01de77
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  add, proved                  PASS  0.000 s
+  double, proved               PASS  0.000 s
+  half, proved                 PASS  0.000 s
+  line, proved                 PASS  0.000 s
+  mask, proved                 PASS  0.000 s
+  shift, proved                PASS  0.000 s
+  ray tracer 64x48             PASS  3.488 s
+  ray tracer 320x240           PASS  55.247 s
+
+== line, proved (exit 0)
+kernel: 1024 results of 8 bytes
+PASS: all 8192 bytes equal the CPU's
+
+== shift, proved (exit 0)
+kernel: 1024 results of 4 bytes
+PASS: all 4096 bytes equal the CPU's
+
+== ray tracer 320x240 (exit 0)
+run 1: 600 blocks of 128 threads, 60.430 s
+run 2: 600 blocks of 128 threads, 55.247 s
+ALL 44 PASS
+```
+
+- **The proved kernels** give the CPU's bytes for 1,024 indices and one context each. Together they have every instruction
+  of the proof's model but `trap`. As in E22, this tests each function as a whole, after the driver has compiled it, and
+  not each instruction by itself. It doesn't validate the model: `shift`'s amounts are below 32, for one, and no address wraps.
+- **Time:** the ray tracer's two runs at 320x240 took 60.4 s and 55.2 s, so 5 s either way is noise.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
