@@ -56,6 +56,7 @@ We are on the proof track. The order:
 ### M3. Smaller frames
 - Free each statement's scratch slots when it ends. Then keep small aggregate locals, such as `Vec3` and `Ray`,
   in registers. MIR locals have no address, so this is sound; rattle-wasm's `parts.rs` is the model.
+- So far: the scratch slots are freed (E25). That shrinks no frame in the pixel kernel, which has none.
 - **Done when** `radiance`'s frame in `ptxas.log` is well below 1,320 bytes and `scripts/check.sh --full` is
   green.
 

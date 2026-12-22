@@ -773,3 +773,23 @@ ALL 44 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E25. Scratch slots are freed at the end of each statement (M3, first step)
+
+A statement may need bytes in the frame beside the locals' own, as for a constant struct, a transmute or an unaligned
+load. They used to stay taken until the function's end. Now the next statement uses the same bytes. Nothing reads them after
+their statement: a local has its own slot, and no pointer to scratch bytes is ever given out.
+
+**It makes no frame smaller in anything tested.** `golden/pixel.ptx` is unchanged, byte for byte, because the pixel kernel has
+no scratch slots at all. So `radiance` still takes 1,320 bytes. The 31 small kernels are unchanged too. In
+`golden/filter/filter.ptx`, 12 instructions of one function (`core::array::steps::step_through`) have lower offsets, its frame
+rounds to the same size, and the simulated pixels still equal the CPU's.
+
+**What fills the frames is the locals.** Of `radiance`'s 1,056 bytes in the PTX, 967 are its struct and enum locals, 80 are a
+`WithStorage` slot, whose address is taken, and the rest is alignment. ptxas adds 264 bytes of its own, of
+which it reports 100 as spilled registers. Of the 967, 865 are structs of 8 scalars or fewer, such as `Vec3`.
+
+Checked with `scripts/check.sh`, and with its longer parts by themselves: all nine pixels of E6, and 512 of the filter's. The
+changed `filter.ptx` hasn't run on a GPU.
+
+Rerun: `scripts/check.sh --full`

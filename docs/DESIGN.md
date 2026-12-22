@@ -96,6 +96,9 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 | structs, enums, arrays, `u128`/`i128` | a slot in the function's `.local .b8 __frame[N]`, reached through `%rd0`, a generic pointer to the frame |
 | zero-sized types | nothing. Their address, when taken, is one in the frame, so it isn't null. An assignment to one is dropped only if `assign()` lists it as having no effect |
 
+A statement may take more of the frame for itself, as for a constant struct or an unaligned load. The next
+statement uses the same bytes again.
+
 Every load and store is a generic `ld`/`st`, so one code path serves the frame, GPU memory and, under HMM, host
 memory. Struct fields, enum tags (niches included) and element strides come from upstream's `layout` crate,
 with the same target parameters as x86-64, so host and GPU agree on every byte.

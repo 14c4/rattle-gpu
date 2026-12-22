@@ -1372,7 +1372,12 @@ impl<'p> Compiler<'p> {
     fn guarded(&mut self, statement: &Statement<'_>) {
         let mark = self.f.lines.len();
         let control = self.f.control.len();
-        match self.statement(statement) {
+        // What a statement keeps in the frame beside the locals is read before it ends, so the next one
+        // can use the same bytes.
+        let top = self.f.frame_top;
+        let done = self.statement(statement);
+        self.f.frame_top = top;
+        match done {
             Ok(()) => {}
             Err(reason) => {
                 self.f.lines.truncate(mark);
@@ -1408,7 +1413,6 @@ impl<'p> Compiler<'p> {
             Statement::WithStorage(target, ty, body) => {
                 let concrete = self.resolve(*ty)?;
                 let info = self.info(concrete)?;
-                let saved = self.f.frame_top;
                 let at = self.frame_alloc(info.size, info.align)?;
                 // A value with no size still has an address, and it isn't null, so there has to be a frame.
                 if self.f.frame_max == 0 {
@@ -1417,7 +1421,6 @@ impl<'p> Compiler<'p> {
                 let reg = self.local_reg(*target)?;
                 self.line(format!("add.u64 {}, %rd0, {};", reg, at).as_str());
                 self.body(body.clone());
-                self.f.frame_top = saved;
                 Ok(())
             }
             Statement::Cond(test, on_true, on_false) => {
