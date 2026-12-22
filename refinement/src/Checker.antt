@@ -8,18 +8,24 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌^◌
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleLanguage.Layout use layout_of, shape_of
-from RattleLanguage.Options use all, any, bind, is_some, only_if, ◌>>=◌
+from RattleLanguage.Options use all, any, bind, is_some, only_if, traverse, ◌>>=◌
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    BinaryOp, Body, IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, assign,
-    constant, copy, deref, field_of, int, local_types, operand, return, seq, strict, u32, u64, usize
+    BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, Ty,
+    TypeDefinition, TypeId, assign, constant, copy, deref, field_of, int, local_types, return, seq,
+    strict, u32, u64, usize
+from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, compare_numbers, instantiate, scalar, variants_of
-from RattlePtx.Machine use bits, eqb_Width, is_declared
+    Concrete, Environment, compare_numbers, concrete_type, instantiate, lookup, scalar, variants_of
+from RattlePtx.Abi use are_apart, bits, fields_of, offset_of, width_in_struct
+from RattlePtx.Machine use File, eqb_Width, find_function, fits, is_declared, is_number
+from RattlePtx.Statement use Part, file_of
 from RattlePtx.Syntax use
-    Function, Instruction, Operation, Width, add_u64, and_b32, b32, b64, binary, cvt_u64_u32,
-    div_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, rem_u32, ret, shr_u32, st_param, width_of,
-    xor_b32
+    Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot, Width, add_constant, add_u64,
+    and_b32, answer, argument, b32, b64, begin_call, binary, block, call, cvt_u64_u32,
+    declare_answer, declare_argument, div_u64, end_call, eq_u64, field, ld, ld_param, mov,
+    mov_constant, mul_lo_u64, parameter, pred, rem_u32, result_of, ret, retval, selp_1_0, shr_u32,
+    st_param, whole, width_of, word, xor_b32
 from RattlePtx.Types use declaring
 from native.Bool use all_below, eqb, ltb
 from native.List use get_elem?, get_or, length
@@ -68,6 +74,7 @@ pub data Expression : Type 0 where
   number : ℕ → Expression
   computed : Operation → (left right : Expression) → Expression
   loaded : Width → (address : Expression) (offset : ℕ) → Expression
+  received : Width → Incoming → Spot → Expression  -- a parameter, or the answer of the last call
 
 abbrev pub compare_expressions : Discrete Expression
 compare_expressions = hlevel compare_numbers
@@ -81,6 +88,7 @@ abbrev pub is_total : Expression → Bool
 is_total (computed div_u64 _ _) = false
 is_total (computed rem_u32 _ _) = false
 is_total (loaded _ _ _) = false
+is_total (received _ _ _) = false
 is_total _ = true
 
 -- ## What MIR asks for
@@ -94,6 +102,12 @@ meant_by rem_u32 = (Syntax.rem strict, u32)
 meant_by shr_u32 = (Syntax.shr strict, u32)
 meant_by and_b32 = (Syntax.bit_and, u32)
 meant_by xor_b32 = (Syntax.bit_xor, u32)
+meant_by eq_u64 = (Syntax.eq, u64)
+
+-- The width of the register that keeps what it gives. That is a number of 0 or 1 for a `bool`.
+abbrev pub kept_in : Operation → Width
+kept_in eq_u64 = b32
+kept_in o = width_of o
 
 abbrev pub compare_operators : Discrete (BinaryOp × IntTy)
 compare_operators = hlevel compare_numbers
@@ -105,7 +119,7 @@ find_operation (first ∷ rest) wanted =
       (find_operation rest wanted)
 
 abbrev pub operations : List Operation
-operations = [ add_u64, mul_lo_u64, div_u64, rem_u32, shr_u32, and_b32, xor_b32 ]
+operations = [ add_u64, mul_lo_u64, div_u64, rem_u32, shr_u32, and_b32, xor_b32, eq_u64 ]
 
 abbrev pub integer_of : Ty → Option IntTy
 integer_of (int type) = some type
@@ -130,19 +144,31 @@ is_made_for _ _ = true
 abbrev pub width_of_type : Ty → Option Width
 width_of_type type = bind (integer_of type) width_of_integer
 
--- The scalars that this can load.
-abbrev pub width_of_concrete : Concrete → Option Width
-width_of_concrete (scalar (int type)) = width_of_integer type
-width_of_concrete _ = none
+-- What this can load: an integer, or a pointer of either type.
+pub data Loadable : Type 0 where
+  integer : Width → Loadable
+  any_pointer not_null : Loadable
+
+abbrev pub width_loaded : Loadable → Width
+width_loaded (integer width) = width
+width_loaded _ = b64
+
+abbrev pub loadable : Concrete → Option Loadable
+loadable (scalar (int u32)) = some (integer b32)
+loadable (scalar (int u64)) = some (integer b64)
+loadable (scalar Ty.raw_pointer) = some any_pointer
+loadable (scalar Ty.non_null) = some not_null
+loadable _ = none
 
 -- What an assignment puts in its local.
 pub data Goal : Type 0 where
   gives : Tree Sized → Goal
-  loads : Width → (address : Expression) (offset : ℕ) → Goal
+  loads : Loadable → (address : Expression) (offset : ℕ) → Goal
 
 abbrev pub tree_of : Goal → Tree Sized
 tree_of (gives it) = it
-tree_of (loads width address offset) = single (width, loaded width address offset)
+tree_of (loads what address offset) =
+    single (width_loaded what, loaded (width_loaded what) address offset)
 
 -- What the registers of a local held when the statement began.
 abbrev mutual
@@ -169,10 +195,10 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
   field_at type variant index = do
     layout ← layout_of (declaring types) type
     shape ← shape_of (declaring types) type
-    field ← bind (get_elem? shape.variants variant) λ fields. get_elem? fields index
+    place ← bind (get_elem? shape.variants variant) λ fields. get_elem? fields index
     variants ← variants_of (declaring types) type
     own ← bind (get_elem? variants variant) λ fields. get_elem? fields index
-    some (field.offset, own)
+    some (place.offset, own)
 
   mod _ (places : Places) where
     abbrev pub place_of : Local → Tree Register
@@ -209,8 +235,8 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     abbrev pub load_of : Place → Option Goal
     load_of place = do
       (address, offset, type) ← locate place
-      width ← width_of_concrete type
-      some (loads width address offset)
+      what ← loadable type
+      some (loads what address offset)
 
     abbrev pub cast_of : (from to : IntTy) → Operand → Option Goal
     cast_of u32 u64 source = bind (read_scalar b32 source) λ it. some (gives (single (b64, it)))
@@ -230,11 +256,15 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       o ← find_operation operations (operator, own)
       a ← read_scalar (width_of o) left
       b ← read_scalar (width_of o) right
-      some (gives (single (width_of o, computed o a b)))
+      some (gives (single (kept_in o, computed o a b)))
     goal_of (Syntax.construct _ variant sources) = some (gives (struct variant (read_all sources)))
     goal_of (Syntax.extract source variant index) =
         bind (field_in (read source) variant index) λ it. some (gives it)
     goal_of (Syntax.load place) = load_of place
+    -- Only of the whole of what a pointer points to. Further on, an address may be too large for a register.
+    goal_of (Syntax.address_of place) = do
+      (address, offset, _) ← locate place
+      only_if (eqb offset 0) (gives (single (b64, computed add_u64 address (number 0))))
     goal_of _ = none
 
 -- ## What the PTX does
@@ -258,8 +288,12 @@ writes known (ld width to address offset) =
 writes known (cvt_u64_u32 to from) = some ((b64, to), holds known b32 from)
 writes known (mov width to from) = some ((width, to), holds known width from)
 writes known (mov_constant width to n) = only_if (ltb n (2 ^ bits width)) ((width, to), number n)
+writes known (add_constant to from n) =
+    some ((b64, to), computed add_u64 (holds known b64 from) (number n))
+writes known (selp_1_0 to from) = some ((b32, to), holds known pred from)
+writes known (ld_param width to from spot) = some ((width, to), received width from spot)
 writes known (binary o to left right) =
-    some ((width_of o, to),
+    some ((result_of o, to),
       computed o (holds known (width_of o) left) (holds known (width_of o) right))
 writes _ _ = none
 
@@ -299,22 +333,122 @@ is_reached known ((width, register), it) =
 abbrev pub is_for : Expression → Register × Expression → Bool
 is_for it (_, wanted) = same_by compare_expressions it wanted
 
--- Whether a local is one scalar, in this register.
-abbrev pub is_one : Tree Register → Register → Bool
-is_one (single own) register = same_register register own
-is_one _ _ = false
+-- ## Calls and returns
 
-abbrev pub is_ret : Instruction → Bool
-is_ret ret = true
-is_ret _ = false
+-- What the code has to do for one, in order, besides computing.
+pub data Step : Type 0 where
+  begins : Step
+  declares : ℕ → Kind → Step
+  declares_answer : Kind → Step
+  stores : Width → Outgoing → Spot → Expression → Step
+
+abbrev pub compare_kinds : Discrete Kind
+compare_kinds = hlevel compare_numbers
+
+abbrev pub compare_outgoing : Discrete Outgoing
+compare_outgoing = hlevel compare_numbers
+
+abbrev pub compare_spots : Discrete Spot
+compare_spots = hlevel compare_numbers
+
+abbrev pub is_step : Known → Step → Instruction → Bool
+is_step _ begins begin_call = true
+is_step _ (declares n kind) (declare_argument m own) = eqb n m && same_by compare_kinds kind own
+is_step _ (declares_answer kind) (declare_answer own) = same_by compare_kinds kind own
+is_step known (stores width to spot it) (st_param own from other at) =
+    eqb_Width width own
+    && same_by compare_outgoing to other
+    && same_by compare_spots spot at
+    && same_by compare_expressions (holds known own from) it
+is_step _ _ _ = false
+
+-- A number of a struct that crosses a call: where it goes, and what it is.
+abbrev pub Leaf : Type 0
+Leaf = Width × Spot × Expression
+
+abbrev pub leaf_apart : Leaf → Leaf → Bool
+leaf_apart (width, spot, _) (other, at, _) = are_apart width (offset_of spot) other (offset_of at)
+
+abbrev pub all_apart : List Leaf → Bool
+all_apart [] = true
+all_apart (first ∷ rest) = all (leaf_apart first) rest && all_apart rest
+
+abbrev pub stores_in : Outgoing → List Leaf → List Step
+stores_in _ [] = []
+stores_in to ((width, spot, it) ∷ rest) = stores width to spot it ∷ stores_in to rest
+
+abbrev pub is_width : Option Width → Width → Bool
+is_width (some own) width = eqb_Width own width
+is_width none _ = false
+
+mod _ (types : TypeId → Option TypeDefinition) where
+  abbrev mutual
+    -- The scalars of a struct of this type, from an offset on.
+    pub leaves_of : Kind → Concrete → (at : ℕ) → Tree Sized → Option (List Leaf)
+    leaves_of _ _ _ unknown = none
+    leaves_of kind type at (single (width, it)) =
+        only_if (is_width (width_in_struct type) width && fits kind width (field at))
+          [ (width, field at, it) ]
+    leaves_of kind type at (struct variant trees) =
+        bind (only_if (eqb variant 0) tt)
+          λ _. bind (fields_of (declaring types) type) λ fields. all_leaves_of kind fields at trees
+
+    pub all_leaves_of : Kind → List (ℕ × Concrete) → (at : ℕ) → Trees Sized → Option (List Leaf)
+    all_leaves_of _ [] _ no_trees = some []
+    all_leaves_of kind ((more, type) ∷ fields) at (next_tree first rest) =
+        bind (leaves_of kind type (at + more) first)
+          λ here. bind (all_leaves_of kind fields at rest) λ there. some (here ++ there)
+    all_leaves_of _ _ _ _ = none
+
+  abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
+  sent_as (word width) _ (single (own, it)) =
+      only_if (eqb_Width width own && is_number width) [ (width, whole, it) ]
+  sent_as (word _) _ _ = none
+  sent_as (block align size) type tree =
+      bind (leaves_of (block align size) type 0 tree) λ leaves. only_if (all_apart leaves) leaves
+
+  abbrev pub argument_steps :
+      (index : ℕ) → List Kind → List Concrete → Trees Sized → Option (List Step)
+  argument_steps _ [] [] no_trees = some []
+  argument_steps index (kind ∷ kinds) (type ∷ others) (next_tree first rest) =
+      bind (sent_as kind type first) λ leaves.
+        bind (argument_steps (suc index) kinds others rest)
+          λ steps. some (declares index kind ∷ stores_in (argument index) leaves ++ steps)
+  argument_steps _ _ _ _ = none
+
+  -- What the scalars of a place get, if they come from a `.param` variable.
+  abbrev mutual
+    pub received_in : Incoming → Kind → Concrete → (at : ℕ) → Tree Register → Option (Tree Sized)
+    received_in _ _ _ _ unknown = some unknown
+    received_in from kind type at (single (width, _)) =
+        only_if (is_width (width_in_struct type) width && fits kind width (field at))
+          (single (width, received width from (field at)))
+    received_in from kind type at (struct variant places) = bind (only_if (eqb variant 0) tt) λ _.
+        bind (fields_of (declaring types) type) λ fields.
+          bind (all_received_in from kind fields at places) λ trees. some (struct variant trees)
+
+    pub all_received_in :
+        Incoming → Kind → List (ℕ × Concrete) → (at : ℕ) → Trees Register → Option (Trees Sized)
+    all_received_in _ _ [] _ no_trees = some no_trees
+    all_received_in from kind ((more, type) ∷ fields) at (next_tree first rest) =
+        bind (received_in from kind type (at + more) first) λ here.
+          bind (all_received_in from kind fields at rest) λ there. some (next_tree here there)
+    all_received_in _ _ _ _ _ = none
+
+  abbrev pub received_as : Incoming → Kind → Concrete → Tree Register → Option (Tree Sized)
+  received_as from (word width) _ (single (own, _)) =
+      only_if (eqb_Width width own) (single (width, received width from whole))
+  received_as _ (word _) _ unknown = some unknown
+  received_as _ (word _) _ (struct _ _) = none
+  received_as from (block align size) type place = received_in from (block align size) type 0 place
+
+-- No local but this one has this register.
+abbrev pub is_free : Places → (own : Local) → Register → Bool
+is_free places own register =
+    all_below (length places)
+      λ local. eqb local own || not (has (get_or places local unknown) register)
 
 mod _ (code : Function) (places : Places) where
-  -- No local but this one has this register.
-  abbrev pub is_free : (own : Local) → Register → Bool
-  is_free own register =
-      all_below (length places)
-        λ local. eqb local own || not (has (get_or places local unknown) register)
-
   -- The code gets the expressions into the registers, and disturbs no other local. `next` checks the
   -- instructions after that.
   abbrev pub reaches :
@@ -328,66 +462,164 @@ mod _ (code : Function) (places : Places) where
         is_declared code first && elim (writes known first) [
           | none ↦ false
           | some (place, it) ↦
-              is_free to place
+              is_free places to place
               && (is_total it || any (is_for it) targets)
               && reaches to targets next ((place, it) ∷ known) rest
         ])
 
-  -- The code returns the expression.
-  abbrev pub ends : Expression → Known → Instruction → List Instruction → Bool
-  ends goal known (st_param width from) (then ∷ _) =
-      is_ret then
-      && is_declared code (st_param width from)
-      && same_by compare_expressions (holds known width from) goal
-  ends _ _ _ _ = false
-
-  abbrev pub returns : Expression → Known → List Instruction → Bool
-  returns _ _ [] = false
-  returns goal known (first ∷ rest) = elim (writes known first) [
-    | none ↦ ends goal known first rest
-    | some (place, it) ↦
-        is_declared code first && is_total it && returns goal ((place, it) ∷ known) rest
-  ]
-
-  -- The code loads the parameters into their locals' registers, from this one on.
-  abbrev pub enters :
-      (index : ℕ) → List Width → (next : List Instruction → Bool) → List Instruction → Bool
-  enters _ [] next rest = next rest
-  enters index (width ∷ widths) next (ld_param own to parameter ∷ rest) =
-      is_declared code (ld_param own to parameter)
-      && eqb_Width own width
-      && eqb parameter index
-      && is_one (get_or places index unknown) (own, to)
-      && is_free index (own, to)
-      && enters (suc index) widths next rest
-  enters _ _ _ _ = false
-
-mod _ (types : TypeId → Option TypeDefinition) (mir : Syntax.Function) (code : Function)
-    (places : Places) where
-  abbrev pub runs : Environment → Body → List Instruction → Bool
-  runs environment (seq (assign to value) rest) instructions =
-      is_made_for (get_elem? (local_types mir) to) value
-      && elim (goal_of types environment places value) [
+  -- The code takes these steps for a call or a return, in this order. What it writes in between disturbs no local.
+  abbrev pub sends :
+      (steps : List Step) (next : List Instruction → Bool) → Known → List Instruction → Bool
+  sends [] next _ rest = next rest
+  sends (_ ∷ _) _ _ [] = false
+  sends (step ∷ steps) next known (first ∷ rest) =
+      is_declared code first
+      && cond (is_step known step first) (sends steps next known rest) (elim (writes known first) [
         | none ↦ false
-        | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
+        | some (place, it) ↦
+            is_free places (length places) place
+            && is_total it
+            && sends (step ∷ steps) next ((place, it) ∷ known) rest
+      ])
+
+abbrev pub returns : List Instruction → Bool
+returns (ret ∷ _) = true
+returns _ = false
+
+-- The code calls the function with this number.
+abbrev pub calls : File → (own count : ℕ) (next : List Instruction → Bool) → List Instruction → Bool
+calls file own count next (call name given ∷ rest) =
+    elim (find_function name file) [ some found ↦ eqb found own | none ↦ false ]
+    && eqb given count
+    && next rest
+calls _ _ _ _ _ = false
+
+abbrev pub ends_call : (next : List Instruction → Bool) → List Instruction → Bool
+ends_call next (end_call ∷ rest) = next rest
+ends_call _ _ = false
+
+abbrev pub compare_parts : Discrete (FunctionId × List Concrete)
+compare_parts = hlevel compare_numbers
+
+abbrev pub find_part : FunctionId × List Concrete → List Part → Option ℕ
+find_part _ [] = none
+find_part wanted (first ∷ rest) =
+    cond (same_by compare_parts (first.id, first.generic_args) wanted) (some 0)
+      (bind (find_part wanted rest) λ n. some (suc n))
+
+-- What a call needs: which function, how to pass the arguments, and what to do with the answer.
+pub record Plan : Type 0 where
+  pub own : ℕ
+  pub count : ℕ
+  pub steps : List Step
+  pub targets : List (Register × Expression)
+
+mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) where
+  abbrev pub environment_of : Part → Option Environment
+  environment_of part = instantiate (declaring types) part.mir.generics part.generic_args
+
+  abbrev pub types_of : Part → Option (List Concrete)
+  types_of part =
+      bind (environment_of part)
+        λ environment. traverse (concrete_type x86_64 environment) part.mir.parameters
+
+  mod _ (part : Part) (places : Places) where
+    abbrev pub known_argument : Environment → GenericArg → Option Concrete
+    known_argument environment (Syntax.known index) = lookup environment index
+    known_argument _ _ = none
+
+    abbrev pub plan_of :
+        Environment → Local → FunctionId → List GenericArg → List Operand → Option Plan
+    plan_of environment to id arguments sources = do
+      generic_args ← traverse (known_argument environment) arguments
+      own ← find_part (id, generic_args) parts
+      callee ← get_elem? parts own
+      parameters ← types_of callee
+      passed ←
+          argument_steps types 0 callee.code.parameters parameters
+            (read_all types environment places sources)
+      type ← bind (get_elem? (local_types part.mir) to) (concrete (context types environment))
+      let place = place_of types environment places to
+      tree ← received_as types answer callee.code.result type place
+      targets ← targets_of place tree
+      some (record {
+        own = own;
+        count = length callee.code.parameters;
+        steps = begins ∷ passed ++ [ declares_answer callee.code.result ];
+        targets = targets;
+      })
+
+    abbrev pub result_steps : Environment → Operand → Option (List Step)
+    result_steps environment source = do
+      type ← concrete (context types environment) part.mir.result
+      leaves ← sent_as types part.code.result type (read types environment places source)
+      some (stores_in retval leaves)
+
+    abbrev pub runs : Environment → Body → List Instruction → Bool
+    runs environment (seq (assign to value) rest) instructions =
+        is_made_for (get_elem? (local_types part.mir) to) value
+        && elim (goal_of types environment places value) [
           | none ↦ false
-          | some targets ↦ reaches code places to targets (runs environment rest) [] instructions
+          | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
+            | none ↦ false
+            | some targets ↦
+                reaches part.code places to targets (runs environment rest) [] instructions
+          ]
         ]
-      ]
-  runs environment (seq (return source) _) instructions =
-      elim (as_one (read types environment places source)) [
-        | none ↦ false
-        | some (width, it) ↦ eqb_Width width code.result && returns code places it [] instructions
-      ]
-  runs _ _ _ = false
+    runs environment (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
+          instructions =
+        elim (plan_of environment to id arguments sources) [
+          | none ↦ false
+          | some plan ↦
+              sends part.code places plan.steps
+                (calls (file_of parts) plan.own plan.count
+                  (reaches part.code places to plan.targets (ends_call (runs environment rest)) []))
+                [] instructions
+        ]
+    runs environment (seq (return source) _) instructions = elim (result_steps environment source) [
+      | none ↦ false
+      | some steps ↦ sends part.code places steps returns [] instructions
+    ]
+    runs _ _ _ = false
 
-  -- `places` has the registers for each local of MIR that the code uses.
-  abbrev pub accepts : Bool
-  accepts = elim (instantiate (declaring types) mir.generics []) [
-    | none ↦ false
-    | some environment ↦
+    -- The code loads the parameters into their locals' registers, from this one on.
+    abbrev pub enters : (index : ℕ)
+        → List Kind
+        → List Concrete
+        → (next : List Instruction → Bool) → List Instruction
+        → Bool
+    enters _ [] [] next instructions = next instructions
+    enters index (kind ∷ kinds) (type ∷ others) next instructions =
+        let place = get_or places index unknown in
+        elim (bind (received_as types (parameter index) kind type place) (targets_of place)) [
+          | none ↦ false
+          | some targets ↦
+              reaches part.code places index targets (enters (suc index) kinds others next) []
+                instructions
+        ]
+    enters _ _ _ _ _ = false
+
+    -- `places` has the registers for each local of MIR that the code uses.
+    abbrev pub accepts_in : Environment → List Concrete → Bool
+    accepts_in environment parameters =
         all is_some environment
         && all (λ type. is_some (type_layout (context types environment) type))
-            (mir.result ∷ local_types mir)
-        && enters code places 0 code.parameters (runs environment mir.body) code.body
-  ]
+            (part.mir.result ∷ local_types part.mir)
+        && enters 0 part.code.parameters parameters (runs environment part.mir.body) part.code.body
+
+    abbrev pub accepts : Bool
+    accepts = elim (environment_of part) [
+      | none ↦ false
+      | some environment ↦ elim (traverse (concrete_type x86_64 environment) part.mir.parameters) [
+        | none ↦ false
+        | some parameters ↦ accepts_in environment parameters
+      ]
+    ]
+
+-- Each function does what its MIR says, if those that it calls do.
+abbrev pub accept_all :
+    (types : TypeId → Option TypeDefinition) (parts : List Part) → List Part → List Places → Bool
+accept_all _ _ [] _ = true
+accept_all types parts (part ∷ rest) (places ∷ others) =
+    accepts types parts part places && accept_all types parts rest others
+accept_all _ _ (_ ∷ _) [] = false

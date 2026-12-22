@@ -22,12 +22,13 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...
-       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx [--proof FILE.antt] --verdict FILE
+       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx [--proof FILE.antt [--proof-of PATH]] --verdict FILE
 
 MIR is what `rattle mir` writes for each crate, which nobody has proved. The --verdict FILE is what
 `rattle verdict --mir` writes: the MIR of a whole program, all of which the verdict covers.
---proof writes the proof that the kernel's function does what its MIR says, for tests/refinement/run.py to check. It is
-refused if the function has more than integers, loads and a return.";
+--proof writes the proof that the kernel's function does what its MIR says, with all that it calls, for
+tests/refinement/run.py to check. --proof-of names another function in place of the kernel's, one that it leads to. A proof
+is refused if one of the functions has more than integers, structs of them, loads, calls and a return.";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -57,11 +58,12 @@ fn run() -> Result<ExitCode, String> {
     let mut output = String::new();
     let mut verdict = String::new();
     let mut proof = String::new();
+    let mut proved = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" || word == "--proof" {
+        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" || word == "--proof" || word == "--proof-of" {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
@@ -71,6 +73,8 @@ fn run() -> Result<ExitCode, String> {
                 entry = words[at + 1].clone();
             } else if word == "--proof" {
                 proof = words[at + 1].clone();
+            } else if word == "--proof-of" {
+                proved = words[at + 1].clone();
             } else if word == "--verdict" {
                 verdict = words[at + 1].clone();
             } else {
@@ -124,9 +128,12 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::FAILURE);
     }
     if !proof.is_empty() {
-        let written = match compiler.proof(kernel.as_str()) {
+        if proved.is_empty() {
+            proved = kernel.clone();
+        }
+        let written = match compiler.proof(proved.as_str()) {
             Ok(written) => written,
-            Err(reason) => return Err(format!("error: no proof of {}: {}", kernel, reason)),
+            Err(reason) => return Err(format!("error: no proof of {}: {}", proved, reason)),
         };
         if std::fs::write(proof.as_str(), written.as_bytes()).is_err() {
             return Err(format!("error: can't write {}", proof));

@@ -5,11 +5,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from RattleLanguage.Layout use
     Layout, arrange, composite_layout, if_small, is_vector, layout_of, layout_within, shape_by,
     shape_of
-from RattleLanguage.Layout.Scalars use maybe_uninit_layout, no_niche, restricted
-from RattleLanguage.Layout.Shapes use Shape, aggregate_layout, array_shape
 from RattleLanguage.Options use all, bind, is_some, only_if, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
-use RattleLanguage.Syntax
 from RattleLanguage.Syntax use Generics, Term, Ty, TypeDefinition, TypeId
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
@@ -18,30 +15,30 @@ from RattleLanguage.Types use
     simd_of, variants_of
 from RattlePtx.Statement use depth
 from native.Bool use eqb
-from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, false≢true, true
+from native.List use length
+from std.Bool use false≢true, true
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap₂, refl, subst, ◌≡◌
 
 -- The second gives what the first does, if that gives anything.
 abbrev pub Below : {A : Type 0} → Option A → Option A → Type 0
 Below {A} one other = (a : A) → one ≡ some a → other ≡ some a
 
-itself : {A : Type 0} (one : Option A) → Below one one
+pub itself : {A : Type 0} (one : Option A) → Below one one
 itself _ _ same = same
 
 nothing_is_below : {A : Type 0} (other : Option A) → Below none other
 nothing_is_below _ a never = absurd (none-ne-some a never)
 
-binds : {A B : Type 0} (one other : Option A) (f g : A → Option B)
+pub binds : {A B : Type 0} (one other : Option A) (f g : A → Option B)
     → Below one other
     → ((a : A) → Below (f a) (g a))
     → Below (bind one f) (bind other g)
 binds one other f g below each b found =
     let (a, is_a, then) = bind_found one f found in rw (below a is_a) (each a b then)
 
-traverses : {A B : Type 0} (f g : A → Option B)
+pub traverses : {A B : Type 0} (f g : A → Option B)
     → ((a : A) → Below (f a) (g a))
     → (list : List A) → Below (traverse f list) (traverse g list)
 traverses f g each [] = itself (some [])
@@ -82,7 +79,7 @@ appends (_ ∷ ones) (_ ∷ others) a b below last = (below.0, appends ones othe
 appends [] (_ ∷ _) _ _ never _ = absurd never
 appends (_ ∷ _) [] _ _ never _ = absurd never
 
-concretes : (one other : Environment)
+pub concretes : (one other : Environment)
     → AreBelow one other
     → (type : Ty) → Below (concrete_type x86_64 one type) (concrete_type x86_64 other type)
 concretes one other below (Ty.array type count) =

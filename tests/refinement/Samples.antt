@@ -3,30 +3,142 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
+from RattleLanguage.Options use bind
+from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of
 from RattlePtx.Machine use
-    IsDefined, IsSafe, Registers, Window, access_of, address_in, bytes_in, execute, get, is_declared
+    File, Fits, HaveKinds, IsDefined, IsSafe, Param, Registers, Window, access_of, address_in,
+    cells_in, eqb_Width, execute, find_function, fits, get, is_declared, kind_of_incoming,
+    kind_of_outgoing, number_in, passes_nothing
 from RattlePtx.Syntax use
-    Function, Instruction, Operation, binary, div_u64, ld, rem_u32, ret, trap, width_of
+    Function, Instruction, Kind, Operation, Spot, Width, b32, b64, binary, block, call, div_u64, ld,
+    ld_param, pred, rem_u32, ret, st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
-from native.List use get_or, length
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
-from std.Path use refl, ◌≡◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- `IsDefined` and `IsSafe` as tests.
+-- ## `IsDefined` and `IsSafe` as tests
+
 abbrev pub is_defined : Operation → (right : ℕ) → Bool
 is_defined div_u64 right = ltb 0 right
 is_defined rem_u32 right = ltb 0 right
 is_defined _ _ = true
 
-abbrev pub is_safe : Instruction → Cpu Registers → Bool
-is_safe (ld width _ address offset) cpu =
+abbrev pub eqb_Kind : Kind → Kind → Bool
+eqb_Kind (word one) (word other) = eqb_Width one other
+eqb_Kind (block align size) (block other_align other_size) =
+    eqb align other_align && eqb size other_size
+eqb_Kind _ _ = false
+
+abbrev pub is_kind : Option Kind → Kind → Bool
+is_kind (some own) kind = eqb_Kind own kind
+is_kind none _ = false
+
+abbrev pub fits_in : Option Kind → Width → Spot → Bool
+fits_in (some kind) width spot = fits kind width spot
+fits_in none _ _ = false
+
+abbrev pub has_number : Option (Width × ℕ) → Width → Bool
+has_number (some (own, _)) width = eqb_Width own width
+has_number none _ = false
+
+abbrev pub have_kinds : List Kind → (ℕ → Param) → Bool
+have_kinds [] _ = true
+have_kinds (kind ∷ kinds) arguments =
+    is_kind (arguments 0).kind kind && have_kinds kinds λ n. arguments (suc n)
+
+abbrev pub may_call : (callee : Option Function) (count : ℕ) → Cpu Registers → Bool
+may_call (some callee) count cpu =
+    eqb count (length callee.parameters)
+    && have_kinds callee.parameters cpu.registers.now.passing.arguments
+    && is_kind cpu.registers.now.passing.answered.kind callee.result
+may_call none _ _ = false
+
+abbrev pub is_safe : File → Function → Instruction → Cpu Registers → Bool
+is_safe _ f (ld_param width _ from spot) cpu =
+    fits_in (kind_of_incoming f from cpu.registers.now) width spot
+    && has_number (cells_in from cpu.registers.now (offset_of spot)) width
+is_safe _ f (st_param width _ to spot) cpu =
+    fits_in (kind_of_outgoing f to cpu.registers.now.passing) width spot
+is_safe file _ (call name count) cpu =
+    may_call (bind (find_function name file) λ own. get_elem? file own) count cpu
+is_safe _ _ (ld width _ address offset) cpu =
     eqb (address_in address offset cpu.registers.now % bytes_in width) 0
-is_safe (binary o _ _ right) cpu = is_defined o (get (width_of o) right cpu.registers.now)
-is_safe ret cpu = leb 1 (length cpu.registers.callers)
-is_safe trap _ = false
-is_safe _ _ = true
+is_safe _ _ (binary o _ _ right) cpu = is_defined o (get (width_of o) right cpu.registers.now)
+is_safe _ _ ret cpu = leb 1 (length cpu.registers.callers)
+is_safe _ _ trap _ = false
+is_safe _ _ _ _ = true
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true _ = (refl, refl)
+both true false never = absurd (false≢true never)
+both false _ never = absurd (false≢true never)
+
+same_width : (a b : Width) → eqb_Width a b ≡ true → a ≡ b
+same_width pred pred _ = refl
+same_width b32 b32 _ = refl
+same_width b64 b64 _ = refl
+same_width _ _ never = absurd (false≢true never)
+
+alike : (a : Width) → eqb_Width a a ≡ true
+alike pred = refl
+alike b32 = refl
+alike b64 = refl
+
+kind_if : (found : Option Kind) (kind : Kind) → is_kind found kind ≡ true → found ≡ some kind
+kind_if (some (word one)) (word other) holds =
+    ap (λ (width : Width). some (word width)) (same_width one other holds)
+kind_if (some (block align size)) (block other_align other_size) holds =
+    let (one, two) = both (eqb align other_align) (eqb size other_size) holds in
+    ap₂ (λ (a b : ℕ). some (block a b)) (grind only one) (grind only two)
+kind_if (some (word _)) (block _ _) never = absurd (false≢true never)
+kind_if (some (block _ _)) (word _) never = absurd (false≢true never)
+kind_if none _ never = absurd (false≢true never)
+
+only_if_kind : (found : Option Kind) (kind : Kind) → found ≡ some kind → is_kind found kind ≡ true
+only_if_kind found (word width) same = rw same (alike width)
+only_if_kind found (block align size) same = rw same (grind)
+
+fits_if : (found : Option Kind) (width : Width) (spot : Spot)
+    → fits_in found width spot ≡ true
+    → Fits found width spot
+fits_if (some kind) _ _ holds = (kind, refl, holds)
+fits_if none _ _ never = absurd (false≢true never)
+
+only_if_fits : (found : Option Kind) (width : Width) (spot : Spot)
+    → Fits found width spot
+    → fits_in found width spot ≡ true
+only_if_fits found width spot (kind, same, holds) = rw same holds
+
+number_if : (found : Option (Width × ℕ)) (width : Width)
+    → has_number found width ≡ true
+    → (n : ℕ) × (found ≡ some (width, n))
+number_if (some (own, n)) width holds =
+    (n, ap (λ (it : Width). some (it, n)) (same_width own width holds))
+number_if none _ never = absurd (false≢true never)
+
+only_if_number : (found : Option (Width × ℕ)) (width : Width)
+    → (n : ℕ) × (found ≡ some (width, n))
+    → has_number found width ≡ true
+only_if_number found width (_, same) = rw same (alike width)
+
+kinds_if : (kinds : List Kind) (arguments : ℕ → Param)
+    → have_kinds kinds arguments ≡ true
+    → HaveKinds kinds arguments
+kinds_if [] _ _ = tt
+kinds_if (kind ∷ kinds) arguments holds =
+    let (one, more) = both (is_kind (arguments 0).kind kind) _ holds in
+    (kind_if (arguments 0).kind kind one, kinds_if kinds (λ n. arguments (suc n)) more)
+
+only_if_kinds : (kinds : List Kind) (arguments : ℕ → Param)
+    → HaveKinds kinds arguments
+    → have_kinds kinds arguments ≡ true
+only_if_kinds [] _ _ = refl
+only_if_kinds (kind ∷ kinds) arguments (one, more) =
+    ap₂ (λ a b. a && b) (only_if_kind (arguments 0).kind kind one)
+      (only_if_kinds kinds (λ n. arguments (suc n)) more)
 
 defined_if : (o : Operation) (right : ℕ) → is_defined o right ≡ true → IsDefined o right
 defined_if div_u64 _ holds = grind only holds
@@ -38,31 +150,84 @@ only_if_defined div_u64 _ holds = grind only holds
 only_if_defined rem_u32 _ holds = grind only holds
 only_if_defined _ _ _ = refl
 
-pub safe_if : (instruction : Instruction) (cpu : Cpu Registers)
-    → is_safe instruction cpu ≡ true
-    → IsSafe instruction cpu
-safe_if (ld _ _ _ _) _ holds = grind only holds
-safe_if (binary o _ _ right) cpu holds =
+pub safe_if : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
+    → is_safe file f instruction cpu ≡ true
+    → IsSafe file f instruction cpu
+safe_if _ f (ld_param width _ from spot) cpu holds =
+    let found = kind_of_incoming f from cpu.registers.now in
+    let (one, two) = both (fits_in found width spot) _ holds in
+    (fits_if found width spot one,
+      number_if (cells_in from cpu.registers.now (offset_of spot)) width two)
+safe_if _ f (st_param width _ to spot) cpu holds =
+    fits_if (kind_of_outgoing f to cpu.registers.now.passing) width spot holds
+safe_if file _ (call name count) cpu holds = by_name (find_function name file) refl holds
+  where
+    by_callee : (own : ℕ)
+        → find_function name file ≡ some own
+        → (found : Option Function) → get_elem? file own ≡ found
+        → may_call found count cpu ≡ true
+        → (it : ℕ) × (callee : Function) × (find_function name file ≡ some it)
+          × (get_elem? file it ≡ some callee)
+          × (count ≡ length callee.parameters)
+          × HaveKinds callee.parameters cpu.registers.now.passing.arguments
+          × (cpu.registers.now.passing.answered.kind ≡ some callee.result)
+    by_callee own is_own (some callee) is_callee passes =
+        let a = eqb count (length callee.parameters) in
+        let b = have_kinds callee.parameters cpu.registers.now.passing.arguments in
+        let (two, answers) = both (a && b) _ passes in
+        let (counted, given) = both a b two in
+        (own, callee, is_own, is_callee, grind only counted,
+          kinds_if callee.parameters cpu.registers.now.passing.arguments given,
+          kind_if cpu.registers.now.passing.answered.kind callee.result answers)
+    by_callee _ _ none _ never = absurd (false≢true never)
+
+    by_name : (found : Option ℕ)
+        → find_function name file ≡ found
+        → may_call (bind found λ own. get_elem? file own) count cpu ≡ true
+        → (it : ℕ) × (callee : Function) × (find_function name file ≡ some it)
+          × (get_elem? file it ≡ some callee)
+          × (count ≡ length callee.parameters)
+          × HaveKinds callee.parameters cpu.registers.now.passing.arguments
+          × (cpu.registers.now.passing.answered.kind ≡ some callee.result)
+    by_name (some own) is_own passes = by_callee own is_own (get_elem? file own) refl passes
+    by_name none _ never = absurd (false≢true never)
+safe_if _ _ (ld _ _ _ _) _ holds = grind only holds
+safe_if _ _ (binary o _ _ right) cpu holds =
     defined_if o (get (width_of o) right cpu.registers.now) holds
-safe_if ret cpu holds = has_caller cpu.registers.callers holds
+safe_if _ _ ret cpu holds = has_caller cpu.registers.callers holds
   where
     has_caller : (callers : List Window)
         → leb 1 (length callers) ≡ true
         → (one : Window) × (rest : List Window) × (callers ≡ one ∷ rest)
     has_caller (one ∷ rest) _ = (one, rest, refl)
     has_caller [] never = absurd (false≢true never)
-safe_if trap _ holds = false≢true holds
-safe_if _ _ _ = tt
+safe_if _ _ trap _ holds = false≢true holds
+safe_if _ _ _ _ _ = tt
 
-pub only_if_safe : (instruction : Instruction) (cpu : Cpu Registers)
-    → IsSafe instruction cpu
-    → is_safe instruction cpu ≡ true
-only_if_safe (ld _ _ _ _) _ holds = grind only holds
-only_if_safe (binary o _ _ right) cpu holds =
+pub only_if_safe : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
+    → IsSafe file f instruction cpu
+    → is_safe file f instruction cpu ≡ true
+only_if_safe _ f (ld_param width _ from spot) cpu (fit, there) =
+    ap₂ (λ a b. a && b)
+      (only_if_fits (kind_of_incoming f from cpu.registers.now) width spot fit)
+      (only_if_number (cells_in from cpu.registers.now (offset_of spot)) width there)
+only_if_safe _ f (st_param width _ to spot) cpu fit =
+    only_if_fits (kind_of_outgoing f to cpu.registers.now.passing) width spot fit
+only_if_safe file _ (call name count) cpu
+      (own, callee, is_own, is_callee, counted, given, answers) =
+    let is_count : eqb count (length callee.parameters) ≡ true = grind only counted in
+    rw
+      (is_own, is_callee, is_count,
+        only_if_kinds callee.parameters cpu.registers.now.passing.arguments given)
+      (only_if_kind cpu.registers.now.passing.answered.kind callee.result answers)
+only_if_safe _ _ (ld _ _ _ _) _ holds = grind only holds
+only_if_safe _ _ (binary o _ _ right) cpu holds =
     only_if_defined o (get (width_of o) right cpu.registers.now) holds
-only_if_safe ret cpu (one, rest, same) = rw same (grind only)
-only_if_safe trap _ never = absurd never
-only_if_safe _ _ _ = refl
+only_if_safe _ _ ret cpu (one, rest, same) = rw same (grind only)
+only_if_safe _ _ trap _ never = absurd never
+only_if_safe _ _ _ _ _ = refl
+
+-- ## Steps
 
 abbrev pub first : (count : ℕ) → (ℕ → ℕ) → List ℕ
 first zero _ = []
@@ -75,45 +240,71 @@ touched (some (reads part)) = [ 1, part.start, part.size ]
 touched (some (writes part)) = [ 2, part.start, part.size ]
 touched (some (updates part)) = [ 3, part.start, part.size ]
 
-abbrev pub shown : Function → Cpu Registers → List ℕ
-shown f cpu =
-    cpu.registers.now.pc ∷ cpu.registers.now.retval ∷ first f.r_count cpu.registers.now.r
-    ++ first f.rd_count cpu.registers.now.rd
+-- The function that is running, and all of its registers.
+abbrev pub shown : File → Window → List ℕ
+shown file window =
+    window.own ∷ window.pc ∷ elim (get_elem? file window.own) [
+      | some f ↦
+          first f.r_count window.r ++ first f.rd_count window.rd ++ first f.p_count window.p
+      | none ↦ []
+    ]
 
 -- What a register holds that nobody has written yet, which model.py uses too.
 abbrev pub unwritten : ℕ → ℕ
 unwritten n = 1000 + n
 
--- The caller's window, which a `ret` has to bring back.
+abbrev pub fresh : Window
+fresh = record {
+  own = 0;
+  pc = 0;
+  p = unwritten;
+  r = unwritten;
+  rd = unwritten;
+  parameters = λ _. nothing;
+  passing = passes_nothing;
+}
+
+-- The window that calls the first function, which its `ret` has to bring back.
 abbrev pub caller : Window
-caller = record { pc = 77; r = unwritten; rd = unwritten; parameters = unwritten; retval = 78 }
+caller = record fresh { own = 99; pc = 77 }
+
+-- The numbers in a parameter: each one's offset, its width and itself.
+abbrev pub cells_of : List (ℕ × Width × ℕ) → Cells
+cells_of [] _ = none
+cells_of ((offset, width, number) ∷ rest) at =
+    cond (eqb at offset) (some (width, number)) (cells_of rest at)
 
 -- Memory is zero but for some bytes from `at` on.
-abbrev pub start : (parameters : List ℕ) (at : ℕ) (bytes : List ℕ) → Cpu Registers
+abbrev pub start :
+    (parameters : List (List (ℕ × Width × ℕ))) (at : ℕ) (bytes : List ℕ) → Cpu Registers
 start parameters at bytes = record {
   registers = record {
-    now = record {
-      pc = 0;
-      r = unwritten;
-      rd = unwritten;
-      parameters = λ n. get_or parameters n 0;
-      retval = 0;
-    };
+    now = record fresh { parameters = λ n. cells_of (get_or parameters n []) };
     callers = [ caller ];
-    returned = 0;
   };
   bytes = λ address. cond (leb at address) (get_or bytes (address - at) 0) 0;
 }
 
--- One line for each instruction, up to a `ret` or to one that may not run.
-abbrev pub steps : (fuel : ℕ) → Function → Cpu Registers → List (List ℕ)
-steps zero _ _ = []
-steps (suc fuel) f cpu =
-    let instruction = get_or f.body cpu.registers.now.pc trap in
-    let after = execute instruction cpu in
-    cond (is_declared f instruction && is_safe instruction cpu)
-      (elim after.registers.callers [
-        | [] ↦ [ [ after.registers.returned, after.registers.now.pc, after.registers.now.retval ] ]
-        | _ ∷ _ ↦ (touched (access_of instruction cpu) ++ shown f after) ∷ steps fuel f after
-      ])
-      [ [] ]
+abbrev pub answers : List ℕ → Cells → List ℕ
+answers [] _ = []
+answers (offset ∷ rest) cells = number_in (cells offset) ∷ answers rest cells
+
+-- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
+-- these offsets.
+abbrev pub steps : (fuel : ℕ) (offsets : List ℕ) → File → Cpu Registers → List (List ℕ)
+steps zero _ _ _ = []
+steps (suc fuel) offsets file cpu = elim (get_elem? file cpu.registers.now.own) [
+  | none ↦ [ [] ]
+  | some f ↦
+      let instruction = get_or f.body cpu.registers.now.pc trap in
+      let after = execute file fresh instruction cpu in
+      cond (is_declared f instruction && is_safe file f instruction cpu)
+        (elim after.registers.callers [
+          | [] ↦ [ after.registers.now.own ∷ after.registers.now.pc
+              ∷ answers offsets after.registers.now.passing.answered.cells ]
+          | _ ∷ _ ↦
+              (touched (access_of instruction cpu) ++ shown file after.registers.now)
+              ∷ steps fuel offsets file after
+        ])
+        [ [] ]
+]

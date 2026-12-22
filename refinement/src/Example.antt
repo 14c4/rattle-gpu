@@ -1,5 +1,5 @@
--- The theorem isn't true for lack of calls: here is one that meets all that it assumes. It is `line` of
--- kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21.
+-- The theorem isn't true for lack of calls: here is one that meets all that it assumes. The function `outer` only calls
+-- `line` of kernels/integers, which loads two fields of a struct, for a slope of 2, a start of 1 and the index 21.
 -- Its MIR is defined and gives 43, and so does the PTX.
 
 from Prim.Native.Nat use suc, zero, ℕ
@@ -8,12 +8,13 @@ from RattleDenotation.Denotation use
     Flow, aborting, and_then, check_result, context_of, finish_with, goes_on, or_fault,
     returned_value, run_body, run_function
 from RattleDenotation.Expressions use Locals, update
-from RattleDenotation.Operations use Room, call, on_memory, reserve
+from RattleDenotation.Operations use Invocation, Room, call, on_memory, reserve
 from RattleFunction.Agreement use Encodes
 from RattleFunction.Frames use call_frame
-from RattleFunction.Function use CallSite, IsEntry, IsExit, Simulation
+from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Operations use resumed
-from RattleFunction.Processor use Cpu, Setting, program_in
+from RattleFunction.Processor use Cpu, Setting, function, program_in
+from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use State
 from RattleInstances.Program use enter
 from RattleIntegers.Integer use pos
@@ -30,13 +31,16 @@ from RattleLanguage.Value use Pointer, Value, byte, from_bits, int, no_provenanc
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use Block, Memory, load_bytes, new_block, pages, pointer_into
 from RattleMemory.Result use done
-from RattlePtx.Accepted use implements
-from RattlePtx.Checker use Places, single
-from RattlePtx.Machine use Registers, Window, execute, ptx
-from RattlePtx.Statement use Contains
+from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Accepted use all_implement
+from RattlePtx.Checker use Places, find_part, single
+from RattlePtx.Machine use Registers, Window, execute, given_back, passes_nothing, ptx
+from RattlePtx.Sound use part_found
+from RattlePtx.Statement use Contains, Part, callee_of, file_of
 from RattlePtx.Syntax use
-    Function, add_u64, b32, b64, binary, cvt_u64_u32, ld, ld_param, mov, mul_lo_u64, ret, st_param,
-    trap
+    Function, Instruction, add_u64, answer, argument, b32, b64, begin_call, binary, cvt_u64_u32,
+    declare_answer, declare_argument, end_call, ld, ld_param, mov, mul_lo_u64, parameter, ret,
+    retval, st_param, trap, whole, word
 use RattleTrees.Node
 from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use node-bind, pure-bind
@@ -44,10 +48,10 @@ from RattleTrees.Tree use node, pure, ◌>>=◌
 from native.Bool use eqb
 from native.List use get_elem?, get_or
 from std.Bool use cond, false
-from std.List use [], ◌∷◌
-from std.Logic use inl
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use refl, subst, subst⁻¹, ◌≡◌
+from std.Path use refl, subst, subst⁻¹, sym, ◌≡◌
 
 -- struct Line { slope: u32, start: u32 }
 abbrev declared : TypeId → Option TypeDefinition
@@ -83,20 +87,54 @@ mir = record {
 abbrev code : Function
 code = record {
   name = "line";
-  result = b64;
-  parameters = [ b64, b32 ];
+  result = word b64;
+  parameters = [ word b64, word b32 ];
+  p_count = 0;
   r_count = 4;
   rd_count = 15;
-  body = [ ld_param b64 1 0, ld_param b32 0 1, ld b32 1 1 0, cvt_u64_u32 4 1, cvt_u64_u32 5 0,
-      binary mul_lo_u64 13 4 5, mov b64 3 13, ld b32 2 1 4, cvt_u64_u32 6 2, binary add_u64 14 3 6,
-      mov b64 2 14, st_param b64 2, ret ];
+  body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, ld b32 1 1 0,
+      cvt_u64_u32 4 1, cvt_u64_u32 5 0, binary mul_lo_u64 13 4 5, mov b64 3 13, ld b32 2 1 4,
+      cvt_u64_u32 6 2, binary add_u64 14 3 6, mov b64 2 14, st_param b64 2 retval whole, ret ];
 }
 
 abbrev places : Places
 places = [ single (b64, 1), single (b32, 0), single (b64, 2), single (b64, 3), single (b64, 4),
     single (b64, 5), single (b64, 6), single (b32, 1), single (b32, 2) ]
 
--- A program with this one function, which is number 7.
+abbrev outer_mir : Syntax.Function
+outer_mir = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ non_null, Syntax.int u32 ];
+  result = Syntax.int u64;
+  variables = [ Syntax.int u64 ];
+  body = Syntax.call 2 (Syntax.function 7 []) [ copy 0, copy 1 ] ⨾ return (copy 2) ⨾ skip;
+}
+
+abbrev outer_code : Function
+outer_code = record {
+  name = "outer";
+  result = word b64;
+  parameters = [ word b64, word b32 ];
+  p_count = 0;
+  r_count = 1;
+  rd_count = 3;
+  body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, begin_call,
+      declare_argument 0 (word b64), st_param b64 1 (argument 0) whole,
+      declare_argument 1 (word b32), st_param b32 0 (argument 1) whole, declare_answer (word b64),
+      Instruction.call "line" 2, ld_param b64 2 answer whole, end_call, st_param b64 2 retval whole,
+      ret ];
+}
+
+abbrev parts : List Part
+parts = [
+  record { id = 8; generic_args = []; mir = outer_mir; code = outer_code },
+  record { id = 7; generic_args = []; mir = mir; code = code },
+]
+
+abbrev hints : List Places
+hints = [ [ single (b64, 1), single (b32, 0), single (b64, 2) ], places ]
+
+-- A program with these two functions, whose numbers are 8 and 7.
 abbrev setting : Setting
 setting = record {
   program = record {
@@ -108,7 +146,7 @@ setting = record {
       any_trait = 0;
       thread_locals = λ _. none;
     };
-    functions = λ _. some mir;
+    functions = λ id. some (cond (eqb id 8) outer_mir mir);
     statics = [];
     system_calls = λ _. none;
     foreign = λ _ _ _. node RattleTrees.Node.fault;
@@ -116,7 +154,10 @@ setting = record {
   image = record {
     bytes = λ _. none;
     code = range 0 0;
-    entry = λ _. some 0;
+    entry = elim [
+      | function callee _ _ ↦ find_part (callee.id, callee.generic_args) parts
+      | _ ↦ none
+    ];
     static_address = λ _. 0;
     thread_local_offset = λ _ _ _. none;
     cache_words = range 0 0;
@@ -127,14 +168,34 @@ setting = record {
   thread_pointer = 0;
 }
 
-contains : Contains setting 7 mir declared
+contains : Contains setting parts declared
 contains = record {
-  has_function = refl;
+  has_functions = elim [
+    | zero ↦ λ part same.
+        subst (λ (it : Part). setting.program.functions it.id ≡ some it.mir)
+          (some-injective _ part same) refl
+    | suc zero ↦ λ part same.
+        subst (λ (it : Part). setting.program.functions it.id ≡ some it.mir)
+          (some-injective _ part same) refl
+    | suc (suc _) ↦ λ part never. absurd (none-ne-some part never)
+  ];
   has_types = λ _ _ same. same;
   has_depth = omega;
   is_x86_64 = refl;
   has_no_instances = λ _. refl;
-  is_placed = λ _ _ _. refl;
+  is_placed = elim [
+    | zero ↦ λ part same result way.
+        subst (λ (it : Part). setting.image.entry (function (callee_of it) result way) ≡ some 0)
+          (some-injective _ part same) refl
+    | suc zero ↦ λ part same result way.
+        subst (λ (it : Part). setting.image.entry (function (callee_of it) result way) ≡ some 1)
+          (some-injective _ part same) refl
+    | suc (suc _) ↦ λ part never _ _. absurd (none-ne-some part never)
+  ];
+  has_no_others = λ callee _ _ address is_there.
+      let (part, is_part, same) =
+        part_found (callee.id, callee.generic_args) parts address is_there in
+      (address, part, is_part, λ i. record { id = (sym same i).0; generic_args = (sym same i).1 });
 }
 
 -- Memory holds the slope, 2, at address 8192, and then the start, 1.
@@ -149,7 +210,7 @@ context = pointer_into 0 8192
 
 abbrev site : CallSite
 site = record {
-  callee = record { id = 7; generic_args = [] };
+  callee = record { id = 8; generic_args = [] };
   arguments = [ ptr context, int u32 (pos 21) ];
   result_type = scalar (Syntax.int u64);
   way = 0;
@@ -157,9 +218,23 @@ site = record {
 }
 
 abbrev caller : Window
-caller = record { pc = 50; r = λ _. 0; rd = λ _. 0; parameters = λ _. 0; retval = 0 }
+caller = record {
+  own = 0;
+  pc = 50;
+  p = λ _. 0;
+  r = λ _. 0;
+  rd = λ _. 0;
+  parameters = λ _. nothing;
+  passing = passes_nothing;
+}
 
-abbrev start : State (ptx code)
+-- What is in each parameter: the context's address, and the index.
+abbrev given : ℕ → Cells
+given zero = stored b64 0 8192 nothing
+given (suc zero) = stored b32 0 21 nothing
+given (suc (suc _)) = nothing
+
+abbrev start : State (ptx (file_of parts))
 start = record {
   thread =
       resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
@@ -169,18 +244,14 @@ start = record {
   touched = [];
   steps = 0;
   cpu = record {
-    registers = record {
-      now = record caller { pc = 0; parameters = λ i. get_or [ 8192, 21 ] i 0 };
-      callers = [ caller ];
-      returned = 0;
-    };
+    registers = record { now = record caller { pc = 0; parameters = given }; callers = [ caller ] };
     bytes = byte_at;
   };
   tables = tt;
   instructions = 0;
 }
 
-pub is_an_entry : IsEntry (ptx code) setting site start
+pub is_an_entry : IsEntry (ptx (file_of parts)) setting site start
 is_an_entry = record {
   has_entered = refl;
   is_call = record {
@@ -192,7 +263,9 @@ is_an_entry = record {
             (some-injective block own found) (refl, tt)
       | suc _ ↦ λ own _ never _. absurd (none-ne-some own never)
     ];
-    passes = (((refl, omega, (refl, refl)), ((refl, omega), tt)), (caller, [], refl));
+    passes = (outer_code, [ scalar non_null, scalar (Syntax.int u32) ], refl, refl, refl,
+        ((8192, refl, (omega, refl, (refl, refl))), ((21, refl, (omega, inl refl)), tt)), (caller,
+        [], refl));
     stack_is_free = elim [
       | zero ↦ λ own never. absurd (none-ne-some own never)
       | suc _ ↦ λ own never. absurd (none-ne-some own never)
@@ -202,12 +275,16 @@ is_an_entry = record {
 }
 
 -- So the theorem applies to it.
-applies : Simulation (ptx code) setting start (IsExit (ptx code) setting site start)
-applies = implements mir code places declared refl contains site start refl is_an_entry
+applies :
+    WholeSimulation
+      (ptx (file_of parts))
+      setting start
+      (IsExit (ptx (file_of parts)) setting site start)
+applies = all_implement declared parts hints refl setting contains site start is_an_entry
 
 -- ## Both sides, by running them
 
--- What MIR returns, if it does no more than load.
+-- What MIR returns, if it does no more than load and call.
 data Gives (memory : Memory) : Computation → Value → Type 0 where
   returns : {value : Value} → Gives memory (pure value) value
   reserves : {room : Room} {next : Computation} {value : Value}
@@ -219,6 +296,10 @@ data Gives (memory : Memory) : Computation → Value → Type 0 where
       → load_bytes memory pointer size align ≡ done loaded
       → Gives memory (next loaded) value
       → Gives memory (node (op (inl (on_memory (load pointer size align))) next)) value
+  calls : {invocation : Invocation} {next : Value → Computation} {answer value : Value}
+      → Gives memory (enter (program_in setting) invocation) answer
+      → Gives memory (next answer) value
+      → Gives memory (node (op (inr invocation) next)) value
 
 abbrev context_here : Context
 context_here = record {
@@ -287,12 +368,11 @@ loads_start = simp (pure-bind, node-bind) refl
 gives_sum : continues 8 after_second at_second (loaded_at 8196) ≡ pure (int u64 (pos 43))
 gives_sum = simp pure-bind refl
 
-mir_gives_43 :
-    Gives
-      [ block ]
-      (enter (program_in setting) (call site.callee site.arguments site.result_type))
-      (int u64 (pos 43))
-mir_gives_43 =
+abbrev line_call : Invocation
+line_call = call (record { id = 7; generic_args = [] }) site.arguments site.result_type
+
+line_gives_43 : Gives [ block ] (enter (program_in setting) line_call) (int u64 (pos 43))
+line_gives_43 =
     let Is_43 : Computation → Type 0 = λ tree. Gives [ block ] tree (int u64 (pos 43)) in
     reserves (reserves (
       subst⁻¹ Is_43 loads_slope (
@@ -300,9 +380,47 @@ mir_gives_43 =
           subst⁻¹ Is_43 loads_start
             (loads {loaded = loaded_at 8196} refl (subst⁻¹ Is_43 gives_sum returns))))))
 
+-- `outer` once its frame is reserved, and once `line` has answered.
+abbrev outer_entered : Computation
+outer_entered = do
+  own ← or_fault (context_of setting.program.declarations outer_mir [])
+  cond (goes_on own outer_mir site.arguments site.result_type)
+      (or_fault (check_result own outer_mir site.result_type) >>= λ _.
+        run_function own outer_mir site.arguments)
+      (aborting Syntax.type_overflow)
+
+abbrev outer_context : Context
+outer_context = record { declarations = setting.program.declarations; environment = [] }
+
+abbrev answered : Value → Computation
+answered value =
+    finish_with outer_context (Syntax.local_types outer_mir) at_first 2 value
+    >>= and_then (run_body outer_context (Syntax.local_types outer_mir) (return (copy 2) ⨾ skip))
+    >>= λ flow. or_fault (returned_value outer_context outer_mir.result flow)
+
+calls_line : outer_entered ≡ node (op (inr line_call) answered)
+calls_line = simp (pure-bind, node-bind) refl
+
+answers_43 : answered (int u64 (pos 43)) ≡ pure (int u64 (pos 43))
+answers_43 = simp pure-bind refl
+
+mir_gives_43 :
+    Gives
+      [ block ]
+      (enter (program_in setting) (call site.callee site.arguments site.result_type))
+      (int u64 (pos 43))
+mir_gives_43 =
+    let Is_43 : Computation → Type 0 = λ tree. Gives [ block ] tree (int u64 (pos 43)) in
+    reserves (subst⁻¹ Is_43 calls_line (calls line_gives_43 (subst⁻¹ Is_43 answers_43 returns)))
+
 abbrev after : (count : ℕ) → Cpu Registers → Cpu Registers
 after zero cpu = cpu
-after (suc count) cpu = after count (execute (get_or code.body cpu.registers.now.pc trap) cpu)
+after (suc count) cpu =
+    let own = get_or (file_of parts) cpu.registers.now.own outer_code in
+    after count (execute (file_of parts) caller (get_or own.body cpu.registers.now.pc trap) cpu)
 
-ptx_gives_43 : (after 13 start.cpu).registers ≡ record { now = caller; callers = []; returned = 43 }
+-- The 13 instructions of each function.
+ptx_gives_43 :
+    (after 26 start.cpu).registers
+    ≡ record { now = given_back caller (stored b64 0 43 nothing); callers = [] }
 ptx_gives_43 = refl

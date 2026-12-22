@@ -214,8 +214,8 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of seven small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
-| The proof's PTX semantics is the simulator's | random functions, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
+| The PTX of eight small kernels and of 8 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,
@@ -228,11 +228,20 @@ the arbiter.
 
 ## 8. The proofs that rattle-ptx writes
 
-`refinement/` proves upstream's `Implements` for a `.func`. Its README says what that means and what is trusted. The choices
+`refinement/` proves upstream's `Implements` for each `.func`, and joins those that call each other. Its README says what that means and what is trusted. The choices
 behind it:
 
 - **PTX is a `Processor`.** `Implements` takes the processor as a parameter, so PTX goes where upstream puts x86. A
   function's registers, parameters and result belong to its call, and `ret` gives the caller its own back.
+- **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
+  return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
+  check needs only the types of its callees' parameters.
+- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says, though no function here writes yet.
+- **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
+  has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
+  need no arithmetic on bytes.
+- **A new call's registers hold anything.** The model takes them from a window that nothing is known of, so no proof can rest on what a
+  register held before.
 - **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
   `trap` have no meaning in the model, so the proof has to rule them out.
 - **The files are tied by AnTT.** It prints the instructions and compares them with the `.ptx` file's text, and decodes

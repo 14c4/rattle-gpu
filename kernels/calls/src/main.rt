@@ -1,0 +1,41 @@
+//! A small map kernel that calls other functions, for the proofs that rattle-ptx writes (refinement/).
+//! None of them has a branch.
+
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub far: u64,
+    pub turns: u32,
+}
+
+/// A struct goes in, and another comes back.
+#[total]
+pub fn step(place: Place, by: u32) -> Place
+    ensures { result ≡ record { far = place.far / 2; turns = bit_xor place.turns by } }
+{
+    Place { far: place.far / 2, turns: place.turns ^ by }
+}
+
+/// It reads the context itself, and calls another function.
+#[total]
+pub fn begin(context: &u32, index: u32) -> Place
+    ensures { result ≡ record { far = context.now / 2; turns = bit_xor index 5 } }
+{
+    step(Place { far: *context as u64, turns: index }, 5)
+}
+
+/// Two calls, of a function that calls another and then of that other one. What the first gave has to last.
+#[total]
+pub fn walk(context: &u32, index: u32) -> u64
+    ensures {
+        result
+        ≡ context.now / 2 + context.now / 2 / 2 + bit_xor (bit_xor index 5) index
+    }
+{
+    let first = begin(context, index);
+    let second = step(first, index);
+    first.far + second.far + second.turns as u64
+}
+
+fn main() -> u8 {
+    if walk(&40, 21) == 35 { 0 } else { 1 }
+}

@@ -1,6 +1,6 @@
--- The theorem: PTX that the checker accepts implements its MIR, by upstream's `Implements`.
+-- The theorem: a file of PTX whose functions the checker accepts does what their MIR says, calls included.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Context, concrete, have_types, type_layout
 from RattleDenotation.Denotation use
     aborting, can_start, check_result, context_of, denotation, goes_on, or_fault, reserving,
@@ -8,45 +8,42 @@ from RattleDenotation.Denotation use
 from RattleDenotation.Operations use call, for_frame, for_tables, reserve
 use RattleDenotation.Program as Mir
 from RattleDenotation.Tables use builds_tables
-from RattleFunction.Agreement use IsPublic
-from RattleFunction.Cache use no_updates
-from RattleFunction.Function use BothMoved, CallSite, CallsThen, Implements, IsEntry, IsExit
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Function use
+    BothMoved, CallSite, CallsThen, Implements, IsEntry, IsExit, Simulation
 from RattleFunction.Operations use HasFaulted, resumed
-from RattleFunction.Processor use Encoding, Setting, function, program_in
+from RattleFunction.Processor use Setting, function, program_in
 from RattleFunction.Proofs.Blocks use by_test
-from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_step, encoding, faults
+from RattleFunction.Proofs.Compose use WholeSimulation, functions_compose, reaches_then
+from RattleFunction.Proofs.Frame use frame_at_start
+from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_step, faults
 from RattleInstances.Program use enter, or_instance
 from RattleInstances.Thread use reserves
-from RattleIntegers.Integer use pos
 from RattleLanguage.Layout use layout_of
-from RattleLanguage.Options use all, bind, is_some
-from RattleLanguage.Proofs.Options use index_in_bounds, only_if_found
+from RattleLanguage.Options use all, bind, is_some, traverse
+from RattleLanguage.Proofs.Options use bind_found
 use RattleLanguage.Syntax
-from RattleLanguage.Syntax use FunctionId, Term, Ty, TypeDefinition, TypeId, local_types, u32, u64
+from RattleLanguage.Syntax use FunctionId, Ty, TypeDefinition, TypeId, local_types
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use Concrete, Declarations, Environment, instantiate
-from RattleLanguage.Value use Callee, Provenance, Value, int, ptr
-use RattleMachine.History
+from RattleLanguage.Types use
+    Concrete, Declarations, Environment, compare_concrete, concrete_type, instantiate, same_type
+from RattleLanguage.Value use Value
 from RattleMachine.Thread use Computation, Thread, at_node
+from RattlePtx.Abi use AreRepresented, Cells, declarations_in, parameter_types
 use RattlePtx.Checker
-from RattlePtx.Checker use Places, accepts, single, unknown
-use RattlePtx.Code
+from RattlePtx.Checker use Places, accept_all, accepts, environment_of
 from RattlePtx.Code use both
-from RattlePtx.Machine use AreRepresented, Represents, Window, bits, get, ptx, returned_to
-use RattlePtx.Meaning
-from RattlePtx.Meaning use Stands
+from RattlePtx.Machine use ptx
 use RattlePtx.Sound
-from RattlePtx.Statement use Contains, depth
-from RattlePtx.Syntax use Function, Width, b32, b64
+from RattlePtx.Statement use Contains, Part, callee_of, depth, file_of
+from RattlePtx.Syntax use Function
 from RattlePtx.Types use declaring, instantiates, layouts_so, same_environment
-use RattleTrees.Node
 from RattleTrees.Node use fault, op
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-node
 from RattleTrees.Tree use node, ◌>>=◌
-from native.Bool use eqb
-from native.List use get_elem?, get_or, length
+from native.List use drop, get_elem?
 from std.Bool use cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -55,37 +52,43 @@ is_there : {A : Type 0} (found : Option A) → is_some found ≡ true → (a : A
 is_there (some a) _ = (a, refl)
 is_there none never = absurd (false≢true never)
 
--- ## What a call of the function means
+same_types : (a b : Concrete) → same_type a b ≡ true → a ≡ b
+same_types a b = decided (compare_concrete a b)
+  where
+    decided : (answer : Dec (a ≡ b)) → (elim answer [ yes _ ↦ true | no _ ↦ false ]) ≡ true → a ≡ b
+    decided (yes same) _ = same
+    decided (no _) never = absurd (false≢true never)
 
-mod _ (mir : Syntax.Function) (types : TypeId → Option TypeDefinition) (given : Declarations)
+-- ## What a call of a function means
+
+mod _ (mir : Syntax.Function) (generic_args : List Concrete)
+    (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
       → types id ≡ some definition
       → given.types id ≡ some definition)
     (is_deeper : depth ≤ given.limits.max_type_depth) (environment : Environment)
-    (is_environment : instantiate (declaring types) mir.generics [] ≡ some environment)
+    (is_environment : instantiate (declaring types) mir.generics generic_args ≡ some environment)
     (has_terms : all is_some environment ≡ true)
     (are_laid_out : all
         (λ type. is_some (type_layout (Checker.context types environment) type))
         (mir.result ∷ local_types mir)
-      ≡ true) where
+      ≡ true)
+    (result_type : Concrete)
+    (has_result : concrete (Checker.context types environment) mir.result ≡ some result_type) where
   abbrev declarations : Declarations
   declarations = record given { target = x86_64 }
 
   abbrev own : Context
   own = record { declarations = declarations; environment = environment }
 
-  is_the_same : instantiate declarations mir.generics [] ≡ some environment
+  is_the_same : instantiate declarations mir.generics generic_args ≡ some environment
   is_the_same =
       let (other, is_other, below) =
-        instantiates types given knows_types is_deeper mir.generics [] environment is_environment in
+        instantiates types given knows_types is_deeper mir.generics generic_args environment
+          is_environment in
       is_other
       ∙ ap some
           (same_environment types given knows_types is_deeper environment other below has_terms)
-
-  has_no_parameters : mir.generics.parameter_count ≡ 0
-  has_no_parameters =
-      let (none_there, _) = only_if_found (eqb 0 mir.generics.parameter_count) _ is_environment in
-      grind only none_there
 
   laid_out : (all_types : List Ty)
       → all (λ type. is_some (type_layout (Checker.context types environment) type)) all_types
@@ -106,8 +109,8 @@ mod _ (mir : Syntax.Function) (types : TypeId → Option TypeDefinition) (given 
           let (layout, is_layout) = is_there (layout_of (declaring types) it) passes' in
           rw (is_it, layouts_so types given knows_types is_deeper it layout is_layout) refl
 
-  abbrev pub inside : (generic_args : List Concrete) → List Value → Concrete → Computation
-  inside generic_args values result = do
+  abbrev pub inside : List Value → Concrete → Computation
+  inside values result = do
     context ← or_fault (context_of declarations mir generic_args)
     cond (goes_on context mir values result)
         (or_fault (check_result context mir result) >>= λ _. run_function context mir values)
@@ -117,318 +120,393 @@ mod _ (mir : Syntax.Function) (types : TypeId → Option TypeDefinition) (given 
   from_locals locals = run_body own (local_types mir) mir.body locals >>= λ flow.
       or_fault (returned_value own mir.result flow)
 
-  -- A call either is undefined, or runs the body on its arguments.
-  pub runs_or_faults : (generic_args : List Concrete) (values : List Value) (result : Concrete)
-      → (inside generic_args values result ≡ node fault)
-        ⊎ (inside generic_args values result ≡ from_locals (get_elem? values))
-  runs_or_faults (first ∷ others) values result =
-      let too_many : eqb (length (first ∷ others)) 0 ≡ false = grind_qf in
-      let no_context : context_of declarations mir (first ∷ others) ≡ none =
-        rw (has_no_parameters, too_many) refl in
-      inl (simp (no_context, fault-bind) refl)
-  runs_or_faults [] values result =
-      let has_context : context_of declarations mir [] ≡ some own = rw is_the_same refl in
+  -- A call either is undefined, or has the function's result type and runs the body on its arguments.
+  pub runs_or_faults : (values : List Value) (result : Concrete)
+      → (inside values result ≡ node fault)
+        ⊎ ((result ≡ result_type) × (inside values result ≡ from_locals (get_elem? values)))
+  runs_or_faults values result =
+      let has_context : context_of declarations mir generic_args ≡ some own = rw is_the_same refl in
       let starts : can_start own mir ≡ true =
         rw (has_terms, laid_out (mir.result ∷ local_types mir) are_laid_out) refl in
-      by_check (check_result own mir result) refl has_context starts
-    where
-      by_check : (checked : Option (Unit {0}))
-          → check_result own mir result ≡ checked
-          → context_of declarations mir [] ≡ some own
-          → can_start own mir ≡ true
-          → (inside [] values result ≡ node fault)
-            ⊎ (inside [] values result ≡ from_locals (get_elem? values))
-      by_check none is_checked has_context starts =
-          inl (simp (has_context, pure-bind, starts, is_checked, fault-bind) refl)
-      by_check (some _) is_checked has_context starts =
+      by_test (same_type result_type result)
+        (λ same.
+          let checked : check_result own mir result ≡ some tt = rw (has_result, same) refl in
           by_test (have_types own values mir.parameters)
-            (λ typed. inr (simp (has_context, pure-bind, starts, is_checked, typed) refl))
+            (λ typed. inr (sym (same_types result_type result same),
+              simp (has_context, pure-bind, starts, checked, typed) refl))
             λ untyped.
-              inl (simp (has_context, pure-bind, starts, is_checked, untyped, fault-bind) refl)
+              inl (simp (has_context, pure-bind, starts, checked, untyped, fault-bind) refl))
+        λ differs.
+          let checked : check_result own mir result ≡ none = rw (has_result, differs) refl in
+          inl (simp (has_context, pure-bind, starts, checked, fault-bind) refl)
 
--- ## Arguments and results
+-- ## One function
 
-represented_at : (encode : Encoding) (widths : List Width) (values : List Value) (words : ℕ → ℕ)
-    → AreRepresented encode widths values words
-    → (index : ℕ) (value : Value) → get_elem? values index ≡ some value
-    → (width : Width) × (get_elem? widths index ≡ some width)
-      × Represents encode width value (words index)
-represented_at _ [] [] _ _ _ value never = absurd (none-ne-some value never)
-represented_at _ [] (_ ∷ _) _ never _ _ _ = absurd never
-represented_at _ (_ ∷ _) [] _ never _ _ _ = absurd never
-represented_at encode (width ∷ _) (first ∷ _) words passes zero value same = (width, refl,
-    subst (λ it. Represents encode width it (words 0)) (some-injective first value same) passes.0)
-represented_at encode (_ ∷ widths) (_ ∷ values) words passes (suc index) value same =
-    represented_at encode widths values (λ i. words (suc i)) passes.1 index value same
-
-mod _ {code : Function} (setting : Setting) (now : State (ptx code)) where
-  abbrev encode : Encoding
-  encode = encoding (ptx code) setting now
-
-  abbrev Public : Provenance → Type 0
-  Public = IsPublic (λ _. Unit) now.memory
-
-  is_argument : (width : Width) (value : Value) (word : ℕ)
-      → Represents encode width value word
-      → Meaning.Is Public width value (word % 2 ^ bits width)
-  is_argument b32 (int u32 (pos n)) word (same, small) =
-      ap (λ it. int u32 (pos it)) (omega (same, small))
-  is_argument b64 (int u64 (pos n)) word (same, small) =
-      inl (ap (λ it. int u64 (pos it)) (omega (same, small)))
-  is_argument b64 (ptr pointer) word (same, small, (_, public)) =
-      inr (pointer, refl, omega (same, small), public)
-  is_argument _ _ _ never = absurd never
-
-  is_result : (width : Width) (value : Value) (word : ℕ)
-      → Meaning.Is Public width value word
-      → word < 2 ^ bits width
-      → Represents encode width value word
-  is_result b32 value word same small =
-      subst⁻¹ (λ it. Represents encode b32 it word) same (refl, small)
-  is_result b64 value word (inl same) small =
-      subst⁻¹ (λ it. Represents encode b64 it word) same (refl, small)
-  is_result b64 value word (inr (pointer, same, address, public)) small =
-      subst⁻¹ (λ it. Represents encode b64 it word) same (sym address, small, (refl, public))
-
--- ## The theorem
-
-mod _ (mir : Syntax.Function) (code : Function) (places : Places)
-    (types : TypeId → Option TypeDefinition) (environment : Environment)
-    (is_environment : instantiate (declaring types) mir.generics [] ≡ some environment)
-    (has_terms : all is_some environment ≡ true)
-    (are_laid_out : all
-        (λ type. is_some (type_layout (Checker.context types environment) type))
-        (mir.result ∷ local_types mir)
-      ≡ true)
-    (enters : Checker.enters code places 0 code.parameters
-        (Checker.runs types mir code places environment mir.body)
-        code.body
-      ≡ true)
-    {setting : Setting} {id : FunctionId} (contains : Contains setting id mir types) where
+mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (setting : Setting)
+    (contains : Contains setting parts types) (index : ℕ) (part : Part)
+    (is_part : get_elem? parts index ≡ some part) (places : Places) (environment : Environment)
+    (is_environment : environment_of types parts part ≡ some environment)
+    (parameters : List Concrete)
+    (are_parameters : traverse (concrete_type x86_64 environment) part.mir.parameters
+      ≡ some parameters)
+    (passes : Checker.accepts_in types parts part places environment parameters ≡ true) where
   abbrev given : Declarations
   given = setting.program.declarations
 
-  abbrev meaning : (generic_args : List Concrete) → List Value → Concrete → Computation
+  abbrev Now : Type 0
+  Now = State (ptx (file_of parts))
+
+  tests :
+      (all is_some environment ≡ true)
+      × (all
+            (λ type. is_some (type_layout (Checker.context types environment) type))
+            (part.mir.result ∷ local_types part.mir)
+          ≡ true)
+      × (Checker.enters types parts part places 0 part.code.parameters parameters
+            (Checker.runs types parts part places environment part.mir.body)
+            part.code.body
+          ≡ true)
+  tests =
+      let a = all is_some environment in
+      let b =
+        all (λ type. is_some (type_layout (Checker.context types environment) type))
+          (part.mir.result ∷ local_types part.mir) in
+      let (two, entering) = both (a && b) _ passes in
+      let (has_terms, are_laid_out) = both a b two in (has_terms, are_laid_out, entering)
+
+  result_found :
+      (type : Concrete) × (concrete (Checker.context types environment) part.mir.result ≡ some type)
+  result_found =
+      let (is_laid_out, _) =
+        both (is_some (type_layout (Checker.context types environment) part.mir.result)) _
+          tests.1 in
+      let (layout, is_layout) =
+        is_there (type_layout (Checker.context types environment) part.mir.result) is_laid_out in
+      let (type, is_type, _) =
+        bind_found (concrete (Checker.context types environment) part.mir.result)
+          (layout_of (declaring types)) is_layout in
+      (type, is_type)
+
+  abbrev meaning : List Value → Concrete → Computation
   meaning =
-      inside mir types given contains.has_types contains.has_depth environment is_environment
-        has_terms are_laid_out
+      inside part.mir part.generic_args types given contains.has_types contains.has_depth
+        environment is_environment tests.0 tests.1 result_found.0 result_found.1
 
-  abbrev after_frame : (generic_args : List Concrete) → List Value → Concrete → Computation
-  after_frame generic_args values result =
-      reserving (builds_tables mir) for_tables (meaning generic_args values result)
+  abbrev after_frame : List Value → Concrete → Computation
+  after_frame values result = reserving (builds_tables part.mir) for_tables (meaning values result)
 
-  begins : (callee : Callee) (values : List Value) (result : Concrete)
-      → callee.id ≡ id
-      → enter (program_in setting) (call callee values result)
-        ≡ node (op (inl (reserve for_frame)) λ _. after_frame callee.generic_args values result)
-  begins callee values result same_id =
-      let invocation = call callee values result in
+  begins : (values : List Value) (result : Concrete)
+      → enter (program_in setting) (call (callee_of part) values result)
+        ≡ node (op (inl (reserve for_frame)) λ _. after_frame values result)
+  begins values result =
+      let invocation = call (callee_of part) values result in
       ap (λ found. or_instance (program_in setting) found invocation)
-        (contains.has_no_instances callee)
+        (contains.has_no_instances (callee_of part))
       ∙ ap (λ found. Mir.tree_for setting.program found invocation)
-          (ap setting.program.functions same_id ∙ contains.has_function)
+          (contains.has_functions index part is_part)
       ∙ ap
           (λ target.
-            denotation (record given { target = target }) mir callee.generic_args values result)
+            denotation (record given { target = target }) part.mir part.generic_args values result)
           contains.is_x86_64
 
-  mod _ (site : CallSite) (start : State (ptx code))
-      (is_entry : IsEntry (ptx code) setting site start) (same_id : site.callee.id ≡ id)
-      (Goal : State (ptx code) → Type 0)
-      (exits : (next : State (ptx code)) → IsExit (ptx code) setting site start next → Goal next)
-      (caller : Window) (windows : List Window)
-      (has_caller : start.cpu.registers.callers ≡ caller ∷ windows) where
-    abbrev Goes : State (ptx code) → Type 0
-    Goes = Reaches (ptx code) setting Goal
+  -- MIR gets to the body, and the code waits.
+  mod _ (site : CallSite) (start : Now)
+      (is_entry : IsEntry (ptx (file_of parts)) setting site start)
+      (is_callee : site.callee ≡ callee_of part) (Goal : Now → Type 0) where
+    abbrev Reached : Now → Type 0
+    Reached = Reaches (ptx (file_of parts)) setting Goal
 
-    -- The code has yet to start, and MIR has this left to do.
-    abbrev at_top : Thread → (steps : ℕ) → State (ptx code)
-    at_top thread steps = record start { thread = thread; steps = steps; cpu.registers.now.pc = 0 }
+    abbrev at_top : Thread → (steps : ℕ) → Now
+    at_top thread steps = record start { thread = thread; steps = steps }
 
     abbrev tree : Computation
-    tree = meaning site.callee.generic_args site.arguments site.result_type
+    tree = meaning site.arguments site.result_type
 
     abbrev framed : Computation
-    framed = after_frame site.callee.generic_args site.arguments site.result_type
+    framed = after_frame site.arguments site.result_type
 
     is_at_top :
         start ≡ at_top (at_node (op (inl (reserve for_frame)) λ _. framed) site.callers) start.steps
-    is_at_top = λ i. record start { thread = same_thread i; cpu.registers.now.pc = same_pc i }
+    is_at_top = λ i. record start { thread = same_thread i }
       where
         same_thread : start.thread ≡ at_node (op (inl (reserve for_frame)) λ _. framed) site.callers
         same_thread =
             is_entry.has_entered
-            ∙ ap (λ own. resumed own site.callers)
-                (begins site.callee site.arguments site.result_type same_id)
+            ∙ ap
+                (λ callee.
+                  resumed (enter (program_in setting) (call callee site.arguments site.result_type))
+                    site.callers)
+                is_callee
+            ∙ ap (λ own_tree. resumed own_tree site.callers)
+                (begins site.arguments site.result_type)
             ∙ ap (λ top. at_node top site.callers)
                 (root-node (op (inl (reserve for_frame)) λ _. framed))
 
-        same_pc : start.cpu.registers.now.pc ≡ 0
-        same_pc = some-injective _ 0 (
-            sym is_entry.is_call.is_at
-            ∙ ap
-                (λ own.
-                  setting.image.entry
-                    (function (record site.callee { id = own }) site.result_type site.way))
-                same_id
-            ∙ contains.is_placed site.callee.generic_args site.result_type site.way)
-
-    -- Both sides have returned.
-    returned : (value : Value) (word : ℕ)
-        → Meaning.Is (IsPublic (λ _. Unit) start.memory) code.result value word
-        → word < 2 ^ bits code.result
-        → (touched : List History.Access) (steps instructions : ℕ)
-        → Goes (record start {
-          thread = at_node (Node.ret value) site.callers;
-          touched = touched;
-          steps = steps;
-          instructions = instructions;
-          cpu.registers = record { now = caller; callers = windows; returned = word };
-        })
-    returned value word same small touched steps instructions = arrives (
-        exits _ (record {
-          result = value;
-          is_returning = refl;
-          is_return = record {
-            in_sync = is_entry.is_call.in_sync;
-            returns = (word, is_result setting start code.result value word same small,
-                sym (ap (λ all. returned_to all word start.cpu.registers) has_caller));
-            memory = record {
-              same_addresses = λ _ block found _. (block, found, refl, refl);
-              same_stack_blocks = λ _. refl;
-              same_private_bytes = λ _ _ _. refl;
-            };
-            tables = no_updates;
-          };
-          same_frames = refl;
-        }))
-
-    from_tree : (steps : ℕ) → Goes (at_top (resumed tree site.callers) steps)
-    from_tree steps = assumes λ valid.
-        elim (runs_or_faults mir types given contains.has_types contains.has_depth environment
-          is_environment has_terms are_laid_out site.callee.generic_args site.arguments
-          site.result_type) [
-            | inl is_fault ↦ faults (
-                subst⁻¹ (λ own. HasFaulted (resumed own site.callers)) is_fault
-                  (subst⁻¹ (λ top. HasFaulted (at_node top site.callers)) (root-node fault) tt))
-            | inr does_run ↦
-                let body =
-                  from_locals mir types given contains.has_types contains.has_depth environment
-                    is_environment has_terms are_laid_out (get_elem? site.arguments) in
-                subst⁻¹ (λ own. Goes (at_top (resumed own site.callers) steps)) does_run
-                  (Code.enters_so (at_top (resumed body site.callers) steps) places
-                    (Checker.runs types mir code places environment mir.body) 0 code.parameters
-                    code.body window start.instructions enters refl refl (λ _ never. absurd omega)
-                    refl
-                    λ later after count passes_body is_there has_loaded.
-                      Sound.body_so mir types places given contains.has_types contains.has_depth
-                        environment (local_types mir) site.callers start caller windows has_caller
-                        is_entry.is_call.in_sync valid.0 returned mir.body after
-                        (get_elem? site.arguments) start.touched steps count later passes_body
-                        (holds_arguments later has_loaded) is_there)
-          ]
-      where
-        window : Window
-        window = record start.cpu.registers.now { pc = 0 }
-
-        holds_arguments : (later : Window)
-            → ((local : ℕ)
-                → local < length code.parameters
-                → (width : Width) → get_elem? code.parameters local ≡ some width
-                → (n : ℕ) × (get_or places local unknown ≡ single (width, n))
-                  × (get width n later ≡ start.cpu.registers.now.parameters local % 2 ^ bits width))
-            → Meaning.Holds types given contains.has_types contains.has_depth environment
-                (IsPublic (λ _. Unit) start.memory)
-                places
-                (get_elem? site.arguments)
-                later
-        holds_arguments later has_loaded local value is_value =
-            let words = start.cpu.registers.now.parameters in
-            let Public = IsPublic (λ _. Unit) start.memory in
-            let (width, has_width, represented) =
-              represented_at (encode setting start) code.parameters site.arguments words
-                is_entry.is_call.passes.0 local value is_value in
-            let (n, has_place, is_word) =
-              has_loaded local (index_in_bounds code.parameters local width has_width) width
-                has_width in
-            subst⁻¹ (λ place. Stands Public (λ own m. get own m later) place value) has_place
-              (subst⁻¹ (Meaning.Is Public width value) is_word
-                (is_argument setting start width value (words local) represented))
-
-    pub reaches : Goes start
-    reaches = subst⁻¹ Goes is_at_top (
+    to_the_body : ((steps : ℕ) → Reached (at_top (resumed tree site.callers) steps)) → Reached start
+    to_the_body from_tree = subst⁻¹ Reached is_at_top (
         by_step (reserves for_frame (λ _. framed) site.callers) (
-          by_test (builds_tables mir)
+          by_test (builds_tables part.mir)
             (λ has_tables.
               let first = op (inl (reserve for_tables)) λ _. tree in
               subst⁻¹
-                (λ test. Goes (
+                (λ test. Reached (
                   at_top (resumed (reserving test for_tables tree) site.callers) (suc start.steps)))
                 has_tables
-                (subst⁻¹ (λ top. Goes (at_top (at_node top site.callers) (suc start.steps)))
+                (subst⁻¹ (λ top. Reached (at_top (at_node top site.callers) (suc start.steps)))
                   (root-node first)
                   (by_step (reserves for_tables (λ _. tree) site.callers)
                     (from_tree (suc (suc start.steps))))))
             λ has_none.
               subst⁻¹
-                (λ test. Goes (
+                (λ test. Reached (
                   at_top (resumed (reserving test for_tables tree) site.callers) (suc start.steps)))
                 has_none (from_tree (suc start.steps))))
 
-  -- For every call, whatever its arguments and memory are, the PTX does what the MIR may do.
-  implements_so : Implements (ptx code) setting id
-  implements_so site start same_id is_entry =
-      let (caller, windows, has_caller) = is_entry.is_call.passes.1 in
-      record {
-        Invariant = λ now. start ≡ now;
-        at_start = refl;
-        is_kept = λ now same.
-            subst
-              (λ own.
-                Reaches (ptx code) setting
-                  (λ next.
-                    IsExit (ptx code) setting site start next
-                    ⊎ (BothMoved (ptx code) setting own next
-                        × ((start ≡ next) ⊎ CallsThen (ptx code) setting (λ it. start ≡ it) next)))
-                  own)
-              same
-              (reaches site start is_entry same_id _ (λ _ exits. inl exits) caller windows
-                has_caller);
-      }
+    undefined_tree : tree ≡ node fault → Reached start
+    undefined_tree is_fault = to_the_body λ steps. faults (
+        subst⁻¹ (λ own_tree. HasFaulted (resumed own_tree site.callers)) is_fault
+          (subst⁻¹ (λ top. HasFaulted (at_node top site.callers)) (root-node fault) tt))
 
-mod _ (mir : Syntax.Function) (code : Function) (places : Places)
-    (types : TypeId → Option TypeDefinition) where
-  -- What the checker accepts does what its MIR says, in every program that has it.
-  pub implements :
-      accepts types mir code places ≡ true
-      → {setting : Setting} {id : FunctionId} → Contains setting id mir types
-      → Implements (ptx code) setting id
-  implements passes contains =
-      by_environment (instantiate (declaring types) mir.generics []) refl passes contains
+  -- For every call of it, whatever its arguments and memory are, the PTX does what the MIR may do, if each function that
+  -- it calls returns as MIR may.
+  pub implements_part : (site : CallSite) (start : Now)
+      → site.callee ≡ callee_of part
+      → IsEntry (ptx (file_of parts)) setting site start
+      → Simulation
+          (ptx (file_of parts))
+          setting start
+          (IsExit (ptx (file_of parts)) setting site start)
+  implements_part site start is_callee is_entry =
+      elim (runs_or_faults part.mir part.generic_args types given contains.has_types
+        contains.has_depth environment is_environment tests.0 tests.1 result_found.0 result_found.1
+        site.arguments site.result_type) [
+          | inl is_fault ↦ record {
+            Invariant = λ now. start ≡ now;
+            at_start = refl;
+            is_kept = λ now same.
+                subst
+                  (λ own_state.
+                    Reaches (ptx (file_of parts)) setting
+                      (λ next.
+                        IsExit (ptx (file_of parts)) setting site start next
+                        ⊎ (BothMoved (ptx (file_of parts)) setting own_state next
+                            × ((start ≡ next)
+                                ⊎ CallsThen (ptx (file_of parts)) setting (λ it. start ≡ it) next)))
+                      own_state)
+                  same (undefined_tree site start is_entry is_callee _ is_fault);
+          }
+          | inr (is_result, does_run) ↦ runs_whole is_result does_run
+        ]
     where
-      by_environment : (found : Option Environment)
-          → instantiate (declaring types) mir.generics [] ≡ found
-          → (elim found [
-            | none ↦ false
-            | some environment ↦
-                all is_some environment
-                && all
-                    (λ type. is_some (type_layout (Checker.context types environment) type))
-                    (mir.result ∷ local_types mir)
-                && Checker.enters code places 0 code.parameters
-                    (Checker.runs types mir code places environment mir.body)
-                    code.body
-          ])
-            ≡ true
-          → {setting : Setting} {id : FunctionId} → Contains setting id mir types
-          → Implements (ptx code) setting id
-      by_environment none _ never _ = absurd (false≢true never)
-      by_environment (some environment) is_environment passes' contains' =
-          let a = all is_some environment in
-          let b =
-            all (λ type. is_some (type_layout (Checker.context types environment) type))
-              (mir.result ∷ local_types mir) in
-          let (two, entering) = both (a && b) _ passes' in
-          let (has_terms, are_laid_out) = both a b two in
-          implements_so mir code places types environment is_environment has_terms are_laid_out
-            entering contains'
+      is_same : (n : ℕ) → 0 + n ≡ n
+      is_same n = omega
+
+      runs_whole :
+          site.result_type ≡ result_found.0
+          → meaning site.arguments site.result_type
+            ≡ from_locals part.mir part.generic_args types given contains.has_types
+                contains.has_depth environment is_environment tests.0 tests.1 result_found.0
+                result_found.1
+                (get_elem? site.arguments)
+          → Simulation
+              (ptx (file_of parts))
+              setting start
+              (IsExit (ptx (file_of parts)) setting site start)
+      runs_whole is_result does_run =
+          let (f, found_types, is_f, at_first, are_types, represented, (caller, windows,
+              has_caller)) =
+            is_entry.is_call.passes in
+          let starts_here : start.cpu.registers.now.own ≡ index =
+            let address =
+              some-injective (start.cpu.registers.now.own + 2 ^ 32 * start.cpu.registers.now.pc)
+                index
+                (sym is_entry.is_call.is_at
+                  ∙ ap (λ callee. setting.image.entry (function callee site.result_type site.way))
+                      is_callee
+                  ∙ contains.is_placed index part is_part site.result_type site.way) in
+            omega (address, at_first) in
+          let same_code : f ≡ part.code = some-injective f part.code (
+            sym is_f
+            ∙ ap (get_elem? (file_of parts)) starts_here
+            ∙ Sound.code_at parts index part is_part) in
+          let same_parameters : found_types ≡ parameters = some-injective found_types parameters (
+            sym are_types
+            ∙ ap (parameter_types setting) is_callee
+            ∙ Sound.parameters_so types parts setting contains index part parameters is_part
+                (rw is_environment are_parameters)) in
+          let represented_here : AreRepresented (Encodes (λ _. Unit) start.memory)
+              (declarations_in setting) part.code.parameters parameters site.arguments
+              start.cpu.registers.now.parameters =
+            subst
+              (λ (own_code : Function).
+                AreRepresented (Encodes (λ _. Unit) start.memory) (declarations_in setting)
+                  own_code.parameters parameters site.arguments start.cpu.registers.now.parameters)
+              same_code
+              (subst
+                (λ own_types.
+                  AreRepresented (Encodes (λ _. Unit) start.memory) (declarations_in setting)
+                    f.parameters own_types site.arguments start.cpu.registers.now.parameters)
+                same_parameters represented) in
+          let from_zero : AreRepresented (Encodes (λ _. Unit) start.memory)
+              (declarations_in setting) part.code.parameters parameters site.arguments
+              (λ n. start.cpu.registers.now.parameters (0 + n)) =
+            subst⁻¹
+              (λ (cells : ℕ → Cells).
+                AreRepresented (Encodes (λ _. Unit) start.memory) (declarations_in setting)
+                  part.code.parameters parameters site.arguments cells)
+              (λ j n. start.cpu.registers.now.parameters (is_same n j)) represented_here in
+          let Stops =
+            Sound.Stops types parts setting contains index part is_part places environment site
+              start starts_here is_entry caller windows has_caller result_found.0 is_result
+              result_found.1 in
+          let Resumes =
+            Sound.Resumes types parts setting contains index part is_part places environment site
+              start starts_here is_entry caller windows has_caller result_found.0 is_result
+              result_found.1 in
+          let Goes =
+            Sound.Goes types parts setting contains index part is_part places environment site start
+              starts_here is_entry caller windows has_caller result_found.0 is_result
+              result_found.1 in
+          let goes_on : (now : Now)
+              → Goes now
+              → Reaches (ptx (file_of parts)) setting
+                  (λ next.
+                    IsExit (ptx (file_of parts)) setting site start next
+                    ⊎ (BothMoved (ptx (file_of parts)) setting now next
+                        × (((start ≡ next) ⊎ Resumes next)
+                            ⊎ CallsThen (ptx (file_of parts)) setting
+                                (λ it. (start ≡ it) ⊎ Resumes it) next)))
+                  now =
+            λ now goes.
+              reaches_then now.steps now.instructions
+                (λ middle a b. elim [
+                  | inl exits ↦ arrives (inl exits)
+                  | inr enters ↦
+                      reaches_then 0 0
+                        (λ after _ _ (more, more_too, (callee_site, enters_it, resumes)). arrives (
+                          inr ((more, more_too),
+                            inr
+                              (callee_site, enters_it, λ later exits. inr (resumes later exits)))))
+                        (enters now.steps now.instructions a b) omega omega
+                ])
+                goes omega omega in
+          let from_start : Goes start = to_the_body site start is_entry is_callee Stops λ steps.
+            assumes λ valid.
+              subst⁻¹
+                (λ own_tree. Goes (
+                  at_top site start is_entry is_callee Stops (resumed own_tree site.callers) steps))
+                does_run
+                (Sound.enters_so types parts setting contains index part is_part places environment
+                  site start starts_here is_entry caller windows has_caller result_found.0 is_result
+                  result_found.1 part.code.parameters parameters site.arguments 0 part.code.body
+                  (record {
+                    memory = start.memory;
+                    bytes = start.cpu.bytes;
+                    frame = frame_at_start is_entry.is_call.in_sync;
+                    well_formed = valid.0;
+                  })
+                  start.touched steps start.instructions start.cpu.registers.now tests.2
+                  (λ n. ap (get_elem? part.code.parameters) omega)
+                  (λ n. ap (get_elem? site.arguments) omega) from_zero (λ _ _ never _. absurd omega)
+                  (starts_here, ap (λ pc. drop pc part.code.body) at_first)) in
+          record {
+            Invariant = λ now. (start ≡ now) ⊎ Resumes now;
+            at_start = inl refl;
+            is_kept = λ now holds. goes_on now (elim holds [
+              | inl same ↦ subst Goes same from_start
+              | inr resumes ↦
+                  Sound.resumes_so types parts setting contains index part is_part places
+                    environment site start starts_here is_entry caller windows has_caller
+                    result_found.0 is_result result_found.1 now resumes
+            ]);
+          }
+
+-- ## All of them
+
+mod _ (types : TypeId → Option TypeDefinition) (parts : List Part) (hints : List Places)
+    (passes : accept_all types parts parts hints ≡ true) where
+  -- Each function's own test.
+  accepted : (rest : List Part) (others : List Places) (index : ℕ) (part : Part)
+      → accept_all types parts rest others ≡ true
+      → get_elem? rest index ≡ some part
+      → (places : Places) × (accepts types parts part places ≡ true)
+  accepted [] _ _ part _ never = absurd (none-ne-some part never)
+  accepted (first ∷ _) (places ∷ _) zero part test same = (places,
+      subst (λ it. accepts types parts it places ≡ true) (some-injective first part same)
+        (both (accepts types parts first places) _ test).0)
+  accepted (first ∷ rest) (places ∷ others) (suc index) part test same =
+      accepted rest others index part (both (accepts types parts first places) _ test).1 same
+  accepted (_ ∷ _) [] _ _ never _ = absurd (false≢true never)
+
+  mod _ (setting : Setting) (contains : Contains setting parts types) where
+    one_part : (index : ℕ) (part : Part) (places : Places)
+        → get_elem? parts index ≡ some part
+        → accepts types parts part places ≡ true
+        → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
+        → IsEntry (ptx (file_of parts)) setting site start
+        → Simulation
+            (ptx (file_of parts))
+            setting start
+            (IsExit (ptx (file_of parts)) setting site start)
+    one_part index part places is_part test =
+        by_environment (environment_of types parts part) refl test
+      where
+        by_parameters : (environment : Environment)
+            → environment_of types parts part ≡ some environment
+            → (found : Option (List Concrete))
+            → traverse (concrete_type x86_64 environment) part.mir.parameters ≡ found
+            → (elim found [
+              | none ↦ false
+              | some parameters ↦ Checker.accepts_in types parts part places environment parameters
+            ])
+              ≡ true
+            → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
+            → IsEntry (ptx (file_of parts)) setting site start
+            → Simulation
+                (ptx (file_of parts))
+                setting start
+                (IsExit (ptx (file_of parts)) setting site start)
+        by_parameters _ _ none _ never = absurd (false≢true never)
+        by_parameters environment is_environment (some parameters) are_parameters test' =
+            implements_part types parts setting contains index part is_part places environment
+              is_environment parameters are_parameters test'
+
+        by_environment : (found : Option Environment)
+            → environment_of types parts part ≡ found
+            → (elim found [
+              | none ↦ false
+              | some environment ↦
+                  elim (traverse (concrete_type x86_64 environment) part.mir.parameters) [
+                    | none ↦ false
+                    | some parameters ↦
+                        Checker.accepts_in types parts part places environment parameters
+                  ]
+            ])
+              ≡ true
+            → (site : CallSite) (start : State (ptx (file_of parts))) → site.callee ≡ callee_of part
+            → IsEntry (ptx (file_of parts)) setting site start
+            → Simulation
+                (ptx (file_of parts))
+                setting start
+                (IsExit (ptx (file_of parts)) setting site start)
+        by_environment none _ never = absurd (false≢true never)
+        by_environment (some environment) is_environment test' =
+            by_parameters environment is_environment
+              (traverse (concrete_type x86_64 environment) part.mir.parameters) refl test'
+
+    -- Each function does what its MIR says, if those that it calls do. A function with no code here is never entered.
+    pub each_implements : (id : FunctionId) → Implements (ptx (file_of parts)) setting id
+    each_implements id site start _ is_entry =
+        let (index, part, is_part, is_callee) =
+          contains.has_no_others site.callee site.result_type site.way _ is_entry.is_call.is_at in
+        let (places, test) = accepted parts hints index part passes is_part in
+        one_part index part places is_part test site start is_callee is_entry
+
+    -- So a call of any of them does, through all the calls that it leads to.
+    pub all_implement : (site : CallSite) (start : State (ptx (file_of parts)))
+        → IsEntry (ptx (file_of parts)) setting site start
+        → WholeSimulation
+            (ptx (file_of parts))
+            setting start
+            (IsExit (ptx (file_of parts)) setting site start)
+    all_implement = functions_compose each_implements

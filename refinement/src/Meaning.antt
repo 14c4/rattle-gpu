@@ -12,7 +12,7 @@ from RattleDenotation.Operations use on_memory
 from RattleDenotation.Tables use late_method
 from RattleFunction.Proofs.Blocks use by_test
 from RattleIntegers.Integer use pos
-from RattleLanguage.Bytes use Bytes, read_digits
+from RattleLanguage.Bytes use Bytes, read_digits, read_provenance
 from RattleLanguage.Layout use layout_of, shape_of
 from RattleLanguage.MemoryOp use load
 use RattleLanguage.Operators
@@ -20,32 +20,33 @@ from RattleLanguage.Options use bind, is_some, only_if, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, u32, u64
+    IntTy, Local, Operand, Place, Rvalue, Ty, TypeDefinition, TypeId, u32, u64, u8
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use
-    Concrete, Declarations, Environment, concrete_type, scalar, variants_of
+from RattleLanguage.Types use Concrete, Declarations, Environment, scalar, variants_of
 from RattleLanguage.Value use
-    Pointer, Provenance, Value, Values, aggregate, eqb_IntTy, from_bits, from_values, int,
+    Pointer, Provenance, Value, Values, aggregate, bool, eqb_IntTy, from_bits, from_values, int,
     next_value, no_values, ptr, to_values
+from RattlePtx.Abi use bits, bytes_in
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Goal, Places, Register, Sized, Tree, Trees, all_held_in, all_targets_of, computed,
-    gives, held, held_in, integer_of, loads, meant_by, next_tree, no_trees, number, single, struct,
-    targets_of, tree_at, unknown, width_of_concrete, width_of_type
+    Expression, Goal, Loadable, Places, Register, Sized, Tree, Trees, all_held_in, all_targets_of,
+    any_pointer, computed, gives, held_in, integer, integer_of, kept_in, loadable, loads, meant_by,
+    next_tree, no_trees, not_null, number, single, struct, targets_of, tree_at, unknown,
+    width_loaded, width_of_type
 use RattlePtx.Code
-from RattlePtx.Code use both, get_is_small, same_is, same_width
-from RattlePtx.Machine use IsDefined, Window, apply, bits, bytes_in, eqb_Width, get
+from RattlePtx.Code use get_is_small, same_is, same_width
+from RattlePtx.Machine use IsDefined, Window, apply, eqb_Width, get, is_number
 from RattlePtx.Statement use depth
 from RattlePtx.Syntax use
-    Operation, Width, add_u64, and_b32, b32, b64, div_u64, mul_lo_u64, rem_u32, shr_u32, width_of,
-    xor_b32
+    Function, Operation, Width, add_u64, and_b32, b32, b64, div_u64, eq_u64, mul_lo_u64, pred,
+    rem_u32, result_of, shr_u32, width_of, xor_b32
 from RattlePtx.Types use declaring, layouts_so, shapes_so, variants_so
 from RattleTrees.Node use fault, op
 from RattleTrees.Tree use node, pure
 from native.Bits use bit_and-le_left, bit_xor-lt-two-pow
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -53,7 +54,8 @@ from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- How a register holds a scalar. The locals that the checker follows have no others.
 abbrev pub Is : (IsPublic : Provenance → Type 0) → Width → Value → ℕ → Type 0
-Is _ b32 value n = value ≡ int u32 (pos n)
+Is _ pred _ _ = ⊥
+Is _ b32 value n = (value ≡ int u32 (pos n)) ⊎ ((b : Bool) × (value ≡ bool b) × (n ≡ cond b 1 0))
 Is IsPublic b64 value n =
     (value ≡ int u64 (pos n))
     ⊎ ((pointer : Pointer) × (value ≡ ptr pointer)
@@ -76,18 +78,27 @@ mod _ (IsPublic : Provenance → Type 0) {A : Type 0} (stands_for : Width → A 
         Stands first value × AllStand rest values
     AllStand _ _ = ⊥
 
--- Registers that keep their numbers still have the value.
-mod _ (IsPublic : Provenance → Type 0) (before later : Window) where
+-- Registers that keep their numbers still have the value, in a memory where public pointers are still public.
+mod _ (One Other : Provenance → Type 0) (more : (it : Provenance) → One it → Other it)
+    (before later : Window) where
+  still_is : (width : Width) (value : Value) (n : ℕ) → Is One width value n → Is Other width value n
+  still_is pred _ _ never = never
+  still_is b32 _ _ is_value = is_value
+  still_is b64 _ _ (inl same) = inl same
+  still_is b64 _ _ (inr (pointer, same, address, public)) =
+      inr (pointer, same, address, more pointer.provenance public)
+
   mutual
     pub still_has : (place : Tree Register) (value : Value)
         → ((width : Width) (n : ℕ)
             → Checker.has place (width, n) ≡ true
             → get width n later ≡ get width n before)
-        → Stands IsPublic (λ width n. get width n before) place value
-        → Stands IsPublic (λ width n. get width n later) place value
+        → Stands One (λ width n. get width n before) place value
+        → Stands Other (λ width n. get width n later) place value
     still_has unknown _ _ _ = tt
     still_has (single (width, n)) value keeps stands =
-        subst⁻¹ (Is IsPublic width value) (keeps width n (Code.is_same_register width n)) stands
+        subst⁻¹ (Is Other width value) (keeps width n (Code.is_same_register width n))
+          (still_is width value (get width n before) stands)
     still_has (struct _ fields) (aggregate _ _ values) keeps (same, stand) =
         (same, still_have fields values keeps stand)
     still_has (struct _ _) Value.unit _ never = absurd never
@@ -102,8 +113,8 @@ mod _ (IsPublic : Provenance → Type 0) (before later : Window) where
         → ((width : Width) (n : ℕ)
             → Checker.have places (width, n) ≡ true
             → get width n later ≡ get width n before)
-        → AllStand IsPublic (λ width n. get width n before) places values
-        → AllStand IsPublic (λ width n. get width n later) places values
+        → AllStand One (λ width n. get width n before) places values
+        → AllStand Other (λ width n. get width n later) places values
     still_have no_trees no_values _ _ = tt
     still_have (next_tree first rest) (next_value value values) keeps (here, there) =
         (still_has first value (λ width n is_its. keeps width n (rw is_its refl)) here,
@@ -121,17 +132,26 @@ and_is_small : (m n : ℕ) → m < 2 ^ 32 → Nat.bit_and m n < 2 ^ 32
 and_is_small m n small = omega (small, bit_and-le_left m n)
 
 abbrev pub type_of : Width → Syntax.IntTy
+type_of pred = u8
 type_of b32 = u32
 type_of b64 = u64
 
+-- The value that an operation's number stands for.
+abbrev pub given_by : Operation → ℕ → Value
+given_by eq_u64 n = bool (eqb n 1)
+given_by o n = int (type_of (width_of o)) (pos n)
+
 -- Each instruction gives what MIR's operation does, or MIR's is undefined.
+abbrev Operates : Operation → (m n : ℕ) → Type 0
+Operates o m n =
+    let found = Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n) in
+    (found ≡ none)
+    ⊎ ((found ≡ some (given_by o (apply o m n % 2 ^ bits (result_of o)))) × IsDefined o n)
+
 pub operates : (o : Operation) (m n : ℕ)
     → m < 2 ^ bits (width_of o)
     → n < 2 ^ bits (width_of o)
-    → (Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n) ≡ none)
-      ⊎ ((Operators.int_binary (meant_by o).0 (type_of (width_of o)) (pos m) (pos n)
-            ≡ some (int (type_of (width_of o)) (pos (apply o m n % 2 ^ bits (width_of o)))))
-          × IsDefined o n)
+    → Operates o m n
 operates add_u64 m n one two = grind_qf
 operates mul_lo_u64 m n one two = grind_qf
 operates div_u64 m n one two = grind_qf
@@ -139,6 +159,24 @@ operates rem_u32 m n one two = grind_qf
 operates shr_u32 m n one two = grind_qf
 operates and_b32 m n one two = grind_qf only (and_is_small m n one, one, two)
 operates xor_b32 m n one two = grind_qf only (bit_xor-lt-two-pow 32 m n one two, one, two)
+operates eq_u64 m n one two =
+    by_test (eqb m n) (λ same. inr (grind_qf only same, tt))
+      λ differs. inr (grind_qf only differs, tt)
+
+-- The register that keeps it holds that value.
+is_kept : {IsPublic : Provenance → Type 0} (o : Operation) (m n : ℕ)
+    → let given = apply o m n % 2 ^ bits (result_of o) in
+      Is IsPublic (kept_in o) (given_by o given) given
+is_kept add_u64 _ _ = inl refl
+is_kept mul_lo_u64 _ _ = inl refl
+is_kept div_u64 _ _ = inl refl
+is_kept rem_u32 _ _ = inl refl
+is_kept shr_u32 _ _ = inl refl
+is_kept and_b32 _ _ = inl refl
+is_kept xor_b32 _ _ = inl refl
+is_kept eq_u64 m n =
+    by_test (eqb m n) (λ same. rw same (inr (true, refl, refl)))
+      λ differs. rw differs (inr (false, refl, refl))
 
 is_like_operand : (o : Operation)
     → let ty = type_of (width_of o) in (Operators.is_shift (meant_by o).0 || eqb_IntTy ty ty) ≡ true
@@ -149,6 +187,7 @@ is_like_operand rem_u32 = refl
 is_like_operand shr_u32 = refl
 is_like_operand and_b32 = refl
 is_like_operand xor_b32 = refl
+is_like_operand eq_u64 = refl
 
 is_strict : (o : Operation) → Operators.binary_mode (meant_by o).0 ≡ Syntax.strict
 is_strict add_u64 = refl
@@ -158,6 +197,7 @@ is_strict rem_u32 = refl
 is_strict shr_u32 = refl
 is_strict and_b32 = refl
 is_strict xor_b32 = refl
+is_strict eq_u64 = refl
 
 has_operand_type : (o : Operation) → (meant_by o).1 ≡ type_of (width_of o)
 has_operand_type add_u64 = refl
@@ -167,6 +207,7 @@ has_operand_type rem_u32 = refl
 has_operand_type shr_u32 = refl
 has_operand_type and_b32 = refl
 has_operand_type xor_b32 = refl
+has_operand_type eq_u64 = refl
 
 nothing : {A B : Type 0} (first : Option A) → bind {B = B} first (λ _. none) ≡ none
 nothing (some _) = refl
@@ -174,9 +215,9 @@ nothing none = refl
 
 -- ## Expressions
 
-mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window) where
+mod _ (IsPublic : Provenance → Type 0) (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   abbrev pub stands_for : Width → Expression → ℕ
-  stands_for _ = Code.evaluate bytes window
+  stands_for _ = Code.evaluate code bytes window
 
   abbrev pub in_register : (now : Window) → Width → ℕ → ℕ
   in_register now width n = get width n now
@@ -197,7 +238,7 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
     abbrev mutual
       pub AreAllowed : Tree Sized → Type 0
       AreAllowed unknown = Unit
-      AreAllowed (single (_, it)) = Code.Allowed bytes window readable it
+      AreAllowed (single (_, it)) = Code.Allowed code bytes window readable it
       AreAllowed (struct _ fields) = AllAllowed fields
 
       pub AllAllowed : Trees Sized → Type 0
@@ -207,7 +248,8 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
     mutual
       pub total_so : (tree : Tree Sized) → AreTotal tree → AreAllowed tree
       total_so unknown _ = tt
-      total_so (single (_, it)) (_, total) = Code.total_is_allowed bytes window readable it total
+      total_so (single (_, it)) (_, total) =
+          Code.total_is_allowed code bytes window readable it total
       total_so (struct _ fields) total = all_total_so fields total
 
       all_total_so : (trees : Trees Sized) → AllTotal trees → AllAllowed trees
@@ -216,9 +258,9 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
           (total_so first here, all_total_so rest there)
 
     joins : (first rest : List (Register × Expression))
-        → Code.AreAllowed bytes window readable first
-        → Code.AreAllowed bytes window readable rest
-        → Code.AreAllowed bytes window readable (first ++ rest)
+        → Code.AreAllowed code bytes window readable first
+        → Code.AreAllowed code bytes window readable rest
+        → Code.AreAllowed code bytes window readable (first ++ rest)
     joins [] _ _ rest = rest
     joins (_ ∷ others) rest (here, there) after = (here, joins others rest there after)
 
@@ -227,11 +269,11 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
           (place : Tree Register) (tree : Tree Sized) (targets : List (Register × Expression))
           → targets_of place tree ≡ some targets
           → AreAllowed tree
-          → Code.AreAllowed bytes window readable targets
+          → Code.AreAllowed code bytes window readable targets
       targets_allowed unknown _ targets same _ =
-          subst (Code.AreAllowed bytes window readable) (some-injective [] targets same) tt
+          subst (Code.AreAllowed code bytes window readable) (some-injective [] targets same) tt
       targets_allowed (single (width, n)) (single (own, it)) targets same allowed =
-          subst (Code.AreAllowed bytes window readable)
+          subst (Code.AreAllowed code bytes window readable)
             (only_if_found (eqb_Width width own) [ ((width, n), it) ] same).1 (allowed, tt)
       targets_allowed (struct variant fields) (struct own values) targets same allowed =
           let (found, is_found, are_targets) =
@@ -248,14 +290,14 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
           (places : Trees Register) (trees : Trees Sized) (targets : List (Register × Expression))
           → all_targets_of places trees ≡ some targets
           → AllAllowed trees
-          → Code.AreAllowed bytes window readable targets
+          → Code.AreAllowed code bytes window readable targets
       all_targets_allowed no_trees no_trees targets same _ =
-          subst (Code.AreAllowed bytes window readable) (some-injective [] targets same) tt
+          subst (Code.AreAllowed code bytes window readable) (some-injective [] targets same) tt
       all_targets_allowed (next_tree first rest) (next_tree value values) targets same (a, b) =
           let (here, is_here, more) = bind_found (targets_of first value) _ same in
           let (there, is_there, joined) =
             bind_found (all_targets_of rest values) (λ there. some (here ++ there)) more in
-          subst (Code.AreAllowed bytes window readable)
+          subst (Code.AreAllowed code bytes window readable)
             (some-injective (here ++ there) targets joined)
             (joins here there (targets_allowed first value here is_here a)
               (all_targets_allowed rest values there is_there b))
@@ -265,8 +307,8 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
           absurd (none-ne-some targets never)
 
   splits : (now : Window) (first rest : List (Register × Expression))
-      → Code.AreReached bytes window (first ++ rest) now
-      → Code.AreReached bytes window first now × Code.AreReached bytes window rest now
+      → Code.AreReached code bytes window (first ++ rest) now
+      → Code.AreReached code bytes window first now × Code.AreReached code bytes window rest now
   splits now [] rest reached = (tt, reached)
   splits now (_ ∷ others) rest (here, there) =
       let (mine, after) = splits now others rest there in ((here, mine), after)
@@ -277,13 +319,13 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
         (now : Window) (place : Tree Register) (tree : Tree Sized) (value : Value)
         (targets : List (Register × Expression))
         → targets_of place tree ≡ some targets
-        → Code.AreReached bytes window targets now
+        → Code.AreReached code bytes window targets now
         → Stands IsPublic stands_for tree value
         → Stands IsPublic (in_register now) place value
     has_value _ unknown _ _ _ _ _ _ = tt
     has_value now (single (width, n)) (single (own, it)) value targets same reached stands =
         let (alike, is_it) = only_if_found (eqb_Width width own) [ ((width, n), it) ] same in
-        let (holds, _) = subst⁻¹ (λ all. Code.AreReached bytes window all now) is_it reached in
+        let (holds, _) = subst⁻¹ (λ all. Code.AreReached code bytes window all now) is_it reached in
         subst⁻¹ (Is IsPublic width value) holds (
           subst⁻¹ (λ any_width. Is IsPublic any_width value (stands_for own it))
             (same_width width own alike) stands)
@@ -311,7 +353,7 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
         (now : Window) (places : Trees Register) (trees : Trees Sized) (values : Values)
         (targets : List (Register × Expression))
         → all_targets_of places trees ≡ some targets
-        → Code.AreReached bytes window targets now
+        → Code.AreReached code bytes window targets now
         → AllStand IsPublic stands_for trees values
         → AllStand IsPublic (in_register now) places values
     have_values _ no_trees no_trees no_values _ _ _ _ = tt
@@ -321,7 +363,7 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
         let (there, is_there, joined) =
           bind_found (all_targets_of places trees) (λ there. some (here ++ there)) more in
         let (mine, after) = splits now here there (
-          subst⁻¹ (λ all. Code.AreReached bytes window all now)
+          subst⁻¹ (λ all. Code.AreReached code bytes window all now)
             (some-injective (here ++ there) targets joined) reached) in
         (has_value now place tree value here is_here mine first,
           have_values now places trees values there is_there after rest)
@@ -387,11 +429,39 @@ mod _ (IsPublic : Provenance → Type 0) (bytes : ℕ → ℕ) (window : Window)
 abbrev pub int_type : Width → Concrete
 int_type width = scalar (Ty.int (type_of width))
 
-sized_concrete :
-    (type : Concrete) (width : Width) → width_of_concrete type ≡ some width → type ≡ int_type width
-sized_concrete (scalar (Ty.int u32)) width same = ap int_type (some-injective b32 width same)
-sized_concrete (scalar (Ty.int u64)) width same = ap int_type (some-injective b64 width same)
-sized_concrete _ width never = absurd (none-ne-some width never)
+-- The type of what is loaded.
+abbrev pub type_loaded : Loadable → Concrete
+type_loaded (integer width) = int_type width
+type_loaded any_pointer = scalar Ty.raw_pointer
+type_loaded not_null = scalar Ty.non_null
+
+is_loadable : (type : Concrete) (what : Loadable)
+    → loadable type ≡ some what
+    → (type ≡ type_loaded what) × (is_number (width_loaded what) ≡ true)
+is_loadable (scalar (Ty.int u32)) what same =
+    (ap type_loaded (some-injective (integer b32) what same),
+      ap (λ it. is_number (width_loaded it)) (sym (some-injective (integer b32) what same)))
+is_loadable (scalar (Ty.int u64)) what same =
+    (ap type_loaded (some-injective (integer b64) what same),
+      ap (λ it. is_number (width_loaded it)) (sym (some-injective (integer b64) what same)))
+is_loadable (scalar Ty.raw_pointer) what same =
+    (ap type_loaded (some-injective any_pointer what same),
+      ap (λ it. is_number (width_loaded it)) (sym (some-injective any_pointer what same)))
+is_loadable (scalar Ty.non_null) what same = (ap type_loaded (some-injective not_null what same),
+    ap (λ it. is_number (width_loaded it)) (sym (some-injective not_null what same)))
+is_loadable _ what never = absurd (none-ne-some what never)
+
+-- The least address that a pointer's type allows.
+abbrev pub pointer_loaded : (lowest : ℕ) → Bytes → Option Value
+pointer_loaded lowest loaded = bind (read_digits 8 loaded) λ n.
+    only_if (leb lowest n) (ptr (record { address = n; provenance = read_provenance 8 loaded }))
+
+abbrev pub loaded_value : Loadable → Bytes → Option Value
+loaded_value (integer width) loaded =
+    bind (read_digits (bytes_in width) loaded)
+      λ n. some (int (type_of width) (from_bits (type_of width) n))
+loaded_value any_pointer loaded = pointer_loaded 0 loaded
+loaded_value not_null loaded = pointer_loaded 1 loaded
 
 mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
@@ -405,6 +475,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   typed : (width : Width) (n : ℕ)
       → n < 2 ^ bits width
       → has_type context (int (type_of width) (pos n)) (Ty.int (type_of width)) ≡ true
+  typed pred n small = grind_qf only small
   typed b32 n small = grind_qf only small
   typed b64 n small = grind_qf only small
 
@@ -415,20 +486,20 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       → locals local ≡ some value
       → Stands IsPublic (λ width n. get width n window) (get_or places local unknown) value
 
-  mod _ (places : Places) (locals : Locals) (bytes : ℕ → ℕ) (window : Window)
+  mod _ (places : Places) (locals : Locals) (code : Function) (bytes : ℕ → ℕ) (window : Window)
       (holding : Holds places locals window) where
     abbrev number_of : Expression → ℕ
-    number_of = Code.evaluate bytes window
+    number_of = Code.evaluate code bytes window
 
     abbrev StandsFor : Tree Sized → Value → Type 0
-    StandsFor = Stands IsPublic (stands_for IsPublic bytes window)
+    StandsFor = Stands IsPublic (stands_for IsPublic code bytes window)
 
     abbrev pub Gives : Option Value → Tree Sized → Type 0
     Gives found tree =
         (found ≡ none)
         ⊎ ((value : Value) × (found ≡ some value)
             × StandsFor tree value
-            × AreTotal IsPublic bytes window tree)
+            × AreTotal IsPublic code bytes window tree)
 
     abbrev pub GivesScalar : Option Value → Width → Expression → Type 0
     GivesScalar found width it = Gives found (single (width, it))
@@ -439,8 +510,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     copies _ none _ = inl refl
     copies local (some value) is_found =
         let place = get_or places local unknown in
-        inr (value, refl, was_held IsPublic bytes window place value (holding local value is_found),
-          held_is_total IsPublic bytes window place)
+        inr (value, refl,
+          was_held IsPublic code bytes window place value (holding local value is_found),
+          held_is_total IsPublic code bytes window place)
 
     gives_something : (found : Option Value) → Gives found unknown
     gives_something none = inl refl
@@ -464,7 +536,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     constant_so (Ty.int u32) n =
         by_test (ltb n (2 ^ 32))
           (λ small.
-            rw small (inr (int u32 (pos n), grind_qf only small, refl, (grind only small, refl))))
+            rw small
+              (inr (int u32 (pos n), grind_qf only small, inl refl, (grind only small, refl))))
           λ large. rw large (gives_something _)
     constant_so (Ty.int u64) n = long_so n
     constant_so Ty.usize n = long_so n
@@ -495,14 +568,15 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             ∙ ap₂ (λ (a : Width) b. single (a, b)) (same_width own width alike) is_it)
           (read_so source)
 
-    all_read : (sources : List Operand)
+    pub all_read : (sources : List Operand)
         → (traverse (read context locals) sources ≡ none)
           ⊎ ((values : List Value) × (traverse (read context locals) sources ≡ some values)
               × AllStand IsPublic
-                  (stands_for IsPublic bytes window)
+                  (stands_for IsPublic code bytes window)
                   (Checker.read_all types environment places sources)
                   (to_values values)
-              × AllTotal IsPublic bytes window (Checker.read_all types environment places sources))
+              × AllTotal IsPublic code bytes window
+                  (Checker.read_all types environment places sources))
     all_read [] = inr ([], refl, tt, tt)
     all_read (first ∷ rest) = joined (read_so first) (all_read rest)
       where
@@ -511,18 +585,19 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             → (traverse (read context locals) rest ≡ none)
               ⊎ ((values : List Value) × (traverse (read context locals) rest ≡ some values)
                   × AllStand IsPublic
-                      (stands_for IsPublic bytes window)
+                      (stands_for IsPublic code bytes window)
                       (Checker.read_all types environment places rest)
                       (to_values values)
-                  × AllTotal IsPublic bytes window (Checker.read_all types environment places rest))
+                  × AllTotal IsPublic code bytes window
+                      (Checker.read_all types environment places rest))
             → (traverse (read context locals) (first ∷ rest) ≡ none)
               ⊎ ((values : List Value) × (traverse (read context locals) (first ∷ rest)
                     ≡ some values)
                   × AllStand IsPublic
-                      (stands_for IsPublic bytes window)
+                      (stands_for IsPublic code bytes window)
                       (Checker.read_all types environment places (first ∷ rest))
                       (to_values values)
-                  × AllTotal IsPublic bytes window
+                  × AllTotal IsPublic code bytes window
                       (Checker.read_all types environment places (first ∷ rest)))
         joined (inl nothing_there) _ = inl (rw nothing_there refl)
         joined (inr (_, is_read, _, _)) (inl nothing_there) = inl (rw (is_read, nothing_there) refl)
@@ -536,7 +611,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (run ≡ node fault)
         ⊎ ((result : Value) × (run ≡ pure result)
             × StandsFor tree result
-            × AreAllowed IsPublic bytes window readable tree)
+            × AreAllowed IsPublic code bytes window readable tree)
 
     moves : (readable : ℕ → Bool) (source : Operand)
         → Outcome readable (Syntax.operand source) (Checker.read types environment places source)
@@ -546,8 +621,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             → Gives (read context locals source) tree
             → Outcome readable (Syntax.operand source) tree
         moved (inl nothing_there) = inl (rw nothing_there refl)
-        moved {tree} (inr (value, is_read, stands, total)) =
-            inr (value, rw is_read refl, stands, total_so IsPublic bytes window readable tree total)
+        moved {tree} (inr (value, is_read, stands, total)) = inr (value, rw is_read refl, stands,
+            total_so IsPublic code bytes window readable tree total)
 
     constructs : (readable : ℕ → Bool) (type : Ty) (variant : ℕ) (sources : List Operand)
         → Outcome readable
@@ -560,10 +635,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             → (traverse (read context locals) sources ≡ none)
               ⊎ ((values : List Value) × (traverse (read context locals) sources ≡ some values)
                   × AllStand IsPublic
-                      (stands_for IsPublic bytes window)
+                      (stands_for IsPublic code bytes window)
                       (Checker.read_all types environment places sources)
                       (to_values values)
-                  × AllTotal IsPublic bytes window
+                  × AllTotal IsPublic code bytes window
                       (Checker.read_all types environment places sources))
             → Outcome readable
                 (Syntax.construct type variant sources)
@@ -573,7 +648,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         built (some own) is_own (inr (values, are_read, stand, total)) =
             inr (aggregate own variant (to_values values), rw (is_own, are_read) refl,
               (refl, stand),
-              all_total_so IsPublic bytes window readable
+              all_total_so IsPublic code bytes window readable
                 (Checker.read_all types environment places sources) total)
 
     extracts : (readable : ℕ → Bool) (source : Operand) (variant index : ℕ) (tree it : Tree Sized)
@@ -586,9 +661,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         by_test (eqb own variant)
           (λ alike.
             let (value, is_there, stands, is_total) =
-              item IsPublic bytes window fields values index it (rw alike at same) stand total in
+              item IsPublic code bytes window fields values index it (rw alike at same) stand
+                total in
             inr (value, rw (is_read, is_own, alike, is_there) refl, stands,
-              total_so IsPublic bytes window readable it is_total))
+              total_so IsPublic code bytes window readable it is_total))
           λ differs. absurd (none-ne-some it (rw differs at same))
     extracts _ _ _ _ (struct _ _) _ _ (inr (Value.unit, _, never, _)) = absurd never
     extracts _ _ _ _ (struct _ _) _ _ (inr (Value.bool _, _, never, _)) = absurd never
@@ -600,44 +676,54 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     extracts _ _ _ _ unknown it never _ = absurd (none-ne-some it never)
     extracts _ _ _ _ (single _) it never _ = absurd (none-ne-some it never)
 
-    -- Both operands have values. If one is a pointer, MIR's operation is undefined.
-    computes :
-        (width : Width) (operator : Syntax.BinaryOp) (left right : Value) (m n result : ℕ)
-        (Fine : Type 0)
-        → let ty = type_of width in
+    -- A register holds an integer of its width, or something that no integer operation takes.
+    abbrev IsOther : Width → Value → Type 0
+    IsOther width value =
+        (has_type context value (Ty.int (type_of width)) ≡ false)
+        × ((operator : Syntax.BinaryOp) (n : ℕ)
+            → Operators.binary_value operator (int (type_of width) (pos n)) value ≡ none)
+
+    integer_or_other : (width : Width) (value : Value) (n : ℕ)
+        → Is IsPublic width value n
+        → (value ≡ int (type_of width) (pos n)) ⊎ IsOther width value
+    integer_or_other pred _ _ never = absurd never
+    integer_or_other b32 _ _ (inl same) = inl same
+    integer_or_other b32 _ _ (inr (b, same, _)) = inr (rw same refl, λ _ _. rw same refl)
+    integer_or_other b64 _ _ (inl same) = inl same
+    integer_or_other b64 _ _ (inr (pointer, same, _, _)) = inr (rw same refl, λ _ _. rw same refl)
+
+    -- Both operands have values. If one isn't an integer of the operation's type, MIR's operation is undefined.
+    computes : (o : Operation) (left right : Value) (m n : ℕ)
+        → (left ≡ int (type_of (width_of o)) (pos m)) ⊎ IsOther (width_of o) left
+        → (right ≡ int (type_of (width_of o)) (pos n)) ⊎ IsOther (width_of o) right
+        → m < 2 ^ bits (width_of o)
+        → Operates o m n
+        → let ty = type_of (width_of o) in
           let run = run_action (
             bind
               (only_if (has_type context left (Ty.int ty)) left)
-              λ a. bind (Operators.binary_value operator a right) (gives_in Syntax.strict)) in
-          (Operators.is_shift operator || eqb_IntTy ty ty) ≡ true
-          → Is IsPublic width left m
-          → Is IsPublic width right n
-          → m < 2 ^ bits width
-          → (Operators.int_binary operator ty (pos m) (pos n) ≡ none)
-            ⊎ ((Operators.int_binary operator ty (pos m) (pos n) ≡ some (int ty (pos result)))
-                × Fine)
-          → (run ≡ node fault)
-            ⊎ ((value : Value) × (run ≡ pure value) × Is IsPublic width value result × Fine)
-    computes b32 _ _ _ m _ _ _ alike is_left is_right small (inl undefined) =
-        inl (rw (is_left, is_right, typed b32 m small, alike, undefined) refl)
-    computes b32 _ _ _ m _ result _ alike is_left is_right small (inr (same, fine)) =
-        inr (int u32 (pos result), rw (is_left, is_right, typed b32 m small, alike, same) refl,
-          refl, fine)
-    computes b64 _ _ _ m _ _ _ alike (inl is_left) (inl is_right) small (inl undefined) =
-        inl (rw (is_left, is_right, typed b64 m small, alike, undefined) refl)
-    computes b64 _ _ _ m _ result _ alike (inl is_left) (inl is_right) small (inr (same, fine)) =
-        inr (int u64 (pos result), rw (is_left, is_right, typed b64 m small, alike, same) refl,
-          inl refl, fine)
-    computes b64 _ _ _ m _ _ _ _ (inl is_left) (inr (_, is_right, _, _)) small _ =
-        inl (rw (is_left, is_right, typed b64 m small) refl)
-    computes b64 _ _ _ _ _ _ _ _ (inr (_, is_left, _, _)) _ _ _ = inl (rw is_left refl)
+              λ a. bind (Operators.binary_value (meant_by o).0 a right) (gives_in Syntax.strict)) in
+          (run ≡ node fault)
+          ⊎ ((value : Value) × (run ≡ pure value)
+              × Is IsPublic (kept_in o) value (apply o m n % 2 ^ bits (result_of o))
+              × IsDefined o n)
+    computes o _ _ _ _ (inr (not_typed, _)) _ _ _ = inl (rw not_typed refl)
+    computes o _ _ m _ (inl same_left) (inr (_, no_value)) small _ =
+        inl (rw (same_left, typed (width_of o) m small, no_value (meant_by o).0 m) refl)
+    computes o _ _ m _ (inl same_left) (inl same_right) small (inl undefined) =
+        inl (
+          rw (same_left, same_right, typed (width_of o) m small, is_like_operand o, undefined) refl)
+    computes o _ _ m n (inl same_left) (inl same_right) small (inr (same, fine)) =
+        inr (given_by o (apply o m n % 2 ^ bits (result_of o)),
+          rw (same_left, same_right, typed (width_of o) m small, is_like_operand o, same) refl,
+          is_kept o m n, fine)
 
     binary_so : (readable : ℕ → Bool) (o : Operation) (left right : Operand) (a b : Expression)
         → GivesScalar (read context locals left) (width_of o) a
         → GivesScalar (read context locals right) (width_of o) b
         → Outcome readable
             (Syntax.binary (meant_by o).0 (Ty.int (meant_by o).1) left right)
-            (single (width_of o, computed o a b))
+            (single (kept_in o, computed o a b))
     binary_so readable o left right a b (inl no_left) _ = inl (rw no_left refl)
     binary_so readable o left right a b (inr one) (inl no_right) = inl (
         rw no_right (ap run_action (nothing (read_as context locals (Ty.int (meant_by o).1) left))))
@@ -646,8 +732,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         let m = number_of a in
         let n = number_of b in
         rw (is_one, is_two, has_operand_type o, is_strict o)
-          (computes (width_of o) (meant_by o).0 one two m n (apply o m n % 2 ^ bits (width_of o))
-            (IsDefined o n) (is_like_operand o) holds_one holds_two small_one
+          (computes o one two m n (integer_or_other (width_of o) one m holds_one)
+            (integer_or_other (width_of o) two n holds_two) small_one
             (operates o m n small_one small_two))
 
     -- ## Loads
@@ -663,7 +749,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             → (with_place context locals place next ≡ none)
               ⊎ ((pointer : Pointer) × (with_place context locals place next ≡ next pointer type)
                   × (pointer.address ≡ number_of address + offset)
-                  × IsPublic pointer.provenance))
+                  × IsPublic pointer.provenance
+                  × (number_of address < 2 ^ 64)))
 
     field_so : (type own : Concrete) (variant index more : ℕ)
         → Checker.field_at types environment type variant index ≡ some (more, own)
@@ -709,12 +796,14 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
               ⊎ ((pointer : Pointer) × (with_place context locals (Syntax.deref source type) next
                     ≡ next pointer actual)
                   × (pointer.address ≡ number_of found + 0)
-                  × IsPublic pointer.provenance)
+                  × IsPublic pointer.provenance
+                  × (number_of found < 2 ^ 64))
         at_start next (inl nothing_there) _ = inl (rw nothing_there refl)
         at_start next (inr (_, is_read, inl is_number, _)) _ = inl (rw (is_read, is_number) refl)
-        at_start next (inr (_, is_read, inr (pointer, is_pointer, same_address, public), _))
+        at_start next
+              (inr (_, is_read, inr (pointer, is_pointer, same_address, public), (small, _)))
               is_type =
-            inr (pointer, rw (is_read, is_pointer, is_type) refl, omega same_address, public)
+            inr (pointer, rw (is_read, is_pointer, is_type) refl, omega same_address, public, small)
     locates (Syntax.field_of place variant index) address offset own same =
         let ((found, before, type), is_place, one) =
           bind_found (Checker.locate types environment places place) _ same in
@@ -736,9 +825,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         further_in {before} {more} {type} {actual} (same_align, at_place) is_field = (same_align,
             λ next. elim (at_place (with_field context locals variant index next)) [
               | inl nothing_there ↦ inl nothing_there
-              | inr (pointer, goes, same_address, public) ↦ inr (offset_by pointer more,
+              | inr (pointer, goes, same_address, public, small) ↦ inr (offset_by pointer more,
                   goes ∙ field_so type actual variant index more is_field next pointer,
-                  omega same_address, public)
+                  omega same_address, public, small)
             ])
     locates (Syntax.element_of _ _) address offset own never =
         absurd (none-ne-some (address, offset, own) never)
@@ -747,44 +836,48 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     locates (Syntax.unaligned _) address offset own never =
         absurd (none-ne-some (address, offset, own) never)
 
-    abbrev loaded_value : Width → Bytes → Option Value
-    loaded_value width loaded =
-        bind (read_digits (bytes_in width) loaded)
-          λ n. some (int (type_of width) (from_bits (type_of width) n))
-
     -- What an assignment does, if it loads.
-    abbrev pub Loads : Rvalue → Width → (address : Expression) (offset : ℕ) → Type 0
-    Loads value width address offset =
+    abbrev pub Loads : Rvalue → Loadable → (address : Expression) (offset : ℕ) → Type 0
+    Loads value what address offset =
         let run = run_rvalue x86_64 value (evaluate context locals value) in
+        let size = bytes_in (width_loaded what) in
         (run ≡ node fault)
         ⊎ ((pointer : Pointer) × (run ≡ node (
-                op (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
-                  λ loaded. or_fault (loaded_value width loaded)))
+                op (inl (on_memory (load pointer size size)))
+                  λ loaded. or_fault (loaded_value what loaded)))
             × (pointer.address ≡ number_of address + offset)
-            × IsPublic pointer.provenance)
+            × IsPublic pointer.provenance
+            × (is_number (width_loaded what) ≡ true))
 
-    loads_scalar : (width : Width) (pointer : Pointer) (align : ℕ → ℕ)
+    loads_scalar : (what : Loadable) (pointer : Pointer) (align : ℕ → ℕ)
+        → is_number (width_loaded what) ≡ true
         → ((n : ℕ) → align n ≡ n)
         → run_action (
-            with_layout context (int_type width) λ layout.
+            with_layout context (type_loaded what) λ layout.
               performs (on_memory (load pointer layout.size (align layout.align))) layout.decode)
           ≡ node (
               op
-                (inl (on_memory (load pointer (bytes_in width) (bytes_in width))))
-                λ loaded. or_fault (loaded_value width loaded))
-    loads_scalar b32 _ align same = rw (same 4) refl
-    loads_scalar b64 _ align same = rw (same 8) refl
+                (inl (on_memory
+                    (load pointer (bytes_in (width_loaded what)) (bytes_in (width_loaded what)))))
+                λ loaded. or_fault (loaded_value what loaded))
+    loads_scalar (integer pred) _ _ never _ = absurd (false≢true never)
+    loads_scalar (integer b32) _ align _ same = rw (same 4) refl
+    loads_scalar (integer b64) _ align _ same = rw (same 8) refl
+    loads_scalar any_pointer _ align _ same = rw (same 8) refl
+    loads_scalar not_null _ align _ same = rw (same 8) refl
 
-    loads_so : (place : Place) (width : Width) (address : Expression) (offset : ℕ) (type : Concrete)
-        → width_of_concrete type ≡ some width
+    loads_so :
+        (place : Place) (what : Loadable) (address : Expression) (offset : ℕ) (type : Concrete)
+        → loadable type ≡ some what
         → IsAt place address offset type
-        → Loads (Syntax.load place) width address offset
-    loads_so place width address offset type is_scalar (same_align, at_place) =
+        → Loads (Syntax.load place) what address offset
+    loads_so place what address offset type is_scalar (same_align, at_place) =
+        let (is_type, a_number) = is_loadable type what is_scalar in
         elim (at_place λ pointer own. with_layout context own λ layout.
           performs (on_memory (load pointer layout.size (needed_align place layout.align)))
             layout.decode) [
               | inl nothing_there ↦ inl (rw nothing_there refl)
-              | inr (pointer, goes, same_address, public) ↦ inr (pointer,
+              | inr (pointer, goes, same_address, public, _) ↦ inr (pointer,
                   ap run_action goes
                     ∙ ap
                         (λ own. run_action (
@@ -793,16 +886,29 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                               (on_memory
                                 (load pointer layout.size (needed_align place layout.align)))
                               layout.decode))
-                        (sized_concrete type width is_scalar)
-                    ∙ loads_scalar width pointer (needed_align place) same_align,
-                  same_address, public)
+                        is_type
+                    ∙ loads_scalar what pointer (needed_align place) a_number same_align,
+                  same_address, public, a_number)
             ]
+
+    -- The address of all of what a pointer points to.
+    addresses : (readable : ℕ → Bool) (place : Place) (address : Expression) (type : Concrete)
+        → IsAt place address 0 type
+        → Outcome readable
+            (Syntax.address_of place)
+            (single (b64, computed add_u64 address (number 0)))
+    addresses readable place address type (_, at_place) =
+        elim (at_place λ pointer _. RattleDenotation.Context.gives (ptr pointer)) [
+          | inl nothing_there ↦ inl (rw nothing_there refl)
+          | inr (pointer, goes, same_address, public, small) ↦ inr (ptr pointer, ap run_action goes,
+              inr (pointer, refl, omega (same_address, small), public), tt)
+        ]
 
     -- ## Any assignment
 
     abbrev pub Does : (readable : ℕ → Bool) → Rvalue → Goal → Type 0
     Does readable value (gives tree) = Outcome readable value tree
-    Does _ value (loads width address offset) = Loads value width address offset
+    Does _ value (loads what address offset) = Loads value what address offset
 
     abbrev Plain : Rvalue → Type 0
     Plain value = (to : Local) → is_some (late_method (Syntax.assign to value)) ≡ false
@@ -875,10 +981,12 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → GivesScalar (read context locals source) b32 it
         → Outcome readable (Syntax.cast (Ty.int u32) (Ty.int u64) source) (single (b64, it))
     widens _ _ _ (inl nothing_there) = inl (rw nothing_there refl)
-    widens readable source it (inr (_, is_read, is_number, (small, total))) =
+    widens readable source it (inr (_, is_read, inr (_, is_bool, _), _)) =
+        inl (rw (is_read, is_bool) refl)
+    widens readable source it (inr (_, is_read, inl is_number, (small, total))) =
         let n = number_of it in
         inr (int u64 (pos n), rw (is_read, is_number, typed b32 n small) (grind_qf only small),
-          inl refl, Code.total_is_allowed bytes window readable it total)
+          inl refl, Code.total_is_allowed code bytes window readable it total)
 
     stays : (readable : ℕ → Bool) (source : Operand) (it : Expression)
         → GivesScalar (read context locals source) b64 it
@@ -887,7 +995,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     stays readable source it (inr (_, is_read, inl is_number, (small, total))) =
         let n = number_of it in
         inr (int u64 (pos n), rw (is_read, is_number, typed b64 n small) (grind_qf only small),
-          inl refl, Code.total_is_allowed bytes window readable it total)
+          inl refl, Code.total_is_allowed code bytes window readable it total)
     stays _ _ _ (inr (_, is_read, inr (_, is_pointer, _, _), _)) =
         inl (rw (is_read, is_pointer) refl)
 
@@ -948,8 +1056,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           bind_found (Checker.read_scalar types environment places (width_of o) left) _ two in
         let (b, is_right, is_goal) =
           bind_found (Checker.read_scalar types environment places (width_of o) right)
-            (λ (it : Expression). some (gives (single (width_of o, computed o a it)))) three in
-        let tree = single (width_of o, computed o a b) in
+            (λ (it : Expression). some (gives (single (kept_in o, computed o a it)))) three in
+        let tree = single (kept_in o, computed o a b) in
         (λ _. refl,
           subst (Does readable (Syntax.binary operator type left right))
             (some-injective (gives tree) goal is_goal)
@@ -963,11 +1071,22 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     goal_so readable (Syntax.load place) goal same =
         let ((address, offset, type), is_place, one) =
           bind_found (Checker.locate types environment places place) _ same in
-        let (width, is_scalar, is_goal) =
-          bind_found (width_of_concrete type) (λ own. some (loads own address offset)) one in
+        let (what, is_scalar, is_goal) =
+          bind_found (loadable type) (λ own. some (loads own address offset)) one in
         (λ _. refl,
           subst (Does readable (Syntax.load place))
-            (some-injective (loads width address offset) goal is_goal)
-            (loads_so place width address offset type is_scalar
+            (some-injective (loads what address offset) goal is_goal)
+            (loads_so place what address offset type is_scalar
               (locates place address offset type is_place)))
+    goal_so readable (Syntax.address_of place) goal same =
+        let ((address, offset, type), is_place, rest) =
+          bind_found (Checker.locate types environment places place) _ same in
+        let (is_whole, is_goal) =
+          only_if_found (eqb offset 0) (gives (single (b64, computed add_u64 address (number 0))))
+            rest in
+        (λ _. refl,
+          subst (Does readable (Syntax.address_of place)) is_goal (
+            addresses readable place address type (
+              subst (λ at. IsAt place address at type) (grind only is_whole)
+                (locates place address offset type is_place))))
     goal_so _ _ goal never = absurd (none-ne-some goal never)

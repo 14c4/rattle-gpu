@@ -162,9 +162,18 @@ pub struct Compiler<'p> {
     statics: HashMap<ItemId, String>,
     static_text: Vec<String>,
     unsupported: Vec<String>,
-    /// The registers of each of the kernel's own locals, for its proof.
-    places: Vec<proof::Place>,
+    /// The registers of each function's locals, for a proof.
+    places: Vec<Vec<proof::Place>>,
     pub f: Func,
+}
+
+/// An item's id as upstream's proofs number it.
+fn number_of(id: ItemId) -> u64 {
+    let mut number: u64 = 0;
+    for byte in encoding::to_bytes(&id).iter().rev() {
+        number = number << 8 | *byte as u64;
+    }
+    number
 }
 
 pub fn scalar_of(ty: Ty) -> Option<Scalar> {
@@ -526,13 +535,88 @@ impl<'p> Compiler<'p> {
         }
     }
 
-    /// The AnTT file that proves the kernel's own function, once `module` has compiled it. A function that it
-    /// calls has no proof, so a kernel that calls one is refused.
-    pub fn proof(&self, name: &str) -> Lower<String> {
-        if self.insts.len() != 1 || self.unsupported_count() > 0 {
-            return no("the model of PTX in refinement/ doesn't have calls");
+    /// The AnTT file that proves each function of this name, and all that it calls, once `module` has compiled them. It
+    /// is an error if one of them has an instruction that the model of PTX doesn't have.
+    pub fn proof(&self, path: &str) -> Lower<String> {
+        if self.unsupported_count() > 0 {
+            return no("some of it is refused");
         }
-        proof::write(name, self.bodies[0].as_str(), &self.places)
+        let mut order: Vec<usize> = Vec::new();
+        for (index, inst) in self.insts.iter().enumerate() {
+            if self.program.function_name(inst.id).as_str() == path {
+                order.push(index);
+            }
+        }
+        if order.is_empty() {
+            return no("the kernel doesn't call it");
+        }
+        let mut paths: Vec<String> = Vec::new();
+        let mut at = 0;
+        while at < order.len() {
+            for line in self.bodies[order[at]].lines() {
+                let Some(called) = line.trim().strip_prefix("call ") else {
+                    continue;
+                };
+                for (index, inst) in self.insts.iter().enumerate() {
+                    if called.split(", ").any(|word| word == inst.name.as_str()) && !order.contains(&index) {
+                        order.push(index);
+                    }
+                }
+            }
+            at += 1;
+        }
+        // As the .ptx file has them.
+        order.sort();
+        for index in &order {
+            paths.push(self.program.function_name(self.insts[*index].id));
+        }
+        let mut parts: Vec<proof::Part<'_>> = Vec::new();
+        for (index, path) in order.iter().zip(paths.iter()) {
+            let inst = &self.insts[*index];
+            let mut generic_args: Vec<String> = Vec::new();
+            for arg in &inst.args {
+                generic_args.push(self.term_of(*arg)?);
+            }
+            parts.push(proof::Part {
+                id: number_of(inst.id),
+                path: path.as_str(),
+                generic_args,
+                text: self.bodies[*index].as_str(),
+                places: &self.places[*index],
+            });
+        }
+        proof::write(&parts)
+    }
+
+    /// A type as AnTT writes it, for a proof.
+    fn term_of(&self, ty: Concrete) -> Lower<String> {
+        match self.types.view(ty) {
+            View::Scalar(scalar) => Ok(format!("scalar {}", match scalar {
+                Ty::Unit => String::from("unit"),
+                Ty::Bool => String::from("Ty.bool"),
+                Ty::RawPointer => String::from("raw_pointer"),
+                Ty::NonNull => String::from("non_null"),
+                Ty::Usize => String::from("(int u64)"),
+                Ty::Isize => String::from("(int i64)"),
+                Ty::Int(int) => format!("(int {}{})", if int.is_signed() { "i" } else { "u" }, int.width()),
+                Ty::Float(format) => format!("(Ty.float binary{})", if format == Format::Binary32 { 32 } else { 64 }),
+                Ty::MaybeNan(format) => format!("(Ty.maybe_nan binary{})", if format == Format::Binary32 { 32 } else { 64 }),
+                Ty::Term(_) => return no("a proof with this generic argument"),
+            })),
+            View::Array(element, count) => Ok(format!("array_of ({}) {}", self.term_of(element)?, count)),
+            View::MaybeUninit(inner) => Ok(format!("maybe_uninit_of ({})", self.term_of(inner)?)),
+            View::Const(number) => Ok(format!("a_const {}", number)),
+            View::Instance(id) | View::Witness(id) => {
+                let which = if matches!(self.types.view(ty), View::Instance(_)) { "instance_of" } else { "witness_of" };
+                let mut arguments: Vec<String> = Vec::new();
+                for argument in self.types.arguments_of(ty) {
+                    arguments.push(self.term_of(argument)?);
+                }
+                let list = if arguments.is_empty() { String::from("[]") } else { format!("[ {} ]", arguments.join(", ")) };
+                Ok(format!("{} {} (to_args {})", which, number_of(id), list))
+            }
+            View::Simd(_, _) => no("a proof with this generic argument"),
+        }
     }
 
     pub fn unsupported_count(&self) -> usize {
@@ -892,14 +976,14 @@ impl<'p> Compiler<'p> {
             position += 1;
         }
         t.push_str("}\n");
-        if index == 0 {
-            let mut local = 0;
-            while local < self.f.locals.len() {
-                let place = self.place_of(self.f.locals[local]);
-                self.places.push(place);
-                local += 1;
-            }
+        let mut places: Vec<proof::Place> = Vec::new();
+        let mut local = 0;
+        while local < self.f.locals.len() {
+            let place = self.place_of(self.f.locals[local]);
+            places.push(place);
+            local += 1;
         }
+        self.places.push(places);
         self.bodies.push(t);
         self.f = saved;
     }

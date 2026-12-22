@@ -991,3 +991,63 @@ About 0.4 s of each is AnTT starting. These functions were generated for the mea
 `mirror` at 1,024 indices, and ptxas accepts it. It hasn't run on a GPU.
 
 Rerun: `scripts/check.sh`, whose last lines have these results
+
+## E30. Proofs of functions that call each other (M8)
+
+rattle-ptx now writes a proof for a function together with all that it calls. AnTT accepts these three, with no axioms. Nobody wrote
+anything for them by hand.
+
+| Proof | Functions | What is in it |
+|---|---|---|
+| `walk`, of `kernels/calls` | 3 | a struct as an argument and as a result, a call in a function that is called, two calls of one function |
+| `is_empty`, of the pixel kernel | 2 | a slice as an argument, a `bool` result, `==`, a generic function |
+| `into_iter`, of the pixel kernel | 4 | two calls, one of a function that calls another, structs of three numbers, loads of a pointer and of a length |
+
+The last two use the text of `golden/pixel.ptx` and the MIR of the ray tracer's verdict (E19). `is_empty` was chosen first, since it and `len`, which it calls,
+have no floats, branches, frames or loads.
+
+**What is proven** is about each set as a whole: a call of any of its functions goes as MIR allows until it returns, through all the calls that it
+leads to. Nothing is assumed of the callees. `refinement/README.md` says it in full. The theorem behind the proofs is 546 declarations,
+with no axioms and no holes.
+
+**What is newly trusted.** The PTX model now has calls, `.param` variables and predicates, and how values cross a call (`Abi.antt`).
+What has to be read grew from about 470 lines to about 890. The model has room for any number of calls, one in another, and a GPU's
+stack doesn't. For the 200 random programs of `tests/refinement/model.py`, of up to three functions that call each other with numbers and structs, the model and the
+simulator agree on every register after every step, and 30 broken models are all found out.
+
+**Broken on purpose,** as in E23:
+
+| Proof | Changed instructions refused | with the same results | Changed bytes of MIR refused |
+|---|---|---|---|
+| `walk` | 347 | 64 | 717 |
+| `is_empty` | 68 | 20 | 195 |
+| `into_iter` | 544 | 175 | 1,130 |
+
+These include calls of another function, with another number of arguments, and with an argument or an answer in another place. "Same results" is on the test's 12
+inputs, and nothing is said of those. Many of them change a number that nobody uses, or exchange registers that hold the same.
+
+Four changed bytes in the MIR of `into_iter` are accepted, and have to be, since they don't change what the MIR means. Three change the type of a place in
+`deref` of which only the address is taken. The fourth is another way to write a constant 0, and decodes to the same MIR.
+`tests/refinement/run.py` lists them, so that any other fails the test.
+
+**How far it goes.** Of the pixel kernel's 88 functions, 8 have a proof: those above, and the other instances of `deref` and `from_raw_parts`,
+whose proof `scripts/check.sh` checks too, but without the changed instructions. Trying each of the
+88 gives a proof for no other. Most of the rest take, give or compute floats, and four of those tried stop first at a `.local` frame. `element` gets a file but the checker says no: it
+takes a pointer's address as a number and makes a pointer of another, which the checker doesn't know.
+
+**It scales so far.** For generated chains of functions, in which each calls the one before it and another, one run each on 4 cores with the libraries
+checked before:
+
+| Functions | Instructions | AnTT |
+|---|---|---|
+| 5 | 133 | 0.5 s |
+| 10 | 288 | 0.6 s |
+| 20 | 598 | 0.6 s |
+| 40 | 1,218 | 0.6 s |
+| 80 | 2,458 | 1.0 s |
+
+About 0.4 s of each is AnTT starting. They have one type and no loads, so this says little about larger types. They aren't in the repository.
+
+**Not shown:** `walk` hasn't run on a GPU. In the simulator it gives the CPU's bytes for 1,024 indices. `golden/pixel.ptx` hasn't changed.
+
+Rerun: `scripts/check.sh`, whose last lines have these results
