@@ -5,23 +5,24 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
 from Prim.Native.String use String
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
 from RattleIntegers.Integer use ◌/ℤ◌
+from RattleLanguage.Bytes use Range, end_of, in_range, range
 from RattleLanguage.Options use bind
 from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy, eqb_IntTy_refl
 from RattleLanguage.Syntax use IntTy
 from RattleLanguage.Value use fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
-    File, Globals, HasPlace, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window,
-    access_of, address_in, cells_in, eqb_Width, execute, find_function, get, has_place, is_declared,
+    File, FindsRoom, Globals, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window,
+    access_of, address_in, bottom, cells_in, eqb_Width, execute, find_function, frame_in, get, has_place, in_frames, is_declared,
     kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item, same_name,
     times_label
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
     binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
-    pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st_param, trap, width_of, word
+    pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st, st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -75,6 +76,8 @@ is_safe _ f (st_param item _ to spot) cpu =
 is_safe file _ (call name count) cpu =
     may_call (bind (find_function name file) λ own. get_elem? file own) count cpu
 is_safe _ _ (ld item _ address offset) cpu =
+    eqb (address_in address offset cpu.registers.now % bytes_in item) 0
+is_safe _ _ (st item _ address offset) cpu =
     eqb (address_in address offset cpu.registers.now % bytes_in item) 0
 is_safe _ _ (binary o _ left right) cpu =
     is_defined o (get (width_of o) left cpu.registers.now)
@@ -243,6 +246,7 @@ safe_if file _ (call name count) cpu holds = by_name (find_function name file) r
     by_name (some own) is_own passes = by_callee own is_own (get_elem? file own) refl passes
     by_name none _ never = absurd (false≢true never)
 safe_if _ _ (ld _ _ _ _) _ holds = grind only holds
+safe_if _ _ (st _ _ _ _) _ holds = grind only holds
 safe_if _ _ (binary o _ left right) cpu holds =
     defined_if o (get (width_of o) left cpu.registers.now)
       (get (second_of o) right cpu.registers.now) holds
@@ -275,6 +279,7 @@ only_if_safe file _ (call name count) cpu
         only_if_kinds callee.parameters cpu.registers.now.passing.arguments given)
       (only_if_kind cpu.registers.now.passing.answered.kind callee.result answers)
 only_if_safe _ _ (ld _ _ _ _) _ holds = grind only holds
+only_if_safe _ _ (st _ _ _ _) _ holds = grind only holds
 only_if_safe _ _ (binary o _ left right) cpu holds =
     only_if_defined o (get (width_of o) left cpu.registers.now)
       (get (second_of o) right cpu.registers.now) holds
@@ -285,6 +290,119 @@ only_if_safe _ _ trap _ never = absurd never
 only_if_safe _ _ (bra _) _ holds = grind only holds
 only_if_safe _ _ (bra_unless _ _) _ holds = grind only holds
 only_if_safe _ _ _ _ _ = refl
+
+-- ## `FindsRoom` as a test
+
+-- Whether no address is in both.
+abbrev pub apart : (one other : Range) → Bool
+apart one other =
+    eqb one.size 0
+    || (eqb other.size 0
+      || (leb (one.start + one.size) other.start || leb (other.start + other.size) one.start))
+
+abbrev pub apart_from_all : Globals → Range → List Window → Bool
+apart_from_all _ _ [] = true
+apart_from_all globals own (caller ∷ rest) =
+    apart own (frame_in globals caller) && apart_from_all globals own rest
+
+abbrev pub has_room : Globals → Function → (now : Window) (callers : List Window) → Bool
+has_room globals f now callers =
+    leb globals.stack.start (bottom globals now)
+    && (leb (bottom globals now + f.frame) (end_of globals.stack)
+      && (eqb (bottom globals now % 16) 0
+        && (eqb now.frame.size f.frame && apart_from_all globals (frame_in globals now) callers)))
+
+abbrev pub finds_room : Globals → File → Instruction → (after : Registers) → Bool
+finds_room globals file (call _ _) after = elim (get_elem? file after.now.own) [
+  | none ↦ false
+  | some f ↦ has_room globals f after.now after.callers
+]
+finds_room _ _ _ _ = true
+
+apart_if : (one other : Range) (address : ℕ)
+    → apart one other ≡ true
+    → in_range one address ≡ true
+    → in_range other address ≡ false
+apart_if one other address holds inside = grind_qf only (holds, inside)
+
+-- Two ranges with an address in each have one in both if neither ends before the other starts: the later start.
+only_if_apart : (one other : Range)
+    → ((address : ℕ) → in_range one address ≡ true → in_range other address ≡ false)
+    → apart one other ≡ true
+only_if_apart one other none_shared =
+    grind_qf only (none_shared one.start, none_shared other.start)
+
+all_apart_if : (globals : Globals) (own : Range) (callers : List Window) (address : ℕ)
+    → apart_from_all globals own callers ≡ true
+    → in_range own address ≡ true
+    → in_frames globals callers address ≡ false
+all_apart_if _ _ [] _ _ _ = refl
+all_apart_if globals own (caller ∷ rest) address holds inside =
+    let (one, more) = both (apart own (frame_in globals caller)) _ holds in
+    ap₂ (λ a b. a || b) (apart_if own (frame_in globals caller) address one inside)
+      (all_apart_if globals own rest address more inside)
+
+neither : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+neither false _ same = (refl, same)
+neither true _ never = absurd (false≢true (sym never))
+
+only_if_all_apart : (globals : Globals) (own : Range) (callers : List Window)
+    → ((address : ℕ) → in_range own address ≡ true → in_frames globals callers address ≡ false)
+    → apart_from_all globals own callers ≡ true
+only_if_all_apart _ _ [] _ = refl
+only_if_all_apart globals own (caller ∷ rest) none_shared =
+    let each = λ (address : ℕ) (inside : in_range own address ≡ true).
+      neither (in_range (frame_in globals caller) address) (in_frames globals rest address)
+        (none_shared address inside) in
+    ap₂ (λ a b. a && b)
+      (only_if_apart own (frame_in globals caller) λ address inside. (each address inside).0)
+      (only_if_all_apart globals own rest λ address inside. (each address inside).1)
+
+has_room_if : (globals : Globals) (f : Function) (now : Window) (callers : List Window)
+    → has_room globals f now callers ≡ true
+    → HasRoom globals f now callers
+has_room_if globals f now callers holds =
+    let (one, a) = both (leb globals.stack.start (bottom globals now)) _ holds in
+    let (two, b) = both (leb (bottom globals now + f.frame) (end_of globals.stack)) _ a in
+    let (three, c) = both (eqb (bottom globals now % 16) 0) _ b in
+    let (four, apart_too) = both (eqb now.frame.size f.frame) _ c in
+    (grind only one, grind only two, grind only three, grind only four,
+      λ address inside.
+        all_apart_if globals (frame_in globals now) callers address apart_too inside)
+
+only_if_has_room : (globals : Globals) (f : Function) (now : Window) (callers : List Window)
+    → HasRoom globals f now callers
+    → has_room globals f now callers ≡ true
+only_if_has_room globals f now callers (one, two, three, four, none_shared) =
+    let a : leb globals.stack.start (bottom globals now) ≡ true = grind only one in
+    let b : leb (bottom globals now + f.frame) (end_of globals.stack) ≡ true = grind only two in
+    let c : eqb (bottom globals now % 16) 0 ≡ true = grind only three in
+    let d : eqb now.frame.size f.frame ≡ true = grind only four in
+    ap₂ (λ p q. p && q) a
+      (ap₂ (λ p q. p && q) b
+        (ap₂ (λ p q. p && q) c
+          (ap₂ (λ p q. p && q) d
+            (only_if_all_apart globals (frame_in globals now) callers none_shared))))
+
+pub room_if : (globals : Globals) (file : File) (name : String) (count : ℕ) (after : Registers)
+    → finds_room globals file (call name count) after ≡ true
+    → FindsRoom globals file (call name count) after
+room_if globals file _ _ after holds = by_function (get_elem? file after.now.own) refl holds
+  where
+    by_function : (found : Option Function)
+        → get_elem? file after.now.own ≡ found
+        → (elim found [ none ↦ false | some f ↦ has_room globals f after.now after.callers ]) ≡ true
+        → (f : Function) × (get_elem? file after.now.own ≡ some f)
+          × HasRoom globals f after.now after.callers
+    by_function none _ never = absurd (false≢true never)
+    by_function (some f) is_f fits_it =
+        (f, is_f, has_room_if globals f after.now after.callers fits_it)
+
+pub only_if_room : (globals : Globals) (file : File) (name : String) (count : ℕ) (after : Registers)
+    → FindsRoom globals file (call name count) after
+    → finds_room globals file (call name count) after ≡ true
+only_if_room globals file _ _ after (f, is_f, fits_it) =
+    rw is_f (only_if_has_room globals f after.now after.callers fits_it)
 
 -- ## Steps
 
@@ -298,6 +416,11 @@ touched none = []
 touched (some (reads part)) = [ 1, part.start, part.size ]
 touched (some (writes part)) = [ 2, part.start, part.size ]
 touched (some (updates part)) = [ 3, part.start, part.size ]
+
+-- The bytes there after a store, and those of eight more places.
+abbrev pub left_there : Option Access → (bytes : ℕ → ℕ) → List ℕ
+left_there (some (writes part)) bytes = first (part.size + 8) λ i. bytes (part.start + i)
+left_there _ _ = []
 
 -- The function that is running, and all of its registers.
 abbrev pub shown : File → Window → List ℕ
@@ -325,6 +448,7 @@ fresh = record {
   rd = unwritten;
   fd = unwritten;
   parameters = λ _. nothing;
+  frame = range 0 0;
   passing = passes_nothing;
 }
 
@@ -340,10 +464,11 @@ cells_of ((offset, item, number) ∷ rest) at =
 
 -- Memory is zero but for some bytes from `at` on.
 abbrev pub start :
-    (parameters : List (List (ℕ × Item × ℕ))) (at : ℕ) (bytes : List ℕ) → Cpu Registers
-start parameters at bytes = record {
+    (parameters : List (List (ℕ × Item × ℕ))) (frame : Range) (at : ℕ) (bytes : List ℕ)
+    → Cpu Registers
+start parameters frame at bytes = record {
   registers = record {
-    now = record fresh { parameters = λ n. cells_of (get_or parameters n []) };
+    now = record fresh { parameters = λ n. cells_of (get_or parameters n []); frame = frame };
     callers = [ caller ];
   };
   bytes = λ address. cond (leb at address) (get_or bytes (address - at) 0) 0;
@@ -353,16 +478,18 @@ abbrev pub answers : List ℕ → Cells → List ℕ
 answers [] _ = []
 answers (offset ∷ rest) cells = number_in (cells offset) ∷ answers rest cells
 
--- The tables' addresses, and how much larger a generic address is.
+-- The tables' addresses, how much larger a generic address is in either space, and how large the stack is.
 abbrev pub address_in_list : List (String × ℕ) → String → ℕ
 address_in_list [] _ = 0
 address_in_list ((name, address) ∷ rest) wanted =
     cond (same_name name wanted) address (address_in_list rest wanted)
 
-abbrev pub placed : (further : ℕ) → List (String × ℕ) → Globals
-placed further addresses = record {
+abbrev pub placed : (further local_further stack_size : ℕ) → List (String × ℕ) → Globals
+placed further local_further stack_size addresses = record {
   address = address_in_list addresses;
   generic = λ address. address + further;
+  generic_local = λ address. address + local_further;
+  stack = range local_further stack_size;
 }
 
 abbrev pub is_calculation : Instruction → Bool
@@ -372,32 +499,49 @@ is_calculation (fma_f64 _ _ _ _) = true
 is_calculation (saturate_f64 _ _ _) = true
 is_calculation _ = false
 
-abbrev pub after_one : List ℕ → List ℕ
+abbrev pub is_call : Instruction → Bool
+is_call (call _ _) = true
+is_call _ = false
+
+abbrev pub after_one : {A : Type 0} → List A → List A
 after_one [] = []
 after_one (_ ∷ rest) = rest
 
 -- `nans` has what the simulator gave for each operation of floats and each conversion from one. If a NaN leaves the model open, it gives that.
+-- `frames` has where the simulator put the frame of each call.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
 abbrev pub steps :
-    (fuel : ℕ) (offsets nans : List ℕ) → Globals → File → Cpu Registers → List (List ℕ)
-steps zero _ _ _ _ _ = []
-steps (suc fuel) offsets nans globals file cpu = elim (get_elem? file cpu.registers.now.own) [
+    (fuel : ℕ) (offsets nans : List ℕ) (frames : List Range)
+    → Globals → File → Cpu Registers
+    → List (List ℕ)
+steps zero _ _ _ _ _ _ = []
+steps (suc fuel) offsets nans frames globals file cpu = elim (get_elem? file cpu.registers.now.own) [
   | none ↦ [ [] ]
   | some f ↦
       let instruction = get_or f.body cpu.registers.now.pc trap in
       let after =
-        execute globals file (record { window = fresh; nan = get_or nans 0 0 }) instruction cpu in
-      cond (is_declared f instruction && is_safe file f instruction cpu)
+        execute globals file
+          (record {
+            window = record fresh { frame = get_or frames 0 (range 0 0) };
+            nan = get_or nans 0 0;
+          })
+          instruction cpu in
+      cond
+        (is_declared f instruction
+          && is_safe file f instruction cpu
+          && finds_room globals file instruction after.registers)
         (elim after.registers.callers [
           | [] ↦
               [ after.registers.now.own
                   ∷ after.registers.now.pc
                   ∷ answers offsets after.registers.now.passing.answered.cells ]
           | _ ∷ _ ↦
-              (touched (access_of instruction cpu) ++ shown file after.registers.now)
-              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans) globals
-                  file after
+              (touched (access_of instruction cpu)
+                ++ left_there (access_of instruction cpu) after.bytes
+                ++ shown file after.registers.now)
+              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans)
+                  (cond (is_call instruction) (after_one frames) frames) globals file after
         ])
         [ [] ]
 ]

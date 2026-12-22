@@ -206,7 +206,10 @@ def parse(path):
     return functions, statics
 
 
-STACK = 0x700000000000  # frames go down from here
+# The end of a thread's stack, which has a window of its own of 16 TiB, with nothing else in it. LOCAL is what a generic address there is beyond the same
+# place's address in the `.local` space. As with GLOBAL, it isn't 0, so that code that mixes the two up goes wrong.
+STACK = 0x700000000000
+LOCAL = STACK - (1 << 44)
 
 
 class Machine:
@@ -220,11 +223,16 @@ class Machine:
             self.symbols[name] = base
             base += (len(data) + 15) // 16 * 16 + 16
         self.place_tables()
-        self.stack = STACK
+        self.frames = []  # those of the calls under way: where each is, and how large
+        self.place_frame = self.below_the_last  # where the next one goes, by its size. ptxas may choose otherwise
         self.steps = 0
         self.limit = None  # how many steps it may take, if there is a limit
         self.jumped = None  # the label that the last instruction jumped to
         self.watch = None  # called before each instruction, with its position, the registers and the parameters
+
+    def below_the_last(self, size):
+        last = self.frames[-1][0] if self.frames else STACK
+        return last - (size + 15) // 16 * 16 - 16 if size else last
 
     def place_tables(self):
         """Puts the tables' bytes into memory, as the driver does. A new memory needs them again."""
@@ -246,7 +254,7 @@ class Machine:
         if token in self.symbols:
             return self.symbols[token] - GLOBAL
         if token == '__frame':
-            return regs['__frame']
+            return regs['__frame'] - LOCAL
         return int(token) & ((1 << width) - 1)
 
     def address(self, regs, params, operand, is_global=False):
@@ -278,10 +286,11 @@ class Machine:
             params[pname] = bytearray(data)
         if f.result:
             params[f.result[0]] = bytearray(f.result[1])
-        saved = self.stack
+        depth = len(self.frames)
+        place = self.place_frame(f.frame)
+        self.frames.append((place, f.frame))
         if f.frame:
-            self.stack -= (f.frame + 15) // 16 * 16 + 16
-            regs['__frame'] = self.stack
+            regs['__frame'] = place
         carry = 0
         pc = 0
         code = f.code
@@ -315,7 +324,7 @@ class Machine:
                 self.jumped = ops[0]
                 continue
             if base == 'ret':
-                self.stack = saved
+                del self.frames[depth:]
                 return params.get(f.result[0]) if f.result else None
             if base == 'trap':
                 raise Trap(f'trap in {name}')
@@ -357,16 +366,15 @@ class Machine:
             def V(k):
                 return self.value(regs, ops[k], 64 if ty in ('u64', 's64', 'b64', 'f64') else 32)
             if op == 'isspacep.local':
-                # A thread's stack gets a window of its own, of 16 TiB, and nothing else is in it.
-                regs[d] = 1 if STACK - (1 << 44) <= self.value(regs, ops[1], 64) < STACK else 0
+                regs[d] = 1 if LOCAL <= self.value(regs, ops[1], 64) < STACK else 0
             elif base == 'mov':
                 regs[d] = V(1) & ((1 << w) - 1)
             elif op == 'cvta.global.u64':
                 regs[d] = V(1) + GLOBAL & M64
             elif op == 'cvta.to.global.u64':
                 regs[d] = V(1) - GLOBAL & M64
-            elif base == 'cvta':
-                regs[d] = V(1)
+            elif op == 'cvta.local.u64':
+                regs[d] = V(1) + LOCAL & M64
             elif ty in ('f32', 'f64') and base in ('add', 'sub', 'mul', 'div', 'fma', 'sqrt'):
                 if parts[1:-1] != ['rn']:
                     raise Trap('not IEEE rounding: ' + op)
