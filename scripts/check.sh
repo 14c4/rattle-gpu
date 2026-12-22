@@ -9,6 +9,7 @@
 # Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
 # warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
 # 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
+# ptxas must not keep the counter of a loop with a call in a uniform register (tools/uniform.py);
 # the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
 # kernels no verdict (tests/proved); and AnTT must accept the proofs that rattle-ptx writes for the small
 # kernels there, and refuse changed ones (tests/refinement/run.py); and the proof's model of PTX must agree with
@@ -99,6 +100,12 @@ if python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
   pass "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
 else
   fail "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
+fi
+# What refused.rs gives is never run.
+if python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx | grep -v refused); then
+  pass "no loop with a call keeps its counter in a register that a GPU's threads share"
+else
+  fail "no loop with a call keeps its counter in a register that a GPU's threads share"
 fi
 if python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
   pass "gpu_run reads, runs and compares as expected, on a fake driver"

@@ -157,6 +157,10 @@ Every argument and the result travel through `.param` variables, and an aggregat
 - **Control flow:** `Block` gets an end label, and `Loop` a top label with a branch back. `Exit(k)` branches to
   the k-th enclosing Block's end or Loop's top. `Cond` becomes `setp` and `@!p bra`, and `Switch` a chain of
   compares.
+- **Loops with calls:** ptxas may keep a value that it takes to be the same in all 32 threads of a warp in one register for all of
+  them. A loop's counter there goes wrong if threads come back from a call at different times (E27). So in a loop with a call,
+  `keep_per_thread()` adds a zero to each integer that the loop assigns, made from the thread's number in a way that ptxas doesn't see
+  through. `tools/uniform.py` checks the machine code.
 - **Statics:** initialized `.global .b8` arrays, and only those that no thread can write;
   `StaticPointer` is `mov` plus `cvta.global`.
 - **`Abort` and `Unreachable`** become `trap;`. MIR defines an abort, and the launch then fails on the host.
@@ -207,6 +211,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | Each part of rattle-ptx, one small kernel at a time | the CPU and Rattle's interpreter, through the simulator | `tests/kernels`, in `scripts/check.sh` |
 | The launcher reads, runs and compares correctly | a fake driver | `tests/launcher`, in `scripts/check.sh` |
 | The model is right | the GPU, through `launcher/gpu_run` | `scripts/gpu_test.sh`, by hand on an NVIDIA GPU |
+| ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
 | The PTX of six small kernels does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
@@ -215,6 +220,8 @@ import. How the real scene is passed that way, and what the kernel then takes as
 
 Results have to be equal byte for byte, except that any NaN equals any other: MIR lets arithmetic give any NaN,
 and x86's differs from NVIDIA's. Each dump names its results' scalars so that both checkers can tell.
+
+The simulator runs one thread at a time, so it can't see a fault between threads.
 
 The simulator and rattle-ptx share an author, so a misreading of the PTX ISA can sit in both. The GPU run is
 the arbiter.

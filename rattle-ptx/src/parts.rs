@@ -231,6 +231,15 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    /// The kind and number of each register.
+    pub fn registers(&self, parts: &Vec<Part>) -> Vec<(Kind, u32)> {
+        let mut found: Vec<(Kind, u32)> = Vec::new();
+        for part in parts {
+            found.push((kind_of(part.leaf.scalar), part.reg));
+        }
+        found
+    }
+
     fn register(&self, part: Part) -> String {
         self.name_of(kind_of(part.leaf.scalar), part.reg)
     }

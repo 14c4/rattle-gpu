@@ -107,6 +107,10 @@ pub struct Func {
     result: Info,
     /// Whether each local always points into this function's own frame.
     in_frame: Vec<bool>,
+    /// How many loops with calls in them the statement is in.
+    calling_loops: u32,
+    /// The .b32 and .b64 registers with the zero of `keep_per_thread`, once a loop needs it.
+    zeros: Option<(u32, u32)>,
 }
 
 impl Func {
@@ -129,6 +133,8 @@ impl Func {
                 align: 1,
             },
             in_frame: Vec::new(),
+            calling_loops: 0,
+            zeros: None,
         }
     }
 }
@@ -415,6 +421,30 @@ fn can_leave(statement: &Statement<'_>, inside: u32) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a body calls a function anywhere.
+fn has_call(body: &Body<'_>) -> bool {
+    for statement in body.clone() {
+        let found = match &statement {
+            Statement::Call(_, _, _) => true,
+            Statement::Block(inner) | Statement::Loop(inner) => has_call(inner),
+            Statement::WithStorage(_, _, inner) => has_call(inner),
+            Statement::Cond(_, on_true, on_false) => has_call(on_true) || has_call(on_false),
+            Statement::Switch(_, arms, otherwise) => {
+                let mut found = has_call(otherwise);
+                for arm in arms.clone() {
+                    found = found || has_call(&arm.body);
+                }
+                found
+            }
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// Clears the locals that a body may point anywhere but into the function's own frame. A pointer to the
@@ -841,6 +871,12 @@ impl<'p> Compiler<'p> {
         }
         if frame > 0 {
             t.push_str("    mov.u64 %rd0, __frame;\n    cvta.local.u64 %rd0, %rd0;\n");
+        }
+        if let Some((narrow, wide)) = self.f.zeros {
+            // tid * tid + tid is even, which ptxas doesn't know.
+            let (narrow, wide) = (self.name_of(Kind::B32, narrow), self.name_of(Kind::B64, wide));
+            t.push_str(format!("    mov.u32 {}, %tid.x;\n    mad.lo.u32 {}, {}, {}, {};\n", narrow, narrow, narrow, narrow, narrow).as_str());
+            t.push_str(format!("    and.b32 {}, {}, 1;\n    cvt.u64.u32 {}, {};\n", narrow, narrow, wide, narrow).as_str());
         }
         let mut position = 0;
         while position < prologue.len() {
@@ -1487,6 +1523,14 @@ impl<'p> Compiler<'p> {
         let top = self.f.frame_top;
         let done = self.statement(statement);
         self.f.frame_top = top;
+        if self.f.calling_loops > 0 && done.is_ok() {
+            match statement {
+                Statement::Assign(target, _) | Statement::Call(target, _, _) | Statement::ReadConstant(target, _, _, _) => {
+                    self.keep_per_thread(*target)
+                }
+                _ => {}
+            }
+        }
         match done {
             Ok(()) => {}
             Err(reason) => {
@@ -1495,6 +1539,40 @@ impl<'p> Compiler<'p> {
                 self.line("trap;");
                 let message = format!("{}: {}", self.f.name, reason);
                 self.unsupported.push(message);
+            }
+        }
+    }
+
+    /// Mixes a zero into a local's integers that ptxas can't tell from another number, different in each thread.
+    ///
+    /// ptxas keeps a value that it takes to be the same in all 32 threads of a warp in one uniform register for
+    /// all of them. For a loop's counter that holds only while the threads go around together. Threads that
+    /// come back from a call at different times each add to the one counter, and the loop ends early
+    /// (docs/EVIDENCE.md, E27). A value that changes in such a loop is one that the loop assigns, so with this
+    /// none of them is uniform.
+    fn keep_per_thread(&mut self, target: Local) {
+        let slot = match self.slot(target) {
+            Ok(slot) => slot,
+            Err(_) => return,
+        };
+        let registers = match self.parts(slot) {
+            Some(parts) => self.registers(&parts),
+            None => vec![(slot.kind, slot.reg)],
+        };
+        for (kind, reg) in registers {
+            if kind != Kind::B32 && kind != Kind::B64 {
+                continue;
+            }
+            let zeros = match self.f.zeros {
+                Some(zeros) => zeros,
+                None => (self.new_reg(Kind::B32), self.new_reg(Kind::B64)),
+            };
+            self.f.zeros = Some(zeros);
+            let name = self.name_of(kind, reg);
+            if kind == Kind::B64 {
+                self.line(format!("add.u64 {}, {}, {};", name, name, self.name_of(kind, zeros.1)).as_str());
+            } else {
+                self.line(format!("add.u32 {}, {}, {};", name, name, self.name_of(kind, zeros.0)).as_str());
             }
         }
     }
@@ -1562,7 +1640,10 @@ impl<'p> Compiler<'p> {
                 let top = self.label();
                 self.line(format!("$L{}:", top).as_str());
                 self.f.control.push(Ctl::Loop(top));
+                let calls = has_call(body) as u32;
+                self.f.calling_loops += calls;
                 self.body(body.clone());
+                self.f.calling_loops -= calls;
                 self.f.control.pop();
                 self.line(format!("bra $L{};", top).as_str());
                 Ok(())

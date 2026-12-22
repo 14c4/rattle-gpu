@@ -33,7 +33,7 @@ We are on the proof track. The order:
 | Step | Work | Why there |
 |---|---|---|
 | 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
-| 2 | M3 | **Done, E26.** It changed how frames are laid out, so it came before any proof about them |
+| 2 | M3 | **Done, E26, but for a run on a GPU (E27).** It changed how frames are laid out, so it came before any proof about them |
 | 3 | M8: `.local` frames | Needs steps 1 and 2. The next test of whether the proof track scales, but a smaller one since M3: 15 of the pixel kernel's 88 functions have a frame, and 14 of those make calls. A struct in registers is new to the checker too. If it doesn't, go to step 7 |
 | 4 | M8: calls, branches and loops | Needs step 3 for less than it did: in the pixel kernel, 14 of the 51 functions with calls have a frame, and 12 of the 20 with branches |
 | 5 | M8: floats, then the entry around the function | |
@@ -53,7 +53,7 @@ We are on the proof track. The order:
   (`rattle verdict --mir`), and feed that MIR to rattle-ptx.
 - **Done when** `golden/pixel.ptx` is regenerated from verified MIR and CLAIMS C10 is shown.
 
-### M3. Smaller frames (done, E25 and E26)
+### M3. Smaller frames (E25 and E26; its last fix has to run on a GPU, E27)
 - Free each statement's scratch slots when it ends. Then keep small aggregate locals, such as `Vec3` and `Ray`,
   in registers. MIR locals have no address, so this is sound; rattle-wasm's `parts.rs` is the model.
 - Freeing the scratch slots shrank no frame in the pixel kernel, which has none. The registers took `radiance`'s from 1,320 bytes to 536.
@@ -124,6 +124,7 @@ re-proven error bounds), then AMD (the route to Level 3).
 | Risk | Mitigation |
 |---|---|
 | The simulator and rattle-ptx share misreadings of the PTX ISA | M1 makes the GPU the arbiter; M8's semantics is validated on hardware |
+| ptxas shares registers between threads that have come apart (E27), which no proof about one thread rules out | `tools/uniform.py` on the machine code, and the GPU run. M8's PTX semantics assumes that this doesn't happen |
 | Upstream is unmaintained, and its compiler crates are not a stable API | Pin `3237c1496`; keep the MIR reader small |
 | Building and proving with rattleup's unofficial compiler | Bootstrap upstream from source before claiming results that matter |
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |

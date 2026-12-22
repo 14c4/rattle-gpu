@@ -1810,13 +1810,17 @@ $L6:
 .func (.param .b64 retval) f_kernels__folded_14(.param .align 8 .b8 p0[32], .param .b64 p1)
 {
     .local .align 16 .b8 __frame[144];
-    .reg .b32 %r<11>;
-    .reg .b64 %rd<48>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<49>;
     .reg .f32 %f<2>;
     .reg .f64 %fd<2>;
     .reg .pred %p<3>;
     mov.u64 %rd0, __frame;
     cvta.local.u64 %rd0, %rd0;
+    mov.u32 %r10, %tid.x;
+    mad.lo.u32 %r10, %r10, %r10, %r10;
+    and.b32 %r10, %r10, 1;
+    cvt.u64.u32 %rd43, %r10;
     ld.param.s8 %r0, [p0+22];
     ld.param.u64 %rd1, [p0];
     ld.param.u8 %r1, [p0+24];
@@ -1899,19 +1903,21 @@ $L6:
 $L4:
     add.u64 %rd42, %rd21, 0;
     mov.b64 %rd22, %rd42;
+    add.u64 %rd22, %rd22, %rd43;
     {
     .param .b64 a0;
     st.param.b64 [a0], %rd22;
     .param .align 8 .b8 r[8];
     call (r), f_core__slice__iter__impl_Iterator_for_Iter_a_T__next_33, (a0);
-    ld.param.u64 %rd43, [r];
-    st.u64 [%rd0+56], %rd43;
+    ld.param.u64 %rd44, [r];
+    st.u64 [%rd0+56], %rd44;
     }
-    mov.b32 %r10, 1;
-    ld.u64 %rd44, [%rd0+56];
-    setp.eq.u64 %p0, %rd44, 0x0000000000000000;
-    selp.b32 %r10, 0, %r10, %p0;
-    mov.b32 %r9, %r10;
+    mov.b32 %r11, 1;
+    ld.u64 %rd45, [%rd0+56];
+    setp.eq.u64 %p0, %rd45, 0x0000000000000000;
+    selp.b32 %r11, 0, %r11, %p0;
+    mov.b32 %r9, %r11;
+    add.u32 %r9, %r9, %r10;
     setp.eq.b32 %p1, %r9, 0x00000001;
     @%p1 bra $L7;
     setp.eq.b32 %p2, %r9, 0x00000000;
@@ -1919,20 +1925,25 @@ $L4:
     bra $L6;
 $L7:
     ld.u64 %rd23, [%rd0+56];
-    mov.b64 %rd45, 0x00000100000001b3;
+    add.u64 %rd23, %rd23, %rd43;
+    mov.b64 %rd46, 0x00000100000001b3;
     {
     .param .b64 a0;
     st.param.b64 [a0], %rd4;
     .param .b64 a1;
-    st.param.b64 [a1], %rd45;
+    st.param.b64 [a1], %rd46;
     .param .b64 r;
     call (r), f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_34, (a0, a1);
     ld.param.b64 %rd25, [r];
     }
+    add.u64 %rd25, %rd25, %rd43;
     ld.u64 %rd26, [%rd23];
-    xor.b64 %rd46, %rd25, %rd26;
-    mov.b64 %rd24, %rd46;
+    add.u64 %rd26, %rd26, %rd43;
+    xor.b64 %rd47, %rd25, %rd26;
+    mov.b64 %rd24, %rd47;
+    add.u64 %rd24, %rd24, %rd43;
     mov.b64 %rd4, %rd24;
+    add.u64 %rd4, %rd4, %rd43;
     bra $L5;
 $L8:
     bra $L3;
@@ -1942,8 +1953,8 @@ $L6:
 $L5:
     bra $L4;
 $L3:
-    add.u64 %rd47, %rd21, 0;
-    mov.b64 %rd27, %rd47;
+    add.u64 %rd48, %rd21, 0;
+    mov.b64 %rd27, %rd48;
     {
     .param .b64 a0;
     st.param.b64 [a0], %rd27;
