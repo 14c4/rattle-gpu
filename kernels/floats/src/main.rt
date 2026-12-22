@@ -1,0 +1,51 @@
+//! Small map kernels with `f64`, for the proofs that rattle-ptx writes (refinement/). They have no branches.
+//! Their contracts say nothing of the results: these are about what the PTX does with floats. Rattle wants a proof that arithmetic
+//! on `f64` gives no NaN, so they compute with `MaybeNan`, where one may come up.
+
+use core::num::MaybeNan;
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub across: f64,
+    pub up: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Step {
+    pub size: MaybeNan<f64>,
+    pub from: f64,
+}
+
+/// A float from an index, by its bits: from 1 on, in steps that need all of its digits.
+#[total]
+pub fn number(index: u32) -> f64 {
+    f64::from_bits(index as u64 * 0x3fff_fffb + 0x3ff0_0000_0000_0000)
+}
+
+/// Floats of both types in structs, as arguments and as results.
+#[total]
+pub fn moved(point: Point, by: MaybeNan<f64>) -> Step {
+    Step { size: MaybeNan::new(point.across) + by, from: f64::from_bits((MaybeNan::new(point.up) - by * 3.0).to_bits()) }
+}
+
+/// Sums, differences and products, of numbers from memory, from a constant and from a call.
+#[total]
+pub fn blend(context: &Point, index: u32) -> MaybeNan<f64> {
+    let x = number(index);
+    let step = moved(Point { across: context.across, up: x }, MaybeNan::new(x));
+    step.size * MaybeNan::new(step.from) - MaybeNan::new(context.up)
+}
+
+/// A quotient, a root and a fused operation, and what changes only a float's sign.
+#[total]
+pub fn slope(context: &Point, index: u32) -> f64 {
+    let x = MaybeNan::new(number(index));
+    let steep = (MaybeNan::new(context.up) / x).sqrt();
+    let height = (-steep).mul_add(x, MaybeNan::new(context.across));
+    f64::from_bits(height.to_bits()).abs()
+}
+
+fn main() -> u8 {
+    let point = Point { across: 0.5, up: 2.0 };
+    if blend(&point, 0).to_bits() == (-5.0_f64).to_bits() && slope(&point, 0) > 0.9 { 0 } else { 1 }
+}

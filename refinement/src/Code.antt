@@ -6,25 +6,31 @@ from RattleFunction.Operations use is_readable
 from RattleFunction.Processor use Setting
 from RattleFunction.Proofs.Blocks use by_test
 from RattleFunction.Simulation use Reaches, State, after_instruction, by_instruction, plain_rights
+from RattleIeee.Float use binary64
+from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Options use all, any, bind, only_if
 from RattleLanguage.Syntax use Local
 from RattlePtx.Abi use Cells, bits, bytes_in, offset_of
 from RattlePtx.Checker use
-    Expression, Known, Places, Register, Step, begins, calls, compare_expressions, compare_kinds,
-    compare_outgoing, compare_spots, computed, declares, declares_answer, ends_call, has, held,
-    holds, is_for, is_free, is_reached, is_step, is_total, loaded, number, reaches, received,
-    returns, same_by, same_register, sends, stores, unknown, writes
+    Expression, Known, Places, Register, Step, begins, calculated, calls, compare_expressions,
+    compare_kinds, compare_outgoing, compare_spots, computed, declares, declares_answer, ends_call,
+    exactly, fused, has, held, holds, is_exact, is_for, is_free, is_reached, is_step, is_total,
+    loaded, masked, number, reaches, received, returns, root, same_by, same_register, sends, stores,
+    unknown, writes
+from RattlePtx.Floats use SameNumber, same_fma, same_result, same_root
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    File, Fits, HaveKinds, IsDefined, IsSafe, Passing, Permits, Window, access_of, address_in,
-    apply, cells_in, declared, entered, eqb_Width, execute, fetched, find_function, get, given_back,
-    is_declared, kind_of_incoming, kind_of_outgoing, number_at, number_in, passes_on, ptx, put,
-    returned_to, set, undeclared
+    File, Fits, HaveKinds, IsDefined, IsSafe, Passing, Permits, Unknown, Window, access_of,
+    address_in, apply, apply_constant, apply_f64, cells_in, declared, entered, eqb_Width, execute,
+    fetched, find_function, fma_bits, get, given_back, is_declared, kind_of_incoming,
+    kind_of_outgoing, number_at, number_in, passes_on, ptx, put, returned_to, set, sqrt_bits,
+    undeclared
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Kind, Outgoing, Spot, Width, add_constant, add_u64, and_b32,
-    answer, b32, b64, begin_call, binary, call, cvt_u64_u32, declare_answer, declare_argument,
-    div_u64, end_call, eq_u64, ld, ld_param, mov, mov_constant, mul_lo_u64, parameter, pred,
-    rem_u32, result_of, ret, selp_1_0, shr_u32, st_param, width_of, xor_b32
+    answer, b32, b64, begin_call, binary, binary_f64, bit_constant, call, cvt_u64_u32,
+    declare_answer, declare_argument, div_u64, end_call, eq_u64, f64, fma_f64, ld, ld_param, mov,
+    mov_b64_f64, mov_constant, mov_f64_b64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
+    selp_1_0, shr_u32, sqrt_f64, st_param, width_of, xor_b32
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
@@ -51,6 +57,7 @@ pub same_width : (a b : Width) → eqb_Width a b ≡ true → a ≡ b
 same_width pred pred _ = refl
 same_width b32 b32 _ = refl
 same_width b64 b64 _ = refl
+same_width f64 f64 _ = refl
 same_width _ _ never = absurd (false≢true never)
 
 -- ## Numbers in registers
@@ -61,23 +68,32 @@ pub get_put : (width own : Width) (n to value : ℕ) (window : Window)
 get_put pred pred n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
 get_put b32 b32 n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
 get_put b64 b64 n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
+get_put f64 f64 n to value window = by_test (eqb n to) (λ same. grind) λ differs. grind
 get_put pred b32 _ _ _ _ = refl
 get_put pred b64 _ _ _ _ = refl
 get_put b32 pred _ _ _ _ = refl
 get_put b64 pred _ _ _ _ = refl
 get_put b32 b64 _ _ _ _ = refl
 get_put b64 b32 _ _ _ _ = refl
+get_put f64 pred _ _ _ _ = refl
+get_put f64 b32 _ _ _ _ = refl
+get_put f64 b64 _ _ _ _ = refl
+get_put pred f64 _ _ _ _ = refl
+get_put b32 f64 _ _ _ _ = refl
+get_put b64 f64 _ _ _ _ = refl
 
 pub get_is_small : (width : Width) (n : ℕ) (window : Window) → get width n window < 2 ^ bits width
 get_is_small pred _ _ = omega
 get_is_small b32 _ _ = omega
 get_is_small b64 _ _ = omega
+get_is_small f64 _ _ = omega
 
 get_at : (width : Width) (n pc : ℕ) (passing : Passing) (window : Window)
     → get width n (record window { pc = pc; passing = passing }) ≡ get width n window
 get_at pred _ _ _ _ = refl
 get_at b32 _ _ _ _ = refl
 get_at b64 _ _ _ _ = refl
+get_at f64 _ _ _ _ = refl
 
 -- What else a window has, which writing a register leaves as it is.
 abbrev Others : Type 0
@@ -91,6 +107,7 @@ put_others : (width : Width) (to value : ℕ) (window : Window)
 put_others pred _ _ _ = refl
 put_others b32 _ _ _ = refl
 put_others b64 _ _ _ = refl
+put_others f64 _ _ _ = refl
 
 pub same_register_is : (one other : Width) (m n : ℕ)
     → same_register (one, m) (other, n) ≡ true
@@ -103,8 +120,18 @@ pub is_same_register : (width : Width) (n : ℕ) → same_register (width, n) (w
 is_same_register pred n = grind
 is_same_register b32 n = grind
 is_same_register b64 n = grind
+is_same_register f64 n = grind
 
 -- ## Expressions
+
+-- What is known of a register: its number, or what it is up to which NaN.
+abbrev pub Agrees : (exact : Bool) (actual expected : ℕ) → Type 0
+Agrees true actual expected = actual ≡ expected
+Agrees false actual expected = SameNumber actual expected
+
+pub agrees : (exact : Bool) (actual expected : ℕ) → actual ≡ expected → Agrees exact actual expected
+agrees true _ _ same = same
+agrees false _ _ same = ap (forget_nan binary64) same
 
 mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   -- What an expression stands for, by the registers at the start of its statement.
@@ -113,10 +140,26 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   evaluate (number n) = n
   evaluate (computed o left right) =
       apply o (evaluate left) (evaluate right) % 2 ^ bits (result_of o)
+  evaluate (calculated o left right) = apply_f64 0 o (evaluate left) (evaluate right) % 2 ^ 64
+  evaluate (root it) = sqrt_bits 0 (evaluate it) % 2 ^ 64
+  evaluate (fused left right addend) =
+      fma_bits 0 (evaluate left) (evaluate right) (evaluate addend) % 2 ^ 64
+  evaluate (masked o it bits) = apply_constant o (evaluate it) bits % 2 ^ 64
   evaluate (loaded width address offset) =
       number_at (bytes_in width) bytes ((evaluate address + offset) % 2 ^ 64) % 2 ^ bits width
   evaluate (received width from spot) =
       number_in (cells_in from window (offset_of spot)) % 2 ^ bits width
+
+  -- A register holds that. For an operation of floats, `evaluate` picks one NaN, and the register may have another.
+  abbrev pub Matches : Expression → (actual : ℕ) → Type 0
+  Matches it actual = Agrees (is_exact it) actual (evaluate it)
+
+  pub matches : (it : Expression) (actual : ℕ) → actual ≡ evaluate it → Matches it actual
+  matches it actual = agrees (is_exact it) actual (evaluate it)
+
+  pub is_exactly :
+      (it : Expression) (actual : ℕ) → is_exact it ≡ true → Matches it actual → actual ≡ evaluate it
+  is_exactly it actual exact = subst (λ b. Agrees b actual (evaluate it)) exact
 
   -- What has to hold for the code to compute it.
   abbrev pub Allowed : (readable : ℕ → Bool) → Expression → Type 0
@@ -133,6 +176,10 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
       (readable : ℕ → Bool) (it : Expression) → is_total it ≡ true → Allowed readable it
   total_is_allowed _ (held _ _) _ = tt
   total_is_allowed _ (number _) _ = tt
+  total_is_allowed _ (calculated _ _ _) _ = tt
+  total_is_allowed _ (root _) _ = tt
+  total_is_allowed _ (fused _ _ _) _ = tt
+  total_is_allowed _ (masked _ _ _) _ = tt
   total_is_allowed _ (loaded _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (received _ _ _) never = absurd (false≢true never)
   total_is_allowed _ (computed add_u64 _ _) _ = tt
@@ -147,7 +194,7 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
   -- Registers hold what they have to.
   abbrev pub AreReached : List (Register × Expression) → (now : Window) → Type 0
   AreReached [] _ = Unit
-  AreReached (((width, n), it) ∷ rest) now = (get width n now ≡ evaluate it) × AreReached rest now
+  AreReached (((width, n), it) ∷ rest) now = Matches it (get width n now) × AreReached rest now
 
   abbrev pub AreAllowed : (readable : ℕ → Bool) → List (Register × Expression) → Type 0
   AreAllowed _ [] = Unit
@@ -177,16 +224,16 @@ mod _ (code : Function) (bytes : ℕ → ℕ) (window : Window) where
 
   -- The registers now hold what `known` says.
   abbrev pub Knows : Known → (now : Window) → Type 0
-  Knows known now = (width : Width) (n : ℕ) → get width n now ≡ evaluate (holds known width n)
+  Knows known now = (width : Width) (n : ℕ) → Matches (holds known width n) (get width n now)
 
   knows_more : (known : Known) (now : Window) (own : Width) (to value : ℕ) (it : Expression)
       → Knows known now
-      → value % 2 ^ bits own ≡ evaluate it
+      → Matches it (value % 2 ^ bits own)
       → Knows (((own, to), it) ∷ known) (put own to value now)
   knows_more known now own to value it knows is_it width n =
-      get_put width own n to value now
-      ∙ by_test (same_register (own, to) (width, n)) (λ same. rw same is_it)
-          λ differs. rw differs (knows width n)
+      subst⁻¹ (Matches (holds (((own, to), it) ∷ known) width n)) (get_put width own n to value now)
+        (by_test (same_register (own, to) (width, n)) (λ same. rw same is_it)
+          λ differs. rw differs (knows width n))
 
 -- ## Where the code is
 
@@ -265,7 +312,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
       → is_declared code instruction ≡ true
       → IsSafe file code instruction now.cpu
       → Permits (plain_rights (ptx file) setting now) (access_of instruction now.cpu)
-      → ((fresh : Window)
+      → ((fresh : Unknown)
           → Goes
               (after_instruction (ptx file) setting now (execute file fresh instruction now.cpu)))
       → Goes now
@@ -335,14 +382,38 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
     -- An instruction that `writes` allows only writes its register.
     abbrev Writes : Known → Window → Instruction → Option (Register × Expression) → Type 0
     Writes known now first (some ((width, to), it)) =
-        (value : ℕ) × (value % 2 ^ bits width ≡ stands_for it)
+        (value : Unknown → ℕ) × ((fresh : Unknown)
+          → Matches code start.cpu.bytes began it (value fresh % 2 ^ bits width))
         × ((instructions : ℕ)
             → Allows it
             → is_declared code first ≡ true
             → get_elem? code.body now.pc ≡ some first
-            → Goes (at (put width to value (moved now)) (suc instructions))
+            → ((fresh : Unknown)
+                → Goes (at (put width to (value fresh) (moved now)) (suc instructions)))
             → Goes (at now instructions))
     Writes _ _ _ none = Unit
+
+    moves_on : (known : Known) (now : Window) (passing : Passing)
+        → KnowsNow known now
+        → KnowsNow known (record now { pc = suc now.pc; passing = passing })
+    moves_on known now passing knows width n =
+        subst⁻¹ (Matches code start.cpu.bytes began (holds known width n))
+          (get_at width n (suc now.pc) passing now) (knows width n)
+
+    -- An instruction that computes with a register needs to know all of its bits.
+    with_exact :
+        (known : Known) (now : Window) (first : Instruction) (width : Width) (n : ℕ)
+        (next : Expression → Option (Register × Expression))
+        → KnowsNow known now
+        → ((it : Expression) → get width n now ≡ stands_for it → Writes known now first (next it))
+        → Writes known now first (bind (exactly known width n) next)
+    with_exact known now first width n next knows then =
+        let it = holds known width n in
+        by_test (is_exact it)
+          (λ exact. rw exact (
+            then it
+              (is_exactly code start.cpu.bytes began it (get width n now) exact (knows width n))))
+          λ inexact. rw inexact tt
 
     writes_so : (known : Known) (now : Window) (first : Instruction)
         → KnowsNow known now
@@ -351,14 +422,15 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → (is_received first ≡ true → now.passing ≡ began.passing)
         → Writes known now first (writes known first)
     writes_so known now (ld_param width to from spot) knows same_own same_parameters same_passing =
-        (number_in (cells_in from (moved now) (offset_of spot)),
-          ap (λ it. number_in it % 2 ^ bits width)
-            (cells_same (moved now) same_parameters same_passing from),
+        (λ _. number_in (cells_in from (moved now) (offset_of spot)),
+          λ _.
+            ap (λ it. number_in it % 2 ^ bits width)
+              (cells_same (moved now) same_parameters same_passing from),
           λ instructions (fit, (n, is_there)) is_known is_next rest.
             executes (at now instructions) (ld_param width to from spot) same_own is_next is_known
               (kinds_same from fit, (n,
                 cells_same now same_parameters same_passing from ∙ is_there))
-              tt λ _. rest)
+              tt rest)
       where
         cells_same : (own_window : Window)
             → own_window.parameters ≡ began.parameters
@@ -376,43 +448,50 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         kinds_same (parameter _) fit = fit
         kinds_same answer (kind, is_kind, fit) =
             (kind, ap (λ all. all.answered.kind) (same_passing refl) ∙ is_kind, fit)
-    writes_so known now (cvt_u64_u32 to from) knows same_own _ _ = (get b32 from now,
-        omega (knows b32 from),
+    writes_so known now (cvt_u64_u32 to from) knows same_own _ _ =
+        with_exact known now (cvt_u64_u32 to from) b32 from (λ it. some ((b64, to), it)) knows
+          λ it same. (λ _. get b32 from now,
+            λ _. matches code start.cpu.bytes began it _ (omega same),
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (cvt_u64_u32 to from) same_own is_next is_known tt tt
+                rest)
+    writes_so known now (add_constant to from n) knows same_own _ _ =
+        with_exact known now (add_constant to from n) b64 from
+          (λ it. some ((b64, to), computed add_u64 it (number n))) knows
+          λ it same. (λ _. get b64 from now + n, λ _. ap (λ m. (m + n) % 2 ^ 64) same,
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (add_constant to from n) same_own is_next is_known tt
+                tt rest)
+    writes_so known now (selp_1_0 to from) knows same_own _ _ =
+        with_exact known now (selp_1_0 to from) pred from (λ it. some ((b32, to), it)) knows
+          λ it same. (λ _. get pred from now,
+            λ _. matches code start.cpu.bytes began it _ (omega (same, get_is_small pred from now)),
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (selp_1_0 to from) same_own is_next is_known tt tt
+                rest)
+    writes_so known now (mov width to from) knows same_own _ _ = (λ _. get width from (moved now),
+        λ _.
+          subst⁻¹ (Matches code start.cpu.bytes began (holds known width from))
+            (keeps width ∙ get_at width from (suc now.pc) now.passing now) (knows width from),
         λ instructions _ is_known is_next rest.
-          executes (at now instructions) (cvt_u64_u32 to from) same_own is_next is_known tt tt
-            λ _. rest)
-    writes_so known now (add_constant to from n) knows same_own _ _ = (get b64 from now + n,
-        ap (λ it. (it + n) % 2 ^ 64) (knows b64 from),
-        λ instructions _ is_known is_next rest.
-          executes (at now instructions) (add_constant to from n) same_own is_next is_known tt tt
-            λ _. rest)
-    writes_so known now (selp_1_0 to from) knows same_own _ _ = (get pred from now,
-        omega (knows pred from, get_is_small pred from now),
-        λ instructions _ is_known is_next rest.
-          executes (at now instructions) (selp_1_0 to from) same_own is_next is_known tt tt
-            λ _. rest)
-    writes_so known now (mov width to from) knows same_own _ _ = (get width from (moved now),
-        keeps width (get_at width from (suc now.pc) now.passing now ∙ knows width from),
-        λ instructions _ is_known is_next rest.
-          executes (at now instructions) (mov width to from) same_own is_next is_known tt tt
-            λ _. rest)
+          executes (at now instructions) (mov width to from) same_own is_next is_known tt tt rest)
       where
-        keeps : (any_width : Width) {it : ℕ}
-            → get any_width from (moved now) ≡ it
-            → get any_width from (moved now) % 2 ^ bits any_width ≡ it
-        keeps pred same = omega same
-        keeps b32 same = omega same
-        keeps b64 same = omega same
+        keeps : (any_width : Width)
+            → get any_width from (moved now) % 2 ^ bits any_width ≡ get any_width from (moved now)
+        keeps pred = omega
+        keeps b32 = omega
+        keeps b64 = omega
+        keeps f64 = omega
     writes_so known now (mov_constant width to n) knows same_own _ _ =
         by_test (ltb n (2 ^ bits width))
           (λ small.
             subst⁻¹
               (λ test.
                 Writes known now (mov_constant width to n) (only_if test ((width, to), number n)))
-              small (n, mod_small width small,
+              small (λ _. n, λ _. mod_small width small,
                 λ instructions _ is_known is_next rest.
                   executes (at now instructions) (mov_constant width to n) same_own is_next is_known
-                    tt tt λ _. rest))
+                    tt tt rest))
           λ large.
             subst⁻¹
               (λ test.
@@ -424,29 +503,110 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         mod_small pred small = grind only small
         mod_small b32 small = grind only small
         mod_small b64 small = grind only small
+        mod_small f64 small = grind only small
     writes_so known now (binary o to left right) knows same_own _ _ =
         let width = width_of o in
-        let same_left : get width left (moved now) ≡ stands_for (holds known width left) =
-          get_at width left (suc now.pc) now.passing now ∙ knows width left in
-        let same_right : get width right (moved now) ≡ stands_for (holds known width right) =
-          get_at width right (suc now.pc) now.passing now ∙ knows width right in
-        (apply o (get width left (moved now)) (get width right (moved now)),
-          ap₂ (λ a b. apply o a b % 2 ^ bits (result_of o)) same_left same_right,
-          λ instructions allowed is_known is_next rest.
-            executes (at now instructions) (binary o to left right) same_own is_next is_known
-              (subst⁻¹ (IsDefined o) (knows width right) allowed) tt λ _. rest)
+        with_exact known now (binary o to left right) width left
+          (λ a. bind (exactly known width right) λ b. some ((result_of o, to), computed o a b))
+          knows
+          λ a one.
+            with_exact known now (binary o to left right) width right
+              (λ b. some ((result_of o, to), computed o a b)) knows
+              λ b two. (λ _. apply o (get width left (moved now)) (get width right (moved now)),
+                λ _.
+                  ap₂ (λ m n. apply o m n % 2 ^ bits (result_of o))
+                    (get_at width left (suc now.pc) now.passing now ∙ one)
+                    (get_at width right (suc now.pc) now.passing now ∙ two),
+                λ instructions allowed is_known is_next rest.
+                  executes (at now instructions) (binary o to left right) same_own is_next is_known
+                    (subst⁻¹ (IsDefined o) two allowed) tt rest)
+    writes_so known now (binary_f64 o to left right) knows same_own _ _ =
+        with_exact known now (binary_f64 o to left right) f64 left
+          (λ a. bind (exactly known f64 right) λ b. some ((f64, to), calculated o a b)) knows
+          λ a one.
+            with_exact known now (binary_f64 o to left right) f64 right
+              (λ b. some ((f64, to), calculated o a b)) knows
+              λ b two. (λ fresh. apply_f64 fresh.nan o (get f64 left now) (get f64 right now),
+                λ fresh.
+                  same_result fresh.nan 0 o (get f64 left now) (get f64 right now)
+                  ∙ ap₂ (λ m n. forget_nan binary64 (apply_f64 0 o m n % 2 ^ 64)) one two,
+                λ instructions _ is_known is_next rest.
+                  executes (at now instructions) (binary_f64 o to left right) same_own is_next
+                    is_known tt tt rest)
+    writes_so known now (sqrt_f64 to from) knows same_own _ _ =
+        with_exact known now (sqrt_f64 to from) f64 from (λ it. some ((f64, to), root it)) knows
+          λ it same. (λ fresh. sqrt_bits fresh.nan (get f64 from now),
+            λ fresh.
+              same_root fresh.nan 0 (get f64 from now)
+              ∙ ap (λ n. forget_nan binary64 (sqrt_bits 0 n % 2 ^ 64)) same,
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (sqrt_f64 to from) same_own is_next is_known tt tt
+                rest)
+    writes_so known now (fma_f64 to left right addend) knows same_own _ _ =
+        let first = fma_f64 to left right addend in
+        with_exact known now first f64 left
+          (λ a.
+            bind (exactly known f64 right)
+              λ b. bind (exactly known f64 addend) λ c. some ((f64, to), fused a b c))
+          knows
+          λ a one.
+            with_exact known now first f64 right
+              (λ b. bind (exactly known f64 addend) λ c. some ((f64, to), fused a b c)) knows
+              λ b two.
+                with_exact known now first f64 addend (λ c. some ((f64, to), fused a b c)) knows
+                  λ c three.
+                    (λ fresh.
+                        fma_bits fresh.nan (get f64 left now) (get f64 right now)
+                          (get f64 addend now),
+                      λ fresh.
+                        same_fma fresh.nan 0 (get f64 left now) (get f64 right now)
+                          (get f64 addend now)
+                        ∙ ap
+                            (λ m.
+                              forget_nan binary64
+                                (fma_bits 0 m (get f64 right now) (get f64 addend now) % 2 ^ 64))
+                            one
+                        ∙ ap₂ (λ n k. forget_nan binary64 (fma_bits 0 (stands_for a) n k % 2 ^ 64))
+                            two three,
+                      λ instructions _ is_known is_next rest.
+                        executes (at now instructions) first same_own is_next is_known tt tt rest)
+    writes_so known now (mov_b64_f64 to from) knows same_own _ _ = (λ _. get f64 from now,
+        λ _.
+          subst⁻¹ (Matches code start.cpu.bytes began (holds known f64 from)) omega
+            (knows f64 from),
+        λ instructions _ is_known is_next rest.
+          executes (at now instructions) (mov_b64_f64 to from) same_own is_next is_known tt tt rest)
+    writes_so known now (mov_f64_b64 to from) knows same_own _ _ = (λ _. get b64 from now,
+        λ _.
+          subst⁻¹ (Matches code start.cpu.bytes began (holds known b64 from)) omega
+            (knows b64 from),
+        λ instructions _ is_known is_next rest.
+          executes (at now instructions) (mov_f64_b64 to from) same_own is_next is_known tt tt rest)
+    writes_so known now (bit_constant o to from n) knows same_own _ _ =
+        with_exact known now (bit_constant o to from n) b64 from
+          (λ it. some ((b64, to), masked o it n)) knows
+          λ it same. (λ _. apply_constant o (get b64 from now) n,
+            λ _. ap (λ m. apply_constant o m n % 2 ^ 64) same,
+            λ instructions _ is_known is_next rest.
+              executes (at now instructions) (bit_constant o to from n) same_own is_next is_known tt
+                tt rest)
     writes_so known now (ld width to address offset) knows same_own _ _ =
-        let same_address : address_in address offset now
-            ≡ (stands_for (holds known b64 address) + offset) % 2 ^ 64 =
-          ap (λ it. (it + offset) % 2 ^ 64) (knows b64 address) in
-        (number_at (bytes_in width) start.cpu.bytes (address_in address offset now),
-          ap (λ it. number_at (bytes_in width) start.cpu.bytes it % 2 ^ bits width) same_address,
-          λ instructions (aligned, may_read) is_known is_next rest.
-            executes (at now instructions) (ld width to address offset) same_own is_next is_known
-              (ap (λ it. it % bytes_in width) same_address ∙ aligned)
-              (λ i inside.
-                grind_qf only (ap (λ it. readable (it + i)) same_address ∙ may_read i inside))
-              λ _. rest)
+        with_exact known now (ld width to address offset) b64 address
+          (λ it. some ((width, to), loaded width it offset)) knows
+          λ it same.
+            let same_address : address_in address offset now ≡ (stands_for it + offset) % 2 ^ 64 =
+              ap (λ at_start. (at_start + offset) % 2 ^ 64) same in
+            (λ _. number_at (bytes_in width) start.cpu.bytes (address_in address offset now),
+              λ _.
+                ap (λ from. number_at (bytes_in width) start.cpu.bytes from % 2 ^ bits width)
+                  same_address,
+              λ instructions (aligned, may_read) is_known is_next rest.
+                executes (at now instructions) (ld width to address offset) same_own is_next
+                  is_known (ap (λ from. from % bytes_in width) same_address ∙ aligned)
+                  (λ i inside.
+                    grind_qf only
+                      (ap (λ from. readable (from + i)) same_address ∙ may_read i inside))
+                  rest)
     writes_so _ _ _ _ _ _ _ = tt
 
     -- ## Code for one assignment
@@ -476,7 +636,8 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
     are_reached _ _ [] _ _ = tt
     are_reached known now (((width, n), it) ∷ rest) knows passes =
         let (first, others_too) = both (is_reached known ((width, n), it)) _ passes in
-        (knows width n ∙ ap stands_for (same_is compare_expressions (holds known width n) it first),
+        (subst (λ own_it. Matches code start.cpu.bytes began own_it (get width n now))
+            (same_is compare_expressions (holds known width n) it first) (knows width n),
           are_reached known now rest knows others_too)
 
     is_allowed : (it : Expression) (targets : List (Register × Expression))
@@ -575,16 +736,17 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
             let may : Bool = is_total it || any (is_for it) targets in
             let (two, more) = both (is_free places to (width, m) && may) _ passes' in
             let (free, is_fine) = both (is_free places to (width, m)) may two in
-            let (is_there, still) = after_put now width m value first rest is_here in
             runs instructions
               (by_test (is_total it) (total_is_allowed code start.cpu.bytes began readable it)
                 λ partial. is_allowed it targets allowed (rw partial at is_fine))
               is_known is_next
-              (again (((width, m), it) ∷ known) (put width m value (moved now)) (suc instructions)
-                more
-                (knows_more code start.cpu.bytes began known (moved now) width m value it
-                  (λ w k. get_at w k (suc now.pc) now.passing now ∙ knows w k) is_it)
-                (keeps_on places to now width m value free keeps) is_there (still ∙ same))
+              λ fresh.
+                let after = after_put now width m (value fresh) first rest is_here in
+                again (((width, m), it) ∷ known) (put width m (value fresh) (moved now))
+                  (suc instructions) more
+                  (knows_more code start.cpu.bytes began known (moved now) width m (value fresh) it
+                    (moves_on known now now.passing knows) (is_it fresh))
+                  (keeps_on places to now width m (value fresh) free keeps) after.0 (after.1 ∙ same)
 
     -- ## Code for a call or a return
 
@@ -639,13 +801,16 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         let b = same_by compare_outgoing to other in
         let c = same_by compare_spots spot at_spot in
         let d = same_by compare_expressions (holds known from_width from) it in
-        let (three, same_it) = both (a && b && c) d passes in
+        let (four, exact) = both (a && b && c && d) (is_exact it) passes in
+        let (three, same_it) = both (a && b && c) d four in
         let (two, same_spot) = both (a && b) c three in
         let (same_w, same_to) = both a b two in
         let word_is : get from_width from (moved now) ≡ stands_for it =
           get_at from_width from (suc now.pc) now.passing now
-          ∙ knows from_width from
-          ∙ ap stands_for (same_is compare_expressions (holds known from_width from) it same_it) in
+          ∙ is_exactly code start.cpu.bytes began it (get from_width from now) exact (
+              subst (λ own_it. Matches code start.cpu.bytes began own_it (get from_width from now))
+                (same_is compare_expressions (holds known from_width from) it same_it)
+                (knows from_width from)) in
         by_same (same_width width from_width same_w) (same_is compare_outgoing to other same_to)
           (same_is compare_spots spot at_spot same_spot) word_is
       where
@@ -698,7 +863,7 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
             → Goes (at next_window (suc instructions)) =
           λ passed.
             sends_so places steps next known rest next_window (suc instructions) passed
-              (λ w k. get_at w k (suc now.pc) next_window.passing now ∙ knows w k)
+              (moves_on known now next_window.passing knows)
               (λ local differs w k is_its.
                 get_at w k (suc now.pc) next_window.passing now ∙ keeps local differs w k is_its)
               (goes_on_here now next_window first rest is_here refl refl refl) all_ready go_on in
@@ -759,14 +924,16 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
             let (value, is_it, runs) =
               subst (Writes known now first) is_write
                 (wrote λ is_one. absurd (false≢true (sym not_answer ∙ is_one))) in
-            let (is_there, still) = after_put now width m value first rest is_here in
             runs instructions (total_is_allowed code start.cpu.bytes began readable it total)
               is_known is_next
-              (waits (((width, m), it) ∷ known) (put width m value (moved now)) (suc instructions)
-                more
-                (knows_more code start.cpu.bytes began known (moved now) width m value it
-                  (λ w k. get_at w k (suc now.pc) now.passing now ∙ knows w k) is_it)
-                (keeps_on places (length places) now width m value free keeps) is_there still)
+              λ fresh.
+                let after = after_put now width m (value fresh) first rest is_here in
+                waits (((width, m), it) ∷ known) (put width m (value fresh) (moved now))
+                  (suc instructions) more
+                  (knows_more code start.cpu.bytes began known (moved now) width m (value fresh) it
+                    (moves_on known now now.passing knows) (is_it fresh))
+                  (keeps_on places (length places) now width m (value fresh) free keeps) after.0
+                  after.1
 
     -- The code returns what it has passed on.
     pub returns_so :
@@ -810,12 +977,12 @@ mod _ {file : File} {setting : Setting} {Goal : State (ptx file) → Type 0} (ow
         → count ≡ length callee.parameters
         → HaveKinds callee.parameters now.passing.arguments
         → now.passing.answered.kind ≡ some callee.result
-        → ((fresh : Window) (after : List Instruction)
+        → ((fresh : Unknown) (after : List Instruction)
             → next after ≡ true
             → IsHere (moved now) after
             → Goes (record start {
               cpu.registers = record {
-                now = entered called_own fresh (moved now);
+                now = entered called_own fresh.window (moved now);
                 callers = moved now ∷ start.cpu.registers.callers;
               };
               instructions = suc instructions;

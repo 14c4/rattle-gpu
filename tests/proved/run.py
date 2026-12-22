@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves kernels/double, kernels/integers, kernels/structs and kernels/calls, and the ray tracer's pixel kernel in a program of its own, by way of
+Proves kernels/double, kernels/integers, kernels/structs, kernels/calls and kernels/floats, and the ray tracer's pixel kernel in a program of its own, by way of
 scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
@@ -44,12 +44,19 @@ SMALL = {
     },
     "structs": {"mirror": ("u64", "Size { width, height }", ["0xfffffffd_u32", "0x80000001_u32"])},
     "calls": {"walk": ("u64", "u32", ["0xfffffffb_u32"])},
+    # A third and a number whose product with one of `number` has to be rounded.
+    "floats": {
+        "blend": ("f64", "Point { across, up }", ["0.3333333333333333_f64", "-1.1_f64"]),
+        "slope": ("f64", "Point { across, up }", ["0.3333333333333333_f64", "7.3_f64"]),
+    },
 }
 COUNT = 1024
 # Functions of the pixel kernel that get one too.
 WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "into_iter": "alloc::vec::impl-IntoIterator-for-a-Vec-T::into_iter",
-          "deref": "alloc::vec::impl-DerefSlice-for-Vec-T-A::deref"}
+          "deref": "alloc::vec::impl-DerefSlice-for-Vec-T-A::deref",
+          "dot": "plain_gpu::vector::impl-Vec3::dot", "unit": "plain_gpu::vector::impl-Vec3::unit",
+          "product": "core::num::elementary::exact::product"}
 
 
 def dump_program(kernels):
@@ -68,7 +75,7 @@ def dump_program(kernels):
             text += f"        let context = {kind};\n"
         text += f"""        print!("\\nresults ");
         for index in 0..{COUNT} {{
-            for byte in {name}(&context, index).to_le_bytes() {{
+            for byte in {name}(&context, index){'.to_bits()' if result == 'f64' else ''}.to_le_bytes() {{
                 print!("{{:02x}}", byte);
             }}
         }}
@@ -149,7 +156,7 @@ def main():
 
     jobs = {"pixel": crates(f"{out}/crates/pixel"), "double": [f"double={root}/kernels/double"],
             "integers": [f"integers={root}/kernels/integers"], "structs": [f"structs={root}/kernels/structs"],
-            "calls": [f"calls={root}/kernels/calls"]}
+            "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -162,7 +169,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", "double", "integers", "structs", "calls"):
+    for name in ("pixel", "double", "integers", "structs", "calls", "floats"):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),
@@ -179,7 +186,7 @@ def main():
 
     # A kernel that is too much for a proof is refused one, and gets its PTX all the same.
     _, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof="pixel")
-    say("pixel: no proof, since it has floats", "no proof of plain_gpu::pixel_kernel" in report, report)
+    say("pixel: no proof, since it has bytes and loops", "no proof of plain_gpu::pixel_kernel" in report, report)
 
     # Functions that it calls, and all that they call.
     for name, path in WITHIN.items():

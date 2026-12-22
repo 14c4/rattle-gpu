@@ -4,11 +4,13 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌
 from Prim.Native.String use String, ◌++◌
 from RattlePtx.Syntax use
-    Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot, Width, add_constant, add_u64,
-    and_b32, answer, argument, b32, b64, begin_call, binary, block, call, cvt_u64_u32,
-    declare_answer, declare_argument, div_u64, end_call, eq_u64, field, ld, ld_param, mov,
-    mov_constant, mul_lo_u64, parameter, pred, rem_u32, result_of, ret, retval, selp_1_0, shr_u32,
-    st_param, trap, whole, width_of, word, xor_b32
+    BitOperation, FloatOperation, Function, Incoming, Instruction, Kind, Operation, Outgoing, Spot,
+    Width, add_constant, add_f64, add_u64, and_b32, and_b64, answer, argument, b32, b64, begin_call,
+    binary, binary_f64, bit_constant, block, call, cvt_u64_u32, declare_answer, declare_argument,
+    div_f64, div_u64, end_call, eq_u64, f64, field, fma_f64, ld, ld_param, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_lo_u64, parameter, pred, rem_u32, result_of, ret,
+    retval, selp_1_0, shr_u32, sqrt_f64, st_param, sub_f64, trap, whole, width_of, word, xor_b32,
+    xor_b64
 from native.Bool use ltb
 from native.List use get_or
 from std.Bool use cond
@@ -37,17 +39,20 @@ abbrev pub width : Width → String
 width pred = "pred"
 width b32 = "b32"
 width b64 = "b64"
+width f64 = "f64"
 
 abbrev pub register : Width → ℕ → String
 register pred n = "%p" ++ number n
 register b32 n = "%r" ++ number n
 register b64 n = "%rd" ++ number n
+register f64 n = "%fd" ++ number n
 
 -- A constant has all of its register's digits.
 abbrev pub constant : Width → ℕ → String
 constant pred _ = "?"
 constant b32 n = "0x" ++ hexadecimal 8 n
 constant b64 n = "0x" ++ hexadecimal 16 n
+constant f64 n = "0d" ++ hexadecimal 16 n  -- a float's bits
 
 abbrev pub place : (address offset : ℕ) → String
 place address zero = "[" ++ register b64 address ++ "]"
@@ -63,8 +68,18 @@ operation and_b32 = "and.b32"
 operation xor_b32 = "xor.b32"
 operation eq_u64 = "setp.eq.u64"
 
+abbrev pub float_operation : FloatOperation → String
+float_operation add_f64 = "add.rn.f64"
+float_operation sub_f64 = "sub.rn.f64"
+float_operation mul_f64 = "mul.rn.f64"
+float_operation div_f64 = "div.rn.f64"
+
+abbrev pub bit_operation : BitOperation → String
+bit_operation and_b64 = "and.b64"
+bit_operation xor_b64 = "xor.b64"
+
 -- A `.param` variable, its kind and a part of it. rattle-ptx writes `.b64` for one that is a number, and `.u64` for a
--- number in a struct.
+-- number in a struct. A float has `.f64` in both, and there the two are read the same.
 abbrev pub declared : Kind → (name : String) → String
 declared (word w) name = ".param ." ++ width w ++ " " ++ name
 declared (block align size) name =
@@ -82,6 +97,7 @@ abbrev pub suffix : Width → Spot → String
 suffix w whole = width w
 suffix b32 (field _) = "u32"
 suffix b64 (field _) = "u64"
+suffix f64 (field _) = "f64"
 suffix pred (field _) = "?"
 
 abbrev pub part : (name : String) → Spot → String
@@ -116,6 +132,40 @@ instruction (binary o to left right) =
     ++ ", "
     ++ register w right
     ++ ";"
+instruction (binary_f64 o to left right) =
+    float_operation o
+    ++ " "
+    ++ register f64 to
+    ++ ", "
+    ++ register f64 left
+    ++ ", "
+    ++ register f64 right
+    ++ ";"
+instruction (sqrt_f64 to from) =
+    "sqrt.rn.f64 " ++ register f64 to ++ ", " ++ register f64 from ++ ";"
+instruction (fma_f64 to left right addend) =
+    "fma.rn.f64 "
+    ++ register f64 to
+    ++ ", "
+    ++ register f64 left
+    ++ ", "
+    ++ register f64 right
+    ++ ", "
+    ++ register f64 addend
+    ++ ";"
+instruction (mov_b64_f64 to from) =
+    "mov.b64 " ++ register b64 to ++ ", " ++ register f64 from ++ ";"
+instruction (mov_f64_b64 to from) =
+    "mov.b64 " ++ register f64 to ++ ", " ++ register b64 from ++ ";"
+instruction (bit_constant o to from n) =
+    bit_operation o
+    ++ " "
+    ++ register b64 to
+    ++ ", "
+    ++ register b64 from
+    ++ ", "
+    ++ constant b64 n
+    ++ ";"
 instruction (add_constant to from n) =
     "add.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ", " ++ number n ++ ";"
 instruction (selp_1_0 to from) =
@@ -147,6 +197,7 @@ registers _ zero = ""
 registers pred (suc before) = "    .reg .pred %p<" ++ number (suc before) ++ ">;\n"
 registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n"
 registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
+registers f64 (suc before) = "    .reg .f64 %fd<" ++ number (suc before) ++ ">;\n"
 
 abbrev pub function : Function → String
 function f =
@@ -159,6 +210,7 @@ function f =
     ++ ")\n{\n"
     ++ registers b32 f.r_count
     ++ registers b64 f.rd_count
+    ++ registers f64 f.fd_count
     ++ registers pred f.p_count
     ++ instructions f.body
     ++ "}\n"

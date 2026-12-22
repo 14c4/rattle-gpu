@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for eight small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs` and `kernels/calls`), and for 8 of
-the 88 functions of the pixel kernel. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29 and E30, has the results.
+there are proofs for ten small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls` and the two of
+`kernels/floats`), and for 38 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30 and E32, has the results.
 
 ## What a proof says
 
@@ -42,14 +42,32 @@ checker doesn't see why the code is right, not that it is wrong.
 `src/Example.antt` has a function that calls `line`, and one call of it that meets everything the theorem assumes, so it isn't true for lack of
 calls. Both sides give 43.
 
+## Floats and NaN
+
+MIR has two types of `f64`. A `float` has 64 bits. A `maybe_nan` is a number, or one NaN that has no bits. Arithmetic gives a `maybe_nan`, and
+where it becomes a `float` again, MIR may choose any NaN's bits.
+
+- **The model of PTX** says every bit of a result that is a number, by upstream's definitions of IEEE 754, the ones that MIR's semantics uses.
+  If the result is a NaN, the register may get any NaN, and a proof has to hold for each. So nothing is assumed of which NaN a GPU gives.
+- **The checker** knows such a result only up to which NaN it is. The code may move it within the statement, and compute with it only in the next one. A register of a
+  `float` has all its bits, and that of a `maybe_nan` the number, or any NaN for its NaN.
+- **Where MIR chooses,** the proof picks the bits that the register has.
+- **Negation and `abs`** change one bit, a NaN's too, and the proof is about exactly those bits.
+
+So a proved function may return another NaN than the CPU does. Both are right by MIR. If a program looks at a NaN's bits, the two may go
+different ways from there, and MIR allows both. Rattle's contracts hold for both, since they hold for whatever MIR may do.
+
+`src/Floats.antt` has the lemmas. None is about how rounding works, since both sides round by the same definition. A mistake in that
+definition would be on both sides, so no proof here can find it. The comparison with the simulator can, since that uses Python's floats, and so can the GPU.
+
 ## What it covers
 
-Functions whose parameters and result are `u32`, `u64`, pointers or structs of those, or `bool` by itself, and a body of assignments, calls and a
-`return`: calls of functions by name, generic ones too, moves, `u32` to `u64`, loads of a 32-bit or 64-bit integer or a pointer, through a pointer or of a struct's field, `&*pointer`, and `+`, `*`, `/`, `==` on
-`u64` and `%`, `>>`, `&`, `^` on `u32`. A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
+Functions whose parameters and result are `u32`, `u64`, `f64` of either type, pointers or structs of those, or `bool` by itself, and a body of assignments, calls and a
+`return`: calls of functions by name, generic ones too, moves, `u32` to `u64`, loads of a 32-bit or 64-bit integer, an `f64` or a pointer, through a pointer or of a struct's field, `&*pointer`, `+`, `*`, `/`, `==` on
+`u64`, `%`, `>>`, `&`, `^` on `u32`, and on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, and the way to its bits and back. A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: branches, loops, stores, `.local` frames, floats, narrower or signed integers, `u128`, enums, a load of a whole struct, a `bool` in a struct that
+Not covered: branches, loops, stores, `.local` frames, `f32`, comparisons and conversions of floats, narrower or signed integers, `u128`, enums, a load of a whole struct, a `bool` in a struct that
 crosses a call, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -58,17 +76,17 @@ crosses a call, a parameter or result with no size, and a call by way of a trait
 
 ## What is trusted
 
-Read these five files, about 890 lines:
+Read these five files, about 1,030 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
 | `src/Text.antt` | How they are written in a file |
 | `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
-| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other |
+| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program (`Contains`) |
 
-Also trusted: upstream's semantics of MIR and its `Implements`; AnTT, with its native numbers and strings, here
+Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
 rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.
 
 The other files are proof. AnTT checks them, so they can't make a theorem false.
@@ -78,7 +96,8 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 80 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 50 of the pixel kernel among them.
+- Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
@@ -100,9 +119,12 @@ A new instruction goes into `Syntax.antt`, `Text.antt` and `Machine.antt`, strai
 each kernel, and runs `antt check` on them. To work on the proof, edit there, check with `antt check src/FILE.antt` in that
 folder, format with `antt fmt src/*.antt`, and copy the files back.
 
+`tests/refinement/survey.py out/proved out/refinement` then tries every function of the pixel kernel in about ten seconds, and says what stops each.
+
 | File | What it proves |
 |---|---|
 | `src/Checker.antt` | Nothing. It is the test |
+| `src/Floats.antt` | What MIR and PTX say of floats is the same, up to which NaN an operation gives |
 | `src/Code.antt` | When the code runs, the registers get what the checker's expressions stand for |
 | `src/Types.antt` | What upstream computes of types and their layouts with the declarations of one file, it computes in every program that has those. So the checker runs upstream's own layout on the file |
 | `src/Meaning.antt` | What upstream's semantics of MIR says of each assignment that the checker takes |

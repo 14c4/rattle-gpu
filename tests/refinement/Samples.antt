@@ -6,12 +6,13 @@ from RattleFunction.Processor use Access, Cpu, reads, updates, writes
 from RattleLanguage.Options use bind
 from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of
 from RattlePtx.Machine use
-    File, Fits, HaveKinds, IsDefined, IsSafe, Param, Registers, Window, access_of, address_in,
-    cells_in, eqb_Width, execute, find_function, fits, get, is_declared, kind_of_incoming,
-    kind_of_outgoing, number_in, passes_nothing
+    File, Fits, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window, access_of,
+    address_in, cells_in, eqb_Width, execute, find_function, fits, get, is_declared,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing
 from RattlePtx.Syntax use
-    Function, Instruction, Kind, Operation, Spot, Width, b32, b64, binary, block, call, div_u64, ld,
-    ld_param, pred, rem_u32, ret, st_param, trap, width_of, word
+    Function, Instruction, Kind, Operation, Spot, Width, b32, b64, binary, binary_f64, block, call,
+    div_u64, f64, fma_f64, ld, ld_param, pred, rem_u32, ret, sqrt_f64, st_param, trap, width_of,
+    word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
@@ -80,12 +81,14 @@ same_width : (a b : Width) → eqb_Width a b ≡ true → a ≡ b
 same_width pred pred _ = refl
 same_width b32 b32 _ = refl
 same_width b64 b64 _ = refl
+same_width f64 f64 _ = refl
 same_width _ _ never = absurd (false≢true never)
 
 alike : (a : Width) → eqb_Width a a ≡ true
 alike pred = refl
 alike b32 = refl
 alike b64 = refl
+alike f64 = refl
 
 kind_if : (found : Option Kind) (kind : Kind) → is_kind found kind ≡ true → found ≡ some kind
 kind_if (some (word one)) (word other) holds =
@@ -99,7 +102,7 @@ kind_if none _ never = absurd (false≢true never)
 
 only_if_kind : (found : Option Kind) (kind : Kind) → found ≡ some kind → is_kind found kind ≡ true
 only_if_kind found (word width) same = rw same (alike width)
-only_if_kind found (block align size) same = rw same (grind)
+only_if_kind found (block align size) same = rw same grind
 
 fits_if : (found : Option Kind) (width : Width) (spot : Spot)
     → fits_in found width spot ≡ true
@@ -208,16 +211,14 @@ pub only_if_safe : (file : File) (f : Function) (instruction : Instruction) (cpu
     → IsSafe file f instruction cpu
     → is_safe file f instruction cpu ≡ true
 only_if_safe _ f (ld_param width _ from spot) cpu (fit, there) =
-    ap₂ (λ a b. a && b)
-      (only_if_fits (kind_of_incoming f from cpu.registers.now) width spot fit)
+    ap₂ (λ a b. a && b) (only_if_fits (kind_of_incoming f from cpu.registers.now) width spot fit)
       (only_if_number (cells_in from cpu.registers.now (offset_of spot)) width there)
 only_if_safe _ f (st_param width _ to spot) cpu fit =
     only_if_fits (kind_of_outgoing f to cpu.registers.now.passing) width spot fit
 only_if_safe file _ (call name count) cpu
       (own, callee, is_own, is_callee, counted, given, answers) =
     let is_count : eqb count (length callee.parameters) ≡ true = grind only counted in
-    rw
-      (is_own, is_callee, is_count,
+    rw (is_own, is_callee, is_count,
         only_if_kinds callee.parameters cpu.registers.now.passing.arguments given)
       (only_if_kind cpu.registers.now.passing.answered.kind callee.result answers)
 only_if_safe _ _ (ld _ _ _ _) _ holds = grind only holds
@@ -242,12 +243,14 @@ touched (some (updates part)) = [ 3, part.start, part.size ]
 
 -- The function that is running, and all of its registers.
 abbrev pub shown : File → Window → List ℕ
-shown file window =
-    window.own ∷ window.pc ∷ elim (get_elem? file window.own) [
-      | some f ↦
-          first f.r_count window.r ++ first f.rd_count window.rd ++ first f.p_count window.p
-      | none ↦ []
-    ]
+shown file window = window.own ∷ window.pc ∷ elim (get_elem? file window.own) [
+  | some f ↦
+      first f.r_count window.r
+      ++ first f.rd_count window.rd
+      ++ first f.fd_count window.fd
+      ++ first f.p_count window.p
+  | none ↦ []
+]
 
 -- What a register holds that nobody has written yet, which model.py uses too.
 abbrev pub unwritten : ℕ → ℕ
@@ -260,6 +263,7 @@ fresh = record {
   p = unwritten;
   r = unwritten;
   rd = unwritten;
+  fd = unwritten;
   parameters = λ _. nothing;
   passing = passes_nothing;
 }
@@ -289,22 +293,36 @@ abbrev pub answers : List ℕ → Cells → List ℕ
 answers [] _ = []
 answers (offset ∷ rest) cells = number_in (cells offset) ∷ answers rest cells
 
+abbrev pub is_calculation : Instruction → Bool
+is_calculation (binary_f64 _ _ _ _) = true
+is_calculation (sqrt_f64 _ _) = true
+is_calculation (fma_f64 _ _ _ _) = true
+is_calculation _ = false
+
+abbrev pub after_one : List ℕ → List ℕ
+after_one [] = []
+after_one (_ ∷ rest) = rest
+
+-- `nans` has what the simulator gave for each operation of floats, which is the NaN that the model gives if it gives one.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
-abbrev pub steps : (fuel : ℕ) (offsets : List ℕ) → File → Cpu Registers → List (List ℕ)
-steps zero _ _ _ = []
-steps (suc fuel) offsets file cpu = elim (get_elem? file cpu.registers.now.own) [
+abbrev pub steps : (fuel : ℕ) (offsets nans : List ℕ) → File → Cpu Registers → List (List ℕ)
+steps zero _ _ _ _ = []
+steps (suc fuel) offsets nans file cpu = elim (get_elem? file cpu.registers.now.own) [
   | none ↦ [ [] ]
   | some f ↦
       let instruction = get_or f.body cpu.registers.now.pc trap in
-      let after = execute file fresh instruction cpu in
+      let after = execute file (record { window = fresh; nan = get_or nans 0 0 }) instruction cpu in
       cond (is_declared f instruction && is_safe file f instruction cpu)
         (elim after.registers.callers [
-          | [] ↦ [ after.registers.now.own ∷ after.registers.now.pc
-              ∷ answers offsets after.registers.now.passing.answered.cells ]
+          | [] ↦
+              [ after.registers.now.own
+                  ∷ after.registers.now.pc
+                  ∷ answers offsets after.registers.now.passing.answered.cells ]
           | _ ∷ _ ↦
               (touched (access_of instruction cpu) ++ shown file after.registers.now)
-              ∷ steps fuel offsets file after
+              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans) file
+                  after
         ])
         [ [] ]
 ]

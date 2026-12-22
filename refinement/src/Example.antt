@@ -34,7 +34,7 @@ from RattleMemory.Result use done
 from RattlePtx.Abi use Cells, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
-from RattlePtx.Machine use Registers, Window, execute, given_back, passes_nothing, ptx
+from RattlePtx.Machine use Registers, Unknown, Window, execute, given_back, passes_nothing, ptx
 from RattlePtx.Sound use part_found
 from RattlePtx.Statement use Contains, Part, callee_of, file_of
 from RattlePtx.Syntax use
@@ -92,6 +92,7 @@ code = record {
   p_count = 0;
   r_count = 4;
   rd_count = 15;
+  fd_count = 0;
   body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, ld b32 1 1 0,
       cvt_u64_u32 4 1, cvt_u64_u32 5 0, binary mul_lo_u64 13 4 5, mov b64 3 13, ld b32 2 1 4,
       cvt_u64_u32 6 2, binary add_u64 14 3 6, mov b64 2 14, st_param b64 2 retval whole, ret ];
@@ -118,6 +119,7 @@ outer_code = record {
   p_count = 0;
   r_count = 1;
   rd_count = 3;
+  fd_count = 0;
   body = [ ld_param b64 1 (parameter 0) whole, ld_param b32 0 (parameter 1) whole, begin_call,
       declare_argument 0 (word b64), st_param b64 1 (argument 0) whole,
       declare_argument 1 (word b32), st_param b32 0 (argument 1) whole, declare_answer (word b64),
@@ -224,6 +226,7 @@ caller = record {
   p = λ _. 0;
   r = λ _. 0;
   rd = λ _. 0;
+  fd = λ _. 0;
   parameters = λ _. nothing;
   passing = passes_nothing;
 }
@@ -413,11 +416,15 @@ mir_gives_43 =
     let Is_43 : Computation → Type 0 = λ tree. Gives [ block ] tree (int u64 (pos 43)) in
     reserves (subst⁻¹ Is_43 calls_line (calls line_gives_43 (subst⁻¹ Is_43 answers_43 returns)))
 
+-- Nothing here depends on what the model leaves open.
+abbrev unknown : Unknown
+unknown = record { window = caller; nan = 0 }
+
 abbrev after : (count : ℕ) → Cpu Registers → Cpu Registers
 after zero cpu = cpu
 after (suc count) cpu =
     let own = get_or (file_of parts) cpu.registers.now.own outer_code in
-    after count (execute (file_of parts) caller (get_or own.body cpu.registers.now.pc trap) cpu)
+    after count (execute (file_of parts) unknown (get_or own.body cpu.registers.now.pc trap) cpu)
 
 -- The 13 instructions of each function.
 ptx_gives_43 :

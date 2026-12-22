@@ -5,7 +5,9 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from RattleFunction.Processor use Encoding, Setting
+from RattleIeee.Float use binary64
 from RattleIntegers.Integer use pos
+from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Layout use shape_of
 from RattleLanguage.Layout.Shapes use Field
 from RattleLanguage.Options use bind, pair_up, traverse
@@ -14,8 +16,8 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
     Concrete, Declarations, concrete_type, instantiate, scalar, variants_of
 from RattleLanguage.Value use
-    Callee, Value, Values, aggregate, bool, byte, int, next_value, no_values, ptr
-from RattlePtx.Syntax use Kind, Spot, Width, b32, b64, block, field, pred, whole, word
+    Callee, Value, Values, aggregate, bool, byte, float, int, next_value, no_values, ptr
+from RattlePtx.Syntax use Kind, Spot, Width, b32, b64, block, f64, field, pred, whole, word
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -27,11 +29,13 @@ abbrev pub bits : Width → ℕ
 bits pred = 1
 bits b32 = 32
 bits b64 = 64
+bits f64 = 64
 
 abbrev pub bytes_in : Width → ℕ
 bytes_in pred = 1
 bytes_in b32 = 4
 bytes_in b64 = 8
+bytes_in f64 = 8
 
 -- ## A `.param` variable
 
@@ -73,6 +77,9 @@ IsWord _ b32 value number =
 IsWord encoding b64 (ptr pointer) number =
     (number < 2 ^ 64) × (number ≡ pointer.address) × encoding (byte 0 pointer.provenance) 0
 IsWord _ b64 value number = (number < 2 ^ 64) × (value ≡ int u64 (pos number))
+-- A `float` has every one of these bits. A `maybe_nan` has them too if it is a number, and its NaN may be any.
+IsWord _ f64 value number =
+    (number < 2 ^ 64) × ((value ≡ float binary64 number) ⊎ (value ≡ forget_nan binary64 number))
 IsWord _ pred _ _ = ⊥
 
 abbrev pub Holds : Encoding → Width → Value → Cells → (offset : ℕ) → Type 0
@@ -85,6 +92,8 @@ width_in_struct (scalar (Ty.int u32)) = some b32
 width_in_struct (scalar (Ty.int u64)) = some b64
 width_in_struct (scalar Ty.raw_pointer) = some b64
 width_in_struct (scalar Ty.non_null) = some b64
+width_in_struct (scalar (Ty.float binary64)) = some f64
+width_in_struct (scalar (Ty.maybe_nan binary64)) = some f64
 width_in_struct _ = none
 
 -- A struct's fields, each with its offset and its type.

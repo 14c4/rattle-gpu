@@ -740,6 +740,57 @@ pub fn struct_bytes(c: &Pairs, i: u32) -> [u64; 10] {
     ]
 }
 
+/// Floats at which an operation could go wrong. The proofs of refinement/ assume that a GPU's operations do what IEEE 754
+/// says, up to which NaN they give, and that nothing else changes a float's bits.
+pub struct Edges {
+    x: [f64; 32],
+}
+
+fn edge(c: &Edges, i: u32) -> f64 {
+    unsafe { *(&c.x as *const [f64; 32] as *const f64).add(i as usize % 32) }
+}
+
+/// Each operation of two floats by itself, on every pair, and the root of the first.
+pub fn float_edges(c: &Edges, i: u32) -> [f64; 5] {
+    let x = edge(c, i);
+    let y = edge(c, i / 32);
+    [x + y, x - y, x * y, x / y, x.sqrt()]
+}
+
+/// The fused operation, on every three of the first 16.
+pub fn fused_edges(c: &Edges, i: u32) -> f64 {
+    edge(c, i % 16).mul_add(edge(c, i / 16 % 16), edge(c, i / 256))
+}
+
+struct Couple {
+    x: f64,
+    y: f64,
+}
+
+fn swapped(couple: Couple) -> Couple {
+    Couple { x: couple.y, y: couple.x }
+}
+
+fn itself(x: f64) -> f64 {
+    x
+}
+
+/// What keeps a float's bits, or changes only its sign: a load, a call that takes and gives a float, one with a struct, the
+/// way to bits and back, negation and `abs`. The results are bits, since for a float any NaN would do.
+pub fn float_bits(c: &Edges, i: u32) -> [u64; 7] {
+    let x = edge(c, i);
+    let couple = swapped(Couple { x, y: edge(c, i + 1) });
+    [
+        x.to_bits(),
+        itself(x).to_bits(),
+        couple.x.to_bits(),
+        couple.y.to_bits(),
+        f64::from_bits(x.to_bits() ^ 1).to_bits(),
+        (-x).to_bits(),
+        x.abs().to_bits(),
+    ]
+}
+
 fn hex<T>(out: &mut Vec<u8>, value: &T) {
     let bytes = unsafe { std::slice::from_raw_parts(value as *const T as *const u8, std::mem::size_of::<T>()) };
     let digits = b"0123456789abcdef";
@@ -790,6 +841,19 @@ fn main() {
             18446744073709549568.0,
         ],
     };
+    // Those for `fused_edges` first.
+    let at_edge: [u64; 32] = [
+        0x7ff8000000000000, 0xfff4000000000123, 0x7ff0000000000000, 0xfff0000000000000, 0x0000000000000000, 0x8000000000000000,
+        0x0000000000000001, 0x800fffffffffffff, 0x0010000000000000, 0x7fefffffffffffff, 0x3ff0000000000000, 0xbff0000000000000,
+        0x3ff0000000000001, 0x3fb999999999999a, 0xbca0000000000000, 0x3fefffffffffffff, 0xfff8000000000001, 0x7ff0000000000001,
+        0x7fffffffffffffff, 0x8010000000000001, 0xffefffffffffffff, 0x3ca0000000000000, 0x3ca0000000000001, 0x4008000000000000,
+        0x3fd5555555555555, 0x4340000000000000, 0xc340000000000001, 0x000012688b70e62b, 0x3fe0000000000000, 0x7fe0000000000000,
+        0x5fe6a09e667f3bcd, 0x1ff6a09e667f3bcd,
+    ];
+    let mut at_edges = Edges { x: [0.0; 32] };
+    for i in 0..32 {
+        at_edges.x[i] = f64::from_bits(at_edge[i]);
+    }
     let mut singles = Singles { x: [0.0; 32] };
     let bits: [u32; 32] = [
         0x7fc00000, 0xffa00123, 0x7f800000, 0xff800000, 0x00000000, 0x80000000, 0x00000001, 0x807fffff,
@@ -811,6 +875,9 @@ fn main() {
     dump("saturating_casts", "s64*8", 16, &floats, saturating_casts);
     dump("sign_bits", "u64*2", 16, &floats, sign_bits);
     dump("float_arithmetic", "f64*6", 16, &floats, float_arithmetic);
+    dump("float_edges", "f64*5", 1024, &at_edges, float_edges);
+    dump("fused_edges", "f64", 4096, &at_edges, fused_edges);
+    dump("float_bits", "u64*7", 32, &at_edges, float_bits);
     dump("float_comparisons", "u8*7", 16, &floats, float_comparisons);
     dump("negative_tags", "s32*2", 4, &pairs, negative_tags);
     dump("negative_offsets", "u64", 56, &pairs, negative_offsets);

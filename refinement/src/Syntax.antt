@@ -4,9 +4,9 @@ from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from std.List use List
 
--- A register has one bit, 32 or 64. `pred` is PTX's name for the first kind.
+-- A register has one bit, 32 or 64, or a float's 64 bits. `pred` is PTX's name for the first kind.
 pub data Width : Type 0 where
-  pred b32 b64 : Width
+  pred b32 b64 f64 : Width
 
 -- An instruction with two sources.
 pub data Operation : Type 0 where
@@ -30,6 +30,14 @@ abbrev pub result_of : Operation → Width
 result_of eq_u64 = pred
 result_of o = width_of o
 
+-- One of two floats. IEEE 754 defines what each gives, rounded once, to nearest and ties to even.
+pub data FloatOperation : Type 0 where
+  add_f64 sub_f64 mul_f64 div_f64 : FloatOperation
+
+-- One of 64 bits and a constant.
+pub data BitOperation : Type 0 where
+  and_b64 xor_b64 : BitOperation
+
 -- How a `.param` variable is declared: one number, or an array of bytes for a struct.
 pub data Kind : Type 0 where
   word : Width → Kind
@@ -50,7 +58,7 @@ pub data Spot : Type 0 where
   whole : Spot
   field : (offset : ℕ) → Spot
 
--- A register is given by its width and its number: `%r3` has 32 bits and `%rd3` 64, and they are two
+-- A register is given by its width and its number: `%r3` has 32 bits, `%rd3` 64 and `%fd3` a float's 64, and they are three
 -- registers. The destination comes first, as in PTX, but for `st_param`.
 pub data Instruction : Type 0 where
   ld_param : Width → (to : ℕ) → Incoming → Spot → Instruction
@@ -59,6 +67,12 @@ pub data Instruction : Type 0 where
   mov : Width → (to from : ℕ) → Instruction
   mov_constant : Width → (to number : ℕ) → Instruction
   binary : Operation → (to left right : ℕ) → Instruction
+  binary_f64 : FloatOperation → (to left right : ℕ) → Instruction
+  sqrt_f64 : (to from : ℕ) → Instruction
+  fma_f64 : (to left right addend : ℕ) → Instruction
+  mov_b64_f64 : (to from : ℕ) → Instruction  -- `%rd` from `%fd`
+  mov_f64_b64 : (to from : ℕ) → Instruction  -- `%fd` from `%rd`
+  bit_constant : BitOperation → (to from number : ℕ) → Instruction
   add_constant : (to from number : ℕ) → Instruction  -- of 64 bits
   selp_1_0 : (to from : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
   st_param : Width → (from : ℕ) → Outgoing → Spot → Instruction
@@ -76,4 +90,5 @@ pub record Function : Type 0 where
   pub p_count : ℕ  -- how many `%p` it declares
   pub r_count : ℕ  -- how many `%r`
   pub rd_count : ℕ  -- how many `%rd`
+  pub fd_count : ℕ  -- how many `%fd`
   pub body : List Instruction
