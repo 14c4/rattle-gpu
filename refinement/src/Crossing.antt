@@ -1240,3 +1240,86 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         let (scalars, found) = cond_found (Checker.crosses_by_scalars types type) _ same in
         arrives readable from (block align size) is_kind type 0 (Checker.kept home) tree value found
           (by_scalars (cells_in from window) align size type value scalars lies)
+
+    -- Each number that the code gets is one of its width, with all of its bits.
+    one_whole :
+        (from : Incoming) (kind : Kind) (type : Concrete) (at : ℕ) (own : Scalar) (it : Sized)
+        → received_from from kind type at own ≡ some it
+        → Meaning.IsWhole Public globals code bytes window it.0 it.1
+    one_whole from kind type at own it same =
+        let (_, is_it) =
+          only_if_found (is_scalar (scalar_of type) own && has_place kind (item_of own) (field at))
+            _ same in
+        subst (λ (one : Sized). Meaning.IsWhole Public globals code bytes window one.0 one.1) is_it
+          (mod-lt _ (two-pow-pos (bits (register_for (item_of own)))), refl)
+
+    mutual
+      received_whole :
+          (from : Incoming) (kind : Kind) (type : Concrete) (at : ℕ) (place : Tree Home)
+          (tree : Tree Sized)
+          → received_in types from kind type at place ≡ some tree
+          → AreWhole tree
+      received_whole _ _ _ _ unknown tree same =
+          subst AreWhole (some-injective unknown tree same) tt
+      received_whole _ _ _ _ (Checker.kept _) tree never = absurd (none-ne-some tree never)
+      received_whole from kind type at (single (own, _)) tree same =
+          let (it, is_it, is_tree) =
+            bind_found (received_from from kind type at own) (λ it. some (single it)) same in
+          subst AreWhole (some-injective (single it) tree is_tree)
+            (one_whole from kind type at own it is_it)
+      received_whole from kind type at (Checker.halves (one, _) (other, _)) tree same =
+          let (_, _, more) = bind_found (only_if (is_halved type) tt) _ same in
+          let (low, is_low, then) = bind_found (received_from from kind half_type at one) _ more in
+          let (high, is_high, is_tree) =
+            bind_found (received_from from kind half_type (at + 8) other)
+              (λ high. some (Checker.halves low high)) then in
+          subst AreWhole (some-injective (Checker.halves low high) tree is_tree)
+            (one_whole from kind half_type at one low is_low,
+              one_whole from kind half_type (at + 8) other high is_high)
+      received_whole from kind type at (struct variant places) tree same =
+          let (_, _, one) = bind_found (only_if (eqb variant 0) tt) _ same in
+          let (fields, _, two) = bind_found (fields_of (declaring types) type) _ one in
+          let (trees, are_trees, is_tree) =
+            bind_found (all_received_in types from kind fields at places)
+              (λ trees. some (struct variant trees)) two in
+          subst AreWhole (some-injective (struct variant trees) tree is_tree)
+            (all_received_whole from kind fields at places trees are_trees)
+
+      all_received_whole :
+          (from : Incoming) (kind : Kind) (fields : List (ℕ × Concrete)) (at : ℕ)
+          (places : Trees Home) (trees : Trees Sized)
+          → all_received_in types from kind fields at places ≡ some trees
+          → Meaning.AllWhole Public globals code bytes window trees
+      all_received_whole _ _ [] _ no_trees trees same =
+          subst (Meaning.AllWhole Public globals code bytes window)
+            (some-injective no_trees trees same) tt
+      all_received_whole from kind ((more, type) ∷ fields) at (next_tree place places) trees same =
+          let (tree, is_tree, then) =
+            bind_found (received_in types from kind type (at + more) place) _ same in
+          let (rest, is_rest, joined) =
+            bind_found (all_received_in types from kind fields at places)
+              (λ rest. some (next_tree tree rest)) then in
+          subst (Meaning.AllWhole Public globals code bytes window)
+            (some-injective (next_tree tree rest) trees joined)
+            (received_whole from kind type (at + more) place tree is_tree,
+              all_received_whole from kind fields at places rest is_rest)
+      all_received_whole _ _ [] _ (next_tree _ _) trees never = absurd (none-ne-some trees never)
+      all_received_whole _ _ (_ ∷ _) _ no_trees trees never = absurd (none-ne-some trees never)
+
+    pub block_whole :
+        (from : Incoming) (align size : ℕ) (type : Concrete) (place : Tree Home) (tree : Tree Sized)
+        → received_as types from (block align size) type place ≡ some tree
+        → AreWhole tree
+    block_whole _ _ _ _ unknown tree same = subst AreWhole (some-injective unknown tree same) tt
+    block_whole from align size type (single home) tree same =
+        received_whole from (block align size) type 0 (single home) tree
+          (cond_found (Checker.crosses_by_scalars types type) _ same).1
+    block_whole from align size type (Checker.halves low high) tree same =
+        received_whole from (block align size) type 0 (Checker.halves low high) tree
+          (cond_found (Checker.crosses_by_scalars types type) _ same).1
+    block_whole from align size type (struct variant homes) tree same =
+        received_whole from (block align size) type 0 (struct variant homes) tree
+          (cond_found (Checker.crosses_by_scalars types type) _ same).1
+    block_whole from align size type (Checker.kept home) tree same =
+        received_whole from (block align size) type 0 (Checker.kept home) tree
+          (cond_found (Checker.crosses_by_scalars types type) _ same).1

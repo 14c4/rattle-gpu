@@ -826,8 +826,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     abbrev pub landing_of :
         Option Kind → Concrete → Local → Option (List (Register × Expression) × List Checker.Put)
     landing_of kind type to =
-        Checker.landing types tables parts part places environment to answer kind type
-          (Checker.answered_as types kind type (at_place to))
+        Checker.answer_goes types tables parts part places environment to kind type
 
     -- A function that this one called is about to give back its result. This is all that is known then.
     pub record Resumes (now : Now) : Type 0 where
@@ -963,25 +962,36 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         subst⁻¹ (λ own. Goes (at own world touched steps instructions window)) same
           (faults (subst⁻¹ (λ top. HasFaulted (at_node top callers)) (root-node fault) tt))
 
-    writes_or_faults : (on : Onward) (to : Local) (rest : Body) (locals : Locals) (value : Value)
+    fits_or_faults : (on : Onward) (to : Local) (rest : Body) (locals : Locals) (value : Value)
         → (then_writes on to rest locals value ≡ node fault)
-          ⊎ ((to < length (local_types mir))
+          ⊎ ((own : Ty) × (get_elem? (local_types mir) to ≡ some own)
+              × (has_type context value own ≡ true)
               × (then_writes on to rest locals value
                   ≡ (run_body context (local_types mir) rest (update locals to value) >>= go on)))
-    writes_or_faults on to rest locals value = found (get_elem? (local_types mir) to) refl
+    fits_or_faults on to rest locals value = found (get_elem? (local_types mir) to) refl
       where
         found : (type : Option Ty)
             → get_elem? (local_types mir) to ≡ type
             → (then_writes on to rest locals value ≡ node fault)
-              ⊎ ((to < length (local_types mir))
+              ⊎ ((own : Ty) × (get_elem? (local_types mir) to ≡ some own)
+                  × (has_type context value own ≡ true)
                   × (then_writes on to rest locals value ≡ (
                       run_body context (local_types mir) rest (update locals to value) >>= go on)))
         found none is_type = inl (simp (is_type, fault-bind) refl)
         found (some type) is_type =
             by_test (has_type context value type)
-              (λ fits. inr (is_in_list (local_types mir) to type is_type,
-                simp (is_type, fits, pure-bind) refl))
+              (λ fits. inr (type, is_type, fits, simp (is_type, fits, pure-bind) refl))
               λ differs. inl (simp (is_type, differs, fault-bind) refl)
+
+    writes_or_faults : (on : Onward) (to : Local) (rest : Body) (locals : Locals) (value : Value)
+        → (then_writes on to rest locals value ≡ node fault)
+          ⊎ ((to < length (local_types mir))
+              × (then_writes on to rest locals value
+                  ≡ (run_body context (local_types mir) rest (update locals to value) >>= go on)))
+    writes_or_faults on to rest locals value = elim (fits_or_faults on to rest locals value) [
+      | inl is_fault ↦ inl is_fault
+      | inr (own, is_type, _, goes_on) ↦ inr (is_in_list (local_types mir) to own is_type, goes_on)
+    ]
 
     -- ### One statement
 
@@ -2768,9 +2778,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           bind (get_elem? (local_types mir) to) (concrete (Checker.context types environment_there))
           ≡ some type
       is_landing :
-          Checker.landing types tables parts part places environment_there to answer
-            callee.code.result type
-            (Checker.answered_as types callee.code.result type (at_place to))
+          Checker.answer_goes types tables parts part places environment_there to callee.code.result
+            type
           ≡ some (plan.targets, plan.puts)
       has_count : plan.count ≡ length callee.code.parameters
       has_answers : plan.answers ≡ is_some callee.code.result
@@ -9191,6 +9200,203 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   inside)))
           λ no. no
 
+    -- The code stores the numbers of an array as it gets them. MIR has the value already, and doesn't move.
+    numbers_land_so :
+        {open_now : List Scope} {A : Type 0} (bad goal : A) (fails_there : ¬ (bad ≡ goal))
+        (world : World open_now) (touched : List History.Access) (steps count : ℕ)
+        (tree : Computation) (window : Window) (to offset : ℕ) (own : Ty) (kind : Kind)
+        (type : Concrete) (value : Value) (puts : List Checker.Put) (next : List Instruction → A)
+        (rest : List Instruction)
+        → at_place to ≡ Checker.kept offset
+        → get_elem? (local_types mir) to ≡ some own
+        → has_type context value own ≡ true
+        → Checker.numbers_land types tables parts part places environment to offset kind type
+          ≡ some puts
+        → window.passing.answered.kind ≡ some kind
+        → Represents
+            (Encodes (λ _. Unit) world.memory)
+            (declarations_in setting)
+            window.passing.answered.cells kind type value
+        → Checker.copies_over bad code places puts next rest ≡ goal
+        → HasFrame window
+        → Stands_at window rest
+        → ((new_bytes : ℕ → ℕ) (later : Window) (after : List Instruction) (last : ℕ)
+            → next after ≡ goal
+            → Copies.Same {globals = globals} {setting = setting} {Goal = Stops} own_index own_frame
+                code is_own
+                (at tree world touched steps count window)
+                places later
+            → drop later.pc code.body ≡ after
+            → (it : IsKept world.memory new_bytes to offset value)
+            → ((address : ℕ)
+                → in_range (range (own_bottom + offset) it.layout.size) address ≡ false
+                → new_bytes address ≡ world.bytes address)
+            → Goes (
+                state
+                  (frames_of open_now)
+                  (resumed tree callers)
+                  world.memory new_bytes touched steps last
+                  (record origin.cpu.registers { now = later })))
+        → Goes (at tree world touched steps count window)
+    numbers_land_so bad goal fails_there world touched steps count tree window to offset own
+          (bytes_of align size) type value puts next rest is_home is_mine fits is_landing is_kind
+          represents copying framed stands go_on =
+        let (its, is_its, one) =
+          bind_found
+            (bind (get_elem? (local_types mir) to) (concrete (Checker.context types environment))) _
+            is_landing in
+        let (layout, is_layout, two) = bind_found (layout_of (declaring types) type) _ one in
+        let (frame, is_frame, three) = bind_found is_framed _ two in
+        let (found, is_found, four) =
+          bind_found
+            (received_as types answer (bytes_of align size) type (Checker.homes_for types type)) _
+            three in
+        let (leaves, are_leaves, five) =
+          bind_found (Checker.leaves_of types (bytes_of layout.align layout.size) type 0 found) _
+            four in
+        let (tests, are_puts) = only_if_found _ _ five in
+        let (same_types, tests_1) = both (same_type its type) _ tests in
+        let (is_positive, tests_2) = both (ltb 0 layout.size) _ tests_1 in
+        let (is_aligned_offset, tests_3) = both (eqb (offset % layout.align) 0) _ tests_2 in
+        let (divides, tests_4) = both (eqb (16 % layout.align) 0) _ tests_3 in
+        let (apart, tests_5) = both (Checker.all_apart leaves) _ tests_4 in
+        let (steady, tests_6) = both (Checker.all_steady places leaves) _ tests_5 in
+        let (no_tags, tight) =
+          both (Checker.has_no_tags types type found) (Checker.has_no_loose_nans found) tests_6 in
+        by_parts layout is_layout frame is_frame found is_found leaves are_leaves
+          (ap (λ any. bind any (concrete (Checker.context types environment))) (sym is_mine)
+            ∙ is_its
+            ∙ ap some ((same_type_iff its type).0 same_types))
+          (grind only is_positive) (grind only is_aligned_offset) (grind only divides) apart steady
+          no_tags tight
+          (subst⁻¹ (λ all_puts. Checker.copies_over bad code places all_puts next rest ≡ goal)
+            are_puts copying)
+      where
+        by_parts : (layout : Layout)
+            → layout_of (declaring types) type ≡ some layout
+            → (frame : ℕ) → is_framed ≡ some frame
+            → (found : Tree Sized)
+            → received_as types answer (bytes_of align size) type (Checker.homes_for types type)
+              ≡ some found
+            → (leaves : List Checker.Leaf)
+            → Checker.leaves_of types (bytes_of layout.align layout.size) type 0 found ≡ some leaves
+            → concrete (Checker.context types environment) own ≡ some type
+            → 0 < layout.size
+            → offset % layout.align ≡ 0
+            → 16 % layout.align ≡ 0
+            → Checker.all_apart leaves ≡ true
+            → Checker.all_steady places leaves ≡ true
+            → Checker.has_no_tags types type found ≡ true
+            → Checker.has_no_loose_nans found ≡ true
+            → Checker.copies_over bad code places
+                (Checker.puts_at (Checker.held b64 frame) offset leaves)
+                next rest
+              ≡ goal
+            → Goes (at tree world touched steps count window)
+        by_parts layout is_layout frame is_frame found is_found leaves are_leaves is_type positive
+              aligned divides apart steady no_tags tight running =
+            let spot = own_bottom + offset in
+            let address = Checker.held b64 frame in
+            let has_layout : type_layout (Checker.context types environment) own ≡ some layout =
+              rw is_type is_layout in
+            let (new, is_new) = is_some_there (layout.encode 0 value) (
+              rw (is_type,
+                  layouts_so types given contains.has_types contains.has_depth type layout
+                    is_layout)
+                at fits) in
+            let fits_it = kept_fits to offset own layout is_home is_mine has_layout positive in
+            let low = low_there world (offset + (layout.size - 1)) (omega (fits_it, positive)) in
+            let small : spot + layout.size < 2 ^ 64 = grind_qf only (low, positive) in
+            let (frame_is, has_frame) = frame_there frame window is_frame framed in
+            let is_there : spot ≡ (Code.evaluate globals code world.bytes window address + offset)
+                  % 2 ^ 64 =
+              sym (ap (λ m. (m + offset) % 2 ^ 64) frame_is ∙ mod-eq_of_lt (grind_qf only small)) in
+            let spot_aligned = is_aligned_there offset layout.align aligned divides in
+            let may : (i : ℕ)
+                → i < layout.size
+                → is_writable setting world.memory touched (spot + i) ≡ true =
+              λ i less.
+                let is_free = region_is_private world (spot + i) (
+                  kept_inside to offset own layout (spot + i) is_home is_mine has_layout
+                    (grind_qf only less)) in
+                rw is_free refl in
+            let (stands_value, allowed) =
+              Crossing.received_so types given contains.has_types contains.has_depth world.memory
+                globals code world.bytes window (beside world.memory touched spot layout.size)
+                answer (bytes_of align size) type (Checker.homes_for types type) found value is_kind
+                is_found represents in
+            let whole_too =
+              Crossing.block_whole types given contains.has_types contains.has_depth world.memory
+                globals code world.bytes window answer align size type
+                (Checker.homes_for types type) found is_found in
+            let inside_all =
+              Storing.leaves_inside types world.memory globals code world.bytes window layout.align
+                layout.size type 0 found leaves are_leaves in
+            let (_, outside) =
+              Storing.stays_inside types world.memory globals code world.bytes window leaves
+                layout.align layout.size address offset spot
+                (is_writable setting world.memory touched) world.bytes inside_all is_there small
+                spot_aligned may in
+            let first = at tree world touched steps count window in
+            Copies.turns_so {globals = globals} own_index own_frame code is_own first places bad
+              goal fails_there next address offset spot layout.size world.bytes
+              (Copies.is_held_there places (length (local_types mir)) b64 frame has_frame) is_there
+              small may leaves
+              (Copies.are_steady {globals = globals} own_index own_frame code is_own first places
+                types offset spot layout.align layout.size
+                (beside world.memory touched spot layout.size) leaves spot_aligned
+                (λ at_address there.
+                  let (readable, not_there) =
+                    both (is_readable setting world.memory touched at_address) _ there in
+                  (readable, grind_qf only not_there))
+                steady inside_all
+                (Storing.leaves_computed types world.memory globals code world.bytes window
+                  (beside world.memory touched spot layout.size) (bytes_of layout.align layout.size)
+                  type 0 found leaves are_leaves allowed))
+              rest world.bytes window count running
+              (record {
+                same_own = stands.0;
+                same_parameters = refl;
+                same_passing = refl;
+                same_registers = λ _ _ _ _. refl;
+              })
+              stands.1 (λ _ _. refl)
+              λ later after last passed same is_next.
+                go_on
+                  (Code.filled_from globals code world.bytes window
+                    (Checker.puts_at address offset leaves) world.bytes)
+                  later after last passed same is_next
+                  (record {
+                    type = own;
+                    layout = layout;
+                    is_type = is_mine;
+                    is_layout = has_layout;
+                    own_bytes = new;
+                    nans = 0;
+                    is_value = is_new;
+                    has_them = λ i less.
+                        let same_spot : spot + i - spot ≡ i = omega in
+                        subst
+                          (λ k.
+                            Encodes (λ _. Unit) world.memory (new k)
+                              (Code.filled_from globals code world.bytes window
+                                (Checker.puts_at address offset leaves) world.bytes (spot + i)))
+                          same_spot
+                          (Storing.encodes_so types world.memory globals code world.bytes window
+                            type layout found value leaves address offset spot 0 new
+                            world.well_formed.has_bytes is_layout are_leaves apart no_tags
+                            stands_value whole_too is_there small
+                            (λ a_nan. absurd (false≢true (
+                                sym (
+                                  Meaning.has_no_loose (Public world.memory) globals code
+                                    world.bytes window found value tight stands_value)
+                                ∙ a_nan)))
+                            is_new (spot + i) (grind_qf only less));
+                  })
+                  outside
+    numbers_land_so _ _ _ _ _ _ _ _ _ _ _ _ (word _) _ _ puts _ _ _ _ _ never _ _ _ _ _ _ =
+        absurd (none-ne-some puts never)
+
     answer_lands :
         (on : Onward) (to : Local) (more : Body) (locals : Locals) (value : Value)
         (kind : Option Kind) (type : Concrete) (targets : List (Register × Expression))
@@ -9212,10 +9418,70 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         → Goes (at (then_writes on to more locals value) world touched steps count window)
     answer_lands on to more locals value kind type targets puts rest world touched steps count
           window is_kind represents is_landing passes holds stands =
-        by_home (Checker.offset_of_home (at_place to)) refl is_landing
+        by_landing
+          (Checker.landing types tables parts part places environment to answer kind type
+            (Checker.answered_as types kind type (at_place to)))
+          refl is_landing
       where
         closing : List Instruction → Left
         closing = Checker.ends_call refused (runs_on (inside on) more)
+
+        copying_of : (own_puts : List Checker.Put)
+            → lands [] own_puts ≡ some (targets, puts)
+            → Checker.copies_over refused code places own_puts closing rest ≡ wanted on
+        copying_of own_puts is_pair =
+            let same : ◌≡◌ {A = Landing} ([], own_puts) (targets, puts) =
+              some-injective ([], own_puts) (targets, puts) is_pair in
+            sym (
+              reaches_none refused to (Checker.copies_over refused code places own_puts closing)
+                rest)
+            ∙ subst⁻¹
+                (λ (it : List (Register × Expression) × List Checker.Put).
+                  Checker.reaches refused code places to it.0
+                    (Checker.copies_over refused code places it.1 closing) [] rest
+                  ≡ wanted on)
+                same passes
+
+        -- Once the answer is in the frame, the call's scope ends.
+        then_closes : (offset : ℕ)
+            → at_place to ≡ Checker.kept offset
+            → (new_bytes : ℕ → ℕ) (later : Window) (after : List Instruction) (last : ℕ)
+            → closing after ≡ wanted on
+            → Copies.Same {globals = globals} {setting = setting} {Goal = Stops} own_index own_frame
+                code is_own
+                (at
+                  (run_body context (local_types mir) more (update locals to value) >>= go on)
+                  world touched steps count window)
+                places later
+            → drop later.pc code.body ≡ after
+            → (it : IsKept world.memory new_bytes to offset value)
+            → ((address : ℕ)
+                → in_range (range (own_bottom + offset) it.layout.size) address ≡ false
+                → new_bytes address ≡ world.bytes address)
+            → Goes (
+                state
+                  (frames_of (scopes on.frames))
+                  (resumed
+                    (run_body context (local_types mir) more (update locals to value) >>= go on)
+                    callers)
+                  world.memory new_bytes touched steps last
+                  (record origin.cpu.registers { now = later }))
+        then_closes offset home_is new_bytes later after last passed same_there is_next it
+              nothing_else =
+            assumes λ valid.
+              closes_call on to more locals value
+                (record {
+                  memory = world.memory;
+                  bytes = new_bytes;
+                  frame = frame_after_spill world new_bytes λ address elsewhere.
+                      nothing_else address (outside_too to offset address elsewhere it home_is);
+                  distinct = world.distinct;
+                  well_formed = valid.0;
+                })
+                touched steps last later after passed
+                (updated_kept world.memory world.bytes new_bytes locals to offset value window later
+                  home_is it nothing_else same_there.same_registers holds)
+                (same_there.same_own, is_next)
 
         by_home : (found : Option ℕ)
             → Checker.offset_of_home (at_place to) ≡ found
@@ -9261,20 +9527,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (Checker.lands_in types tables parts part places environment to offset answer
                   own_kind type)
                 _ one in
-            let same : ◌≡◌ {A = Landing} ([], own_puts) (targets, puts) =
-              some-injective ([], own_puts) (targets, puts) is_pair in
             let home_is = is_kept_home (at_place to) offset is_home in
-            let copying : Checker.copies_over refused code places own_puts closing rest
-                ≡ wanted on =
-              sym (
-                reaches_none refused to (Checker.copies_over refused code places own_puts closing)
-                  rest)
-              ∙ subst⁻¹
-                  (λ (it : List (Register × Expression) × List Checker.Put).
-                    Checker.reaches refused code places to it.0
-                      (Checker.copies_over refused code places it.1 closing) [] rest
-                    ≡ wanted on)
-                  same passes in
             elim (writes_or_faults on to more locals value) [
               | inl is_fault ↦
                   is_undefined (then_writes on to more locals value) is_fault world touched steps
@@ -9292,23 +9545,54 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                           Answers (Encodes (λ _. Unit) world.memory) (declarations_in setting)
                             window.passing.answered.cells it type value)
                         is_own_kind represents)
-                      copying holds.1 stands
-                      λ new_bytes later after last passed same_there is_next it nothing_else.
-                        assumes λ valid.
-                          closes_call on to more locals value
-                            (record {
-                              memory = world.memory;
-                              bytes = new_bytes;
-                              frame = frame_after_spill world new_bytes λ address elsewhere.
-                                  nothing_else address
-                                    (outside_too to offset address elsewhere it home_is);
-                              distinct = world.distinct;
-                              well_formed = valid.0;
-                            })
-                            touched steps last later after passed
-                            (updated_kept world.memory world.bytes new_bytes locals to offset value
-                              window later home_is it nothing_else same_there.same_registers holds)
-                            (same_there.same_own, is_next))
+                      (copying_of own_puts is_pair) holds.1 stands (then_closes offset home_is))
+            ]
+
+        by_landing : (found : Option Landing)
+            → Checker.landing types tables parts part places environment to answer kind type
+                (Checker.answered_as types kind type (at_place to))
+              ≡ found
+            → (elim found [
+              | some it ↦ some it
+              | none ↦ bind (Checker.offset_of_home (at_place to)) λ offset. bind kind λ own_kind.
+                  bind
+                    (Checker.numbers_land types tables parts part places environment to offset
+                      own_kind type)
+                    λ own_puts. lands [] own_puts
+            ])
+              ≡ some (targets, puts)
+            → Goes (at (then_writes on to more locals value) world touched steps count window)
+        by_landing (some it) is_found same =
+            by_home (Checker.offset_of_home (at_place to)) refl (is_found ∙ same)
+        by_landing none _ found =
+            let (offset, is_home, one) =
+              bind_found (Checker.offset_of_home (at_place to)) _ found in
+            let (own_kind, is_own_kind, two) = bind_found kind _ one in
+            let (own_puts, are_puts, is_pair) =
+              bind_found
+                (Checker.numbers_land types tables parts part places environment to offset own_kind
+                  type)
+                _ two in
+            let home_is = is_kept_home (at_place to) offset is_home in
+            elim (fits_or_faults on to more locals value) [
+              | inl is_fault ↦
+                  is_undefined (then_writes on to more locals value) is_fault world touched steps
+                    count window
+              | inr (own, is_mine, fits, goes_on) ↦
+                  let then =
+                    run_body context (local_types mir) more (update locals to value) >>= go on in
+                  subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps count window)) goes_on
+                    (numbers_land_so refused (wanted on) (fails on) world touched steps count then
+                      window to offset own own_kind type value own_puts closing rest home_is is_mine
+                      fits are_puts
+                      (subst (λ it. Machine.Takes it window.passing.answered.kind) is_own_kind
+                        is_kind)
+                      (subst
+                        (λ it.
+                          Answers (Encodes (λ _. Unit) world.memory) (declarations_in setting)
+                            window.passing.answered.cells it type value)
+                        is_own_kind represents)
+                      (copying_of own_puts is_pair) holds.1 stands (then_closes offset home_is))
             ]
 
     pub resumes_so : (now : Now) → Resumes now → Goes now

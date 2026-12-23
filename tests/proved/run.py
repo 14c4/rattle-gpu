@@ -69,7 +69,7 @@ SMALL = {
               "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")},
-    "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn", "sliced")},
+    "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn", "sliced", "given")},
     "recursion": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("folded", "layered", "traded")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
@@ -94,7 +94,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit",
           "next": "core::slice::iter::impl-Iterator-for-Iter-a-T::next", "dice_shifted": "plain_gpu::dice::shifted",
           "first_hit": "plain_gpu::light::impl-Tracer::first_hit", "sunlight": "plain_gpu::light::impl-Tracer::sunlight",
-          "radiance": "plain_gpu::light::impl-Tracer::radiance", "sample": "plain_gpu::picture::impl-Tracer::sample"}
+          "radiance": "plain_gpu::light::impl-Tracer::radiance", "sample": "plain_gpu::picture::impl-Tracer::sample",
+          "pixel": "plain_gpu::picture::impl-Tracer::pixel", "pixel_kernel": "plain_gpu::pixel_kernel"}
 
 
 def dump_program(kernels):

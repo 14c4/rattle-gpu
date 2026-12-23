@@ -57,6 +57,25 @@ pub fn sliced(context: &u64, index: u32) -> u64 {
     first ^ all_of(&parts[2..], index as u64).wrapping_mul(7)
 }
 
+/// An array as a call's answer: five numbers at once.
+pub fn turned(bits: u64, by: u16) -> [u16; 5] {
+    let mut parts = [by; 5];
+    for i in 0..4 {
+        parts[i] = part(bits, i as u16 ^ by);
+    }
+    parts
+}
+
+/// Gets such an array in each round of a loop, and passes it on as a slice.
+pub fn given(context: &u64, index: u32) -> u64 {
+    let mut sum = (*context).wrapping_mul(index as u64);
+    for i in 0..3 {
+        let parts = turned(sum, i as u16);
+        sum = all_of(&parts, sum);
+    }
+    sum
+}
+
 fn main() -> u8 {
     0
 }
