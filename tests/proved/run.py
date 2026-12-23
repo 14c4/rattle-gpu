@@ -68,7 +68,7 @@ SMALL = {
     "loops": {"divisor": ("u64", "u64", ["0x9e3779b97f4a7c40_u64"]), "halved": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
-    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked", "loaded", "moved")},
+    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")},
     "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn")},
     "recursion": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("folded", "layered", "traded")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
@@ -92,7 +92,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "reduce": "core::num::elementary::quarter_turns::reduce",
           "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine",
           "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit",
-          "next": "core::slice::iter::impl-Iterator-for-Iter-a-T::next", "dice_shifted": "plain_gpu::dice::shifted"}
+          "next": "core::slice::iter::impl-Iterator-for-Iter-a-T::next", "dice_shifted": "plain_gpu::dice::shifted",
+          "first_hit": "plain_gpu::light::impl-Tracer::first_hit", "sunlight": "plain_gpu::light::impl-Tracer::sunlight"}
 
 
 def dump_program(kernels):

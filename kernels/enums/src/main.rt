@@ -158,6 +158,35 @@ pub fn moved(context: &u64, index: u32) -> u64 {
     read(best) ^ read(next).wrapping_mul(3)
 }
 
+/// An enum with numbers beside it.
+#[derive(Clone, Copy)]
+pub struct Beside {
+    pub small: Small,
+    pub real: f64,
+    pub wide: u64,
+}
+
+/// Makes a pair of two enums in the frame, and an enum of a struct that has one in it, as the ray tracer does for the nearest hit so far. Asks for the variants of
+/// the pair's halves, and takes fields out of them.
+pub fn joined(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let mut best: Option<Beside> = None;
+    let mut i = 0_u32;
+    while i < 4 {
+        let by = small(bits / 3 ^ i as u64);
+        best = match (found(bits ^ i as u64 * 40503), best) {
+            (Found::Some { real, wide, .. }, None) => Some(Beside { small: by, real, wide }),
+            (Found::Some { real, wide, .. }, Some(old)) if wide % 11 > old.wide % 7 => Some(Beside { small: by, real: old.real, wide }),
+            (_, other) => other,
+        };
+        i = i + 1;
+    }
+    match &best {
+        Some(it) => weighed(&it.small).wrapping_mul(3) ^ it.real.to_bits() ^ it.wide.wrapping_mul(5),
+        None => bits ^ 1,
+    }
+}
+
 fn main() -> u8 {
     0
 }

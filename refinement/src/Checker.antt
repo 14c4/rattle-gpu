@@ -993,6 +993,13 @@ pieces_from item (suc count) frame offset at =
     (item, field at, loaded item (held b64 frame) (offset + at))
     ∷ pieces_from item count frame offset (at + bytes_in item)
 
+-- The same for a part of the frame that goes to another one: where each number comes from, and how far in it goes.
+abbrev pub pieces_into : Item → (count frame start at : ℕ) → List Leaf
+pieces_into _ zero _ _ _ = []
+pieces_into item (suc count) frame start at =
+    (item, field at, loaded item (held b64 frame) start)
+    ∷ pieces_into item count frame (start + bytes_in item) (at + bytes_in item)
+
 -- What the code passes, one list of numbers for each argument.
 abbrev pub argument_steps : (index : ℕ) → List Kind → List (List Leaf) → List Step
 argument_steps index (kind ∷ kinds) (leaves ∷ rest) =
@@ -1040,6 +1047,15 @@ mod _ (types : TypeId → Option TypeDefinition) where
   has_fields (instance_of _ _) = true
   has_fields (array_of _ _) = true
   has_fields _ = false
+
+  -- Whether every number is one for it. A struct of one integer may leave some out, as `NonZero` does.
+  abbrev pub is_bare : Concrete → Bool
+  is_bare (instance_of id _) = elim (types id) [
+    | some definition ↦ not (is_some definition.repr.valid)
+    | none ↦ false
+  ]
+  is_bare (array_of _ _) = true
+  is_bare _ = false
 
   -- Whether a struct in memory has nothing but its fields. MIR stores a number for the variant of some enums too.
   abbrev pub writes_no_tag : Concrete → Bool
@@ -2024,6 +2040,70 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           (pieces_over (λ at. loaded item address (start + at)) item count (held b64 frame) offset
             0)
 
+    -- What goes to a field's place, for another local in the frame: its bytes.
+    abbrev pub part_from :
+        Environment → (to : ℕ) → Kind → Concrete → (at : ℕ) → Local → Option (List Leaf)
+    part_from environment to kind type at local = do
+      (frame, start, own, layout) ← kept_enum environment local
+      let item = piece_of layout.align
+      let count = layout.size / bytes_in item
+      let leaves = pieces_into item count frame start at
+      only_if
+          (same_type own type
+            && (not (eqb local to)
+                && (eqb (count * bytes_in item) layout.size
+                    && (eqb (start % bytes_in item) 0
+                        && (eqb (16 % bytes_in item) 0 && all (leaf_fits kind) leaves)))))
+          leaves
+
+    -- And for registers and constants: their numbers.
+    abbrev pub part_read : Environment → Kind → Concrete → (at : ℕ) → Operand → Option (List Leaf)
+    part_read environment kind type at source =
+        let tree = read types environment places source in
+        bind (leaves_of types kind type at tree)
+          λ leaves. only_if (has_no_tags types type tree && has_no_loose_nans tree) leaves
+
+    abbrev pub part_of :
+        Environment → (to : ℕ) → Kind → Concrete → (at : ℕ) → Operand → Option (List Leaf)
+    part_of environment to kind type at (copy local) =
+        elim (offset_of_home (place_of types environment places local)) [
+          | some _ ↦ part_from environment to kind type at local
+          | none ↦ part_read environment kind type at (copy local)
+        ]
+    part_of environment to kind type at source = part_read environment kind type at source
+
+    abbrev pub all_parts :
+        Environment → (to : ℕ) → Kind → List (ℕ × Concrete) → List Operand → Option (List Leaf)
+    all_parts _ _ _ [] [] = some []
+    all_parts environment to kind ((at, type) ∷ fields) (source ∷ sources) =
+        bind (part_of environment to kind type at source)
+          λ here. bind (all_parts environment to kind fields sources) λ there. some (here ++ there)
+    all_parts _ _ _ _ _ = none
+
+    -- An enum or a struct that is made of parts, some of which are in the frame.
+    abbrev pub joining_of :
+        Environment → (to offset variant : ℕ) (sources : List Operand) → Option Making
+    joining_of environment to offset variant sources = do
+      own ← get_elem? (local_types part.mir) to
+      type ← concrete (context types environment) own
+      layout ← layout_of (declaring types) type
+      shape ← shape_of (declaring types) type
+      fields ← variant_fields types type variant
+      frame ← own_frame
+      leaves ← all_parts environment to (block layout.align layout.size) fields sources
+      tag ← tag_for shape variant offset
+      only_if
+          (has_fields types type
+            && (ltb 0 layout.size
+                && (eqb (offset % layout.align) 0
+                    && (eqb (16 % layout.align) 0 && (all_apart leaves && is_bare types type)))))
+          (record {
+            frame = frame;
+            puts = puts_at (held b64 frame) offset leaves;
+            tag = tag;
+            steady = all_steady places leaves;
+          })
+
     -- From memory.
     abbrev pub brings : Environment → (to offset : ℕ) → Place → Option (List Put)
     brings environment to offset place = do
@@ -2133,7 +2213,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         → Left
     keeps environment to offset (Syntax.construct _ variant sources) next instructions =
         elim (making_of environment to offset variant sources) [
-          | none ↦ refused
+          | none ↦ by_turns (joining_of environment to offset variant sources) next instructions
           | some making ↦
               writes_memory refused part.code making.puts
                 (writes_tag refused part.code places making.frame making.tag next) instructions

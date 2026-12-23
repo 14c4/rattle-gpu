@@ -468,7 +468,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
   a_list = some
 
   -- Every leaf is inside, since it has a place there.
-  both_inside : (align size : ℕ) (first rest : List Leaf)
+  pub both_inside : (align size : ℕ) (first rest : List Leaf)
       → Inside align size first
       → Inside align size rest
       → Inside align size (first ++ rest)
@@ -546,7 +546,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
   MayCompute readable ((_, _, it) ∷ rest) =
       Code.AllowedAll globals code bytes window readable it × MayCompute readable rest
 
-  both_computed : (readable : ℕ → Bool) (first rest : List Leaf)
+  pub both_computed : (readable : ℕ → Bool) (first rest : List Leaf)
       → MayCompute readable first
       → MayCompute readable rest
       → MayCompute readable (first ++ rest)
@@ -568,7 +568,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
       subst (MayCompute readable) is_it (allowed, tt)
 
   mutual
-    leaves_computed :
+    pub leaves_computed :
         (readable : ℕ → Bool) (kind : Kind) (type : Concrete) (at : ℕ) (tree : Tree Sized)
         (leaves : List Leaf)
         → leaves_of types kind type at tree ≡ some leaves
@@ -621,7 +621,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
   -- ### What the code has stored
 
   -- Memory has each of these numbers, byte for byte.
-  abbrev AreWritten : List Leaf → (place : ℕ) (final : ℕ → ℕ) → Type 0
+  abbrev pub AreWritten : List Leaf → (place : ℕ) (final : ℕ → ℕ) → Type 0
   AreWritten [] _ _ = Unit
   AreWritten ((item, spot, it) ∷ rest) place final =
       ((i : ℕ)
@@ -629,7 +629,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
         → final (place + offset_of spot + i) ≡ number_of it / 256 ^ i % 256)
       × AreWritten rest place final
 
-  parts_written : (first rest : List Leaf) (place : ℕ) (final : ℕ → ℕ)
+  pub parts_written : (first rest : List Leaf) (place : ℕ) (final : ℕ → ℕ)
       → AreWritten (first ++ rest) place final
       → AreWritten first place final × AreWritten rest place final
   parts_written [] _ _ _ written = (tt, written)
@@ -662,7 +662,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
         less
       ∙ rw misses refl
 
-  are_written :
+  pub are_written :
       (leaves : List Leaf) (align size : ℕ) (address : Expression) (offset place : ℕ)
       (before : ℕ → ℕ)
       → Inside align size leaves
@@ -687,7 +687,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
           ∙ rw hits (ap (λ k. number_of it / 256 ^ k % 256) same),
         are_written rest align size address offset place next others is_place small more)
 
-  are_bytes : (puts : List Put) (before : ℕ → ℕ)
+  pub are_bytes : (puts : List Put) (before : ℕ → ℕ)
       → ((at : ℕ) → before at < 256)
       → (at : ℕ) → filled puts before at < 256
   are_bytes [] _ small at = small at
@@ -845,7 +845,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
     either false _ yes_it = yes_it
 
     mutual
-      type_encodes :
+      pub type_encodes :
           (type : Concrete) (at : ℕ) (tree : Tree Sized) (value : Value) (leaves : List Leaf)
           (limit : ℕ) (layout : Layout) (nans : ℕ) (new : Bytes)
           → limit ≤ suc depth

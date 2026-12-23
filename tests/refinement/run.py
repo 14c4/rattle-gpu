@@ -184,19 +184,24 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
-    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
+    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
     (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted")]
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
 # passed once (docs/EVIDENCE.md, E45), and so did all of `called` (E49).
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
                "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",),
-               "dice_shifted": ("dice__shifted_",), "loaded": ("enums__again_",), "moved": ("enums__moved_",)}
+               "dice_shifted": ("dice__shifted_",), "loaded": ("enums__again_",), "moved": ("enums__moved_",), "joined": ("enums__joined_",),
+               "first_hit": ("Tracer__first_hit_",), "sunlight": ("Tracer__sunlight_",)}
 
 # Functions with so many instructions and registers that only this many changes are tried of those that `changes` has, by chance. All the others are tried in full.
-CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500}
+CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500, "joined": 1500, "first_hit": 1500}
+
+# Proofs whose broken versions take AnTT several gigabytes, so only one of them is checked at a time. `sunlight` has 32 functions, and each broken version has the
+# text of all.
+HEAVY = {*CHANGES_TRIED, "sunlight"}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -204,6 +209,7 @@ SAME_MEANING = {
     # Another way to write the constant 0. It decodes to the same MIR.
     ("into_iter", 2, 13, 1),
     ("turns_of", 0, 206, 1),
+    ("sunlight", 13, 35, 1),
     # `context.up` is read as the second field of a `Step` and not of a `Point`. Both have an `f64` there.
     ("blend", 0, 42, 255),
     # `with_addr` takes the address from its second operand, and from the first only which memory the pointer may reach. In PTX a pointer is only
@@ -234,10 +240,23 @@ SAME_MEANING = {
     ("dice_shifted", 0, 147, 255),
     ("moved", 0, 104, 1),
     *(("filled", 0, at, 255) for at in (418, 98)),
+    # The same address with and without a first field, or with that of another type, where only the address is taken.
+    *(("first_hit", 8, at, more) for at, more in ((579, 3), (579, 255), (578, 255), (498, 1), (498, 3), (498, 255))),
+    ("joined", 0, 211, 255),
+    # A cast, a product and a loop's counter, as above.
+    *(("joined", 0, at, 1) for at in (819, 772, 761, 277)),
+    # A block of memory for a value of another type, too small for what is stored there next. MIR is undefined then.
+    *(("first_hit", 8, 436, more) for more in (1, 255)),
+    ("joined", 0, 780, 255),
+    # A block made into a loop, whose body always leaves it.
+    *(("joined", 0, at, 1) for at in (609, 317)),
     # A block's last exit left out, or an exit to an outer block, where nothing stands between the two ends.
     *(("filled", 0, at, 255) for at in (496, 466, 176, 146)),
     *(("filled", 0, at, more) for at, more in ((336, 1), (336, 3), (334, 1), (16, 1), (16, 3), (14, 1))),
     *(("dice_shifted", 0, at, 255) for at in (225, 195)),
+    *(("first_hit", 8, at, 255) for at in (538, 365, 275, 137)),
+    *(("first_hit", 8, at, 1) for at in (318, 158, 64)),
+    *(("joined", 0, at, 255) for at in (316, 290)),
     ("dice_shifted", 0, 16, 1),
     ("dice_shifted", 0, 16, 3),
     ("dice_shifted", 0, 14, 1),
@@ -245,7 +264,8 @@ SAME_MEANING = {
 # And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
 # MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger or no type at all.
 REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255), ("drawn", 0, 342, 1), ("drawn", 0, 342, 255), ("filled", 0, 629, 255), ("filled", 0, 620, 255),
-                  ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255)}
+                  ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255), ("joined", 0, 953, 3),
+                  *(("first_hit", 8, 530, more) for more in (1, 3, 255))}
 
 
 def width_of(scalar):
@@ -817,7 +837,9 @@ def random_arguments(proof, rng):
     if proof.name == "dice_shifted":  # up to two rows, any pixel and one of the throws
         rows = rng.randrange(3)
         return [AT.to_bytes(8, "little") + rows.to_bytes(8, "little"), rng.getrandbits(32).to_bytes(4, "little"), rng.randrange(289).to_bytes(4, "little")]
-    if proof.name not in ("chord", "hit"):
+    if proof.name == "sunlight":  # a hit, and a place of the sun
+        return [AT.to_bytes(8, "little"), b"".join(some_float(rng) for _ in range(3)), b"".join(some_float(rng) for _ in range(7))]
+    if proof.name not in ("chord", "hit", "first_hit"):
         return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
     # A 16-bit number stands for itself divided by 2 ** 15.
     center, reach = [rng.randrange(-20000, 20000) for _ in range(3)], rng.randrange(1, 10000)
@@ -831,10 +853,25 @@ def random_arguments(proof, rng):
 
     if proof.name == "chord":
         return [ray, small(center), reach.to_bytes(4, "little")]
+    if proof.name == "first_hit":  # what is in the scene stands around the middle, so many rays go there
+        ray = b"".join(ptxsim.bits64(value).to_bytes(8, "little") for value in (0.0, 0.0, -2.0, rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), 1.0))
+        return [AT.to_bytes(8, "little"), ray]
     # A ball with its size, or a block from its low corner to its high one. Before them is which of the two it is, and after a ball what may be anything.
     if rng.random() < 0.5:
         return [ray, bytes(2) + small([*center, reach]) + rng.randbytes(4)]
     return [ray, b"\1\0" + small([value - reach for value in center]) + small([value + reach for value in center])]
+
+
+def random_scene(rng):
+    """Up to three things, balls and blocks around the middle, some one behind the other. First comes the list of them, as its place and its length, and at 32
+    the color of the sun."""
+    things = b""
+    count = rng.randrange(4)
+    for _ in range(count):
+        center, reach = [rng.randrange(-6000, 6000) for _ in range(2)] + [rng.randrange(-20000, 20000)], rng.randrange(4000, 12000)
+        numbers = [0, *center, reach, 0, 0] if rng.random() < 0.5 else [1, *(value - reach for value in center), *(value + reach for value in center)]
+        things += b"".join(value.to_bytes(2, "little", signed=True) for value in numbers) + rng.randbytes(7) + bytes(1)
+    return b"".join(n.to_bytes(8, "little") for n in (AT + 96, count, count)) + rng.randbytes(72) + things
 
 
 def random_memory(proof, rng):
@@ -843,6 +880,8 @@ def random_memory(proof, rng):
         return b"".join(some_float(rng) for _ in range(8))
     if proof.name in ("rounded", "clamped", "ordered"):
         return rng.randbytes(8) + any_float(rng) + rng.randbytes(48)
+    if proof.name in ("first_hit", "sunlight"):
+        return random_scene(rng)
     if proof.name == "next":  # where the slice is, how many elements it has, and how many of them were there already
         count = rng.randrange(4)
         return b"".join(n.to_bytes(8, "little") for n in (AT, count, rng.randrange(count + 1)))
@@ -1119,8 +1158,13 @@ def main():
     proofs = [Proof(proved, *each) for each in PROOFS if not only or each[0] in only]
     bad = 0
     # Processes, since most of the time goes to the simulator.
-    with concurrent.futures.ProcessPoolExecutor(os.cpu_count(), multiprocessing.get_context("fork")) as pool:
-        for said, wrong in pool.map(check, proofs, [out] * len(proofs), [cache] * len(proofs)):
+    fork = multiprocessing.get_context("fork")
+    one_at_a_time = any(proof.name in HEAVY for proof in proofs)
+    with concurrent.futures.ProcessPoolExecutor(1, fork) as heavy, \
+            concurrent.futures.ProcessPoolExecutor(max(os.cpu_count() - one_at_a_time, 1), fork) as light:
+        running = [(heavy if proof.name in HEAVY else light).submit(check, proof, out, cache) for proof in proofs]
+        for each in running:
+            said, wrong = each.result()
             print("\n".join(said), flush=True)
             bad += wrong
     print("refinement: " + (f"{bad} problems" if bad else f"{len(proofs)} proofs, all as expected"))

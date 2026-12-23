@@ -1964,3 +1964,33 @@ The simulator gives the CPU's bytes for both, for 1,024 indices.
 **For a run on a GPU.** `loaded` and `moved` in `golden/proved` haven't run on one yet, nor have the three of E53. That makes 98 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E55. `first_hit`, `sunlight` and `radiance`: values made of others in the frame (M8, step 3b, the sixth part)
+
+**85 of the pixel kernel's 88 functions have a proof now, from 82, and forty-three small kernels, from forty-two.** New are `first_hit`, which finds the nearest thing that a ray meets, `sunlight`, which calls it, `radiance`, which calls both and itself, and `joined` of `kernels/enums`. AnTT accepts them, each with all that it calls, with no axioms, and nobody wrote anything for one by hand.
+rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted.
+
+**The rule.** `first_hit` makes a pair of two `Option`s that are in the frame, a pair of a thing from the frame and a hit from registers, and `Some` of that. MIR does each at once. The code goes from part to part: it copies one that is in the frame, stores the numbers of one that is in registers, and then stores the number for the variant, if there is one.
+
+**The proof.** What is in the frame afterwards has to be bytes that MIR would store for the whole value. Each part's place has such bytes for the part. That isn't enough by itself, since MIR picks the bits of all NaNs in a value with one number, and the parts come with NaNs of their own. So `src/Joined.antt` shows that MIR would read all of the bytes as the whole value, tag or niche included, and then `copies_lose` says that they are bytes that it would store (`src/Kept.antt`, E54).
+Its lemmas are adapted from upstream's `Proofs/Layout.antt`, which has them for one number for all NaNs.
+
+**`radiance` needed nothing of its own.** It loads a thing out of an `Option` in memory, which E54 covers, and calls itself, as in E53. Its proof has 75 functions, and AnTT checks it in 4 s. It isn't broken on purpose yet. For what it takes of the stack see CLAIMS.md, C30.
+
+**Broken on purpose,** each function by itself. `first_hit` runs on small scenes of up to three things, picked by chance. Of `joined` and `first_hit`, 1,500 of the changes to one instruction or register are tried, picked by chance out of 13,807 and 24,890. Those by name, and those of MIR, are all tried. Those of a frame, a store or a load are tried in every function, so `sunlight` has those of `first_hit`, too.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `joined` | 2,053 | 565 | 151 | 20 | 183 | 2,865 | 18 |
+| `first_hit` | 3,397 | 1,745 | 291 | 16 | 155 | 1,793 | 19 |
+| `sunlight` | 2,345 | 1,822 | 30 | 10 | 623 | 734 | 1 |
+
+26 of the bytes that leave the code right had to be looked at by hand. Most are of the kinds of E51 and E54. New are a block that becomes a loop whose body always leaves it, and a block of memory that is too small for what is stored there next, where MIR is undefined. Four more changes are refused though the code would be right for them: a block of memory for something larger.
+
+These broken versions take AnTT up to 7 GB, so `tests/refinement/run.py` now checks only one such proof at a time.
+
+**Left out:** an enum that is taken out of another local in the frame and kept there, an array as a parameter or a call's answer, and an array that becomes a slice. The last two are all that the pixel kernel still needs: `sample` makes a slice of an array, `pixel` gets one from `shifted`, and `pixel_kernel` calls `pixel`.
+
+**For a run on a GPU.** `joined` in `golden/proved` hasn't run on one yet, nor have the five of E53 and E54. That makes 99 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

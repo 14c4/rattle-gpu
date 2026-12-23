@@ -1,0 +1,355 @@
+-- A struct or an enum that the code makes of parts, each of which may come from registers or from another place in the frame. If each field's place
+-- holds bytes that MIR would store for that field, then all of it holds bytes that MIR would read as the whole.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Proofs.Blocks use by_test
+from RattleLanguage.Bytes use
+    Bytes, Range, from_offset, in_range, number_bytes, overwrite, read_number
+from RattleLanguage.Layout use Layout, layout_of, layout_within
+from RattleLanguage.Layout.Shapes use
+    Field, Shape, decode_fields, encode_fields, field_niche, field_range, read_variant,
+    tag_of_variant, variant_of_tag, with_tag
+from RattleLanguage.Options use all, bind, pair_up, traverse
+from RattleLanguage.Proofs.Bytes use
+    overwrite_inside, overwrite_outside, read_written_number, same_type_iff
+from RattleLanguage.Proofs.Layout use
+    Apart, Avoids, Covered, GoodShape, Sound, any_found, both_true, covered_outside, field_avoids,
+    layout_sound, no_such_tag, number_found, range_found, shape_is_good
+from RattleLanguage.Proofs.Options use All, bind_found, only_if_found
+from RattleLanguage.Proofs.Usable.Checks use holds_the_tags, is_recognized, niches_of, same_range
+from RattleLanguage.Proofs.Usable.Layouts use is_proper_within
+from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, same_type
+from RattleLanguage.Value use Value, Values, aggregate, next_value, no_provenance, no_values, uninit
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use bits, bytes_in, piece_of
+use RattlePtx.Checker
+from RattlePtx.Checker use Leaf
+use RattlePtx.Code
+from RattlePtx.Code use both
+from RattlePtx.Machine use Globals, Window, extended, number_at
+use RattlePtx.Pieces
+from RattlePtx.Statement use declaring, depth
+use RattlePtx.Storing
+from RattlePtx.Structs use IsVariant, field_at, head_is, tail_is
+from RattlePtx.Syntax use Function, Item, b64, block, register_for
+from RattlePtx.Types use layouts_within
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?
+from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_refl, mod-eq-zero_of_dvd, mod-eq_of_lt
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- A type that nests less deeply than the limit has the same layout under it.
+pub laid_out_so : (types : TypeId → Option TypeDefinition) (type : Concrete) (layout : Layout)
+    → layout_within (declaring types) depth type ≡ some layout
+    → layout_of (declaring types) type ≡ some layout
+laid_out_so types =
+    layouts_within types (declaring types) (λ _ _ same. same) omega depth (suc depth) omega
+
+abbrev AllSound : List Field → Type 0
+AllSound = All λ (field : Field). Sound x86_64 field.layout
+
+are_sound :
+    (types : TypeId → Option TypeDefinition) (offsets : List ℕ) (types_in : List Concrete)
+    (layouts : List Layout)
+    → traverse (λ own. layout_within (declaring types) depth own) types_in ≡ some layouts
+    → AllSound (pair_up field_at offsets layouts)
+are_sound _ [] _ _ _ = tt
+are_sound _ (_ ∷ _) _ [] _ = tt
+are_sound _ (_ ∷ _) [] (_ ∷ _) never = absurd cc
+are_sound types (offset ∷ offsets) (type ∷ types_in) (layout ∷ layouts) same =
+    let alone = declaring types in
+    let (first, is_first, one) = bind_found (layout_within alone depth type) _ same in
+    let (others, are_others, joined) =
+      bind_found (traverse (λ own. layout_within alone depth own) types_in)
+        (λ others. some (first ∷ others)) one in
+    let both_same = some-injective (first ∷ others) (layout ∷ layouts) joined in
+    (layout_sound alone type layout (
+        laid_out_so types type layout (
+          is_first
+          ∙ ap (λ (it : Layout). some it) (head_is first layout others layouts both_same))),
+      are_sound types offsets types_in layouts
+        (are_others ∙ ap some (tail_is first layout others layouts both_same)))
+
+mod _ (memory : Memory) (final : ℕ → ℕ) where
+  -- From this place on, memory holds bytes that MIR would store for the value.
+  abbrev pub Held : Layout → Value → (place : ℕ) → Type 0
+  Held layout value place =
+      (nans : ℕ) × (own : Bytes) × (layout.encode nans value ≡ some own)
+      × ((i : ℕ) → i < layout.size → Encodes (λ _. Unit) memory (own i) (final (place + i)))
+
+  abbrev pub AllHeld : List Field → Values → (place : ℕ) → Type 0
+  AllHeld [] no_values _ = Unit
+  AllHeld (field ∷ fields) (next_value value values) place =
+      Held field.layout value (place + field.offset) × AllHeld fields values place
+  AllHeld _ _ _ = ⊥
+
+  -- The fields' bytes side by side. Whatever has those is read as the fields' values, and stays out of what no field's value uses.
+  record Assembled (fields : List Field) (values : Values) (place : ℕ) : Type 0 where
+    plain : Bytes
+    there : (i : ℕ) → Encodes (λ _. Unit) memory (plain i) (final (place + i))
+    reads : (bytes : Bytes)
+        → ((i : ℕ) → Covered x86_64 fields i → bytes i ≡ plain i)
+        → (decode_fields fields bytes ≡ some values)
+          × All (λ gap. Avoids x86_64 gap bytes) (map field_niche fields)
+
+  -- Adapted from upstream's `fields_round_trip`. There one number says which bits the NaNs of all fields have, and here each field has its own.
+  assembled : (fields : List Field) (values : Values) (place : ℕ)
+      → AllSound fields
+      → Apart x86_64 fields
+      → AllHeld fields values place
+      → Assembled fields values place
+  assembled [] no_values _ _ _ _ = record {
+    plain = λ _. uninit;
+    there = λ _. tt;
+    reads = λ _ _. (refl, tt);
+  }
+  assembled [] (next_value _ _) _ _ _ never = absurd never
+  assembled (_ ∷ _) no_values _ _ _ never = absurd never
+  assembled (field ∷ fields) (next_value value values) place (sound, others) (clear, apart)
+        ((nans, own, is_own, here), later) =
+      let own_range = field_range field in
+      let rest = assembled fields values place others apart later in
+      record {
+        plain = overwrite own_range own rest.plain;
+        there = λ i.
+            by_test (in_range own_range i)
+              (λ inside.
+                subst⁻¹ (λ b. Encodes (λ _. Unit) memory b (final (place + i))) (rw inside refl)
+                  (subst (λ spot. Encodes (λ _. Unit) memory (own (i - field.offset)) (final spot))
+                    (grind_qf only inside) (here (i - field.offset) (grind_qf only inside))))
+              λ outside.
+                subst⁻¹ (λ b. Encodes (λ _. Unit) memory b (final (place + i)))
+                  (overwrite_outside own_range own rest.plain i outside) (rest.there i);
+        reads = λ bytes agree.
+            let head =
+              sound.round_trip value nans own (from_offset field.offset bytes) is_own λ i inside.
+                agree (field.offset + i) (inl (grind_qf only inside))
+                ∙ overwrite_inside own_range own rest.plain i inside in
+            let tail = rest.reads bytes λ i covered.
+              agree i (inr covered)
+              ∙ overwrite_outside own_range own rest.plain i (clear i covered) in
+            (rw (head.0, tail.0) refl, (field_avoids x86_64 field bytes head.1, tail.1));
+      }
+
+  -- And then the number for the variant, if it has one. Adapted from upstream's `variant_round_trip`.
+  reads_whole :
+      (type : Concrete) (shape : Shape) (variant : ℕ) (fields : List Field) (values : Values)
+      (place : ℕ) (it : Assembled fields values place) (tag : Option ℕ) (new : Bytes)
+      → GoodShape x86_64 shape
+      → is_recognized shape variant fields tag ≡ true
+      → with_tag x86_64 type shape variant it.plain tag ≡ some new
+      → (decode_fields fields new ≡ some values)
+        × (read_variant shape x86_64 (from_offset shape.tag.start new) ≡ some variant)
+  reads_whole type shape variant fields values place it none new good recognized tagged =
+      let (is_untagged, same) = only_if_found _ it.plain tagged in
+      let (decodes, avoids) = it.reads new λ i _ j. sym same j i in
+      let (host, (n, is_read, outside), has_tags) =
+        any_found x86_64 (λ gap. Avoids x86_64 gap new) (holds_the_tags shape) (niches_of fields)
+          ((0, refl, refl), avoids) (grind_qf only (is_untagged, recognized)) in
+      let (at_tag, all_inside) = both_true x86_64 (same_range host.bytes shape.tag) _ has_tags in
+      (decodes,
+        ap (λ o. bind o (variant_of_tag shape))
+            (ap (λ (r : Range). read_number x86_64.endianness r.size (from_offset r.start new))
+                (sym (range_found x86_64 host.bytes shape.tag at_tag))
+              ∙ is_read)
+          ∙ no_such_tag x86_64 host n 0 shape.tags shape.untagged outside all_inside
+          ∙ number_found x86_64 variant shape.untagged is_untagged)
+  reads_whole type shape variant fields values place it (some n) new good recognized tagged =
+      let number = number_bytes x86_64.endianness shape.tag.size n no_provenance in
+      let same : overwrite shape.tag number it.plain ≡ new = some-injective _ new tagged in
+      let (decodes, _) = it.reads new λ i covered.
+        (λ j. sym same j i)
+        ∙ overwrite_outside shape.tag number it.plain i
+            (covered_outside x86_64 shape.tag fields i (grind_qf only recognized) covered) in
+      let is_read =
+        read_written_number x86_64.endianness shape.tag.size n no_provenance
+          (from_offset shape.tag.start new) (grind_qf only recognized)
+          λ i inside.
+            (λ j. sym same j (shape.tag.start + i))
+            ∙ overwrite_inside shape.tag number it.plain i inside in
+      (decodes,
+        ap (λ o. bind o (variant_of_tag shape)) is_read
+          ∙ number_found x86_64 variant (variant_of_tag shape n) (grind_qf only recognized))
+
+  tag_again :
+      (type : Concrete) (shape : Shape) (variant : ℕ) (tag : Option ℕ) (plain other new : Bytes)
+      → with_tag x86_64 type shape variant other tag ≡ some new
+      → (tagged : Bytes) × (with_tag x86_64 type shape variant plain tag ≡ some tagged)
+  tag_again _ _ _ (some _) _ _ _ _ = (_, refl)
+  tag_again type shape variant none plain other new same =
+      let (untagged, _) = only_if_found _ other same in (plain, rw untagged refl)
+
+  -- All of it. `other` is what MIR would store if it chose 0 for each NaN's bits. That there is such a thing is what the value's type asks.
+  pub joins :
+      (types : TypeId → Option TypeDefinition) (type : Concrete) (layout : Layout) (variant : ℕ)
+      (fields : List (ℕ × Concrete)) (own : Concrete) (values : Values) (place : ℕ) (other : Bytes)
+      (made : IsVariant types type depth layout variant fields)
+      → Checker.is_bare types type ≡ true
+      → layout.encode 0 (aggregate own variant values) ≡ some other
+      → AllHeld (pair_up field_at made.offsets made.layouts) values place
+      → (plain : Bytes) × (new : Bytes) × (with_tag x86_64 type made.shape variant plain
+            (tag_of_variant made.shape variant)
+          ≡ some new)
+        × (layout.decode new ≡ some (aggregate own variant values))
+        × ((i : ℕ) → Encodes (λ _. Unit) memory (plain i) (final (place + i)))
+  joins types type layout variant fields own values place other made bare is_other held =
+      let alone = declaring types in
+      let shape = made.shape in
+      let places = pair_up field_at made.offsets made.layouts in
+      let (good, _) =
+        shape_is_good (λ _. Unit) alone (layout_within alone depth) (λ _ _ _. tt)
+          (is_proper_within alone depth) type shape made.is_shape in
+      let apart = good.variant variant places made.is_variant in
+      let it =
+        assembled places values place
+          (are_sound types made.offsets made.types_in made.layouts made.have_layouts) apart.apart
+          held in
+      let from_shape = made.encodes 0 (aggregate own variant values) other is_other in
+      by_test (same_type own type)
+        (λ here.
+          let (fields_there, _, one) =
+            bind_found (get_elem? shape.variants variant) _ (rw here at from_shape) in
+          let (plain_other, _, tagged_other) =
+            bind_found (encode_fields 0 fields_there values) _ one in
+          let (new, tagged) =
+            tag_again type shape variant (tag_of_variant shape variant) it.plain plain_other other
+              tagged_other in
+          let (decodes, is_variant) =
+            reads_whole type shape variant places values place it (tag_of_variant shape variant) new
+              good apart.recognized tagged in
+          let same_own : own ≡ type = (same_type_iff own type).0 here in
+          (it.plain, new, tagged,
+            made.is_decoded bare new (aggregate own variant values) (
+              rw (is_variant, made.is_variant, decodes)
+                (ap (λ at. some (aggregate at variant values)) (sym same_own))),
+            it.there))
+        λ differs. absurd (none-ne-some other (rw differs at from_shape))
+
+-- What MIR stores for the whole has something for each field.
+pub fields_encoded :
+    (types : TypeId → Option TypeDefinition) (type : Concrete) (layout : Layout) (variant : ℕ)
+    (fields : List (ℕ × Concrete)) (own : Concrete) (values : Values) (other : Bytes)
+    (made : IsVariant types type depth layout variant fields)
+    → layout.encode 0 (aggregate own variant values) ≡ some other
+    → (plain : Bytes) × (encode_fields 0 (pair_up field_at made.offsets made.layouts) values
+        ≡ some plain)
+fields_encoded types type layout variant fields own values other made is_other =
+    let shape = made.shape in
+    let from_shape = made.encodes 0 (aggregate own variant values) other is_other in
+    by_test (same_type own type)
+      (λ here.
+        let (there, are_there, one) =
+          bind_found (get_elem? shape.variants variant) _ (rw here at from_shape) in
+        let (plain, is_plain, _) = bind_found (encode_fields 0 there values) _ one in
+        (plain,
+          ap (λ it. encode_fields 0 it values)
+              (some-injective _ there (sym made.is_variant ∙ are_there))
+            ∙ is_plain))
+      λ differs. absurd (none-ne-some other (rw differs at from_shape))
+
+-- ## What the code has written
+
+mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Globals)
+    (code : Function) (bytes : ℕ → ℕ) (window : Window) where
+  abbrev Inside : (align size : ℕ) → List Leaf → Type 0
+  Inside = Storing.Inside types memory globals code bytes window
+
+  -- The bytes of another part of the frame, in numbers one after another.
+  pub pieces_inside : (item : Item) (align size count frame start at : ℕ)
+      → all (Checker.leaf_fits (block align size)) (Checker.pieces_into item count frame start at)
+        ≡ true
+      → Inside align size (Checker.pieces_into item count frame start at)
+  pieces_inside _ _ _ zero _ _ _ _ = tt
+  pieces_inside item align size (suc count) frame start at fits =
+      let width = bytes_in item in
+      let b = eqb (align % width) 0 in
+      let c = eqb (at % width) 0 in
+      let d = leb (at + width) size in
+      let (here, there) = both (b && c && d) _ fits in
+      let (two, inside) = both (b && c) d here in
+      let (divides, aligned) = both b c two in
+      (grind only divides, grind only aligned, grind only inside,
+        pieces_inside item align size count frame (start + width) (at + width) there)
+
+  mod _ (item : Item) (frame base : ℕ)
+      (is_base : Code.evaluate globals code bytes window (Checker.held b64 frame) ≡ base) where
+    pub pieces_computed : (readable : ℕ → Bool) (count start at : ℕ)
+        → (base + start) % bytes_in item ≡ 0
+        → base + start + count * bytes_in item < 2 ^ 64
+        → ((i : ℕ) → i < count * bytes_in item → readable (base + start + i) ≡ true)
+        → Storing.MayCompute types memory globals code bytes window readable
+            (Checker.pieces_into item count frame start at)
+    pieces_computed _ zero _ _ _ _ _ = tt
+    pieces_computed readable (suc count) start at aligned small may =
+        let width = bytes_in item in
+        let more : suc count * width ≡ width + count * width = grind in
+        let there : (Code.evaluate globals code bytes window (Checker.held b64 frame) + start)
+              % 2 ^ 64
+            ≡ base + start =
+          ap (λ m. (m + start) % 2 ^ 64) is_base ∙ mod-eq_of_lt (omega (small, more)) in
+        ((ap (λ m. m % width) there ∙ aligned,
+            λ i less. ap (λ m. readable (m + i)) there ∙ may i (omega (less, more))),
+          pieces_computed readable count (start + width) (at + width)
+            (ap (λ m. m % width) omega
+              ∙ mod-eq-zero_of_dvd width
+                  (dvd-add width (dvd_of_mod-eq-zero width aligned) (dvd_refl width)))
+            (omega (small, more))
+            λ i less. ap readable omega ∙ may (width + i) (omega (less, more)))
+
+    pub pieces_written : (align count start at place : ℕ) (final : ℕ → ℕ)
+        → item ≡ piece_of align
+        → base + start + count * bytes_in item < 2 ^ 64
+        → ((address : ℕ) → bytes address < 256)
+        → Storing.AreWritten types memory globals code bytes window
+            (Checker.pieces_into item count frame start at)
+            place final
+        → (i : ℕ) → i < count * bytes_in item
+        → final (place + (at + i)) ≡ bytes (base + start + i)
+    pieces_written _ zero _ _ _ _ _ _ _ _ i never = absurd (grind only never)
+    pieces_written align (suc count) start at place final is_piece small has_bytes (first, rest) i
+          less =
+        let width = bytes_in item in
+        let more : suc count * width ≡ width + count * width = grind in
+        by_test (ltb i width)
+          (λ within.
+            let inside : i < width = grind only within in
+            let there : (Code.evaluate globals code bytes window (Checker.held b64 frame) + start)
+                  % 2 ^ 64
+                ≡ base + start =
+              ap (λ m. (m + start) % 2 ^ 64) is_base ∙ mod-eq_of_lt (omega (small, more, inside)) in
+            let number = number_at width bytes (base + start) in
+            let whole : extended item number % 2 ^ bits (register_for item) ≡ number =
+              subst⁻¹
+                (λ own.
+                  extended own (number_at (bytes_in own) bytes (base + start))
+                    % 2 ^ bits (register_for own)
+                  ≡ number_at (bytes_in own) bytes (base + start))
+                is_piece
+                (Pieces.whole_piece align
+                  (number_at (bytes_in (piece_of align)) bytes (base + start))
+                  (Storing.number_below (bytes_in (piece_of align)) bytes (base + start)
+                    has_bytes)) in
+            ap final omega
+            ∙ first i inside
+            ∙ ap
+                (λ m.
+                  extended item (number_at width bytes m)
+                  % 2 ^ bits (register_for item)
+                  / 256 ^ i
+                  % 256)
+                there
+            ∙ ap (λ m. m / 256 ^ i % 256) whole
+            ∙ Pieces.number_digit width bytes (base + start) i has_bytes inside)
+          λ later.
+            let past : width ≤ i = grind only later in
+            ap final omega
+            ∙ pieces_written align count (start + width) (at + width) place final is_piece
+                (omega (small, more)) has_bytes rest (i - width) (omega (past, less, more))
+            ∙ ap bytes (omega past)
