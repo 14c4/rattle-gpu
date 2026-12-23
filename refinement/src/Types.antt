@@ -284,6 +284,15 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   layouts_within (suc one) (suc other) less type layout found =
       layouts_after one other (layouts_within one other (omega less)) type layout found
 
+  pub shapes_within : (limit : ℕ)
+      → limit ≤ given.limits.max_type_depth
+      → (type : Concrete)
+      → Below (shape_by alone (λ field. layout_within alone limit field) type) (shape_of here type)
+  shapes_within limit less =
+      shapes_by (λ field. layout_within alone limit field)
+        (λ field. layout_within here given.limits.max_type_depth field)
+        (layouts_within limit given.limits.max_type_depth less)
+
   pub layouts_so : (type : Concrete) → Below (layout_of alone type) (layout_of here type)
   layouts_so = layouts_within (suc depth) (suc given.limits.max_type_depth) (omega is_deeper)
 

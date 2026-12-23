@@ -4,24 +4,29 @@
 -- What is left to do after a body is a list of frames, which is data. So a proof can write it down before a call, and take it up again when
 -- the callee has returned.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Context use Context
-from RattleDenotation.Denotation use
-    Flow, after_block, and_then, exiting, normally, returning, run_body
+from RattleDenotation.Denotation use Flow, after_block, and_then, exiting, normally, run_body
 from RattleDenotation.Expressions use Locals
+from RattleDenotation.Operations use on_memory
 from RattleFunction.Proofs.Blocks use by_test
+from RattleLanguage.MemoryOp use free_stack
 from RattleLanguage.Options use bind, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use Body, Ty
-from RattleLanguage.Value use Value
+from RattleLanguage.Value use BlockId, Value
 from RattleMachine.Thread use Computation
-from RattlePtx.Checker use Left, enclose, exits_at, goes_on, join, leads, meet, meets, refused
+from RattleMemory.Memory use pointer_into
+from RattlePtx.Checker use
+    Left, continues, enclose, exits_at, goes_on, join, leads, meet, meets, refused
 from RattlePtx.Code use not_refused
+from RattleTrees.Node use op
 from RattleTrees.Proofs.Tree use pure-bind
-from RattleTrees.Tree use ◌>>=◌
+from RattleTrees.Tree use node, ◌>>=◌
 from native.Bool use eqb, eqb-eq-true_iff
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
+from std.Logic use inl
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -113,26 +118,46 @@ same_parts _ _ _ _ alike = (cc only alike, cc only alike)
 
 -- ## What is left to do
 
+-- A block of memory in the function's frame: MIR's number for it, and where in the frame it is.
+pub record Scope : Type 0 where
+  pub id : BlockId
+  pub offset : ℕ
+  pub size : ℕ
+  pub align : ℕ
+
 -- From the inside out: what comes after a statement, and the end of a block.
 pub data Frame : Type 0 where
   follows : Body → Frame
   block_end : Frame
+  frees : Scope → Frame  -- the end of a `with_storage`
+
+-- The blocks that are open, the last one first.
+abbrev pub scopes : List Frame → List Scope
+scopes [] = []
+scopes (follows _ ∷ frames) = scopes frames
+scopes (block_end ∷ frames) = scopes frames
+scopes (frees scope ∷ frames) = scope ∷ scopes frames
+
+abbrev pub opens_of : List Scope → List (ℕ × ℕ)
+opens_of [] = []
+opens_of (scope ∷ rest) = (scope.offset, scope.size) ∷ opens_of rest
 
 mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
-    -- The checker's answer for a body whose code is at this place.
-    (check : Body → (place : ℕ) → Left) where
+    -- Where the function's frame is.
+    (base : ℕ)
+    -- The checker's answer for a body whose code is at this place, with these parts of the frame in use.
+    (check : (opens : List (ℕ × ℕ)) → Body → (place : ℕ) → Left) where
+  abbrev pub freeing : Scope → Computation → Computation
+  freeing scope next = node (
+      op (inl (on_memory (free_stack (pointer_into scope.id (base + scope.offset)) scope.size)))
+        λ _. next)
+
   abbrev pub unwind : List Frame → Flow → Computation
   unwind [] flow = finish flow
   unwind (follows rest ∷ frames) flow =
       and_then (run_body context types rest) flow >>= unwind frames
   unwind (block_end ∷ frames) flow = unwind frames (after_block flow)
-
-  pub passes_on : (frames : List Frame) (value : Value)
-      → unwind frames (returning value) ≡ finish (returning value)
-  passes_on [] _ = refl
-  passes_on (follows rest ∷ frames) value =
-      pure-bind (returning value) (unwind frames) ∙ passes_on frames value
-  passes_on (block_end ∷ frames) value = passes_on frames value
+  unwind (frees scope ∷ frames) flow = freeing scope (unwind frames flow)
 
   -- The checker took each rest at the place where the code goes on with it. At the end of the whole function there is nothing to ask, since
   -- MIR is undefined if it gets there without a return.
@@ -140,30 +165,35 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     pub RightEnd : List Frame → (place : ℕ) → Type 0
     RightEnd [] _ = Unit
     RightEnd (follows rest ∷ frames) place =
-        (end : Option ℕ) × (exits : List (Option ℕ)) × (check rest place ≡ leads end exits)
+        (end : Option ℕ) × (exits : List (Option ℕ)) × (check (opens_of (scopes frames)) rest place
+          ≡ leads end exits)
         × ((next : ℕ) → end ≡ some next → RightEnd frames next)
         × ((depth next : ℕ)
             → get_elem? exits depth ≡ some (some next)
             → RightExit frames depth next)
     RightEnd (block_end ∷ frames) place = RightEnd frames place
+    RightEnd (frees _ ∷ frames) place = RightEnd frames place
 
     pub RightExit : List Frame → (depth place : ℕ) → Type 0
     RightExit [] _ _ = Unit
     RightExit (follows _ ∷ frames) depth place = RightExit frames depth place
     RightExit (block_end ∷ frames) zero place = RightEnd frames place
     RightExit (block_end ∷ frames) (suc depth) place = RightExit frames depth place
+    RightExit (frees _ ∷ frames) depth place = RightExit frames depth place
 
   -- `Holds_for` is what is to be shown: that the code at a place does what is left of MIR, with these locals.
-  mod _ (Holds_for : Computation → (place : ℕ) → Locals → Type 0) where
+  mod _ (Holds_for : List Scope → Computation → (place : ℕ) → Locals → Type 0) where
     abbrev pub End : List Frame → ℕ → Type 0
     End frames place =
         RightEnd frames place
-        × ((locals : Locals) → Holds_for (unwind frames (normally locals)) place locals)
+        × ((locals : Locals)
+            → Holds_for (scopes frames) (unwind frames (normally locals)) place locals)
 
     abbrev pub Exit : List Frame → (depth place : ℕ) → Type 0
     Exit frames depth place =
         RightExit frames depth place
-        × ((locals : Locals) → Holds_for (unwind frames (exiting depth locals)) place locals)
+        × ((locals : Locals)
+            → Holds_for (scopes frames) (unwind frames (exiting depth locals)) place locals)
 
     abbrev pub Ends : List Frame → Option ℕ → Type 0
     Ends frames end = (place : ℕ) → end ≡ some place → End frames place
@@ -176,11 +206,37 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     abbrev pub Good : Body → Type 0
     Good body =
         (frames : List Frame) (place : ℕ) (end : Option ℕ) (exits : List (Option ℕ))
-        → check body place ≡ leads end exits
+        → check (opens_of (scopes frames)) body place ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (locals : Locals)
-        → Holds_for (run_body context types body locals >>= unwind frames) place locals
+        → Holds_for (scopes frames) (run_body context types body locals >>= unwind frames) place
+            locals
+
+    -- MIR frees a block, and the code does nothing for it.
+    abbrev pub FreesSo : Type 0
+    FreesSo =
+        (scope : Scope) (rest : List Scope) (tree : Computation) (place : ℕ) (locals : Locals)
+        → Holds_for rest tree place locals
+        → Holds_for (scope ∷ rest) (freeing scope tree) place locals
+
+    freed_end :
+        FreesSo
+        → (scope : Scope) (frames : List Frame) (place : ℕ) → End frames place
+        → End (frees scope ∷ frames) place
+    freed_end free_so scope frames place (right, holds) = (right,
+        λ locals.
+          free_so scope (scopes frames) (unwind frames (normally locals)) place locals
+            (holds locals))
+
+    freed_exit :
+        FreesSo
+        → (scope : Scope) (frames : List Frame) (depth place : ℕ) → Exit frames depth place
+        → Exit (frees scope ∷ frames) depth place
+    freed_exit free_so scope frames depth place (right, holds) = (right,
+        λ locals.
+          free_so scope (scopes frames) (unwind frames (exiting depth locals)) place locals
+            (holds locals))
 
     -- An exit goes past what follows.
     past_rest : (rest : Body) (frames : List Frame) (depth place : ℕ)
@@ -188,7 +244,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         → Exit (follows rest ∷ frames) depth place
     past_rest rest frames depth place (right, holds) = (right,
         λ locals.
-          subst⁻¹ (λ tree. Holds_for tree place locals)
+          subst⁻¹ (λ tree. Holds_for (scopes frames) tree place locals)
             (pure-bind (exiting depth locals) (unwind frames)) (holds locals))
 
     -- The heart of it: if the rest is right from where the checker looked at it, everything that leads there is right.
@@ -196,7 +252,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (from : Option ℕ) (own : List (Option ℕ))
         (end : Option ℕ) (exits : List (Option ℕ))
         → Good rest
-        → goes_on (check rest) from own ≡ leads end exits
+        → goes_on (check (opens_of (scopes frames)) rest) from own ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → Ends (follows rest ∷ frames) from × Exits (follows rest ∷ frames) own
@@ -206,10 +262,10 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             all_exits depth place
               (ap (λ it. get_elem? it depth) (sym (same_parts none end own exits same).1) ∙ found)))
     before_rest rest frames (some from) own end exits good same all_ends all_exits =
-        by_rest (check rest from) refl same
+        by_rest (check (opens_of (scopes frames)) rest from) refl same
       where
         by_rest : (found : Left)
-            → check rest from ≡ found
+            → check (opens_of (scopes frames)) rest from ≡ found
             → (elim found [
               | refused ↦ refused
               | leads own_end more ↦ elim (meets own more) [
@@ -246,7 +302,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (first second : Left) (end : Option ℕ)
         (exits : List (Option ℕ))
         → Good rest
-        → join (check rest) first second ≡ leads end exits
+        → join (check (opens_of (scopes frames)) rest) first second ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (one other : Option ℕ) × (ones others : List (Option ℕ)) × (first ≡ leads one ones)
@@ -273,7 +329,10 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         by_exits : (from : Option ℕ) (found : Option (List (Option ℕ)))
             → meet one other ≡ some from
             → meets ones others ≡ found
-            → (elim found [ none ↦ refused | some both ↦ goes_on (check rest) from both ])
+            → (elim found [
+              | none ↦ refused
+              | some both ↦ goes_on (check (opens_of (scopes frames)) rest) from both
+            ])
               ≡ leads end exits
             → Shown
         by_exits _ none _ _ never = absurd (not_refused end exits never)
@@ -294,7 +353,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
               | none ↦ refused
               | some from ↦ elim (meets ones others) [
                 | none ↦ refused
-                | some both ↦ goes_on (check rest) from both
+                | some both ↦ goes_on (check (opens_of (scopes frames)) rest) from both
               ]
             ])
               ≡ leads end exits
@@ -307,7 +366,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (inner : Left) (end : Option ℕ)
         (exits : List (Option ℕ))
         → Good rest
-        → enclose (check rest) inner ≡ leads end exits
+        → enclose (check (opens_of (scopes frames)) rest) inner ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (one : Option ℕ) × (ones : List (Option ℕ)) × (inner ≡ leads one ones)
@@ -322,7 +381,10 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
       where
         by_end : (found : Option (Option ℕ))
             → meet one own ≡ found
-            → (elim found [ none ↦ refused | some either ↦ goes_on (check rest) either others ])
+            → (elim found [
+              | none ↦ refused
+              | some either ↦ goes_on (check (opens_of (scopes frames)) rest) either others
+            ])
               ≡ leads end exits
             → (a : Option ℕ) × (all_own : List (Option ℕ)) × (leads one (own ∷ others)
                 ≡ leads a all_own)
@@ -345,12 +407,36 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
                   (found_here one own from place is_from).1 (some-injective own (some place) found))
             past_block _ exits_so (suc depth) place found = exits_so depth place found
 
+    -- A `with_storage` is left in any way that its body is, and then the block is freed.
+    pub storage_so :
+        (free_so : FreesSo) (scope : Scope) (rest : Body) (frames : List Frame) (inner : Left)
+        (end : Option ℕ) (exits : List (Option ℕ))
+        → Good rest
+        → continues (check (opens_of (scopes frames)) rest) inner ≡ leads end exits
+        → Ends frames end
+        → Exits frames exits
+        → (one : Option ℕ) × (ones : List (Option ℕ)) × (inner ≡ leads one ones)
+          × Ends (frees scope ∷ follows rest ∷ frames) one
+          × Exits (frees scope ∷ follows rest ∷ frames) ones
+    storage_so _ _ _ _ refused end exits _ never _ _ = absurd (not_refused end exits never)
+    storage_so free_so scope rest frames (leads one ones) end exits good same all_ends all_exits =
+        let (ends_so, exits_so) =
+          before_rest rest frames one ones end exits good same all_ends all_exits in
+        (one, ones, refl,
+          λ place found.
+            freed_end free_so scope (follows rest ∷ frames) place (ends_so place found),
+          λ depth place found.
+            freed_exit free_so scope (follows rest ∷ frames) depth place
+              (exits_so depth place found))
+
     -- What was written down is enough to go on, if every body is right. Without a return at the function's end MIR is undefined, which the last
     -- two say.
     mod _ (good : (body : Body) → Good body)
-        (no_end : (place : ℕ) (locals : Locals) → Holds_for (finish (normally locals)) place locals)
+        (no_end : (place : ℕ) (locals : Locals)
+          → Holds_for [] (finish (normally locals)) place locals)
         (no_exit : (depth place : ℕ) (locals : Locals)
-          → Holds_for (finish (exiting depth locals)) place locals) where
+          → Holds_for [] (finish (exiting depth locals)) place locals)
+        (free_so : FreesSo) where
       mutual
         pub end_holds : (frames : List Frame) (place : ℕ) → RightEnd frames place → End frames place
         end_holds [] place right = (right, no_end place)
@@ -362,6 +448,8 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
                 (λ depth next is_next. exit_holds frames depth next (leaves depth next is_next))
                 locals)
         end_holds (block_end ∷ frames) place right = end_holds frames place right
+        end_holds (frees scope ∷ frames) place right =
+            freed_end free_so scope frames place (end_holds frames place right)
 
         pub exit_holds : (frames : List Frame) (depth place : ℕ)
             → RightExit frames depth place
@@ -372,3 +460,5 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         exit_holds (block_end ∷ frames) zero place right = end_holds frames place right
         exit_holds (block_end ∷ frames) (suc depth) place right =
             exit_holds frames depth place right
+        exit_holds (frees scope ∷ frames) depth place right =
+            freed_exit free_so scope frames depth place (exit_holds frames depth place right)

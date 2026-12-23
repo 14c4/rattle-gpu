@@ -4,14 +4,15 @@
 The proofs assume that a PTX instruction does what Machine.antt says. This makes random functions out of all the
 instructions that Syntax.antt has, on random arguments and memory, runs each in the simulator, and writes down every
 register and the memory touched after each instruction, and the result. Up to three functions call each other, with numbers and
-structs as arguments and results. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
+structs as arguments and results. Some have a frame, and store numbers there and in other memory. The simulator puts each call's frame at random below its
+caller's, above it, or further away, and now and then where the model has no room for it. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
 inside and outside of a type's range. A function may branch, and jump forward and back. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
 Machine.antt, for the function whose text (Text.antt) is what the simulator read. Both have to stop at the same
-place too: at a `trap` or a misaligned load.
+place too: at a `trap`, a misaligned load or store, or a call without room.
 
 A test with the model broken in one way at a time shows that a difference is found.
 
-usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants]        (half a minute)
+usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants]        (three minutes on four cores)
 
 It is agreement between two models that one project wrote. Neither is a GPU.
 Needs scripts/setup.sh's environment.
@@ -23,6 +24,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -38,7 +40,8 @@ MUTANTS = [
     ("a load takes the wrong end first", "bytes address + 256 * number_at size bytes (address + 1)", "bytes (address + 1) + 256 * number_at size bytes address"),
     ("a load skips its offset", "(get b64 from window + offset) % 2 ^ 64", "(get b64 from window + 0 * offset) % 2 ^ 64"),
     ("a load takes half of the bytes", "bytes_in item = bits_in item / 8", "bytes_in item = bits_in item / 16"),
-    ("a load may be misaligned", "address_in address offset cpu.registers.now % bytes_in item ≡ 0", "address_in address offset cpu.registers.now % 1 ≡ 0"),
+    ("a load may be misaligned", "IsSafe _ _ (ld item _ address offset) cpu =\n    address_in address offset cpu.registers.now % bytes_in item ≡ 0",
+     "IsSafe _ _ (ld item _ address offset) cpu =\n    address_in address offset cpu.registers.now % 1 ≡ 0"),
     ("a signed load has zeros above", "extended (integer type) n = modulo (from_bits type n) (2 ^ bits (register_for (integer type)))", "extended (integer type) n = n"),
     ("a store in a struct keeps all of the register", "% 2 ^ bits_in item) to", "% 2 ^ 64) to"),
     ("a sum is off by one", "calculate_integer add a b = a +ℤ b", "calculate_integer add a b = a +ℤ b +ℤ RattleIntegers.Integer.pos 1"),
@@ -78,6 +81,8 @@ MUTANTS = [
     ("a call goes to the function before", "λ n. some (suc n))", "λ n. some n)"),
     ("a caller goes on in its callee's registers", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
      "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { rd = it.now.rd }; callers = rest }"),
+    ("a call may take an answer that there isn't", "× (answers ≡ is_some callee.result)", "× (answers ≡ answers)"),
+    ("a call may have another kind of answer", "Takes (some kind) declared_as = declared_as ≡ some kind", "Takes (some kind) declared_as = Unit"),
     ("an answer is lost", "record caller { passing.answered.cells = result }", "record caller { passing.answered.cells = nothing }"),
     ("a float register keeps fewer bits", "set window.fd to (value % 2 ^ 64)", "set window.fd to (value % 2 ^ 63)"),
     ("a float sum is a difference", "calculate add_f64 = Ieee.add binary64", "calculate add_f64 = Ieee.sub binary64"),
@@ -120,11 +125,37 @@ MUTANTS = [
     ("a guard is upside down", "cond (eqb (get pred test cpu.registers.now) 1) cpu\n", "cond (eqb (get pred test cpu.registers.now) 0) cpu\n"),
     ("a jump goes to the first label of any number", "    cond (eqb m n) (some 0) (bind (find_label n rest)", "    cond (eqb m m) (some 0) (bind (find_label n rest)"),
     ("a jump may have two labels to go to", "IsSafe _ f (bra n) _ = times_label n f.body ≡ 1", "IsSafe _ f (bra n) _ = 0 < times_label n f.body"),
+    ("a store to memory has its bytes reversed", "(number / 256 ^ (at - address) % 256) (bytes at)", "(number / 256 ^ (size - 1 - (at - address)) % 256) (bytes at)"),
+    ("a store to memory has twice its size", "with_number (bytes_in item) (address_in", "with_number (2 * bytes_in item) (address_in"),
+    ("a store to memory has half of its size", "with_number (bytes_in item) (address_in", "with_number (bytes_in item / 2) (address_in"),
+    ("a store to memory skips its offset", "with_number (bytes_in item) (address_in address offset", "with_number (bytes_in item) (address_in address 0"),
+    ("a store to memory takes the next register", "(get (register_for item) from cpu.registers.now) cpu.bytes;", "(get (register_for item) (suc from) cpu.registers.now) cpu.bytes;"),
+    ("a store to memory may be misaligned", "IsSafe _ _ (st item _ address offset) cpu =\n    address_in address offset cpu.registers.now % bytes_in item ≡ 0",
+     "IsSafe _ _ (st item _ address offset) cpu =\n    address_in address offset cpu.registers.now % 1 ≡ 0"),
+    ("a store to memory counts as a load", "some (writes (range (address_in", "some (reads (range (address_in"),
+    ("a frame's address is generic at once", "into b64 to cpu.registers.now.frame.start cpu", "into b64 to (globals.generic_local cpu.registers.now.frame.start) cpu"),
+    ("a frame's address stays in its space", "into b64 to (globals.generic_local (get b64 from cpu.registers.now)) cpu", "into b64 to (get b64 from cpu.registers.now) cpu"),
+    ("a callee's frame may overlap its caller's", "× HasRoom globals f after.now after.callers", "× HasRoom globals f after.now (native.List.drop 1 after.callers)"),
+    ("a callee's frame may overlap an outer caller's", "in_range (frame_in globals caller) address || in_frames globals rest address", "in_range (frame_in globals caller) address"),
+    ("a frame may end outside of the stack", "bottom globals now + f.frame ≤ end_of globals.stack", "bottom globals now ≤ end_of globals.stack"),
+    ("a frame may start before the stack", "globals.stack.start ≤ bottom globals now", "0 ≤ bottom globals now"),
+    ("a frame may be at any multiple of 8", "bottom globals now % 16 ≡ 0", "bottom globals now % 8 ≡ 0"),
+    ("a frame may be smaller than the function says", "now.frame.size ≡ f.frame", "now.frame.size ≤ f.frame"),
+    # The next call then finds its place taken by one that has returned.
+    ("a frame isn't given back", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
+     "returned_to (caller ∷ rest) result it =\n    record { now = given_back caller result; callers = cond (eqb (length rest) 0) rest (it.now ∷ rest) }"),
+    ("a caller goes on with its callee's frame", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
+     "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { frame = it.now.frame }; callers = rest }"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
 SUMS = [0]  # how many of `add_u128` have operands at an edge
 USED = {}  # how often the random files have each instruction
+# The lemmas about the test for room.
+ROOM = {"room_if", "only_if_room", "has_room_if", "only_if_has_room", "all_apart_if", "only_if_all_apart"}
+FRAMES = [0, 0, 8, 16, 24, 40, 64]  # bytes
+PLACES = {}  # how often a call's frame was put where
+STACK_SIZE = ptxsim.STACK - ptxsim.LOCAL
 UNWRITTEN = 1000  # what register 0 holds before it is written; register 1 holds one more
 MEMORY = 256  # bytes
 TABLES = ["s_first_0", "s_second_1", "s_third_2"]  # each has 24 zeros, since what is in a table isn't the model's
@@ -264,6 +295,8 @@ def telling(rng, key):
     if it is rounded before the sum."""
     count = INSTRUCTIONS[key][1].count("w")
     pick = rng.random()
+    if pick < 0.05 and ("add_f64" in key or "sub_f64" in key):  # infinities that leave a NaN
+        return [0x7FF << 52, (0x7FF if "sub_f64" in key else 0xFFF) << 52]
     if pick < 0.15:
         return [0x7FF << 52, *(ptxsim.bits64(rng.uniform(1, 4)) for _ in range(count - 1))]
     if pick < 0.2:
@@ -323,13 +356,16 @@ class Function:
     def __init__(self, rng, name, callees):
         self.name = name
         self.kinds = ["word b64"] + [self.kind(rng) for _ in range(rng.randrange(1, 4))]
-        self.result = self.kind(rng)
+        self.result = self.kind(rng) if rng.random() < 0.8 else None  # and None if it gives nothing
         self.leaves = [self.parts(kind) for kind in self.kinds]
         self.count = {"b": rng.randrange(1, 3), "s": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(4, 7), "w": rng.randrange(3, 6)}
         self.rng, self.terms = rng, []
         self.written, self.holds_address = {kind: set() for kind in self.count}, set()
         self.load("u64", "(parameter 0) whole", True)
-        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
+        self.frame = rng.choice(FRAMES)
+        if self.frame:
+            self.frame_address()
+        may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "st", "local_to_generic", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
                                                                          "global_to_generic", "mad_lo_u64", "sub_from_u32") or key in COMPUTING]
         self.labels, self.depth = 0, 0
         self.some(rng.randrange(10, 26), may, callees)
@@ -352,6 +388,8 @@ class Function:
                 self.call(rng.choice(callees))
             elif pick < 0.38 and self.depth < 2:
                 self.branch(may, callees)
+            elif pick < 0.40 and self.frame:
+                self.frame_address()
             elif pick < 0.44:
                 self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
             elif pick < 0.75:
@@ -359,6 +397,12 @@ class Function:
             else:
                 able = [key for key in may if all(self.written["d" if kind == "a" else kind] for kind in INSTRUCTIONS[key][1].split() if kind in "abrsdw")]
                 self.add(self.rarest(able))
+
+    def frame_address(self):
+        """The generic address of the frame, as rattle-ptx gets it, or in two registers."""
+        first = self.target("d")
+        self.put(f"address_of_frame {first}")
+        self.put(f"local_to_generic {self.target('d', True)} {first}")
 
     def branch(self, may, callees):
         """An `if` with both arms, one of them perhaps empty, or two jumps that go back and forth. Only what both ways have written may be read after that."""
@@ -455,6 +499,8 @@ class Function:
 
     def parts(self, kind):
         """The items in it, each with its place."""
+        if kind is None:
+            return []
         first, *rest = kind.split()
         if first == "word":
             return [(ITEM_OF[rest[0]], "whole")]
@@ -493,11 +539,14 @@ class Function:
             self.rng.shuffle(parts)
             for width, spot in parts:
                 self.store(width, f"(argument {i}) {spot}", i == 0)
-        self.terms.append(f"declare_answer ({callee.result})")
+        if callee.result:
+            self.terms.append(f"declare_answer ({callee.result})")
         count = len(callee.kinds)
         if self.rng.random() < 0.03:  # ptxas would refuse it, and the model stops
             count += 1
-        self.terms.append(f'call "{callee.name}" {count}')
+        # ptxas would refuse this too: an answer from a function that gives none, or none taken from one that does.
+        answers = bool(callee.result) if self.rng.random() < 0.97 else not callee.result
+        self.terms.append(f'call "{callee.name}" {count} {str(answers).lower()}')
         for width, spot in self.parts(callee.result):
             if self.rng.random() < 0.9:
                 self.load(width, f"answer {spot}")
@@ -511,10 +560,10 @@ class Function:
                 values.append(None)
             elif kind == "a":
                 good = sorted(self.holds_address)
-                values.append(rng.choice(good if good and rng.random() < 0.97 else sorted(self.written["d"])))
+                values.append(rng.choice(good if good and rng.random() < 0.985 else sorted(self.written["d"])))
             elif kind == "o":
                 size = 8 if "real" in key else bits_of(re.search(r"[ui]\d+", key)[0]) // 8
-                values.append(size * rng.randrange(64 // size) if rng.random() < 0.95 else rng.choice([4, 11, rng.randrange(1 << 30)]))
+                values.append(size * rng.randrange(64 // size) if rng.random() < 0.975 else rng.choice([4, 11, rng.randrange(1 << 30)]))
             elif kind == "t":
                 values.append(Name(rng.choice(TABLES)))
             elif kind == "c5":
@@ -532,13 +581,14 @@ class Function:
         self.put(joined(key, values))
 
     def text(self):
-        return function_text(self.name, self.result, self.kinds, *(self.count[kind] for kind in "bsrdw"), self.terms)
+        return function_text(self.name, self.result, self.kinds, *(self.count[kind] for kind in "bsrdw"), self.terms, self.frame)
 
     def antt(self):
         return f"""record {{
     name = "{self.name}";
-    result = {self.result};
+    result = {f'some ({self.result})' if self.result else 'none'};
     parameters = [ {', '.join(self.kinds)} ];
+    frame = {self.frame};
     p_count = {self.count['b']};
     rs_count = {self.count['s']};
     r_count = {self.count['r']};
@@ -598,7 +648,8 @@ class Sample:
         NaN, any other takes its place, as the model allows."""
         rows, ran, touched, stack = [], [], [], []
         self.nans, self.kinds = [], []
-        read, run = machine.memory.read, machine.run
+        self.frames, self.frame_sizes = [], []
+        read, write, run = machine.memory.read, machine.memory.write, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
         # The simulator's code has no labels, so its positions are others.
         # An `add_u128` is two instructions there, and one step in the model.
@@ -606,8 +657,13 @@ class Sample:
                   for function in self.functions}
 
         def reading(address, size):
-            touched.append((address, size))
+            touched.append([1, address, size])
             return read(address, size)
+
+        def writing(address, data):
+            write(address, data)
+            # And what is there then, up to eight bytes further.
+            touched.append([2, address, len(data), *read(address, len(data) + 8)])
 
         def running(name, arguments):
             stack.append(name)
@@ -632,7 +688,7 @@ class Sample:
                 elif ran[-1].startswith("add_u128"):
                     a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
                     self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
-                row = [n for address, size in touched for n in (1, address, size)]
+                row = [n for each in touched for n in each]
                 touched.clear()
                 # A jump goes to its label, and each label is a step in the model.
                 start = pc
@@ -653,7 +709,7 @@ class Sample:
                     rows.append([index, passed + 1] + values)
             self.last, self.before, self.last_place = split(function.terms[pc]), dict(regs), pc
             ran.append(self.last[0])
-            called = re.fullmatch(r'call "(\w+)" (\d+)', function.terms[pc])
+            called = re.fullmatch(r'call "(\w+)" (\d+) \w+', function.terms[pc])
             if called and int(called[2]) != len(own[called[1]][1].kinds):
                 raise ptxsim.Trap("a call with the wrong number of arguments")
             jump = re.fullmatch(r"bra(?:_unless \d+)? (\d+)", function.terms[pc])
@@ -662,7 +718,8 @@ class Sample:
 
         given = [b"".join(value.to_bytes(SIZES[item], "little") for _, item, value in parts) for parts in self.arguments]
         machine.memory.write(self.at, self.memory)
-        machine.memory.read, machine.watch, machine.run = reading, watch, running
+        machine.memory.read, machine.memory.write, machine.watch, machine.run = reading, writing, watch, running
+        machine.place_frame = lambda size: self.place(machine.frames, size)
         try:
             result = machine.run(self.functions[0].name, given)
             # The caller's window, as Samples.caller has it, and what it was given.
@@ -672,8 +729,39 @@ class Sample:
             assert re.match("trap in|misaligned|integer division|a call with|a jump with", str(trap)), trap
             rows.append([])
             stopped = True
-        machine.memory.read, machine.watch, machine.run = read, None, run
+        machine.memory.read, machine.memory.write, machine.watch, machine.run = read, write, None, run
         return rows, ran, stopped
+
+    def place(self, open_frames, size):
+        """Where a call's frame goes. As ptxas may, this puts some below their caller's and some above, and some leave a gap. Now and then it takes a place
+        that the model has no room for, and then both have to stop."""
+        rng = self.rng
+        room = (size + 15) // 16 * 16
+        middle = ptxsim.LOCAL + STACK_SIZE // 2
+        if not open_frames:
+            found = "first", middle
+        else:
+            last, last_size = open_frames[-1]
+            ways = [("just below", last - room), ("just above", last + (last_size + 15) // 16 * 16), ("below all", min(at for at, _ in open_frames) - room - 32),
+                    ("above all", max(at + (own + 15) // 16 * 16 for at, own in open_frames) + 48), ("far away", ptxsim.LOCAL + 16 * rng.randrange(1, 1 << 20)),
+                    ("first in the stack", ptxsim.LOCAL), ("last in the stack", ptxsim.STACK - room)]
+            outer = [at for at, own in open_frames[:-1] if own]
+            if size and outer and rng.random() < 0.15:
+                ways = [("over an outer caller's", rng.choice(outer))]
+            elif rng.random() < 0.05:
+                ways = [("misaligned", last - room - 8), ("before the stack", ptxsim.LOCAL - 16)] + ([("past the stack", ptxsim.STACK - room + 16)] if size > 16 else [])
+                if size and last_size:
+                    ways += [("over its caller's", last + rng.choice([0, 16 * ((last_size - 1) // 16)]))] * 3
+            found = rng.choice(ways)
+        PLACES[found[0]] = PLACES.get(found[0], 0) + 1
+        self.frames.append((found[1] - ptxsim.LOCAL) % (1 << 64))
+        self.frame_sizes.append(size)
+        start = found[1]
+        fits = ptxsim.LOCAL <= start and start + size <= ptxsim.STACK and start % 16 == 0
+        apart = not any(max(start, at) < min(start + size, at + own) for at, own in open_frames)
+        if not (fits and apart):
+            raise ptxsim.Trap("a call without room")
+        return start
 
     def asked(self):
         first = self.functions[0]
@@ -682,8 +770,11 @@ class Sample:
     def antt(self, rows):
         lists = ",\n    ".join("[ " + ", ".join(map(str, row)) + " ]" if row else "[]" for row in rows)
         given = ", ".join("[ " + ", ".join(f"({at}, {term_of(item).strip('()')}, {value})" for at, item, value in parts) + " ]" for parts in self.arguments)
+        asked = "[ " + ", ".join(str(at) for at, _ in self.asked()) + " ]" if self.asked() else "[]"
         nans = "[ " + ", ".join(map(str, self.nans)) + " ]" if self.nans else "[]"
         between = ",\n  ".join(function.antt() for function in self.functions)
+        frames = [f"range {at} {size}" for at, size in zip(self.frames, self.frame_sizes)]
+        later = "[ " + ", ".join(frames[1:]) + " ]" if frames[1:] else "[]"
         return f"""
 {self.name} : File
 {self.name} = [
@@ -694,8 +785,8 @@ class Sample:
 unfolding {self.name}
 {self.name}_is_written = refl
 
-{self.name}_agrees : steps {len(rows) + 5} [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} globals {self.name}
-      (start [ {given} ] {self.at} [ {', '.join(map(str, self.memory))} ])
+{self.name}_agrees : steps {len(rows) + 5} {asked} {nans} {later} globals {self.name}
+      (start [ {given} ] ({frames[0]}) {self.at} [ {', '.join(map(str, self.memory))} ])
     ≡ [ {lists} ]
 unfolding {self.name} globals
 {self.name}_agrees = refl
@@ -733,14 +824,19 @@ def check(folder, mounts, cache, cases, edits=()):
     with open(f"{folder}/src/Cases.antt", "w") as file:
         file.write(cases)
     project(folder, "RattlePtxSamples", {**mounts, "RattlePtx": model})
-    return antt(f"{folder}/src", cache)
+    if not edits:
+        return antt(f"{folder}/src", cache)
+    # Without the advice that AnTT looks for with each refusal, which takes most of the time. It leaves that out only for a file by itself.
+    done = [subprocess.run(["antt", "check", "--no-advice", f"{folder}/src/{name}.antt"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
+            for name in ("Samples", "Cases")]
+    return max(each.returncode for each in done), "".join(each.stdout + each.stderr for each in done)
 
 
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
     options.add_argument("--seed", type=int, default=6)
-    options.add_argument("--count", type=int, default=300)
+    options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
     out = os.path.abspath(options.out)
@@ -766,20 +862,23 @@ def main():
 
 from Prim.Native.String use String, ◌++◌
 from RattlePtx.Machine use File, Globals
+from RattleLanguage.Bytes use range
 from RattleLanguage.Syntax use {', '.join(TYPES)}
 from RattlePtx.Syntax use b32, b64, f64, {', '.join(names)}
 from RattlePtx.Text use function
 from RattlePtxSamples.Samples use placed, start, steps
+from std.Bool use false, true
 from std.List use [], ◌∷◌
+from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
 abbrev texts : File → String
 texts [] = ""
 texts (first ∷ rest) = function first ++ texts rest
 
--- Where the simulator puts the tables, in the `.global` space.
+-- Where the simulator puts the tables, in the `.global` space, and the stack.
 globals : Globals
-globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})' for name, at in ptxsim.Machine(*parsed).symbols.items())} ]
+globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})' for name, at in ptxsim.Machine(*parsed).symbols.items())} ]
 """
 
     bad = 0
@@ -812,6 +911,12 @@ globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})
             wanted[name.split(" ", 1)[1]] = ["holds", "fails"]
     print("  what they gave: " + "; ".join(f"{operation}: " + ", ".join(f"{count} {kind}" for kind, count in sorted(kinds.get(operation, {}).items()))
                                           for operation in wanted if "compare" not in operation))
+    print("  where calls had their frames: " + ", ".join(f"{count} {place}" for place, count in sorted(PLACES.items())))
+    bad_places = ("misaligned", "before the stack", "past the stack", "over its caller's", "over an outer caller's")
+    rare = [place for place in ("just below", "just above", "below all", "above all", "far away", "first in the stack", "last in the stack", *bad_places) if not PLACES.get(place)]
+    if rare:
+        print(f"  WRONG: no frame was put {', '.join(rare)}")
+        bad += 1
     few = [f"{operation} {kind}" for operation, some in wanted.items() for kind in some if kinds.get(operation, {}).get(kind, 0) < 1]
     if few:
         print(f"  WRONG: none of these: {', '.join(few)}")
@@ -820,12 +925,19 @@ globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})
         print(f"  WRONG: {stops} of {len(samples)} functions stopped early")
         bad += 1
 
+    # The broken models run on the first 100 programs, and on later ones for results that fewer than 3 of those have: some models differ only there.
+    chosen = list(range(min(100, len(samples))))
+    for operation, some in kinds.items():
+        for kind in some:
+            having = [index for index, sample in enumerate(samples) if (operation, kind) in sample.kinds]
+            enough = sum(index in chosen for index in having)
+            chosen += [index for index in having if index not in chosen][:max(0, 3 - enough)]
     jobs = [("the model", ())] + ([] if options.no_mutants else [(name, [(old, new)]) for name, old, new in MUTANTS])
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         # The first one alone, since it fills the cache, which is empty at first, with the libraries.
         running = []
         for name, edits in jobs:
-            some = cases + "".join(texts[:100] if edits else texts)
+            some = cases + "".join([texts[index] for index in chosen] if edits else texts)
             running.append(pool.submit(check, f"{out}/{re.sub('[^a-z0-9]+', '_', name)}", mounts, f"{out}/cache", some, edits))
             if not edits:
                 running[0].result()
@@ -837,11 +949,11 @@ globals = placed {ptxsim.GLOBAL} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})
             ok = code == 0 and summary is not None and summary[2] == "0" and "axiom" not in report
             said = f"{len(samples)} random functions, {sum(ran.values())} instructions, {stops} functions stop early: the simulator agrees"
         else:
-            # A comparison has to fail, or the lemmas that tie the test `is_safe` to the model's IsSafe. A model that
-            # doesn't check at all would say nothing.
+            # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `finds_room` to the model's IsSafe and FindsRoom. A model
+            # that doesn't check at all would say nothing.
             differ = {name for name in failed if name.endswith("_agrees")}
-            ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "defined_if", "only_if_defined"}
-            said = "found, " + (f"{len(differ)} of 100 functions differ" if differ else "its IsSafe isn't the test that agrees")
+            ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "takes_if", "only_if_takes", "defined_if", "only_if_defined"} | ROOM
+            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'FindsRoom' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
         bad += not ok
         print(f"  {name}: " + (said if ok else f"WRONG\n{report[:4000]}"), flush=True)
     print("the model of PTX: " + (f"{bad} problems" if bad else "all as expected"))

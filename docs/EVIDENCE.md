@@ -1594,3 +1594,158 @@ gives the wrong static, AnTT named another part of the theorem for `reduce` than
 **For a run on a GPU.** `wide_edges` and `wide_shift_edges` in `golden/kernels`, and `added` and `shifted` in `golden/proved`, haven't run on one yet. Neither have `sorted` and `graded` of E41 and `limited` of E42. No other PTX in `golden/` has changed. That makes 77 tests.
 
 Rerun: `scripts/check.sh --full`
+
+## E44. Proofs with frames and stores (M8, step 3a, the first part)
+
+**69 of the pixel kernel's 88 functions have a proof now, from 67,** and twenty-five small kernels, from twenty-three. New are `Iter`'s `split_further` and the slice index `RangeFrom::index`, and `kept` and `nested` of `kernels/frames`. AnTT accepts them, with no axioms, and nobody wrote
+anything for one by hand. The theorem now covers a `.local` frame, blocks of memory in it (MIR's `with_storage`), and stores. `Statement.antt` and `Abi.antt` are as they were, and so is `golden/pixel.ptx`.
+
+**Two is few,** since most functions with a frame also load whole structs from it, which comes next. What frames needed is most of the work for those too.
+
+**What is newly trusted,** each from the PTX ISA 9.5 where it says something. All of it is claim C30.
+
+- `st.u8` to `.s64` and `.f64` write the register's low bytes, the least significant first, at the address and offset. "The address must be naturally aligned to a multiple of the access size" (6.4.1), so in the model a misaligned store can't be run.
+- `mov.u64` of `__frame`: "mov places the non-generic address of the variable (i.e., the address of the variable in its state space) into the destination register", and the generic one is made "using the cvta instruction" (9.7.10.3). Nothing is assumed of how the two numbers go together.
+- `.local` variables "are allocated on the stack" (5.1.5). That is all that the ISA says. The model adds that a call's frame is inside of the thread's stack and overlaps no frame of a call that is still under way.
+- The generic address of a frame is a multiple of 16. rattle-ptx writes `.align 16`, and the ISA promises that only for the address in the `.local` space.
+- Every call finds such a place. For one that doesn't, the model has no step, and the theorem says nothing from there on.
+- When the first proved function is called, MIR has no block on the stack outside of the frames of the calls under way. The `.entry` has none. Between proved functions this is proved.
+
+What has to be read grew from 1,718 lines to 1,805.
+
+**Where ptxas puts frames.** An earlier trial had a callee's frame below its caller's, as on x86. That is false for ptxas 12.9. In `golden/pixel.ptx`, for sm_89, `pixel`'s frame is at 0x40 to 0x80 of the entry's stack, and `shifted` and `sample`, which it calls, both have theirs from 0x80 on: above it. Without
+recursion, every frame that was looked at has a fixed place in the entry's, and wherever two of a caller and its callee could be compared, the callee's was above, for sm_89 and sm_75 alike. ptxas lowers the stack's pointer and rounds it to a multiple of 16 at a call only in functions that call themselves, and in what those call. So
+the model says only that frames don't overlap. This is from reading machine code, not from a run, and a driver has its own compiler. To see it: `ptxas -arch=sm_89 golden/pixel.ptx -o p.cubin`, `nvdisasm -c p.cubin`, and look for `IADD3 ..., R1, 0x...` in those functions.
+
+**The proof.** What a function has done to memory since it began, and that its callers' blocks and its own stay as they are through calls, `if`s and returns, is upstream's `Proofs/Frame.antt` and `Moves.antt`, changed for frames that may be anywhere (`src/Room.antt`). MIR stores all of a value at once, and the code one number after another.
+`src/Storing.antt` proves that the bytes are the same in the end, by an induction over a struct's fields. Where MIR has a NaN with no bits, it stores any, and the proof picks those that the code stored. Two conditions turned up on the way. Every byte of memory has to be below 256, or a byte of padding could spill into such a NaN, and upstream
+has that. And MIR may store a number for a struct's variant. The checker now tests that it doesn't (`has_no_tags`). rattle-ptx already keeps such types out of registers.
+
+**The model isn't empty.** A call without room has no step in the model, so a mistake in that rule could leave the theorem with nothing to say. In `src/Example.antt` both functions now have a frame and store in it, the call finds room, with the callee's frame right above its caller's, and both sides give 164. Afterwards both frames still hold what was stored there.
+
+**The model against the simulator.** They agree on 400 random programs, from 300, which now have frames, stores to them and to other memory, and calls in those. `tools/ptxsim.py` puts a frame below its caller's. In this test it also goes above it, below or above all others, far away, or to an end of the stack. Now and then it goes where the model has no
+room, and then both have to stop: over its caller's or an outer caller's, past an end of the stack, or at 8 modulo 16. `Samples.antt` proves that its test for room says the same as the model's rule. All 98 broken models are found out, seventeen of them new: a store with its bytes reversed, of twice its size or half, without its offset, from the next
+register, misaligned, or that counts as a load; an address of the frame that is generic at once or never; a callee's frame over its caller's or an outer caller's, outside of the stack at either end, at a multiple of 8, or too small; one that isn't given back; and a caller that goes on with its callee's. In `ptxsim.py` an address in the `.local` space is
+now another number than the generic one, as it already was for `.global`, so code that mixes the two up goes wrong.
+
+**Broken on purpose,** as in E41, with one kind more. For each store: left out, twice, moved by 8, from other registers, and after the next one. For each load in a function with a frame or a store: left out, and moved by 8. For each frame: too small, missing, its address never taken or never made generic, its register overwritten, and a block at a place
+that isn't aligned, doesn't fit, or belongs to another one. The checker has to refuse all of those, whatever the simulator says.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `kept` | 1,148 | 142 | 250 | 1,391 | 7 |
+| `nested` | 2,255 | 148 | 400 | 1,840 | 11 |
+
+Of `kept`, the other changes are to `turned` only, and of `nested` to `nested` itself. `Alike.antt` has a new rule for changed MIR: a block of memory for a value of another type is at the same place, and if it is too small for what is stored there, MIR is undefined. So the checker is right to accept that. The list of changed MIR is now checked in parts,
+since it had become too long for AnTT's limit of steps, and a count that AnTT can't give is now a failure. Before, it would have been shown as 0.
+
+**What it costs.** AnTT's time for a function that makes a struct in memory and calls another function with it, so many times in a row, from a cache with the theorem and with about 0.5 s for starting. The machine was busy with other tests:
+
+| structs in a row | 1 | 16 | 64 | 128 | 256 |
+|---|---|---|---|---|---|
+| instructions | 29 | 314 | 1,226 | 2,442 | 4,874 |
+| time | 0.57 s | 0.68 s | 1.25 s | 2.62 s | 7.25 s |
+
+That grows faster than the length. It did before, too: the same calls with the struct in registers take 4.2 s for 3,848 instructions, now and with the checker of E43. The largest function of the pixel kernel that the checker was tried on has 319 instructions.
+
+**What is tested, but not proved:** `golden/kernels` has two new kernels, `frames_apart` and `frames_in_recursion`. Each function in them notes where the memory of the calls under way is. It checks that its own overlaps none of that, is at a multiple of 16, and still holds its numbers after the calls that it makes. ptxas gives the first one fixed places, and in the
+second it moves the stack's pointer. In the simulator, with frames below their caller's or above, both give the CPU's bytes. With a frame over that of a caller, or at 8 modulo 16, both differ or trap.
+
+**Left out:** loads of whole structs, a function with no result, enums, `switch`, loops, a store through a pointer that may lead out of the function's frame, for which rattle-ptx writes `isspacep.local`, and the store of a constant: the checker takes a store only of what is in registers when the statement begins.
+
+**For a run on a GPU.** `frames_apart` and `frames_in_recursion` in `golden/kernels`, and `kept` and `nested` in `golden/proved`, haven't run on one yet. With the seven of E41 to E43 that makes eleven, of 81 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E45. Proofs with loads of whole structs (M8, step 3a, the second part)
+
+**75 of the pixel kernel's 88 functions have a proof now, from 69,** and twenty-six small kernels, from twenty-five. New are `sine`, `split`, `cosine`, `signed_sine`, `sin_cos` and `on_sphere`, and `copied` of `kernels/frames`. So the whole of `sin_cos` is proved, for every angle and with its tables and its 128-bit arithmetic. AnTT accepts them,
+with no axioms, and nobody wrote anything for one by hand. `Statement.antt`, `Abi.antt`, `golden/pixel.ptx` and the model of PTX are as they were, so nothing is newly trusted.
+
+**The load.** MIR loads all of a struct at once, and the code loads each of its numbers into a register of its own. `src/Loading.antt` proves that each register gets what MIR makes of those bytes, by an induction over the struct's fields. It mirrors the one for stores. What both need, that a struct's bytes are those of its fields at their
+offsets, is now in `src/Structs.antt`. A part that has no register, such as a field with no size, isn't loaded, and then nothing is said of it. The checker takes structs, not arrays, `u128`s or enums, and any with fields that rattle-ptx keeps in registers.
+
+**Broken on purpose,** as in E44. Loads are now broken by name in every function, with or without a frame, and there is one kind more: two loads beside each other, each into the other's register.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `copied` | 1,367 | 53 | 340 | 2,118 | 18 |
+| `split_further` | 580 | 37 | 112 | 698 | 4 |
+| `sine` | 284 | 72 | 41 | 302 | 1 |
+
+`split_further` is one of E44 that wasn't broken there. For `sine`, all kinds of changes to `sine` itself were tried once: 4,609 changed instructions and 2,026 changed bytes of MIR were refused, as they had to be, and 435 and 2 more made no difference. That takes four minutes, so `scripts/check.sh` breaks only its frame, stores and loads, and all of `mark`.
+
+**A mistake in the test of E44.** It took a frame that is 8 bytes smaller than rattle-ptx makes it for too small. But rattle-ptx rounds the size up, and `copied` uses 24 bytes of 32, so the checker was right to accept that. The test now takes sizes below what the stores need.
+
+**For a run on a GPU.** `copied` in `golden/proved` hasn't run on one yet. With the eleven of E44 that makes twelve, of 82 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E46. A function with no result (M8, step 3a, the third part)
+
+**76 of the pixel kernel's 88 functions have a proof now, from 75,** and twenty-seven small kernels, from twenty-six. New are `Iter`'s `drop`, and `ignored` of `kernels/frames`, which calls such a function with a struct in memory, and again in an `if`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
+`Statement.antt`, `Abi.antt` and `golden/pixel.ptx` are as they were.
+
+**What changed.** rattle-ptx writes `.func NAME(...)` for a function whose MIR result is `()`, and `call NAME, (...);` for a call of it. In the model a function's result is now optional, and a call says whether it takes an answer. What has to be read about it, 26 lines:
+
+- A call has to take an answer exactly if the function gives one. ptxas asks for the same.
+- If the function gives none, what it returns has to be the value `()` of the type `()`. The theorem for a caller then has MIR's `()` as the result of the call.
+
+The checker takes `return` of a local of the type `()`, or of its constant. MIR has no value for a constant of that type with a number other than 0. At first the checker took those too. The theorem was right about them, but it said nothing, so the checker now refuses them.
+
+**The model against the simulator.** They agree on 400 random programs, in which one function in five gives nothing, and some calls take an answer that there isn't, or leave one. `tools/ptxsim.py` now stops at such a call, as ptxas refuses the file. All 100 broken models are found out, two of them new: a call that may take an answer that there isn't, and one with an answer of another kind.
+At first an older one was missed, a carry that comes one too early. The broken models ran on the first 100 programs, and the rare sum that shows it had moved to a later one. They now also run on later programs, until each kind of result is there three times, if the 400 have it that often. That makes 162.
+
+**Broken on purpose,** with one change more: each call without its answer, or with one that there isn't.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `ignored` | 1,370 | 91 | 740 | 2,012 | 22 |
+
+`drop` isn't broken like that: it loads a parameter that nothing uses, and returns, so few changes to it could be seen. `tests/refinement/survey.py` checks its proof.
+
+**For a run on a GPU.** `ignored` in `golden/proved` hasn't run on one yet. That makes thirteen, of 83 tests. No other PTX in `golden/` has changed.
+
+**What the other twelve functions need.** Enums: `chord` and `hit_block`, and with `switch` also `hit_ball` and `hit`. `Iter::next` has an enum too, and a `trap` for a pointer that doesn't lead to the stack. Loops: `shifted`, `first_hit` and `pixel`. Recursion: `radiance`. `sunlight`, `sample` and `pixel_kernel` call one of those.
+
+Rerun: `scripts/check.sh --full`
+
+## E47. The twelfth run on a GPU: all 83 tests pass, with branches, 128-bit arithmetic and frames
+
+`scripts/gpu_test.sh` at commit `7fb1986`, on the machine of E16. The project's owner ran it. All 83 tests passed: the 70 of E40, and the thirteen that E41 to E46 added. No other PTX in `golden/` has changed since E40. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T01:06Z
+commit  7fb1986
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  frames_apart                 PASS  0.000 s
+  frames_in_recursion          PASS  0.000 s
+  wide_edges                   PASS  0.000 s
+  wide_shift_edges             PASS  0.000 s
+  added, proved                PASS  0.000 s
+  copied, proved               PASS  0.000 s
+  graded, proved               PASS  0.000 s
+  ignored, proved              PASS  0.000 s
+  kept, proved                 PASS  0.000 s
+  limited, proved              PASS  0.000 s
+  nested, proved               PASS  0.000 s
+  shifted, proved              PASS  0.000 s
+  sorted, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.733 s
+  ray tracer 320x240           PASS  15.240 s
+  ray tracer 64x48, managed    PASS  2.521 s
+
+ALL 83 PASS
+```
+
+- **No frame overlapped that of a call still under way, and each was at a multiple of 16** (CLAIMS.md, C30), in the nested calls of `frames_apart` and in those of `frames_in_recursion`, up to four calls of a function by itself. The kernels count each number of a frame that isn't as its call wrote it, and each frame that is misplaced, and the counts were 0, as on the CPU. They don't say whether a frame is above or below its caller's.
+- **128-bit sums, products and shifts gave the CPU's bytes** on the edge values of `wide_edges` and `wide_shift_edges` (C29).
+- **All twenty-seven kernels whose PTX is proved** have now run, each for one context and 1,024 indices.
+- **What it doesn't show.** It is a test on one GPU, of each kernel as a whole. So C29 and C30 are still assumed for all other inputs, functions and GPUs. That a call finds room on the stack was so in these runs, with 16,384 bytes for each thread, and nothing more is known of it.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`

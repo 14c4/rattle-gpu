@@ -182,12 +182,14 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
-    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce")]
+    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine")]
 
-# The proof whose functions aren't all broken on purpose, but only these. It has 21 functions, and each broken version has the text of all. `turns_of`
-# is broken in a proof of its own.
-BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_")}
+# Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
+# is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
+# passed once (docs/EVIDENCE.md, E45).
+BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
+               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",)}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -217,15 +219,17 @@ class Function:
         self.claim = re.match(r"abbrev pub (\w+) : Claim", text)[1]
         self.id = int(re.search(r"^  id = (\d+);", text, re.M)[1])
         self.name = re.search(r'name = "(\w+)";', text)[1]
-        self.result = re.search(r"result = (.*);", text)[1]
+        result = re.search(r"result = (.*);", text)[1]
+        self.result = None if result == "none" else re.fullmatch(r"some \((.*)\)", result)[1]
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
         self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
+        self.frame = int(re.search(r"^    frame = (\d+);", text, re.M)[1])
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
         self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"\((an_integer \w+|a_\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
-        return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms)
+        return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms, self.frame)
 
     def end(self):
         return self.terms.index("ret")
@@ -396,12 +400,13 @@ def changes(proof, function):
 
         yield f"without `{written_as(term)}`", with_term([])
         if term.startswith("call "):
-            _, callee, count = term.split()
+            _, callee, count, answers = term.split()
             for other in proof.functions:
                 if f'"{other.name}"' != callee:
-                    yield f"`{written_as(term)}` calls {other.name}", with_term([f'call "{other.name}" {count}'])
+                    yield f"`{written_as(term)}` calls {other.name}", with_term([f'call "{other.name}" {count} {answers}'])
             for new in {max(int(count) - 1, 0), int(count) + 1} - {int(count)}:
-                yield f"`{written_as(term)}` with {new} arguments", with_term([f"call {callee} {new}"])
+                yield f"`{written_as(term)}` with {new} arguments", with_term([f"call {callee} {new} {answers}"])
+            yield f"`{written_as(term)}` {'without its' if answers == 'true' else 'with an'} answer", with_term([f"call {callee} {count} {'false' if answers == 'true' else 'true'}"])
             continue
         kinds = INSTRUCTIONS[name][1].split()
         for other, (_, others) in INSTRUCTIONS.items():
@@ -520,6 +525,62 @@ def broken_carries(function):
             yield f"the low half of `{written_as(term)}`", with_term(term.replace("mul_hi_u64", "(arithmetic mul_lo u64)"))
 
 
+def broken_frames(function):
+    """The function with something wrong with its frame, a store or a load, as its instructions and the size of its frame. The checker has to
+    refuse each, also where the inputs here lead to the same result."""
+    terms, frame = function.terms, function.frame
+    stores = [at for at, term in enumerate(terms) if term.startswith("st ")]
+    # A pointer to a part of the frame.
+    blocks = [at for at, term in enumerate(terms) if frame and re.match(rf"binary_constant \(arithmetic add u64\) \d+ {split(terms[1])[1][0]} ", term)]
+
+    def with_terms(changed):
+        return [new for at, term in enumerate(terms) for new in changed.get(at, [term])]
+
+    for at in stores:
+        name, (source, base, offset) = split(terms[at])
+        what = f"`{written_as(terms[at])}`"
+        yield f"{what} left out", with_terms({at: []}), frame
+        yield f"{what} twice", with_terms({at: [terms[at]] * 2}), frame
+        yield f"{what} moved by 8", with_terms({at: [joined(name, [source, base, offset + 8])]}), frame
+        # The same kind of register, and one that something else was put in before.
+        letter = INSTRUCTIONS[name][1].split()[0]
+        others = {value for term in terms[:at] if split(term)[0] in INSTRUCTIONS for value, kind in zip(split(term)[1], INSTRUCTIONS[split(term)[0]][1].split())
+                  if kind == letter.upper()} - {source}
+        for other in sorted(others)[:2] + sorted(others)[-1:]:
+            yield f"{what} from register {other}", with_terms({at: [joined(name, [other, base, offset])]}), frame
+        if at + 1 in stores:
+            yield f"{what} after the next one", with_terms({at: [terms[at + 1]], at + 1: [terms[at]]}), frame
+    for at, term in enumerate(terms):
+        if term.startswith("ld "):
+            name, (to, base, offset) = split(term)
+            yield f"`{written_as(term)}` left out", with_terms({at: []}), frame
+            yield f"`{written_as(term)}` moved by 8", with_terms({at: [joined(name, [to, base, offset + 8])]}), frame
+            following = terms[at + 1] if at + 1 < len(terms) else ""
+            # Two numbers of one load of a struct, each into the other's register.
+            if following.startswith("ld ") and split(following)[1][0] != to and split(following)[1][1] == base and split(following)[0] == name:
+                other, there = split(following)[1][0], split(following)[1][2]
+                yield f"`{written_as(term)}` and the next load exchanged", with_terms({at: [joined(name, [other, base, offset])], at + 1: [joined(name, [to, base, there])]}), frame
+    if not frame:
+        return
+    assert terms[0].startswith("address_of_frame ") and terms[1].startswith("local_to_generic ")
+    register = split(terms[1])[1][0]
+    # A frame's size is rounded up, so only one that ends before the last number stored in it is too small.
+    parts = {split(terms[at])[1][0]: split(terms[at])[1][2] for at in blocks}
+    ends = [parts[base] + offset + int(re.search(r"[ui](\d+)|real", terms[at])[1] or 64) // 8
+            for at in stores for _, base, offset in [split(terms[at])[1]] if base in parts]
+    for size in sorted({0, 8, max(ends, default=frame) - 8, max(ends, default=frame) - 1}):
+        yield f"a frame of {size} bytes", terms, size
+    yield "the frame's address not made generic", with_terms({1: []}), frame
+    yield "the frame's address never taken", with_terms({0: []}), frame
+    yield "the frame's address is overwritten", with_terms({1: [terms[1], f"mov_constant b64 {register} (digits 0)"]}), frame
+    yield "the frame's address is overwritten later", with_terms({blocks[-1]: [terms[blocks[-1]], f"mov_constant b64 {register} (digits 0)"]}), frame
+    for at in blocks:
+        name, (to, base, offset) = split(terms[at])
+        # Where it isn't aligned, where it doesn't fit, and where each other one is.
+        for new in {offset + 4, frame} | {split(terms[other])[1][2] for other in blocks} - {offset}:
+            yield f"a part of the frame at {new} and not at {offset}", with_terms({at: [joined(name, [to, base, new])]}), frame
+
+
 def renumbered(function):
     """The same code with two registers exchanged that hold no local of MIR, or None if there aren't two."""
     split_terms = [split(term) for term in function.terms]
@@ -548,11 +609,11 @@ def results(proof, inputs, changed=None, terms=None):
         machine.place_tables()
         machine.memory.write(AT, memory)
         try:
-            given.append(bytes(machine.run(proof.first.name, arguments)))
+            given.append(bytes(machine.run(proof.first.name, arguments) or b""))
         except (ptxsim.Trap, ValueError, RecursionError):  # a changed call may be one of the function itself, without end
             given.append(None)
-        except KeyError as key:  # a register or an argument that nobody has written
-            assert re.match(r"%|[apr]\d*$|\$L", key.args[0]), key
+        except KeyError as key:  # a register or an argument that nobody has written, or a frame that isn't there
+            assert re.match(r"%|[apr]\d*$|\$L|__frame$", key.args[0]), key
             given.append(None)
     return given
 
@@ -638,11 +699,12 @@ def claims(proof, rng):
     def one_line(what):
         return re.sub(r"\s+", " ", what)  # an `add_u128` is two lines
 
-    def with_code(changed, terms):
-        listed = [f"record {f.claim} {{ code.body = [ {', '.join(terms)} ] }}" if f is changed else f.claim for f in proof.functions]
+    def with_code(changed, terms, frame=None):
+        other_frame = "" if frame is None else f"; code.frame = {frame}"
+        listed = [f"record {f.claim} {{ code.body = [ {', '.join(terms)} ]{other_frame} }}" if f is changed else f.claim for f in proof.functions]
         return f"[ {', '.join(listed)} ]"
 
-    same, wrong, moved, halved, branched, carries = 0, [], [], 0, 0, 0
+    same, wrong, moved, halved, branched, carries, framed = 0, [], [], 0, 0, 0, 0
     broken = [function for function in proof.functions if re.search("|".join(rf"{name}\d+$" for name in BROKEN_ONLY.get(proof.name, ())), function.name)]
     for function in broken:
         for what, terms in changes(proof, function):
@@ -663,6 +725,11 @@ def claims(proof, rng):
         for terms in filter(None, (renumbered(function), respelled(function))):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
             moved.append(with_code(function, terms))
+    for function in proof.functions:
+        for what, terms, frame in broken_frames(function):
+            assert terms != function.terms or frame != function.frame
+            framed += 1
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms, frame)})")
     # The chosen arguments are there for this one.
     assert proof.name != "looked_up" or any(re.search(r"`ld \(integer i16\)[^`]*` for `ld \(integer u16\)", each.splitlines()[0]) for each in wrong)
     # And for these.
@@ -683,6 +750,26 @@ def claims(proof, rng):
     uses = "\n".join(line for line in proof.text.splitlines() if line.startswith("use Rattle.mir."))
     # The names that the changed instructions may have, some of which the proof doesn't need.
     syntax = "from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8\n" + re.search(r"from RattlePtx.Syntax use\n.*?(?=\n\S)", proof.text, re.S)[0]
+
+    # In parts, since AnTT has a limit for each declaration.
+    parts = [bodies[at:at + 600] for at in range(0, len(bodies), 600)]
+
+    def mir_part(number, some):
+        listed = ",\n    ".join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in some)
+        return f"""
+bodies_{number} : List Change
+bodies_{number} = [
+    {listed}
+  ]
+
+refuses_mir_{number} : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types tables claims) bodies_{number} ≡ map is_fine bodies_{number}
+{decoder_names().replace("unfolding bodies ", f"unfolding bodies_{number} ")}
+refuses_mir_{number} = refl
+
+fine_{number} : ℕ
+{decoder_names().replace("unfolding bodies ", f"unfolding bodies_{number} ")}
+fine_{number} = count (map is_fine bodies_{number})
+"""
 
     whole = "".join(f"\nabbrev mir_{k} : ℕ × List ℕ\nmir_{k} = ({id}, [ {', '.join(map(str, body))} ])\n" for k, (id, body) in enumerate(proof.mir))
     newline = ",\n    "
@@ -734,19 +821,7 @@ id_of (k, _, _) = nth [ {', '.join(str(id) for id, _ in proof.mir)} ] k
 abbrev is_fine : Change → Bool
 is_fine (k, bytes, same) = same || are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
 
-bodies : List Change
-bodies = [
-    {newline.join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in bodies)}
-  ]
-
-refuses_mir : map (λ change. accepts_those (has_id (id_of change)) (with_change change) Given.types tables claims) bodies ≡ map is_fine bodies
-{decoder_names()}
-refuses_mir = refl
-
-fine : ℕ
-{decoder_names()}
-fine = count (map is_fine bodies)
-""", len(wrong), same, len(bodies), len(moved), halved, branched, carries
+{"".join(mir_part(number, part) for number, part in enumerate(parts))}""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed
 
 
 def check(proof, out, cache):
@@ -795,24 +870,28 @@ def check(proof, out, cache):
 
     if proof.first is None:
         return said, bad
-    text, codes, same, bodies, moved, halved, branched, carries = claims(proof, random.Random(6))
+    text, codes, same, bodies, moved, halved, branched, carries, framed = claims(proof, random.Random(6))
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
     shutil.copy(f"{here}/Alike.antt", f"{folder}/refused/src")
     project(f"{folder}/refused", "Refused", {**MOUNTS, "RattlePtxFiles": f"{folder}/files", "Proof": folder})
     code, report = antt(f"{folder}/refused/src", cache)
-    found = subprocess.run(["antt", "nf", f"{folder}/refused/src/Lib.antt", "fine"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
-    fine = int(found.stdout) if found.stdout.strip().isdigit() else 0
+    found = [subprocess.run(["antt", "nf", f"{folder}/refused/src/Lib.antt", f"fine_{number}"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
+             for number in range(len(re.findall(r"^fine_\d+ : ", text, re.M)))]
+    counted = all(each.stdout.strip().isdigit() for each in found)
+    fine = sum(int(each.stdout) for each in found) if counted else 0
     say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
         "Accepted: other registers for what is in between, and constants written the other way"
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
+        + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
         + (f". {branched} have a branch without its label, with two, or with a wrong test" if branched else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
-        accepted(code, report, "Refused") and codes > 20 and same <= codes and moved > 0
+        accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
         and (carries > 3) == any("add_u128 " in line for function in proof.functions for line in function.terms)
+        and (framed > 20 or not any(function.frame for function in proof.functions))
         and (branched > 2) == any("bra_unless " in line for function in proof.functions for line in function.terms), report)
     return said, bad
 

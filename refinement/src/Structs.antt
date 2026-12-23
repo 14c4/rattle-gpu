@@ -1,0 +1,271 @@
+-- A struct lies in memory as its fields do: what upstream's layouts say of the two, for a struct with one variant.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from RattleFunction.Proofs.Blocks use by_test
+use RattleIeee.Bits
+from RattleLanguage.Bytes use Bytes, from_offset, range, read_number
+from RattleLanguage.Layout use
+    Layout, composite_layout, extent_of, if_small, is_supported, layout_within, shape_by,
+    shape_from, shape_of
+from RattleLanguage.Layout.Rules use arrangement_of
+from RattleLanguage.Layout.Scalars use if_outside, niche, restricted
+from RattleLanguage.Layout.Shapes use
+    Field, Shape, aggregate_layout, decode_fields, encode_fields, read_variant, tag_of_variant,
+    tags_differ, with_tag
+from RattleLanguage.Options use bind, is_some, pair_up, traverse
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattleLanguage.Target use max_type_size, x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, GenericArgs, instance_of, same_type, variants_of
+use RattleLanguage.Value
+from RattleLanguage.Value use Value, Values, aggregate
+from RattlePtx.Abi use fields_of, only_variant
+use RattlePtx.Checker
+use RattlePtx.Code
+use RattlePtx.Crossing
+use RattlePtx.Meaning
+from RattlePtx.Statement use declaring, depth
+from RattlePtx.Types use shapes_within
+from native.Bool use leb
+from native.List use get_elem?
+from std.Bool use false≢true, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+one_variant : {A : Type 0} (variants : List (List A)) (own : List A)
+    → only_variant variants ≡ some own
+    → variants ≡ [ own ]
+one_variant [] own never = absurd (none-ne-some own never)
+one_variant [ first ] own same = ap (λ it. [ it ]) (some-injective first own same)
+one_variant (_ ∷ _ ∷ _) own never = absurd (none-ne-some own never)
+
+one_traversed : {A B : Type 0} (f : A → Option B) (own : List A) (found : List (List B))
+    → traverse (traverse f) [ own ] ≡ some found
+    → (layouts : List B) × (traverse f own ≡ some layouts) × ([ layouts ] ≡ found)
+one_traversed f own found same =
+    let (layouts, are_layouts, rest) =
+      bind_found (traverse f own) (λ b. bind (some []) λ others. some (b ∷ others)) same in
+    (layouts, are_layouts, some-injective [ layouts ] found rest)
+
+one_paired :
+    {A B C : Type 0} (f : A → B → C) (offsets : List (List A)) (own : List B) (places : List C)
+    → only_variant (pair_up (pair_up f) offsets [ own ]) ≡ some places
+    → (first : List A) × (get_elem? (pair_up (pair_up f) offsets [ own ]) 0
+        ≡ some (pair_up f first own))
+      × (places ≡ pair_up f first own)
+one_paired _ [] _ places never = absurd (none-ne-some places never)
+one_paired f [ first ] own places same =
+    (first, refl, sym (some-injective (pair_up f first own) places same))
+one_paired f (first ∷ _ ∷ _) own places same =
+    (first, refl, sym (some-injective (pair_up f first own) places same))
+
+pub head_is :
+    {A : Type 0} (one other : A) (ones others : List A) → one ∷ ones ≡ other ∷ others → one ≡ other
+head_is _ _ _ _ same = cc
+
+pub tail_is : {A : Type 0} (one other : A) (ones others : List A)
+    → one ∷ ones ≡ other ∷ others
+    → ones ≡ others
+tail_is _ _ _ _ same = cc
+
+abbrev pub field_at : (offset : ℕ) → Layout → Field
+field_at offset own = record { offset = offset; layout = own }
+
+mod _ (types : TypeId → Option TypeDefinition) where
+  abbrev alone : Declarations
+  alone = declaring types
+
+  is_nothing : {A : Type 0} (found : Option A) → not (is_some found) ≡ true → found ≡ none
+  is_nothing none _ = refl
+  is_nothing (some _) never = absurd (false≢true never)
+
+  -- A struct that has only some numbers has the bytes that it would have without that.
+  without_range : (valid : Option (ℕ × ℕ)) (plain : Layout) (nans : ℕ) (value : Value) (new : Bytes)
+      → (restricted x86_64 valid plain).encode nans value ≡ some new
+      → plain.encode nans value ≡ some new
+  without_range none _ _ _ _ same = same
+  without_range (some (first, last)) plain nans value new same =
+      let (found, is_found, inside) = bind_found (plain.encode nans value) _ same in
+      let (number, _, tested) =
+        bind_found (read_number x86_64.endianness plain.size (from_offset 0 found)) _ inside in
+      is_found ∙ ap some (only_if_found _ found tested).1
+
+  without_range_too : (valid : Option (ℕ × ℕ)) (plain : Layout) (part : Bytes) (value : Value)
+      → (restricted x86_64 valid plain).decode part ≡ some value
+      → plain.decode part ≡ some value
+  without_range_too none _ _ _ same = same
+  without_range_too (some (first, last)) plain part value same =
+      let count = 256 ^ plain.size in
+      let past = min (last + 1) count in
+      let gap = niche (range 0 plain.size) (range (past % count) (count - (past - first))) in
+      let (found, is_found, then) = bind_found (if_outside x86_64 gap part) plain.decode same in
+      let (_, _, tested) =
+        bind_found (read_number x86_64.endianness plain.size (from_offset 0 part)) _ is_found in
+      ap plain.decode (only_if_found _ part tested).1 ∙ then
+
+  only_first : {A : Type 0} (own : A) (index : ℕ) (found : A)
+      → get_elem? [ own ] index ≡ some found
+      → (index ≡ 0) × (own ≡ found)
+  only_first own zero found same = (refl, some-injective own found same)
+  only_first _ (suc _) found never = absurd (none-ne-some found never)
+
+  -- A struct has one variant, so that is the one that its bytes are read as.
+  struct_values :
+      (type : Concrete) (shape : Shape) (places : List Field) (part : Bytes) (value : Value)
+      → shape.variants ≡ [ places ]
+      → (aggregate_layout x86_64 type shape).decode part ≡ some value
+      → (values : Values) × (value ≡ aggregate type 0 values)
+        × (decode_fields places part ≡ some values)
+  struct_values type shape places part value is_only same =
+      let (variant, _, one) =
+        bind_found (read_variant shape x86_64 (from_offset shape.tag.start part)) _ same in
+      let (fields, are_fields, two) = bind_found (get_elem? shape.variants variant) _ one in
+      let (values, are_values, is_value) =
+        bind_found (decode_fields fields part) (λ values. some (aggregate type variant values))
+          two in
+      let (is_0, same_places) =
+        only_first places variant fields
+          (ap (λ it. get_elem? it variant) (sym is_only) ∙ are_fields) in
+      (values, sym (some-injective _ value is_value) ∙ ap (λ n. aggregate type n values) is_0,
+        ap (λ it. decode_fields it part) same_places ∙ are_values)
+
+  -- With no number for the variant, there is nothing but the fields.
+  struct_bytes :
+      (type : Concrete) (shape : Shape) (places : List Field) (nans : ℕ) (own : Concrete)
+      (values : Values) (new : Bytes)
+      → get_elem? shape.variants 0 ≡ some places
+      → tag_of_variant shape 0 ≡ none
+      → (aggregate_layout x86_64 type shape).encode nans (aggregate own 0 values) ≡ some new
+      → encode_fields nans places values ≡ some new
+  struct_bytes type shape places nans own values new is_first untagged same =
+      by_test (same_type own type)
+        (λ here.
+          let (fields, are_fields, one) =
+            bind_found (get_elem? shape.variants 0) _ (rw here at same) in
+          let (written, is_written, tagged) = bind_found (encode_fields nans fields values) _ one in
+          ap (λ it. encode_fields nans it values)
+            (some-injective places fields (sym is_first ∙ are_fields))
+          ∙ is_written
+          ∙ ap some
+              (only_if_found _ written (
+                subst (λ tag. with_tag x86_64 type shape 0 written tag ≡ some new) untagged
+                  tagged)).1)
+        λ other. absurd (none-ne-some new (rw other at same))
+
+  -- A struct's layout is made of the layouts of its fields, and this is all that has to do with how. The checker looks at the same shape.
+  pub record IsStruct (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+      (fields : List (ℕ × Concrete)) : Type 0 where
+    pub offsets : List ℕ
+    pub types_in : List Concrete
+    pub layouts : List Layout
+    pub have_layouts : traverse (λ own. layout_within alone limit own) types_in ≡ some layouts
+    pub are_fields :
+        fields ≡ pair_up
+          (λ (it : Field) own. (it.offset, own))
+          (pair_up field_at offsets layouts)
+          types_in
+    pub decodes : (part : Bytes) (value : Value)
+        → layout.decode part ≡ some value
+        → (values : Values) × (value ≡ aggregate (instance_of id arguments) 0 values)
+          × (decode_fields (pair_up field_at offsets layouts) part ≡ some values)
+    pub encodes :
+        Checker.writes_no_tag types (instance_of id arguments) ≡ true
+        → (nans : ℕ) (own : Concrete) (values : Values) (new : Bytes)
+        → layout.encode nans (aggregate own 0 values) ≡ some new
+        → encode_fields nans (pair_up field_at offsets layouts) values ≡ some new
+
+  pub is_struct :
+      (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+      (fields : List (ℕ × Concrete))
+      → limit ≤ depth
+      → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
+      → fields_of alone (instance_of id arguments) ≡ some fields
+      → IsStruct id arguments limit layout fields
+  is_struct id arguments limit layout fields less is_layout are_fields =
+      let type = instance_of id arguments in
+      let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
+      let (definition, is_definition, one) = bind_found (types id) _ is_layout in
+      let (inner, is_inner, is_outer) =
+        bind_found
+          (bind (composite_layout alone layouts_at type)
+            λ plain. some (restricted x86_64 definition.repr.valid plain))
+          _ one in
+      let (plain, is_plain, is_restricted) =
+        bind_found (composite_layout alone layouts_at type) _ is_inner in
+      let (shape, small_shape, is_aggregate) =
+        bind_found (bind (shape_by alone layouts_at type) (if_small alone)) _ is_plain in
+      let (whole, is_whole, is_small) =
+        bind_found (shape_by alone layouts_at type) (if_small alone) small_shape in
+      let same_shape : whole ≡ shape =
+        (only_if_found (leb whole.size (max_type_size x86_64)) whole is_small).1 in
+      let is_shape : shape_by alone layouts_at type ≡ some shape = is_whole ∙ ap some same_shape in
+      let (again, _, two) = bind_found (types id) _ is_shape in
+      let (variants, are_variants, three) = bind_found (variants_of alone type) _ two in
+      let (found, are_found, four) = bind_found (traverse (traverse layouts_at) variants) _ three in
+      let (places, are_places, five) =
+        bind_found (bind (shape_of alone type) λ it. only_variant it.variants) _ are_fields in
+      let (types_in, are_types, six) =
+        bind_found (bind (variants_of alone type) only_variant) _ five in
+      let is_whole_shape : shape_of alone type ≡ some shape =
+        shapes_within types alone (λ _ _ same. same) omega limit less type shape is_shape in
+      let one_places : only_variant shape.variants ≡ some places =
+        rw is_whole_shape at are_places in
+      let one_types : variants ≡ [ types_in ] =
+        one_variant variants types_in (rw are_variants at are_types) in
+      let (layouts, have_layouts, one_found) =
+        one_traversed layouts_at types_in found
+          (subst (λ it. traverse (traverse layouts_at) it ≡ some found) one_types are_found) in
+      let arrangement = arrangement_of x86_64 again.repr (map (map extent_of) found) in
+      let is_arranged : shape_from arrangement found ≡ shape =
+        (only_if_found
+          (tags_differ (shape_from arrangement found).tags
+            && is_supported x86_64 again.repr variants (shape_from arrangement found))
+          (shape_from arrangement found) four).1 in
+      let variants_are : pair_up (pair_up field_at) arrangement.offsets [ layouts ]
+          ≡ shape.variants =
+        ap (λ it. pair_up (pair_up field_at) arrangement.offsets it) one_found
+        ∙ ap (λ (it : Shape). it.variants) is_arranged in
+      let (offsets, is_first, places_are) =
+        one_paired field_at arrangement.offsets layouts places
+          (ap only_variant variants_are ∙ one_places) in
+      record {
+        offsets = offsets;
+        types_in = types_in;
+        layouts = layouts;
+        have_layouts = have_layouts;
+        are_fields =
+            some-injective _ _ (sym six)
+            ∙ ap (λ it. pair_up (λ (it' : Field) own. (it'.offset, own)) it types_in) places_are;
+        decodes = λ part value same.
+            let from_inner : inner.decode part ≡ some value =
+              subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ layout is_outer) same in
+            let from_plain : plain.decode part ≡ some value =
+              without_range_too definition.repr.valid plain part value (
+                subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                  (some-injective _ inner is_restricted) from_inner) in
+            let from_shape : (aggregate_layout x86_64 type shape).decode part ≡ some value =
+              subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ plain is_aggregate) from_plain in
+            struct_values type shape (pair_up field_at offsets layouts) part value
+              (one_variant shape.variants places one_places ∙ ap (λ it. [ it ]) places_are)
+              from_shape;
+        encodes = λ no_tag nans own values new is_new.
+            let untagged : tag_of_variant shape 0 ≡ none =
+              is_nothing (tag_of_variant shape 0) (rw is_whole_shape at no_tag) in
+            let value = aggregate own 0 values in
+            let from_inner : inner.encode nans value ≡ some new =
+              subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                (some-injective _ layout is_outer) is_new in
+            let from_plain : plain.encode nans value ≡ some new =
+              without_range definition.repr.valid plain nans value new (
+                subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                  (some-injective _ inner is_restricted) from_inner) in
+            let from_shape : (aggregate_layout x86_64 type shape).encode nans value ≡ some new =
+              subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                (some-injective _ plain is_aggregate) from_plain in
+            struct_bytes type shape (pair_up field_at offsets layouts) nans own values new
+              (ap (λ it. get_elem? it 0) (sym variants_are) ∙ is_first) untagged from_shape;
+      }

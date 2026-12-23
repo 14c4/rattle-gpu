@@ -1,11 +1,11 @@
-67 of the pixel kernel's 88 functions have a proof (tests/refinement/survey.py).
+76 of the pixel kernel's 88 functions have a proof (tests/refinement/survey.py).
 
-no	plain_gpu::pixel_kernel	the instruction .local .align 16 .b8
-no	plain_gpu::picture::impl-Tracer::pixel	the instruction .local .align 16 .b8
+no	plain_gpu::pixel_kernel	the instruction mov.u32
+no	plain_gpu::picture::impl-Tracer::pixel	the instruction mov.u32
 proved	plain_gpu::vector::ZERO
 proved	alloc::vec::impl-DerefSlice-for-Vec-T-A::deref
-no	plain_gpu::dice::shifted	the instruction .local .align 16 .b8
-no	plain_gpu::picture::impl-Tracer::sample	the instruction .local .align 16 .b8
+no	plain_gpu::dice::shifted	the instruction mov.u32
+no	plain_gpu::picture::impl-Tracer::sample	the instruction setp.eq.b32
 proved	plain_gpu::vector::impl-Add-for-Vec3::add
 proved	plain_gpu::vector::impl-Div-f64-for-Vec3::div
 proved	plain_gpu::numbers::develop
@@ -17,52 +17,52 @@ proved	core::num::unsigned::arithmetic::impl-u16::wrapping_add
 proved	plain_gpu::numbers::point
 proved	plain_gpu::numbers::across
 proved	plain_gpu::vector::impl-Mul-f64-for-Vec3::mul
-no	plain_gpu::numbers::on_sphere	the instruction .local .align 16 .b8
+proved	plain_gpu::numbers::on_sphere
 proved	plain_gpu::numbers::fixed
 proved	plain_gpu::ray::impl-Ray::aim
-no	core::slice::index::impl-SliceIndex-a-T-for-RangeFrom-usize::index	the instruction .local .align 16 .b8
-no	plain_gpu::light::impl-Tracer::radiance	the instruction .local .align 16 .b8
+proved	core::slice::index::impl-SliceIndex-a-T-for-RangeFrom-usize::index
+no	plain_gpu::light::impl-Tracer::radiance	the instruction setp.eq.b32
 proved	core::num::casts::impl-FloatCast-u8-for-f64::cast
 proved	plain_gpu::numbers::die
 proved	core::num::impl-f64-2::sqrt
-no	core::num::elementary::trig::impl-f64::sin_cos	the instruction .local .align 16 .b8
+proved	core::num::elementary::trig::impl-f64::sin_cos
 proved	plain_gpu::ray::nonzero
 proved	plain_gpu::vector::impl-Vec3::unit
 proved	core::slice::impl-RefSlice-a-T::split_at
-no	plain_gpu::light::impl-Tracer::first_hit	the instruction .local .align 16 .b8
+no	plain_gpu::light::impl-Tracer::first_hit	the instruction mov.u32
 proved	plain_gpu::numbers::color
 proved	plain_gpu::numbers::fraction
 proved	plain_gpu::vector::impl-Vec3::mirrored
-no	plain_gpu::light::impl-Tracer::sunlight	the instruction .local .align 16 .b8
+no	plain_gpu::light::impl-Tracer::sunlight	the instruction mov.u32
 proved	plain_gpu::vector::impl-Mul-for-Vec3::mul
 proved	core::num::impl-MaybeNan-f64::new
 proved	core::num::impl-MaybeNan-f64::sqrt
 proved	core::num::impl-f64::abs
-no	core::num::elementary::trig::split	the instruction .local .align 16 .b8
-no	core::num::elementary::trig::signed_sine	the instruction .local .align 16 .b8
+proved	core::num::elementary::trig::split
+proved	core::num::elementary::trig::signed_sine
 proved	core::num::elementary::common::rounded
-no	core::num::elementary::trig::cosine	the instruction .local .align 16 .b8
+proved	core::num::elementary::trig::cosine
 proved	core::num::elementary::trig::small_sin
 proved	core::num::elementary::trig::small_cos
 proved	plain_gpu::vector::impl-Vec3::dot
 proved	core::slice::element
 proved	alloc::vec::impl-IntoIterator-for-a-Vec-T::into_iter
-no	core::slice::iter::impl-Iterator-for-Iter-a-T::next	the instruction .local .align 16 .b8
-no	plain_gpu::ray::impl-Ray::hit	the instruction .local .align 16 .b8
-no	core::slice::iter::Iter::impl-Drop::drop	a function with no result
+no	core::slice::iter::impl-Iterator-for-Iter-a-T::next	the instruction isspacep.local
+no	plain_gpu::ray::impl-Ray::hit	the instruction selp.b32
+proved	core::slice::iter::Iter::impl-Drop::drop
 proved	plain_gpu::vector::impl-Sub-for-Vec3::sub
 proved	core::num::floats::impl-f64::max
 proved	core::num::elementary::trig::nearest_mark
 proved	core::num::elementary::trig::CLOSE
 proved	core::num::elementary::quarter_turns::reduce
-no	core::num::elementary::trig::split_further	the instruction .local .align 16 .b8
+proved	core::num::elementary::trig::split_further
 proved	core::num::impl-f64::to_bits
-no	core::num::elementary::trig::sine	the instruction .local .align 16 .b8
+proved	core::num::elementary::trig::sine
 proved	core::num::impl-MaybeNan-f64::mul_add
 proved	alloc::vec::impl-DerefSlice-for-Vec-T-A::deref
 proved	core::slice::iter::impl-RefSlice-a-T::iter
-no	plain_gpu::ray::impl-Ray::hit_ball	the instruction .local .align 16 .b8
-no	plain_gpu::ray::impl-Ray::hit_block	the instruction .local .align 16 .b8
+no	plain_gpu::ray::impl-Ray::hit_ball	the instruction selp.b32
+no	plain_gpu::ray::impl-Ray::hit_block	the checker says no
 proved	core::num::elementary::common::WHOLE
 proved	core::num::elementary::double::bits_of_number
 proved	core::num::elementary::double::impl-Double::new
@@ -70,7 +70,7 @@ proved	core::num::elementary::quarter_turns::reduce_large
 proved	core::num::elementary::quarter_turns::reduce_small
 proved	core::num::elementary::tables::sine::mark
 proved	core::slice::from_raw_parts
-no	plain_gpu::ray::impl-Ray::chord	the instruction .local .align 16 .b8
+no	plain_gpu::ray::impl-Ray::chord	the checker says no
 proved	plain_gpu::ray::impl-Ray::slab
 proved	core::num::floats::impl-f64::min
 proved	core::num::impl-MaybeNan-f64::to_bits

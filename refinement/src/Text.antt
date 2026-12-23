@@ -9,19 +9,21 @@ from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
 from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128,
-    address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
-    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
-    compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
-    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq,
-    is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, logical, lt_f64, mad_lo_u64,
-    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
-    nan_f64, neu_f64, parameter, pred, real, register_for, register_of, rem, result_of, ret, retval,
-    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param,
-    sub, sub_f64, sub_from_u32, trap, whole, width_of, word
+    address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call,
+    binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call,
+    compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64,
+    end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
+    local_to_generic, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant,
+    mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
+    width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
 
 abbrev pub digit : ℕ → String
 digit n = get_or [ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" ] n "?"
@@ -226,6 +228,11 @@ instruction (ld_param i to from spot) =
     ++ ";"
 instruction (ld i to address offset) =
     "ld." ++ item i ++ " " ++ register (register_for i) to ++ ", " ++ place address offset ++ ";"
+instruction (st i from address offset) =
+    "st." ++ item i ++ " " ++ place address offset ++ ", " ++ register (register_for i) from ++ ";"
+instruction (address_of_frame to) = "mov.u64 " ++ register b64 to ++ ", __frame;"
+instruction (local_to_generic to from) =
+    "cvta.local.u64 " ++ register b64 to ++ ", " ++ register b64 from ++ ";"
 instruction (convert to_type from_type to from) =
     "cvt."
     ++ integer_type to_type
@@ -373,8 +380,13 @@ instruction begin_call = "{"
 instruction end_call = "}"
 instruction (declare_argument n kind) = declared kind (outgoing (argument n)) ++ ";"
 instruction (declare_answer kind) = declared kind (incoming answer) ++ ";"
-instruction (call callee count) =
-    "call (" ++ incoming answer ++ "), " ++ name callee ++ ", (" ++ arguments 0 count ++ ");"
+instruction (call callee count answers) =
+    "call "
+    ++ cond answers ("(" ++ incoming answer ++ "), ") ""
+    ++ name callee
+    ++ ", ("
+    ++ arguments 0 count
+    ++ ");"
 instruction ret = "ret;"
 instruction trap = "trap;"
 instruction (label n) = "$L" ++ number n ++ ":"
@@ -426,15 +438,25 @@ table own align bytes =
     ++ numbers 0 bytes
     ++ "};\n"
 
+-- A function with no frame doesn't declare one.
+abbrev pub frame : (size : ℕ) → String
+frame zero = ""
+frame (suc before) = "    .local .align 16 .b8 __frame[" ++ number (suc before) ++ "];\n"
+
+-- Nor does one with no result.
+abbrev pub given : Option Kind → String
+given (some kind) = "(" ++ declared kind (outgoing retval) ++ ") "
+given none = ""
+
 abbrev pub function : Function → String
 function f =
-    ".func ("
-    ++ declared f.result (outgoing retval)
-    ++ ") "
+    ".func "
+    ++ given f.result
     ++ name f.name
     ++ "("
     ++ parameters 0 f.parameters
     ++ ")\n{\n"
+    ++ frame f.frame
     ++ registers b32 f.r_count
     ++ registers b64 f.rd_count
     ++ registers f64 f.fd_count

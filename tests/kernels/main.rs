@@ -991,6 +991,117 @@ pub fn wide_shift_edges(c: &Numbers, i: u32) -> [u64; 6] {
     [left[0], left[1], right[0], right[1], signed[0], signed[1]]
 }
 
+// ---- where the frames of nested calls are
+
+/// Where the memory of each call that is under way starts and ends.
+#[derive(Clone, Copy)]
+struct Under {
+    from: [u64; 6],
+    to: [u64; 6],
+    count: usize,
+}
+
+#[repr(C, align(16))]
+struct Narrowest([u64; 2]);
+
+#[repr(C, align(16))]
+struct Wider([u64; 7]);
+
+#[repr(C, align(16))]
+struct Widest([u64; 20]);
+
+/// Those and this one, and what is wrong with it: 1 for each that it overlaps, and 100 if it isn't at a multiple of 16.
+fn noted<T>(under: &Under, own: &T) -> (Under, u64) {
+    let from = own as *const T as usize as u64;
+    let to = from + std::mem::size_of::<T>() as u64;
+    let mut wrong = if from % 16 == 0 { 0 } else { 100 };
+    for k in 0..under.count {
+        if from < under.to[k] && under.from[k] < to {
+            wrong += 1;
+        }
+    }
+    let mut more = *under;
+    more.from[under.count] = from;
+    more.to[under.count] = to;
+    more.count += 1;
+    (more, wrong)
+}
+
+/// 10000 for each number that isn't as it was written.
+fn differing(numbers: &[u64], x: u64) -> u64 {
+    let mut wrong = 0;
+    for k in 0..numbers.len() {
+        if numbers[k] != x.wrapping_mul(2 * k as u64 + 3) {
+            wrong += 10000;
+        }
+    }
+    wrong
+}
+
+fn fill(numbers: &mut [u64], x: u64) {
+    for k in 0..numbers.len() {
+        numbers[k] = x.wrapping_mul(2 * k as u64 + 3);
+    }
+}
+
+fn innermost(under: &Under, x: u64) -> (u64, u64) {
+    let mut own = Wider([0; 7]);
+    fill(&mut own.0, x);
+    let (_, wrong) = noted(under, &own);
+    (own.0[(x % 7) as usize], wrong + differing(&own.0, x))
+}
+
+fn inner(under: &Under, x: u64) -> (u64, u64) {
+    let mut own = Narrowest([0; 2]);
+    fill(&mut own.0, x);
+    let (more, wrong) = noted(under, &own);
+    let (one, a) = innermost(&more, x ^ 0x5555);
+    let (other, b) = innermost(&more, one);
+    (one ^ other.rotate_left(7), wrong + a + b + differing(&own.0, x))
+}
+
+fn middle(under: &Under, x: u64) -> (u64, u64) {
+    let mut own = Widest([0; 20]);
+    fill(&mut own.0, x);
+    let (more, wrong) = noted(under, &own);
+    let (one, a) = if x % 2 == 0 { inner(&more, x + 1) } else { innermost(&more, x) };
+    let (other, b) = inner(&more, one);
+    (one.wrapping_add(other), wrong + a + b + differing(&own.0, x))
+}
+
+/// Calls in calls, each with memory of its own, of other sizes. No frame may overlap that of a call that is still under way, and each has to be at a
+/// multiple of 16. Whether one is above or below its caller's is up to the machine, and this doesn't look.
+pub fn frames_apart(c: &Pairs, i: u32) -> [u64; 4] {
+    let x = a_of(c, i % 64) ^ i as u64;
+    let mut own = Wider([0; 7]);
+    fill(&mut own.0, x);
+    let (more, wrong) = noted(&Under { from: [0; 6], to: [0; 6], count: 0 }, &own);
+    let (one, a) = middle(&more, x);
+    let (other, b) = inner(&more, one);
+    let (last, d) = middle(&more, other);
+    [wrong + a + b + d + differing(&own.0, x), one, other, last]
+}
+
+/// One that calls itself. Then ptxas moves the stack's pointer at each call. Without that every frame has a fixed place in the kernel's.
+fn again(under: &Under, x: u64, left: u32) -> (u64, u64) {
+    let mut own = Wider([0; 7]);
+    fill(&mut own.0, x);
+    let (more, wrong) = noted(under, &own);
+    let (one, a) = if left == 0 { innermost(&more, x) } else { again(&more, x ^ left as u64, left - 1) };
+    (one ^ own.0[(x % 7) as usize], wrong + a + differing(&own.0, x))
+}
+
+/// The same with a function that calls itself.
+pub fn frames_in_recursion(c: &Pairs, i: u32) -> [u64; 3] {
+    let x = a_of(c, i % 64) ^ i as u64;
+    let mut own = Narrowest([0; 2]);
+    fill(&mut own.0, x);
+    let (more, wrong) = noted(&Under { from: [0; 6], to: [0; 6], count: 0 }, &own);
+    let (one, a) = again(&more, x, i % 4);
+    let (other, b) = inner(&more, one);
+    [wrong + a + b + differing(&own.0, x), one, other]
+}
+
 fn main() {
     let values: [u64; 4] = [0x8123_4567_89ab_cdef, 0x7edc_ba98_7654_3280, 5, 0x8000_0000_8000_8080];
     let amounts: [u32; 16] = [0, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 4294967295];
@@ -1119,4 +1230,6 @@ fn main() {
     dump("ordered_edges", "u8*7", 1024, &at_edges, ordered_edges);
     dump("table_edges", "u64*16", 40, &pairs, table_edges);
     dump("index_edges", "u64*6", 40, &at_numbers, index_edges);
+    dump("frames_apart", "u64*4", 1024, &pairs, frames_apart);
+    dump("frames_in_recursion", "u64*3", 1024, &pairs, frames_in_recursion);
 }

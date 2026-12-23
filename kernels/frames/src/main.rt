@@ -1,0 +1,172 @@
+//! Small map kernels that keep structs in memory, in their frames, for the proofs that rattle-ptx writes (refinement/). Their contracts say nothing
+//! of the results.
+
+use core::num::MaybeNan;
+
+/// Integers with a sign and without, and floats of both types. A reference to one puts it in memory.
+#[derive(Clone, Copy)]
+pub struct Mix {
+    pub wide: u64,
+    pub real: f64,
+    pub open: MaybeNan<f64>,
+    pub half: i16,
+    pub byte: u8,
+}
+
+/// A float's bits, or one number for every NaN that MIR leaves open.
+#[total]
+pub fn bits_of(x: MaybeNan<f64>) -> u64 {
+    if x.is_nan() { 0x1234_5678_9abc_def1 } else { x.to_bits() }
+}
+
+/// Each field by itself.
+#[total]
+pub fn mixed(mix: &Mix) -> u64 {
+    let small = (mix.half as i32 + 32768) as u64 * 0x1_0001 + mix.byte as u64;
+    mix.wide ^ mix.real.to_bits().wrapping_mul(3) ^ bits_of(mix.open).wrapping_mul(5) ^ small
+}
+
+/// Keeps another one in its own frame while its caller's are open, and gives a number of both. One in three returns while it is there.
+#[total]
+pub fn turned(mix: &Mix, by: u32) -> u64 {
+    let other = Mix {
+        wide: mix.wide ^ by as u64,
+        real: f64::from_bits(mix.real.to_bits() ^ 1),
+        open: mix.open * MaybeNan::new(mix.real),
+        half: ((by % 65536) as i32 - 32768) as i16,
+        byte: mix.byte ^ (by % 256) as u8,
+    };
+    let own = mixed(&other);
+    if by % 3 == 0 {
+        return own;
+    }
+    own.wrapping_mul(7) ^ mixed(mix)
+}
+
+/// Two in memory at once, through calls that have frames of their own.
+#[total]
+pub fn kept(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let real = f64::from_bits(bits);
+    let one = Mix {
+        wide: bits,
+        real,
+        open: MaybeNan::new(real) - MaybeNan::new(real),
+        half: ((bits % 65536) as i32 - 32768) as i16,
+        byte: (index % 256) as u8,
+    };
+    let first = turned(&one, index);
+    let two = Mix {
+        wide: first,
+        real: f64::from_bits(first | 0x7ff0_0000_0000_0000),
+        open: one.open + MaybeNan::new(1.5),
+        half: one.half,
+        byte: (first % 256) as u8,
+    };
+    let second = turned(&two, index / 2);
+    // What the calls left of both.
+    first ^ second.wrapping_mul(3) ^ mixed(&one).wrapping_mul(5) ^ mixed(&two).wrapping_mul(9)
+}
+
+/// A struct in memory in one arm only, and another while that one is there.
+#[total]
+pub fn nested(context: &u64, index: u32) -> u64 {
+    let mut total = (*context).wrapping_mul(index as u64);
+    if index % 4 != 0 {
+        let outer = Mix {
+            wide: total,
+            real: f64::from_bits(total ^ 0x7ff0_0000_0000_0000),
+            open: MaybeNan::new(f64::from_bits(total)),
+            half: ((index % 256) as i32 - 128) as i16,
+            byte: (total % 256) as u8,
+        };
+        let found = mixed(&outer);
+        if found % 2 == 1 {
+            let inner = Mix {
+                wide: found,
+                real: outer.real,
+                open: outer.open / MaybeNan::new(outer.real),
+                half: outer.half,
+                byte: outer.byte,
+            };
+            total = turned(&inner, index) ^ mixed(&outer);
+        } else {
+            total = found;
+        }
+    }
+    total ^ index as u64
+}
+
+/// With bytes between its fields that belong to none.
+#[derive(Clone, Copy)]
+pub struct Small {
+    pub byte: u8,
+    pub real: f64,
+    pub half: i16,
+}
+
+#[derive(Clone, Copy)]
+pub struct Large {
+    pub more: u32,
+    pub small: Small,
+}
+
+#[total]
+pub fn weighed(small: Small) -> u64 {
+    small.real.to_bits().wrapping_mul(3) ^ (small.half as i32 + 32768) as u64 * 257 ^ small.byte as u64
+}
+
+/// All of a struct from memory at once, into its registers.
+#[total]
+pub fn whole(large: &Large) -> Large {
+    *large
+}
+
+/// And a struct in it.
+#[total]
+pub fn part(large: &Large) -> Small {
+    large.small
+}
+
+#[total]
+pub fn copied(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let small = Small { byte: (index % 256) as u8, real: f64::from_bits(bits), half: ((bits % 65536) as i32 - 32768) as i16 };
+    let large = Large { more: index ^ 0xffff_0000, small };
+    let one = part(&large);
+    if index % 5 == 0 {
+        return weighed(one);
+    }
+    let other = whole(&large);
+    weighed(one) ^ weighed(other.small).wrapping_mul(5) ^ other.more as u64
+}
+
+/// Gives nothing back, but has a frame and a call of its own.
+#[total]
+pub fn looked_at(large: &Large) {
+    let other = Large { more: large.more / 2, small: large.small };
+    let small = part(&other);
+    if small.byte == 7 {
+        return;
+    }
+    weighed(small);
+}
+
+/// Calls of a function with no result, while a struct is in memory and in both arms of an `if`.
+#[total]
+pub fn ignored(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let small = Small { byte: (index % 256) as u8, real: f64::from_bits(bits), half: ((index % 65536) as i32 - 32768) as i16 };
+    let large = Large { more: index, small };
+    looked_at(&large);
+    if bits % 2 == 0 {
+        looked_at(&large);
+        return weighed(part(&large));
+    }
+    weighed(part(&large)) ^ large.more as u64
+}
+
+fn main() -> u8 {
+    let context = 0x9e37_79b9_7f4a_7c15_u64;
+    if kept(&context, 1) == nested(&context, 1) { 1 } else { 0 }
+}

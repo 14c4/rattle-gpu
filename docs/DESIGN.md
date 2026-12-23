@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty-three small kernels and of 67 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of twenty-seven small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -236,7 +236,7 @@ behind it:
 - **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
   return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
   check needs only the types of its callees' parameters.
-- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says, though no function here writes yet.
+- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says: its own blocks and those of its callers are as they were, and where its pointers lead there may be other numbers.
 - **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
   has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
   need no arithmetic on bytes.
@@ -296,6 +296,13 @@ behind it:
   takes. On a GPU the two may be the same number. The model says nothing of that, and only has a name for each.
 - **An element's address is computed modulo 2⁶⁴.** MIR's addresses have no end, and a pointer can't hold one that is too large. So MIR is undefined
   there, or both have the same address.
+- **A frame overlaps no other, and that is all that is said.** Upstream's x86 has a callee's frame below its caller's. ptxas puts most of them above (E44). So upstream's proofs about frames are copied and changed (`Room.antt`), and a callee may write to all of the stack but the frames of the calls under way. In
+  return, a call that finds no room can't be run in the model, and that every call finds some is assumed.
+- **The frame's address is a local that MIR doesn't have.** rattle-ptx keeps it in one register for the whole function. The checker gives that register to a local after MIR's last one, so the rule that a statement disturbs no other local covers it.
+- **MIR stores first, and then the code.** MIR's store is one step, and the code's are several. In between, the two memories differ, but nothing looks. The proof takes the code's stores together, and then the memories agree again.
+- **A store writes only registers that were ready when the statement began.** So nothing has to be known of the order of loads, computing and stores. rattle-ptx puts a constant into a register within the statement, so a store of a constant is refused. No function that has a proof has one.
+- **A load of a whole struct needs its target.** Any other assignment is checked by what MIR says alone. Here the registers of the local say which numbers there are and where each goes, so the checker works from those, and compares each with the struct's layout.
+- **A block's place is found, not given.** The checker reads the offset from the first `add.u64` to the frame's address, and then looks whether the block is aligned, fits, and overlaps no block that is open. So rattle-ptx may use a place again, and the proof doesn't have to say where anything is.
 - **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
   complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 

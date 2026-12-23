@@ -14,7 +14,7 @@ from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Proofs.Value use eqb_IntTy_refl, from_bits-to_bits
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
-    IntTy, Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
+    Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, scalar, variants_of
 use RattleLanguage.Value
@@ -29,16 +29,16 @@ from RattlePtx.Abi use
     unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Expression, Home, Leaf, Register, Sized, Step, Tree, Trees, all_apart, all_leaves_of,
-    all_received_in, argument_steps, certainty, compare_scalars, declares, half_type, is_exact,
-    is_plain, is_scalar, leaf_apart, leaf_of, leaves_of, next_tree, no_trees, received, received_as,
-    received_from, received_in, same_scalar, sent_as, single, stores_in, struct, unknown, width_for
+    Expression, Home, Leaf, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
+    argument_steps, certainty, compare_scalars, declares, half_type, is_scalar, leaf_apart, leaf_of,
+    leaves_of, next_tree, no_trees, received, received_as, received_from, received_in, same_scalar,
+    sent_as, single, stores_in, struct, unknown, width_for
 use RattlePtx.Code
 from RattlePtx.Code use both, same_is, same_width
 from RattlePtx.Integers use low_bits, size_for
 from RattlePtx.Machine use
-    Globals, HasPlace, HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, extended,
-    has_place, kind_of_incoming, kind_of_outgoing, number_in, passes_on, same_item, set
+    Globals, HaveKinds, Param, Passing, Window, cells_in, declared, eqb_Width, extended, has_place,
+    kind_of_incoming, kind_of_outgoing, number_in, passes_on, same_item, set
 use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Fine, Is, Stands, is_fine
 from RattlePtx.Statement use declaring, depth
@@ -78,7 +78,7 @@ unsigned_once (integer u8) = refl
 unsigned_once (integer _) = refl
 unsigned_once real = refl
 
-unsigned_size : (item : Item) → bits_in (unsigned item) ≡ bits_in item
+pub unsigned_size : (item : Item) → bits_in (unsigned item) ≡ bits_in item
 unsigned_size (integer u8) = refl
 unsigned_size (integer _) = refl
 unsigned_size real = refl
@@ -153,7 +153,7 @@ no_halves : (declarations : Declarations) (type : Concrete) (fields : List (ℕ 
 no_halves _ (scalar _) fields never = absurd (none-ne-some fields never)
 no_halves _ _ _ _ = refl
 
-has_scalar :
+pub has_scalar :
     (found : Option Scalar) (type : Scalar) → is_scalar found type ≡ true → found ≡ some type
 has_scalar (some own) type same = ap some (same_is compare_scalars own type same)
 has_scalar none _ never = absurd (false≢true never)
@@ -202,7 +202,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   sent_is_public a_float _ _ _ is_value = is_value
   sent_is_public a_maybe_nan _ _ _ is_value = is_value
 
-  public_is_sent : (found : Scalar) (size : ℕ) (value : Value) (n : ℕ)
+  pub public_is_sent : (found : Scalar) (size : ℕ) (value : Value) (n : ℕ)
       → IsScalar Sent found size value n
       → IsScalar Public found size value n
   public_is_sent (an_integer _) _ _ _ is_value = is_value
@@ -213,7 +213,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   public_is_sent a_maybe_nan _ _ _ is_value = is_value
 
   -- What is left of a register's number in a struct.
-  packs : (found : Scalar) (value : Value) (n : ℕ)
+  pub packs : (found : Scalar) (value : Value) (n : ℕ)
       → Fine found
       → n < 2 ^ bits (width_for found)
       → Is Public found value n

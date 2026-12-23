@@ -75,13 +75,15 @@ from RattlePtx.Checker use halves, single, struct, to_trees, unknown
 from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
-    add, add_f64, add_u128, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
+    add, add_f64, add_u128, address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
     bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
-    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param,
+    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
     le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
-    rem, ret, retval, saturate_f64, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
+    rem, ret, retval, saturate_f64, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
 use RattlePtxFiles as Given
+from std.Bool use false, true
 from std.List use List, [], ◌∷◌
+from std.Option use none, some
 from std.Path use refl
 
 ";
@@ -213,13 +215,19 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             break;
         }
     }
-    let Some(rest) = header.strip_prefix(".func (") else {
-        return no("a function with no result", header);
-    };
-    let Some((result, rest)) = rest.split_once(") ") else {
+    let Some(rest) = header.strip_prefix(".func ") else {
         return no("this header", header);
     };
-    let result = kind(result, "retval")?;
+    // A function with no result has none in its header.
+    let (result, rest) = match rest.strip_prefix("(") {
+        Some(rest) => {
+            let Some((result, rest)) = rest.split_once(") ") else {
+                return no("this header", header);
+            };
+            (format!("some ({})", kind(result, "retval")?), rest)
+        }
+        None => (String::from("none"), rest),
+    };
     let Some((function, rest)) = rest.split_once("(") else {
         return no("this header", header);
     };
@@ -232,6 +240,7 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
     }
     let mut counts = [String::from("0"), String::from("0"), String::from("0"), String::from("0"), String::from("0")];
     let mut body: Vec<String> = Vec::new();
+    let mut frame = String::from("0");
     // The `.param` variables that are one number, and not a struct's bytes.
     let mut numbers: Vec<&str> = Vec::new();
     for variable in header.trim_end_matches(')').split(".param ") {
@@ -243,7 +252,9 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
         }
         let line = line.trim();
         let count = |prefix: &str| line.strip_prefix(prefix).map(|it| String::from(it.trim_end_matches(">;")));
-        if let Some(count) = count(".reg .pred %p<") {
+        if let Some(size) = line.strip_prefix(".local .align 16 .b8 __frame[") {
+            frame = String::from(size.trim_end_matches("];"));
+        } else if let Some(count) = count(".reg .pred %p<") {
             counts[0] = count;
         } else if let Some(count) = count(".reg .b32 %r<") {
             counts[1] = count;
@@ -270,11 +281,16 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
     out.push_str(format!("  id = {};\n  generic_args = [ {} ];\n", part.id, part.generic_args.join(", ")).replace("[  ]", "[]").as_str());
     out.push_str(format!("  code = record {{\n    name = \"{}\";\n    result = {};\n", function, result).as_str());
     out.push_str(format!("    parameters = [ {} ];\n", parameters.join(", ")).replace("[  ]", "[]").as_str());
+    out.push_str(format!("    frame = {};\n", frame).as_str());
     out.push_str(format!("    p_count = {};\n    rs_count = {};\n    r_count = {};\n    rd_count = {};\n    fd_count = {};\n", counts[0], counts[4], counts[1], counts[2], counts[3]).as_str());
     out.push_str(format!("    body = [\n      {}\n    ];\n  }};\n", body.join(",\n      ")).as_str());
     let mut registers: Vec<String> = Vec::new();
     for place in part.places {
         registers.push(write_place(place));
+    }
+    // The pointer to the frame is kept as a local that MIR doesn't have.
+    if frame != "0" {
+        registers.push(String::from("single (a_pointer, 0)"));
     }
     // The registers of each local of MIR.
     out.push_str(format!("  places = [\n    {}\n  ];\n}}\n\n", registers.join(",\n    ")).as_str());
@@ -408,12 +424,16 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         return no("this instruction", line);
     };
     if op == "call" {
-        let Some((name, arguments)) = rest.strip_prefix("(r), ").and_then(|it| it.split_once(", (")) else {
-            return no("a call with no answer", line);
+        let (answers, rest) = match rest.strip_prefix("(r), ") {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let Some((name, arguments)) = rest.split_once(", (") else {
+            return no("this call", line);
         };
         let arguments = arguments.trim_end_matches(')');
         let count = if arguments.is_empty() { 0 } else { arguments.split(", ").count() };
-        return Ok(format!("call \"{}\" {}", name, count));
+        return Ok(format!("call \"{}\" {} {}", name, count, answers));
     }
     let operands: Vec<&str> = rest.split(", ").collect();
     if let Some(suffix) = op.strip_prefix("ld.param.") {
@@ -460,6 +480,22 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         }
         let (_, address) = register(base)?;
         return Ok(format!("ld {} {} {} {}", item, to, address, offset));
+    }
+    if let Some(item) = op.strip_prefix("st.").and_then(|it| item(it)) {
+        let from = register(operands[1])?.1;
+        let place = operands[0].trim_start_matches('[').trim_end_matches(']');
+        let (base, offset) = match place.split_once("+") {
+            Some((base, offset)) => (base, offset),
+            None => (place, "0"),
+        };
+        let (_, address) = register(base)?;
+        return Ok(format!("st {} {} {} {}", item, from, address, offset));
+    }
+    if op == "mov.u64" && operands[1] == "__frame" {
+        return Ok(format!("address_of_frame {}", register(operands[0])?.1));
+    }
+    if op == "cvta.local.u64" {
+        return Ok(format!("local_to_generic {} {}", register(operands[0])?.1, register(operands[1])?.1));
     }
     if let Some(types) = op.strip_prefix("cvt.") {
         let (to, from) = (register(operands[0])?.1, register(operands[1])?.1);

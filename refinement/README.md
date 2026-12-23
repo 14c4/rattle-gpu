@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for twenty-three small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide` and `kernels/branches`), and for 67 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41, E42 and E43, has the results.
+there are proofs for twenty-seven small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches` and `kernels/frames`), and for 76 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39 and E41 to E46, has the results.
 
 ## What a proof says
 
@@ -39,8 +39,8 @@ The checker takes any moves, constants and unused registers on the way to an exp
 rattle-ptx picks those. It wants the operation itself to be the one that it knows for that MIR. A no says that the
 checker doesn't see why the code is right, not that it is wrong.
 
-`src/Example.antt` has a function that calls `line` and reads a table, and one call of it that meets everything the theorem assumes, of memory too, so it isn't true for lack of
-calls. Both sides give 143.
+`src/Example.antt` has a function that keeps a number in its frame, calls `line`, which does so too, and reads a table, and one call of it that meets everything the theorem assumes, of memory too, so it isn't true for lack of
+calls. The call inside finds room, with the frame of `line` above its caller's. Both sides give 164.
 
 ## Floats and NaN
 
@@ -84,6 +84,17 @@ A `u64` as a `u128` is itself and a high half of 0, and a `u128` as a `u64` is i
 
 Not covered: differences, comparisons, quotients, negation, `&`, `|` and `^` of 128 bits, sums that ask whether they overflowed, and a load of one from memory.
 
+## Frames and stores
+
+A reference to a struct puts it in memory. MIR makes a block for it (`with_storage`), and rattle-ptx gives that a place in the function's `.local` variable `__frame`. Its generic address is made once, at the function's start, and stays in one register.
+
+- **In the model** each call has a frame somewhere on the thread's stack. It overlaps none of a call that is still under way, and nothing more is said of where it is, since ptxas puts most frames above their caller's (EVIDENCE.md, E44). A call for which there is no such place can't be run.
+- **The checker** finds each block's place in the code and looks whether it is aligned, fits in the frame, and overlaps no block that is open. A store has to write each number of a struct once, at its field's place, from registers that were ready when the statement began. MIR may not store more than the fields: no number for
+  a variant, as many enums have.
+- **The proof** keeps, for every point of a function, which blocks are open and that they are where the checker has them, through calls, `if`s, exits and returns (`src/Room.antt`, `Joins.antt`). A block is freed however its body is left, as in MIR. A store in MIR is one step, and `src/Storing.antt` shows that the code's stores leave the same bytes.
+- **A load of a whole struct** is one step in MIR, and one load for each number in the code. The checker takes it if each number comes from its field's place and goes to its field's register. `src/Loading.antt` shows that the registers then have MIR's value.
+- **Through another pointer** a store has no proof yet, though the theorem would allow it. rattle-ptx asks first whether such a pointer leads to the stack (`isspacep.local`, and a `trap` if not), and the model doesn't have that.
+
 ## Tables
 
 MIR has a static for a table of constants, and finds its address with `static_pointer`. The PTX has a `.global` variable, whose name gives its address in the `.global` space (`mov.u64`), and
@@ -107,13 +118,16 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 - on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
 - from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
 - on `bool` `|`;
+- memory for a struct or a number in the function's frame, its address, and stores there of what is in registers;
+- loads of whole structs, from anywhere that MIR lets them;
+- functions with no result, and calls of them;
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
 - on `u128` moves, calls, fields of structs in registers, constants, casts from `u64` and to it, `+` and `*`, wrapping or not, and shifts by less than 128; and on `i128` the shift to the right, and the casts from `u128` and to `i64`.
 
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: loops, `switch`, a panic, `&`, `^`, `!` and comparisons on `bool`, stores, `.local` frames, elements of a slice (`further`), `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, enums, a load of a whole struct, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: loops, `switch`, a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant, of a `u128` or of an enum, elements of a slice (`further`), `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, enums, a load of an array, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -122,7 +136,7 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,720 lines:
+Read these five files, about 1,810 lines:
 
 | File | What it says |
 |---|---|
@@ -141,7 +155,7 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 - `mul.hi.u64` gives the high 64 bits of the product of two unsigned numbers, `mad.lo.u64` the low 64 bits of a product and sum, `sub.u32` takes a constant as its first operand too, and `selp.b64` gives its first register if the predicate holds, and else its second;
 - `add.cc.u64` and the `addc.u64` on the next line add 128 bits: `d = a + b`, with the carry-out in a condition code, and `d = a + b + CC.CF`. "No other instructions access the condition code" (9.7.2);
 - `bra` goes on at its label, and with a guard `@!%p` it does so if the predicate doesn't hold, and else goes on after it. A label does nothing. The function has to have the label exactly once;
-- a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs;
+- a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs.
 
 A division by zero, and the least integer by -1, can't be run in the model. Nor can a signed `rem`: the ISA leaves the sign of a negative number's remainder to the
 machine, so nothing is assumed of it, and the checker refuses `%` on signed integers. No function of the pixel kernel has one.
@@ -152,6 +166,14 @@ For tables it assumes, from the same place:
 - `mad.lo.u64` gives the low 64 bits of a product and sum;
 - a table stays where it is, and holds the bytes of its `.global` when a call starts. The driver has to put them there.
 
+For frames and stores it assumes:
+
+- `st` writes the register's low bytes, the least significant first. A misaligned one can't be run;
+- `mov.u64` of `__frame` gives its address in the `.local` space, and `cvta.local.u64` the generic one;
+- a call's frame is inside of the thread's stack, overlaps no frame of a call that is still under way, and its generic address is a multiple of 16. The ISA says only that `.local` variables are on the stack;
+- every call finds such a place. If one doesn't, the theorem says nothing from there on;
+- when the first proved function is called, MIR has nothing on the stack outside of the frames of the calls under way. The `.entry` has nothing there.
+
 Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
 rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.
 
@@ -161,21 +183,18 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 
 - Nothing of the text around the tables and functions. A comment that starts before a proved function and ends after it would leave the theorem true, and the function out of the file.
   rattle-ptx writes no such comments, and nothing checks that.
-- Nothing of the stack. The model has room for any number of calls, one in another. A GPU's stack is finite, and that the launch sets a large enough one is
+- Nothing of whether the stack is large enough. A call that finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 21 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 12 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
   and a reader puts them together.
 
-## What writes and recursion will need
+## What recursion will need
 
-- **Writes.** A caller already takes nothing for granted about memory once a function that it called has returned, but this: both sides' memories
-  still agree, no block has moved, and its own stack is as it was. In `src/Sound.antt` memory is part of each step (`World`), and not fixed. So a store
-  needs its instruction and its step, and what a function keeps in its frame goes where `no_slots` is now. Calls stay as they are.
 - **Recursion.** Nothing in the theorem, and the checker has the branches that it needs to end. No such function has been tried: the pixel kernel's only one, `radiance`, has a frame.
 
 ## Working on it
@@ -201,6 +220,10 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 | `src/Meaning.antt` | What upstream's semantics of MIR says of each assignment that the checker takes |
 | `src/Crossing.antt` | What the code stores for a call is what the ABI asks for, and what the ABI promises is what the code finds |
 | `src/Joins.antt` | Where paths meet: if the rest is right from there, so is each path that leads there |
+| `src/Room.antt` | What a function has done to memory since it began, and that each of its moves keeps its blocks and those of its callers. Adapted from upstream's `Proofs/Frame.antt` and `Moves.antt` |
+| `src/Structs.antt` | A struct's bytes are those of its fields, by upstream's layouts |
+| `src/Loading.antt` | One load of MIR and the several of the code give a struct's registers the same value |
+| `src/Storing.antt` | One store of MIR and the several of the code leave the same bytes |
 | `src/Sound.antt` | The two side by side, from a call's start or a callee's return to the next call or the function's own return |
 | `src/Accepted.antt` | The theorem for one function, and then for all of them together |
 | `src/Proved.antt` | The step from the checker's yes to `Refines`, which rattle-ptx's files use |

@@ -21,10 +21,10 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
 - In a PTX simulator, every generated function runs, and the results equal the CPU's bytes.
 - **It compiles the proved code.** Rattle proves the pixel kernel with no axioms, and the MIR from that proof gives the
   same PTX, byte for byte, as `golden/pixel.ptx`. rattle-ptx itself isn't proved.
-- **Twenty-three small kernels and 67 of the ray tracer's 88 functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
+- **Twenty-seven small kernels and 76 of the ray tracer's 88 functions are proved down to PTX.** rattle-ptx writes a proof with the PTX, and AnTT checks that each does what
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
-  integers up to 64 bits, `u128` with sums, products and shifts, `f64`, structs, loads, constant tables, calls, `if`s without loops, and returns. The other 21 functions of the ray tracer have no such proof ([refinement/](refinement/README.md)).
-- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 45 of the 47 small kernels give the CPU's
+  integers up to 64 bits, `u128` with sums, products and shifts, `f64`, structs, loads, constant tables, calls, `if`s without loops, returns, and structs in memory of their own. The other 12 functions of the ray tracer have no such proof ([refinement/](refinement/README.md)).
+- **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and 45 of the 49 small kernels give the CPU's
   bytes. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
