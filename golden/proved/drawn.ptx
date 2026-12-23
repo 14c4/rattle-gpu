@@ -1,0 +1,159 @@
+// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 4 .b8 s_f_arrays__ROWS__constant_value_0[48] = {
+    1, 0, 0, 0, 254, 255, 255, 255, 3, 0, 0, 0, 0, 0, 0, 128, 
+    5, 0, 0, 0, 255, 255, 255, 127, 0, 0, 0, 0, 255, 255, 255, 255, 
+    77, 0, 0, 0, 67, 66, 15, 0, 11, 0, 0, 0, 99, 0, 0, 0};
+
+.func (.param .b64 retval) f_arrays__drawn_0(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_1(.param .b64 p0, .param .b64 p1);
+
+// arrays::drawn
+.func (.param .b64 retval) f_arrays__drawn_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[48];
+    .reg .b32 %r<22>;
+    .reg .b64 %rd<37>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd3, %rd0, 24;
+    mov.b32 %r7, 0x00000005;
+    rem.u32 %r8, %r0, %r7;
+    mov.b32 %r2, %r8;
+    mov.b32 %r9, 0x00000000;
+    setp.eq.u32 %p0, %r2, %r9;
+    selp.b32 %r10, 1, 0, %p0;
+    mov.b32 %r1, %r10;
+    setp.ne.u32 %p1, %r1, 0;
+    @!%p1 bra $L1;
+    mov.b32 %r11, 0x00000007;
+    div.u32 %r12, %r0, %r11;
+    mov.b32 %r3, %r12;
+    st.u32 [%rd0], %r3;
+    st.u32 [%rd0+4], %r3;
+    st.u32 [%rd0+8], %r3;
+    ld.u32 %r13, [%rd0];
+    st.u32 [%rd3], %r13;
+    ld.u32 %r14, [%rd0+4];
+    st.u32 [%rd3+4], %r14;
+    ld.u32 %r15, [%rd0+8];
+    st.u32 [%rd3+8], %r15;
+    bra $L2;
+$L1:
+    mov.u64 %rd22, s_f_arrays__ROWS__constant_value_0;
+    cvta.global.u64 %rd22, %rd22;
+    mov.b64 %rd5, %rd22;
+    cvt.u64.u32 %rd7, %r0;
+    mov.b64 %rd23, 0x0000000000000004;
+    rem.u64 %rd24, %rd7, %rd23;
+    mov.b64 %rd6, %rd24;
+    mad.lo.u64 %rd25, %rd6, 12, %rd5;
+    add.u64 %rd26, %rd25, 0;
+    mov.b64 %rd20, %rd26;
+    ld.u32 %r16, [%rd20];
+    st.u32 [%rd0+12], %r16;
+    ld.u32 %r17, [%rd20+4];
+    st.u32 [%rd0+16], %r17;
+    ld.u32 %r18, [%rd20+8];
+    st.u32 [%rd0+20], %r18;
+    ld.u32 %r19, [%rd0+12];
+    st.u32 [%rd3], %r19;
+    ld.u32 %r20, [%rd0+16];
+    st.u32 [%rd3+4], %r20;
+    ld.u32 %r21, [%rd0+20];
+    st.u32 [%rd3+8], %r21;
+$L2:
+    ld.u64 %rd9, [%rd1];
+    cvt.u64.u32 %rd10, %r0;
+    xor.b64 %rd27, %rd9, %rd10;
+    mov.b64 %rd8, %rd27;
+    mov.b64 %rd28, 0x0000000000000003;
+    rem.u64 %rd29, %rd8, %rd28;
+    mov.b64 %rd4, %rd29;
+    mov.b64 %rd12, %rd4;
+    mad.lo.u64 %rd30, %rd12, 4, %rd3;
+    add.u64 %rd31, %rd30, 0;
+    mov.b64 %rd20, %rd31;
+    ld.u32 %r4, [%rd20];
+    cvt.u64.u32 %rd11, %r4;
+    mov.b64 %rd32, 0x0000000000000000;
+    mov.b64 %rd15, %rd32;
+    mad.lo.u64 %rd33, %rd15, 4, %rd3;
+    add.u64 %rd34, %rd33, 0;
+    mov.b64 %rd20, %rd34;
+    ld.u32 %r5, [%rd20];
+    cvt.u64.u32 %rd14, %r5;
+    mov.b64 %rd35, 0x0000000000000003;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd14;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd35;
+    .param .b64 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_1, (a0, a1);
+    ld.param.b64 %rd13, [r];
+    }
+    xor.b64 %rd36, %rd11, %rd13;
+    mov.b64 %rd2, %rd36;
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u64::wrapping_mul
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_1(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<11>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mul.lo.u64 %rd10, %rd1, %rd2;
+    mov.b64 %rd3, %rd10;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+.visible .entry drawn(
+    .param .u64 p_context,
+    .param .u64 p_out,
+    .param .u32 p_n)
+{
+    .reg .pred %p<2>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<8>;
+    .reg .f32 %f<2>;
+    .reg .f64 %fd<2>;
+    ld.param.u64 %rd1, [p_context];
+    ld.param.u64 %rd2, [p_out];
+    ld.param.u32 %r1, [p_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $DONE;
+    cvta.to.global.u64 %rd2, %rd2;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 8, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b64 ret;
+    call (ret), f_arrays__drawn_0, (a0, a1);
+    ld.param.b64 %rd5, [ret];
+    st.global.u64 [%rd4], %rd5;
+    }
+$DONE:
+    ret;
+}

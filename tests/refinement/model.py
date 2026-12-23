@@ -8,7 +8,7 @@ structs as arguments and results. Some have a frame, and store numbers there and
 caller's, above it, or further away, and now and then where the model has no room for it. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
 inside and outside of a type's range. A function may branch, and jump forward and back. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
 Machine.antt, for the function whose text (Text.antt) is what the simulator read. Both have to stop at the same
-place too: at a `trap`, a misaligned load or store, or a call without room.
+place too: at a `trap`, a misaligned load or store, a call without room, or a check for an address that isn't on the stack.
 
 A test with the model broken in one way at a time shows that a difference is found.
 
@@ -118,6 +118,12 @@ MUTANTS = [
      "apply mul_hi_u64 a b = modulo (floor_div (from_bits RattleLanguage.Syntax.i64 a *ℤ from_bits RattleLanguage.Syntax.i64 b) (2 ^ 64)) (2 ^ 64)"),
     ("`mad.lo` of registers takes one factor twice", "(get b64 left cpu.registers.now * get b64 right cpu.registers.now", "(get b64 left cpu.registers.now * get b64 left cpu.registers.now"),
     ("`mad.lo` of registers forgets its addend", "          + get b64 addend cpu.registers.now)\n        cpu", "          + 0 * get b64 addend cpu.registers.now)\n        cpu"),
+    ("`mad.lo.u32` takes one factor twice", "(get b32 left cpu.registers.now * get b32 right cpu.registers.now", "(get b32 left cpu.registers.now * get b32 left cpu.registers.now"),
+    ("`mad.lo.u32` forgets its addend", "+ get b32 addend cpu.registers.now)", "+ 0 * get b32 addend cpu.registers.now)"),
+    ("`mad.lo.u32` gives the high half", "(get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now)",
+     "((get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now) / 2 ^ 32)"),
+    ("every thread has the number 0", "into b32 to unknown.thread cpu", "into b32 to (0 * unknown.thread) cpu"),
+    ("a thread's number goes to the register before", "effect (read_thread to) cpu = into b32 to", "effect (read_thread to) cpu = into b32 (to - 1)"),
     ("a constant less a register is turned around", "(apply (arithmetic sub u32) n (get b32 right cpu.registers.now))", "(apply (arithmetic sub u32) (get b32 right cpu.registers.now) n)"),
     ("a choice of two registers is upside down", "(cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)", "(cond (eqb (get pred test cpu.registers.now) 0) (get b64 one cpu.registers.now)"),
     ("a jump goes one too far", "jumped (some at) cpu = record cpu { registers.now.pc = at }", "jumped (some at) cpu = record cpu { registers.now.pc = suc at }"),
@@ -146,13 +152,24 @@ MUTANTS = [
      "returned_to (caller ∷ rest) result it =\n    record { now = given_back caller result; callers = cond (eqb (length rest) 0) rest (it.now ∷ rest) }"),
     ("a caller goes on with its callee's frame", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
      "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { frame = it.now.frame }; callers = rest }"),
+    ("a choice of 1 is upside down", "cond (eqb (get pred test cpu.registers.now) 1) 1 (get b32", "cond (eqb (get pred test cpu.registers.now) 0) 1 (get b32"),
+    ("a choice of 1 gives 2", "cond (eqb (get pred test cpu.registers.now) 1) 1 (get b32", "cond (eqb (get pred test cpu.registers.now) 1) 2 (get b32"),
+    ("`setp.eq.b32` is upside down", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 0 1"),
+    ("`setp.eq.b32` compares half of the bits", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (eqb (get b32 left cpu.registers.now % 2 ^ 16) (number_of n % 2 ^ 16)) 1 0"),
+    ("`setp.eq.b32` is any number that isn't less", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (leb (number_of n) (get b32 left cpu.registers.now)) 1 0"),
+    ("a guard that has to hold is upside down", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 0)"),
+    ("a guard that has to hold reads another predicate", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred (suc test) cpu.registers.now) 1)"),
+    ("a jump with such a guard may have two labels to go to", "IsSafe _ f (bra_if _ n) _ = times_label n f.body ≡ 1", "IsSafe _ f (bra_if _ n) _ = 0 < times_label n f.body"),
+    ("a check for the stack goes on where it fails", "globals.is_local (get b64 address after.now) ≡ true", "globals.is_local (get b64 address after.now) ≡ globals.is_local (get b64 address after.now)"),
+    ("a check for the stack looks at the next register", "globals.is_local (get b64 address after.now) ≡ true", "globals.is_local (get b64 (suc address) after.now) ≡ true"),
+    ("a check for the stack leaves 0 in its predicate", "effect (check_local test _) cpu = into pred test 1 cpu", "effect (check_local test _) cpu = into pred test 0 cpu"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
 SUMS = [0]  # how many of `add_u128` have operands at an edge
 USED = {}  # how often the random files have each instruction
-# The lemmas about the test for room.
-ROOM = {"room_if", "only_if_room", "has_room_if", "only_if_has_room", "all_apart_if", "only_if_all_apart"}
+# The lemmas about the test for whether there is a next step: a call's room, and an address on the stack.
+ROOM = {"room_if", "only_if_room", "has_room_if", "only_if_has_room", "all_apart_if", "only_if_all_apart", "local_if", "only_if_local"}
 FRAMES = [0, 0, 8, 16, 24, 40, 64]  # bytes
 PLACES = {}  # how often a call's frame was put where
 STACK_SIZE = ptxsim.STACK - ptxsim.LOCAL
@@ -271,6 +288,10 @@ def edges(rng, key):
         a, c = an_integer(rng, "u64"), an_integer(rng, "u64")
         b = [an_integer(rng, "u64"), top - 1 - a, (top - a) % top][turn % 3]
         return [a, b, c, top - 1 - c if turn % 2 == 0 else an_integer(rng, "u64")]
+    if name == "mad_lo_u32":
+        return [an_integer(rng, rng.choice(["u32", "i32"])) for _ in range(3)]
+    if name == "selp_1":
+        return [an_integer(rng, rng.choice(["u32", "i32"])), None]
     if name in ("binary mul_hi_u64", "mad_lo_u64_of", "selp_b64"):
         values = [an_integer(rng, rng.choice(["u64", "i64"])) for _ in range(3)]
         return values[:2] if "mul_hi" in name else [*values[:2], None] if name == "selp_b64" else values
@@ -333,7 +354,7 @@ def a_nan(rng):
 FLOATING = ("binary_f64", "sqrt_f64", "fma_f64")
 CALCULATIONS = FLOATING + ("saturate_f64",)
 # What computes from registers, which is where an edge matters.
-COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_b64", "add_u128", "mad_lo_u64_of")]
+COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_1", "selp_b64", "add_u128", "mad_lo_u32", "mad_lo_u64_of")]
 SIZES = {item: bits_of(item) // 8 for item in ITEMS}
 ITEM_OF = {width: item for item, width in WHOLE.items()}
 PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
@@ -366,7 +387,7 @@ class Function:
         if self.frame:
             self.frame_address()
         may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "st", "local_to_generic", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
-                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32") or key in COMPUTING]
+                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32", "read_thread") or key in COMPUTING]
         self.labels, self.depth = 0, 0
         self.some(rng.randrange(10, 26), may, callees)
         for width, spot in self.parts(self.result):
@@ -390,7 +411,11 @@ class Function:
                 self.branch(may, callees)
             elif pick < 0.40 and self.frame:
                 self.frame_address()
-            elif pick < 0.44:
+            elif pick < 0.42:
+                self.same_bits()
+            elif pick < 0.43:
+                self.stack_check()
+            elif pick < 0.46:
                 self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
             elif pick < 0.75:
                 self.at_edge(self.rarest(COMPUTING))
@@ -403,6 +428,24 @@ class Function:
         first = self.target("d")
         self.put(f"address_of_frame {first}")
         self.put(f"local_to_generic {self.target('d', True)} {first}")
+
+    def same_bits(self):
+        """`setp.eq.b32` with a constant: one that the register has, one that differs in one bit, or any."""
+        rng = self.rng
+        value = an_integer(rng, rng.choice(["u32", "i32"]))
+        other = rng.choice([value, value ^ 1 << rng.randrange(32), value ^ 1 << rng.randrange(16, 32), an_integer(rng, "u32")])
+        register = self.target("r")
+        self.terms.append(f"mov_constant b32 {register} (digits {value})")
+        self.put(f"setp_eq_b32 {self.target('b')} {register} (digits {other})")
+
+    def stack_check(self):
+        """`isspacep.local` and a `trap`, for an address on the stack or, now and then, one that isn't, at either end of the stack or elsewhere."""
+        rng = self.rng
+        inside = [ptxsim.LOCAL, ptxsim.STACK - 1, rng.randrange(ptxsim.LOCAL, ptxsim.STACK)]
+        value = rng.choice(inside if rng.random() < 0.93 else [ptxsim.LOCAL - 1, ptxsim.STACK, ptxsim.GLOBAL, 0, rng.getrandbits(64) | 1 << 63])
+        register = self.target("d")
+        self.terms.append(f"mov_constant b64 {register} (digits {value})")
+        self.put(f"check_local {self.target('b')} {register}")
 
     def branch(self, may, callees):
         """An `if` with both arms, one of them perhaps empty, or two jumps that go back and forth. Only what both ways have written may be read after that."""
@@ -438,7 +481,7 @@ class Function:
             if not self.written["b"]:
                 self.add("binary (compare is_eq u64) # # #")
             # Either outcome, and then what the last comparison gave.
-            self.put(f"bra_unless {rng.choice(sorted(self.written['b']))} {first}")
+            self.put(f"{rng.choice(['bra_if', 'bra_unless'])} {rng.choice(sorted(self.written['b']))} {first}")
             before = held()
             arm(rng.randrange(4))
             self.put(f"bra {last}")
@@ -483,7 +526,11 @@ class Function:
             else:
                 form = "digits" if kind == "w" else self.rng.choice(["digits", "decimal"])
                 self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} ({form} {value})")
-        self.put(joined(key, [*(self.target(kind.lower()) for kind in targets), *(n for _, n in sources)]))
+        into = [self.target(kind.lower()) for kind in targets]
+        # Two sums in five put the low half where `addc` then reads the first or the second source of the high one.
+        if key == "add_u128" and SUMS[0] % 5 in (1, 3):
+            into[0] = sources[2 if SUMS[0] % 5 == 1 else 3][1]
+        self.put(joined(key, [*into, *(n for _, n in sources)]))
 
     def put(self, term):
         key = split(term)[0]
@@ -652,8 +699,8 @@ class Sample:
         read, write, run = machine.memory.read, machine.memory.write, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
         # The simulator's code has no labels, so its positions are others.
-        # An `add_u128` is two instructions there, and one step in the model.
-        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ") for _ in range(2 if term.startswith("add_u128 ") else 1)]
+        # An `add_u128` is two instructions there, and one step in the model. So is a `check_local`.
+        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ") for _ in range(2 if term.startswith(("add_u128 ", "check_local ")) else 1)]
                   for function in self.functions}
 
         def reading(address, size):
@@ -674,10 +721,13 @@ class Sample:
         def watch(pc, regs, params):
             # Before an instruction, so after the last one. That is a call before a function's first.
             index, function = own[stack[-1]]
+            regs["%tid.x"] = self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)])  # the model takes any number each time
             at, pc = pc, places[stack[-1]][pc]
             if at and places[stack[-1]][at - 1] == pc:
-                return  # between the two halves of a sum
+                return  # between the two halves of a sum, or of a check
             if ran:
+                if ran[-1].startswith("read_thread"):
+                    self.nans.append(regs[f"%r{self.last[1][0]}"])
                 if ran[-1].split()[0] in CALCULATIONS:
                     self.watch_nan(ran[-1], regs)
                 elif "compare" in ran[-1]:
@@ -685,9 +735,16 @@ class Sample:
                     is_nan = "f64" in ran[-1] and any(kind_of(self.before[f"%fd{n}"]) == "NaN" for n in operands)
                     holds = regs[f"%p{self.last[1][0]}"]
                     self.kinds.append((ran[-1].split(" #")[0].split(" ", 1)[1], ("holds" if holds else "fails") + (" for a NaN" if is_nan else "")))
+                elif ran[-1].startswith("setp_eq_b32"):
+                    value, other = self.before[f"%r{self.last[1][1]}"], self.last[1][2]
+                    self.kinds.append(("setp_eq_b32", "holds" if value == other else "fails above bit 16" if value % 2**16 == other % 2**16 else "fails"))
+                elif ran[-1].startswith("check_local"):
+                    self.kinds.append(("check_local", "on the stack"))
                 elif ran[-1].startswith("add_u128"):
                     a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
                     self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
+                    low = self.last[1][0]
+                    self.kinds += [("add_u128", f"over the {which} source of `addc`") for which, n in zip(("first", "second"), self.last[1][4:]) if n == low]
                 row = [n for each in touched for n in each]
                 touched.clear()
                 # A jump goes to its label, and each label is a step in the model.
@@ -727,6 +784,8 @@ class Sample:
             stopped = False
         except ptxsim.Trap as trap:
             assert re.match("trap in|misaligned|integer division|a call with|a jump with", str(trap)), trap
+            if ran and ran[-1].startswith("check_local"):
+                self.kinds.append(("check_local", "elsewhere"))
             rows.append([])
             stopped = True
         machine.memory.read, machine.memory.write, machine.watch, machine.run = read, write, None, run
@@ -835,7 +894,7 @@ def check(folder, mounts, cache, cases, edits=()):
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
-    options.add_argument("--seed", type=int, default=6)
+    options.add_argument("--seed", type=int, default=15)
     options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
@@ -897,7 +956,7 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"], "add_u128": ["a carry", "just no carry", "no carry"]}
+    wanted = {"check_local": ["on the stack", "elsewhere"], "bra": ["forward", "back"], "bra_if": ["forward", "goes on"], "bra_unless": ["forward", "goes on"], "setp_eq_b32": ["holds", "fails", "fails above bit 16"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):
@@ -949,11 +1008,11 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             ok = code == 0 and summary is not None and summary[2] == "0" and "axiom" not in report
             said = f"{len(samples)} random functions, {sum(ran.values())} instructions, {stops} functions stop early: the simulator agrees"
         else:
-            # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `finds_room` to the model's IsSafe and FindsRoom. A model
+            # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `goes_on` to the model's IsSafe and GoesOn. A model
             # that doesn't check at all would say nothing.
             differ = {name for name in failed if name.endswith("_agrees")}
             ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "takes_if", "only_if_takes", "defined_if", "only_if_defined"} | ROOM
-            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'FindsRoom' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
+            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'GoesOn' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
         bad += not ok
         print(f"  {name}: " + (said if ok else f"WRONG\n{report[:4000]}"), flush=True)
     print("the model of PTX: " + (f"{bad} problems" if bad else "all as expected"))

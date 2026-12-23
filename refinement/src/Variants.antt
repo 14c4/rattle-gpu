@@ -1,0 +1,317 @@
+-- Which variant an enum in memory is: what the code finds by its tag is what MIR finds.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Proofs.Blocks use by_test
+from RattleFunctionTests.Goes use reads_number
+from RattleLanguage.Bytes use Bytes, read_digits
+from RattleLanguage.Layout.Shapes use Shape, index_of_tag, is_number, read_variant, tags_differ
+from RattleLanguage.Options use any
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use IntTy, u16, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use bits, bits_in, bytes_in
+use RattlePtx.Checker
+from RattlePtx.Checker use Expression, computed, loaded, number, selected
+use RattlePtx.Code
+from RattlePtx.Code use both
+from RattlePtx.Loading use numbers_agree
+use RattlePtx.Machine
+from RattlePtx.Machine use Globals, Window, extended, number_at
+from RattlePtx.Storing use number_below
+from RattlePtx.Syntax use Function, Item, integer, register_for
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev IsTagType : IntTy → ℕ → Type 0
+IsTagType type limit =
+    (a b : ℕ)
+    → a < limit
+    → b < limit
+    → Machine.apply (RattlePtx.Syntax.compare RattlePtx.Syntax.is_eq type) a b ≡ cond (eqb a b) 1 0
+
+compares_32 : IsTagType u32 (2 ^ 32)
+compares_32 = Code.same_bits
+
+compares_64 : IsTagType u64 (2 ^ 64)
+compares_64 a b small_a small_b = ap (λ it. cond it 1 0) (grind_qf only (small_a, small_b))
+
+mod _ (memory : Memory) (globals : Globals) (code : Function) (bytes : ℕ → ℕ)
+    (window : Window) where
+  abbrev number_of : Expression → ℕ
+  number_of = Code.evaluate globals code bytes window
+
+  mod _ (tag : Expression) (type : IntTy) (limit : ℕ) (compares : IsTagType type limit)
+      (small : number_of tag < limit) where
+    abbrev found : (index : ℕ) → Expression → List (Option ℕ) → Expression
+    found = Checker.found_by_tag tag type
+
+    abbrev test_of : ℕ → Expression
+    test_of n = computed (RattlePtx.Syntax.compare RattlePtx.Syntax.is_eq type) tag (number n)
+
+    one_test : (n index : ℕ) (so_far : Expression)
+        → n < limit
+        → number_of (selected (test_of n) index so_far)
+          ≡ cond (eqb (number_of tag) n) index (number_of so_far) % 2 ^ 32
+    one_test n index so_far less =
+        ap (λ it. cond (eqb (it % 2 ^ 1) 1) index (number_of so_far) % 2 ^ 32)
+          (compares (number_of tag) n small less)
+        ∙ by_test (eqb (number_of tag) n) (λ same. rw same refl) λ differs. rw differs refl
+
+    -- If no number fits, what was there before stays.
+    nothing_fits : (tags : List (Option ℕ)) (index : ℕ) (so_far : Expression)
+        → Checker.tags_fit limit tags ≡ true
+        → any (is_number (number_of tag)) tags ≡ false
+        → number_of so_far < 2 ^ 32
+        → number_of (found index so_far tags) ≡ number_of so_far
+    nothing_fits [] _ _ _ _ _ = refl
+    nothing_fits (none ∷ rest) index so_far fit none_fits less =
+        nothing_fits rest (suc index) so_far fit none_fits less
+    nothing_fits (some n ∷ rest) index so_far fit none_fits less =
+        let (this_fits, others_fit) = both (ltb n limit) (Checker.tags_fit limit rest) fit in
+        let (not_this, not_others) = neither_fits (eqb n (number_of tag)) _ none_fits in
+        let stays : number_of (selected (test_of n) index so_far) ≡ number_of so_far =
+          one_test n index so_far (grind only this_fits)
+          ∙ ap (λ it. cond it index (number_of so_far) % 2 ^ 32)
+              (the_other_way (number_of tag) n not_this)
+          ∙ mod-eq_of_lt less in
+        nothing_fits rest (suc index) (selected (test_of n) index so_far) others_fit not_others
+          (subst⁻¹ (λ it. it < 2 ^ 32) stays less)
+        ∙ stays
+      where
+        neither_fits : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+        neither_fits false _ same = (refl, same)
+        neither_fits true _ never = absurd (false≢true (sym never))
+
+        the_other_way : (a b : ℕ) → eqb b a ≡ false → eqb a b ≡ false
+        the_other_way a b differs = grind only differs
+
+    one_fits :
+        (tags : List (Option ℕ)) (index : ℕ) (so_far : Expression) (other : Option ℕ) (variant : ℕ)
+        → Checker.tags_fit limit tags ≡ true
+        → tags_differ tags ≡ true
+        → index + length tags ≤ 2 ^ 32
+        → index_of_tag (number_of tag) index tags other ≡ some variant
+        → (other ≡ some variant → number_of so_far ≡ variant)
+        → number_of so_far < 2 ^ 32
+        → (number_of (found index so_far tags) ≡ variant) × (variant < 2 ^ 32)
+    one_fits [] _ so_far other variant _ _ _ is_variant is_first less =
+        (is_first is_variant, subst (λ it. it < 2 ^ 32) (is_first is_variant) less)
+    one_fits (none ∷ rest) index so_far other variant fit differ few is_variant is_first less =
+        one_fits rest (suc index) so_far other variant fit differ (omega few)
+          (subst (λ at. index_of_tag (number_of tag) at rest other ≡ some variant) omega is_variant)
+          is_first less
+    one_fits (some n ∷ rest) index so_far other variant fit differ few is_variant is_first less =
+        let (this_fits, others_fit) = both (ltb n limit) (Checker.tags_fit limit rest) fit in
+        let (alone_there, others_differ) =
+          both (not (any (is_number n) rest)) (tags_differ rest) differ in
+        let next = selected (test_of n) index so_far in
+        let next_is = one_test n index so_far (grind only this_fits) in
+        by_test (eqb n (number_of tag))
+          (λ same.
+            let is_n : n ≡ number_of tag = grind only same in
+            let hits : eqb (number_of tag) n ≡ true = grind only same in
+            let is_index : index ≡ variant = some-injective index variant (rw same at is_variant) in
+            let index_there : number_of next ≡ index =
+              next_is
+              ∙ ap (λ it. cond it index (number_of so_far) % 2 ^ 32) hits
+              ∙ mod-eq_of_lt (omega few) in
+            (nothing_fits rest (suc index) next others_fit
+                  (subst (λ it. any (is_number it) rest ≡ false) is_n (grind only alone_there))
+                  (subst⁻¹ (λ it. it < 2 ^ 32) index_there (omega few))
+                ∙ index_there
+                ∙ is_index,
+              subst (λ it. it < 2 ^ 32) is_index (omega few)))
+          λ differs.
+            let misses : eqb (number_of tag) n ≡ false = grind only differs in
+            let stays : number_of next ≡ number_of so_far =
+              next_is
+              ∙ ap (λ it. cond it index (number_of so_far) % 2 ^ 32) misses
+              ∙ mod-eq_of_lt less in
+            one_fits rest (suc index) next other variant others_fit others_differ (omega few)
+              (subst (λ at. index_of_tag (number_of tag) at rest other ≡ some variant) omega
+                (rw differs at is_variant))
+              (λ is_other. stays ∙ is_first is_other) (subst⁻¹ (λ it. it < 2 ^ 32) stays less)
+
+    all_allowed : (readable : ℕ → Bool) (tags : List (Option ℕ)) (index : ℕ) (so_far : Expression)
+        → Code.Allowed globals code bytes window readable tag
+        → (Code.Allowed globals code bytes window readable tag
+            → Code.AllowedAll globals code bytes window readable tag)
+        → Code.AllowedAll globals code bytes window readable so_far
+        → Code.AllowedAll globals code bytes window readable (found index so_far tags)
+    all_allowed _ [] _ _ _ _ allowed = allowed
+    all_allowed readable (none ∷ rest) index so_far may all_may allowed =
+        all_allowed readable rest (suc index) so_far may all_may allowed
+    all_allowed readable (some n ∷ rest) index so_far may all_may allowed =
+        all_allowed readable rest (suc index) (selected (test_of n) index so_far) may all_may
+          ((tt, all_may may), allowed)
+
+  -- A tag's item, and what a load of one leaves in a register.
+  abbrev IsTag : (size : ℕ) → Item → Type 0
+  IsTag size item =
+      (bytes_in item ≡ size)
+      × (2 ^ bits_in item ≡ 256 ^ size)
+      × ((n : ℕ) → n < 2 ^ bits_in item → extended item n % 2 ^ bits (register_for item) ≡ n)
+      × ((type : IntTy)
+          → Checker.tag_type size ≡ type
+          → (limit : ℕ) × IsTagType type limit × (2 ^ bits_in item ≤ limit))
+
+  is_tag : (size : ℕ) (item : Item) → Checker.tag_item size ≡ some item → IsTag size item
+  is_tag size item same =
+      by_test (eqb size 1)
+        (λ is_1.
+          subst⁻¹ (λ it. IsTag it item) (grind only is_1)
+            (subst (IsTag 1) (some-injective _ item (rw is_1 at same)) tag_8))
+        λ not_1.
+          by_test (eqb size 2)
+            (λ is_2.
+              subst⁻¹ (λ it. IsTag it item) (grind only is_2)
+                (subst (IsTag 2) (some-injective _ item (rw (not_1, is_2) at same)) tag_16))
+            λ not_2.
+              by_test (eqb size 4)
+                (λ is_4.
+                  subst⁻¹ (λ it. IsTag it item) (grind only is_4)
+                    (subst (IsTag 4) (some-injective _ item (rw (not_1, not_2, is_4) at same))
+                      tag_32))
+                λ not_4.
+                  let (is_8, is_it) =
+                    only_if_found (eqb size 8) (integer u64) (rw (not_1, not_2, not_4) at same) in
+                  subst⁻¹ (λ it. IsTag it item) (grind only is_8) (subst (IsTag 8) is_it tag_64)
+    where
+      in_32 : (type : IntTy)
+          → u32 ≡ type
+          → (low : ℕ) → low ≤ 2 ^ 32
+          → (limit : ℕ) × IsTagType type limit × (low ≤ limit)
+      in_32 type same low few = (2 ^ 32, subst (λ it. IsTagType it (2 ^ 32)) same compares_32, few)
+
+      tag_8 : IsTag 1 (integer u8)
+      tag_8 =
+          (refl, refl, λ n small. grind_qf only small, λ type same. in_32 type same (2 ^ 8) omega)
+
+      tag_16 : IsTag 2 (integer u16)
+      tag_16 =
+          (refl, refl, λ n small. grind_qf only small, λ type same. in_32 type same (2 ^ 16) omega)
+
+      tag_32 : IsTag 4 (integer u32)
+      tag_32 =
+          (refl, refl, λ n small. grind_qf only small, λ type same. in_32 type same (2 ^ 32) omega)
+
+      tag_64 : IsTag 8 (integer u64)
+      tag_64 = (refl, refl, λ n small. grind_qf only small,
+          λ type same. (2 ^ 64, subst (λ it. IsTagType it (2 ^ 64)) same compares_64, omega))
+
+  more_fit : (few many : ℕ) (tags : List (Option ℕ))
+      → few ≤ many
+      → Checker.tags_fit few tags ≡ true
+      → Checker.tags_fit many tags ≡ true
+  more_fit _ _ [] _ _ = refl
+  more_fit few many (none ∷ rest) less fit = more_fit few many rest less fit
+  more_fit few many (some n ∷ rest) less fit =
+      let (this_fits, others) = both (ltb n few) (Checker.tags_fit few rest) fit in
+      let here : ltb n many ≡ true = grind only (this_fits, less) in
+      rw here (more_fit few many rest less others)
+
+  -- What the code finds is the variant that MIR reads from the same bytes, and code may read them if MIR did.
+  pub variant_found :
+      (has_bytes : (at : ℕ) → bytes at < 256) (address : Expression) (offset place : ℕ)
+      (shape : Shape) (part : Bytes) (variant : ℕ) (it : Expression) (readable : ℕ → Bool)
+      → Checker.variant_in address offset shape ≡ some it
+      → read_variant shape x86_64 part ≡ some variant
+      → ((i : ℕ) → i < shape.tag.size → Encodes (λ _. Unit) memory (part i) (bytes (place + i)))
+      → place ≡ (number_of address + (offset + shape.tag.start)) % 2 ^ 64
+      → place % shape.tag.size ≡ 0
+      → ((i : ℕ) → i < shape.tag.size → readable (place + i) ≡ true)
+      → (number_of it ≡ variant)
+        × (variant < 2 ^ 32)
+        × Code.AllowedAll globals code bytes window readable it
+  variant_found has_bytes address offset place shape part variant it readable same is_variant agrees
+        is_place aligned may_read =
+      let size = shape.tag.size in
+      let (item, is_item, tested) = bind_found (Checker.tag_item size) _ same in
+      let tag = loaded item address (offset + shape.tag.start) in
+      let first = number (Checker.first_variant shape.untagged) in
+      let (tests, is_it) = only_if_found _ _ tested in
+      let (few, tests_1) = both (leb (length shape.tags) 2) _ tests in
+      let (differ, tests_2) = both (tags_differ shape.tags) _ tests_1 in
+      let (fit, tests_3) = both (Checker.tags_fit (2 ^ bits_in item) shape.tags) _ tests_2 in
+      let (first_small, _) = both (ltb (Checker.first_variant shape.untagged) (2 ^ 32)) _ tests_3 in
+      let (same_size, power, plain, compare_all) = is_tag size item is_item in
+      let (limit, compares, below) = compare_all (Checker.tag_type size) refl in
+      let (n, is_digits, by_number) = bind_found (read_digits size part) _ is_variant in
+      let there : number_at size bytes place ≡ n =
+        sym (numbers_agree size bytes place)
+        ∙ reads_number (λ _. Unit) memory size n part (λ i. bytes (place + i)) agrees is_digits in
+      let in_item : number_at size bytes place < 2 ^ bits_in item =
+        subst⁻¹ (λ most. number_at size bytes place < most) power
+          (number_below size bytes place has_bytes) in
+      let loads_it : number_of tag ≡ n =
+        ap₂ (λ count at. extended item (number_at count bytes at) % 2 ^ bits (register_for item))
+          same_size (sym is_place)
+        ∙ plain (number_at size bytes place) in_item
+        ∙ there in
+      let small : number_of tag < limit =
+        subst⁻¹ (λ m. m < limit) (loads_it ∙ sym there) (omega (in_item, below)) in
+      let (is_it_there, variant_small) =
+        one_fits tag (Checker.tag_type size) limit compares small shape.tags 0 first shape.untagged
+          variant (more_fit (2 ^ bits_in item) limit shape.tags below fit) differ (grind only few)
+          (subst⁻¹ (λ m. index_of_tag m 0 shape.tags shape.untagged ≡ some variant) loads_it
+            by_number)
+          (λ is_other. ap Checker.first_variant is_other) (grind only first_small) in
+      let may : Code.Allowed globals code bytes window readable tag =
+        (ap₂ (λ at count. at % count) (sym is_place) same_size ∙ aligned,
+          λ i less.
+            ap (λ at. readable (at + i)) (sym is_place)
+            ∙ may_read i (subst (λ count. i < count) same_size less)) in
+      (ap number_of (sym is_it) ∙ is_it_there, variant_small,
+        subst (Code.AllowedAll globals code bytes window readable) is_it (
+          all_allowed tag (Checker.tag_type size) limit compares small readable shape.tags 0 first
+            may (λ it. it) tt))
+
+-- A tag is inside of its enum, and has some bytes.
+pub tag_inside : (address : Expression) (offset : ℕ) (shape : Shape) (it : Expression)
+    → Checker.variant_in address offset shape ≡ some it
+    → (shape.tag.start + shape.tag.size ≤ shape.size) × (0 < shape.tag.size)
+tag_inside address offset shape it same =
+    let size = shape.tag.size in
+    let (item, is_item, tested) = bind_found (Checker.tag_item size) _ same in
+    let (tests, _) = only_if_found _ _ tested in
+    let (_, tests_1) = both (leb (length shape.tags) 2) _ tests in
+    let (_, tests_2) = both (tags_differ shape.tags) _ tests_1 in
+    let (_, tests_3) = both (Checker.tags_fit (2 ^ bits_in item) shape.tags) _ tests_2 in
+    let (_, inside) = both (ltb (Checker.first_variant shape.untagged) (2 ^ 32)) _ tests_3 in
+    (grind only inside,
+      by_test (eqb size 0)
+        (λ is_0.
+          let zero_size : size ≡ 0 = grind only is_0 in
+          absurd
+            (none-ne-some item (subst (λ n. Checker.tag_item n ≡ some item) zero_size is_item)))
+        λ not_0. grind only not_0)
+
+exact_too :
+    (tag : Expression) (type : IntTy) (tags : List (Option ℕ)) (index : ℕ) (so_far : Expression)
+    → Checker.is_exact so_far ≡ true
+    → Checker.is_exact (Checker.found_by_tag tag type index so_far tags) ≡ true
+exact_too _ _ [] _ _ exact = exact
+exact_too tag type (none ∷ rest) index so_far exact =
+    exact_too tag type rest (suc index) so_far exact
+exact_too tag type (some n ∷ rest) index so_far _ =
+    exact_too tag type rest (suc index)
+      (selected (computed (RattlePtx.Syntax.compare RattlePtx.Syntax.is_eq type) tag (number n))
+        index so_far)
+      refl
+
+pub variant_is_exact : (address : Expression) (offset : ℕ) (shape : Shape) (it : Expression)
+    → Checker.variant_in address offset shape ≡ some it
+    → Checker.is_exact it ≡ true
+variant_is_exact address offset shape it same =
+    let (item, _, tested) = bind_found (Checker.tag_item shape.tag.size) _ same in
+    let (_, is_it) = only_if_found _ _ tested in
+    subst (λ found. Checker.is_exact found ≡ true) is_it
+      (exact_too (loaded item address (offset + shape.tag.start)) (Checker.tag_type shape.tag.size)
+        shape.tags 0 (number (Checker.first_variant shape.untagged)) refl)

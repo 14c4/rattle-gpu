@@ -19,7 +19,7 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Twenty-three small kernels and 67 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
+**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Thirty-seven small kernels and 82 of the pixel kernel's 88 functions have a Level 2 proof (C20, C24).
 
 ## Milestones
 
@@ -40,8 +40,8 @@ We are on the proof track. The order:
 | 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34 and E35.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
 | 7 | M8, step 1b: constant tables, then 128-bit values | **Done, E36, E37 and E39.** Tables brought five functions: `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and `quarter_turns::word`. 128-bit values brought two: `quarter_turns::digits` returns a `u128` and `quarter_turns::part` takes one, and neither computes with it. 58 were within reach, and **57 have a proof**: `Iter`'s `drop` has no result, which the PTX model doesn't have. Overflow checks are left out, since no function of the pixel kernel has one |
 | 8 | M8, step 2: branches, and 128-bit arithmetic with them | **Branches done, E41.** They brought five functions: `aim`, `nonzero`, `slab`, `reduce_small` and `double::to_bits`, so 62 had a proof. **`\|` on `bool` done, E42.** It brought `max` and `min`, so 64 had one. **128-bit arithmetic done, E43.** It brought `turns_of`, `reduce_large` and `reduce`, so **67 have a proof**. The 68th that was within reach is `Iter`'s `drop`. It has no result, which the PTX model doesn't have, and no step has that yet |
-| 9 | M8, step 3a: `.local` frames, and stores with them | **Done, with 76 proved (E44 to E46):** frames, stores, loads of whole structs, and a function with no result, `Iter`'s `drop`. Enums and `switch` come next, for 80. At first, eight functions needed only frames, stores and loads of whole structs: `split_further`, `split`, `sine`, `RangeFrom::index`, and `cosine`, `signed_sine`, `sin_cos` and `on_sphere`, which wait for those. In a trial the checker took all eight. The 81 that stood here counted six more, which need other things as well. `chord`, `hit_block`, `hit_ball` and `hit` need enums, which `Abi.antt` can't pass through a call yet, and the last two also `switch`. `Iter::next` needs an enum, `further`, and an answer for its `trap`, which it runs if its caller's pointer isn't to the stack. That is decided: the model will have no step after a failed `isspacep.local` check, so the theorem says nothing from there on, and a `trap` anywhere else stays forbidden |
-| 10 | M8, step 3b: loops and recursion | **All 88 within reach,** once the six that 3a leaves over have a proof too. Those make 81, and the last seven come here: `shifted`, `first_hit` and `pixel` have a loop, `radiance` is the only recursive one, and `sunlight`, `sample` and `pixel_kernel` wait for one of these. All seven need frames, and all but `shifted` need enums, by themselves or in what they call. A loop with a call also reads `%tid.x` (E27), which the PTX model doesn't have |
+| 9 | M8, step 3a: `.local` frames, stores with them, and enums | **Done, E44 to E46, E50 and E51.** Frames, stores, loads of whole structs, a function with no result, enums and `switch` brought 80, and `Iter::next` came with `shifted`. Its code traps if its caller's pointer isn't to the stack. The model has no step after such a check that fails, so the theorem says nothing from there on, and a `trap` anywhere else stays forbidden |
+| 10 | M8, step 3b: loops and recursion | **Loops done, E48 and E49,** with calls in them too, **and `shifted`, E51,** with whole arrays in the frame. So 82 have a proof. The last six: `first_hit` and `pixel` have a loop, `radiance` is the only recursive one, and `sunlight`, `sample` and `pixel_kernel` wait for one of these. `sample` also gets an array as a call's answer |
 | 11 | M8, step 4: the `.entry` around the function | |
 | 12 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during the steps before |
 | 13 | M5 | Needs only M2, so the switch to the demo track is possible at any point, as when a step shows that the proofs don't scale |
@@ -99,8 +99,8 @@ one. The names 1a to 4 are M8's own steps after `f64`.
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with no loops, with integers up to 64 bits, `u128` with sums, products and shifts, `f64`, constant tables, and structs in `.local` memory with stores and loads of them, and with all that they call. Twenty-seven small kernels have
-  one, and 76 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: enums and `switch`, loops and recursion (3b), and the entry
+- So far: rattle-ptx writes the proof for functions with integers up to 64 bits, `u128` with sums, products and shifts, `f64`, constant tables, and structs in `.local` memory with stores and loads of them, enums, `switch`, arrays, loops, and with all that they call. Thirty-seven small kernels have
+  one, and 82 functions of the pixel kernel (`refinement/`). What it needs beyond that, in order: what the last six functions need, recursion among it (3b), and the entry
   around the function (4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".

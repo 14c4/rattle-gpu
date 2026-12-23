@@ -1,0 +1,503 @@
+-- The code copies an enum or an array one number after another. Between two of them nothing but a few registers changes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Operations use is_readable, is_writable
+from RattleFunction.Processor use Setting
+from RattleFunction.Proofs.Blocks use by_equality, by_test
+from RattleFunction.Simulation use Reaches, State
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use TypeDefinition, TypeId
+from RattlePtx.Abi use bits, bytes_in, offset_of
+use RattlePtx.Checker
+from RattlePtx.Checker use Expression, Leaf, Places, Register, held
+use RattlePtx.Code
+from RattlePtx.Code use both
+from RattlePtx.Machine use File, Globals, Window, extended, get, number_at, ptx, with_number
+use RattlePtx.Pieces
+use RattlePtx.Storing
+from RattlePtx.Syntax use Function, Instruction, Item, Width, register_for
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, get_or-eq_default, length
+from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_refl, dvd_trans, mod-eq-zero_of_dvd, zero-mod
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- Memory after so many numbers were written from this place on.
+abbrev pub written : (size : ℕ) (number : ℕ → ℕ) (place count at : ℕ) (before : ℕ → ℕ) → ℕ → ℕ
+written _ _ _ zero _ before = before
+written size number place (suc count) at before =
+    written size number place count (at + size) (with_number size (place + at) (number at) before)
+
+pub outside_written :
+    (size : ℕ) (number : ℕ → ℕ) (place count at : ℕ) (before : ℕ → ℕ) (address : ℕ)
+    → in_range (range (place + at) (count * size)) address ≡ false
+    → written size number place count at before address ≡ before address
+outside_written _ _ _ zero _ _ _ _ = refl
+outside_written size number place (suc count) at before address outside =
+    let more : suc count * size ≡ size + count * size = grind in
+    let here : in_range (range (place + at) size) address ≡ false = grind_qf only (outside, more) in
+    let later : in_range (range (place + (at + size)) (count * size)) address ≡ false =
+      grind_qf only (outside, more) in
+    outside_written size number place count (at + size) _ address later ∙ rw here refl
+
+-- What is so for each number's bytes is so for all that was written.
+pub written_so :
+    (Fine : (i byte_there : ℕ) → Type 0) (size : ℕ) (number : ℕ → ℕ) (place count at : ℕ)
+    (before : ℕ → ℕ)
+    → ((k i : ℕ)
+        → k < count
+        → i < size
+        → Fine (at + k * size + i) (number (at + k * size) / 256 ^ i % 256))
+    → (i : ℕ) → i < count * size
+    → Fine (at + i) (written size number place count at before (place + (at + i)))
+written_so _ size _ _ zero _ _ _ i never = absurd (grind only never)
+written_so Fine size number place (suc count) at before fine i less =
+    by_test (ltb i size)
+      (λ first.
+        let within : i < size = grind only first in
+        let outside : in_range (range (place + (at + size)) (count * size)) (place + (at + i))
+            ≡ false =
+          grind_qf only within in
+        let inside : in_range (range (place + at) size) (place + (at + i)) ≡ true =
+          grind_qf only within in
+        let first_place : at + 0 * size + i ≡ at + i = omega in
+        let from_start : place + (at + i) - (place + at) ≡ i = omega in
+        subst⁻¹ (Fine (at + i))
+          (outside_written size number place count (at + size) _ (place + (at + i)) outside
+            ∙ rw inside (ap (λ k. number at / 256 ^ k % 256) from_start))
+          (subst (λ spot. Fine spot (number at / 256 ^ i % 256)) first_place
+            (subst (λ spot. Fine (at + 0 * size + i) (number spot / 256 ^ i % 256)) omega
+              (fine 0 i omega within))))
+      λ rest.
+        let past : size ≤ i = grind only rest in
+        let more : suc count * size ≡ size + count * size = grind in
+        let spot : at + size + (i - size) ≡ at + i = omega past in
+        subst
+          (λ it. Fine it (
+            written size number place count (at + size)
+              (with_number size (place + at) (number at) before) (place + it)))
+          spot
+          (written_so Fine size number place count (at + size) _
+            (λ k j small inside.
+              let next : at + suc k * size ≡ at + size + k * size = grind in
+              subst (λ it. Fine (it + j) (number it / 256 ^ j % 256)) next
+                (fine (suc k) j (omega small) inside))
+            (i - size) (omega (past, less, more)))
+
+pub is_held_there : (all : Places) (local : ℕ) (width : Width) (n : ℕ)
+    → Checker.has (get_or all local Checker.unknown) (width, n) ≡ true
+    → any (λ place. Checker.has place (width, n)) all ≡ true
+is_held_there [] _ _ _ never = absurd (false≢true never)
+is_held_there (place ∷ rest) zero width n here = rw here refl
+is_held_there (place ∷ rest) (suc local) width n there =
+    by_test (Checker.has place (width, n)) (λ here. rw here refl)
+      λ elsewhere. rw elsewhere (is_held_there rest local width n there)
+
+mod _ {globals : Globals} {file : File} {setting : Setting}
+    {Goal : State (ptx globals file) → Type 0} (own : ℕ) (frame : Range) (code : Function)
+    (is_own : get_elem? file own ≡ some code) (first : State (ptx globals file))
+    (places : Places) where
+  abbrev Goes : State (ptx globals file) → Type 0
+  Goes = Reaches (ptx globals file) setting Goal
+
+  abbrev began : Window
+  began = first.cpu.registers.now
+
+  -- The code with these bytes in memory, and MIR where it was.
+  abbrev pub state_at : (bytes : ℕ → ℕ) (now : Window) (count : ℕ) → State (ptx globals file)
+  state_at bytes now count = record first {
+    cpu = record { registers = record first.cpu.registers { now = now }; bytes = bytes };
+    instructions = count;
+  }
+
+  -- What copying leaves alone: the call, its parameters and answer, and every local's registers.
+  pub record Same (now : Window) : Type 0 where
+    pub same_own : Code.identity now ≡ (own, frame)
+    pub same_parameters : now.parameters ≡ began.parameters
+    pub same_passing : now.passing ≡ began.passing
+    pub same_registers : (local : ℕ) (width : Width) (n : ℕ)
+        → Checker.has (get_or places local Checker.unknown) (width, n) ≡ true
+        → get width n now ≡ get width n began
+
+  held_stays : (all : Places) (width : Width) (n : ℕ)
+      → any (λ place. Checker.has place (width, n)) all ≡ true
+      → (local : ℕ) × (Checker.has (get_or all local Checker.unknown) (width, n) ≡ true)
+  held_stays [] _ _ never = absurd (false≢true never)
+  held_stays (place ∷ rest) width n held_there =
+      by_test (Checker.has place (width, n)) (λ here. (0, here))
+        λ elsewhere.
+          let (local, there) = held_stays rest width n (rw elsewhere at held_there) in
+          (suc local, there)
+
+  mod _ (address : Expression) (offset place size : ℕ) (item : Item) (source : ℕ → Expression)
+      (number before : ℕ → ℕ) (is_held : Checker.is_held_by places address ≡ true)
+      (is_place : place ≡ (Code.evaluate globals code first.cpu.bytes began address + offset)
+          % 2 ^ 64)
+      (small : place + size < 2 ^ 64) (aligned : place % bytes_in item ≡ 0)
+      (may_write : (i : ℕ)
+        → i < size
+        → is_writable setting first.memory first.touched (place + i) ≡ true)
+      (exact : (at : ℕ) → Checker.is_exact (source at) ≡ true)
+      (gives_it : (bytes : ℕ → ℕ) (now : Window) (at : ℕ)
+        → at + bytes_in item ≤ size
+        → at % bytes_in item ≡ 0
+        → Same now
+        → ((address_there : ℕ)
+            → in_range (range place size) address_there ≡ false
+            → bytes address_there ≡ before address_there)
+        → (Code.evaluate globals code bytes now (source at) ≡ number at)
+          × Code.AllowedAll globals code bytes now
+              (is_readable setting first.memory first.touched)
+              (source at)) where
+    address_is : (bytes : ℕ → ℕ) (now : Window)
+        → Same now
+        → Code.evaluate globals code bytes now address
+          ≡ Code.evaluate globals code first.cpu.bytes began address
+    address_is bytes now same = by_kind address is_held
+      where
+        by_kind : (it : Expression)
+            → Checker.is_held_by places it ≡ true
+            → Code.evaluate globals code bytes now it
+              ≡ Code.evaluate globals code first.cpu.bytes began it
+        by_kind (held width n) there =
+            let (local, has_it) = held_stays places width n there in
+            same.same_registers local width n has_it
+        by_kind _ never = absurd (false≢true never)
+
+    pub copies_so :
+        {A : Type 0} (bad wanted : A) (fails : ¬ (bad ≡ wanted)) (next : List Instruction → A)
+        (count at : ℕ) (rest : List Instruction) (bytes : ℕ → ℕ) (now : Window) (instructions : ℕ)
+        → Checker.copies_over bad code places
+            (Checker.pieces_over source item count address offset at)
+            next rest
+          ≡ wanted
+        → at + count * bytes_in item ≤ size
+        → at % bytes_in item ≡ 0
+        → Same now
+        → drop now.pc code.body ≡ rest
+        → ((address_there : ℕ)
+            → in_range (range place size) address_there ≡ false
+            → bytes address_there ≡ before address_there)
+        → ((later : Window) (after : List Instruction) (last : ℕ)
+            → next after ≡ wanted
+            → Same later
+            → drop later.pc code.body ≡ after
+            → Goes (state_at (written (bytes_in item) number place count at bytes) later last))
+        → Goes (state_at bytes now instructions)
+    copies_so bad wanted fails next zero at rest bytes now instructions passes _ _ same is_next _
+          go_on =
+        go_on now rest instructions passes same is_next
+    copies_so {A} bad wanted fails next (suc count) at rest bytes now instructions passes inside
+          at_aligned same is_next same_outside go_on =
+        by_register
+          (λ bytes_later later after last passed same_later is_next_later outside_later is_bytes.
+            copies_so bad wanted fails next count (at + bytes_in item) after bytes_later later last
+              passed (omega (inside, more)) next_aligned same_later is_next_later outside_later
+              λ final rest_there total ends same_final is_last.
+                subst⁻¹
+                  (λ (it : ℕ → ℕ). Goes (
+                    state_at (written (bytes_in item) number place count (at + bytes_in item) it)
+                      final total))
+                  is_bytes (go_on final rest_there total ends same_final is_last))
+          (Checker.next_stored rest) passes
+      where
+        more : suc count * bytes_in item ≡ bytes_in item + count * bytes_in item
+        more = grind
+
+        next_aligned : (at + bytes_in item) % bytes_in item ≡ 0
+        next_aligned = mod-eq-zero_of_dvd (bytes_in item) (
+            dvd-add (bytes_in item) (dvd_of_mod-eq-zero (bytes_in item) at_aligned)
+              (dvd_refl (bytes_in item)))
+
+        fits_here : at + bytes_in item ≤ size
+        fits_here = omega (inside, more)
+
+        others : List Instruction → A
+        others =
+            Checker.copies_over bad code places
+              (Checker.pieces_over source item count address offset (at + bytes_in item)) next
+
+        OutsideSame : (ℕ → ℕ) → Type 0
+        OutsideSame it =
+            (address_there : ℕ)
+            → in_range (range place size) address_there ≡ false
+            → it address_there ≡ before address_there
+
+        by_register :
+            ((bytes_later : ℕ → ℕ) (later : Window) (after : List Instruction) (last : ℕ)
+              → others after ≡ wanted
+              → Same later
+              → drop later.pc code.body ≡ after
+              → OutsideSame bytes_later
+              → bytes_later ≡ with_number (bytes_in item) (place + at) (number at) bytes
+              → Goes (state_at bytes_later later last))
+            → (found : Option Register)
+            → (elim found [
+              | none ↦ bad
+              | some register ↦
+                  Checker.reaches bad code places
+                    (length places)
+                    [ (register, source at) ]
+                    (Checker.writes_memory bad code
+                      [ (item, address, offset + at, held register.0 register.1) ]
+                      others)
+                    [] rest
+            ])
+              ≡ wanted
+            → Goes (state_at bytes now instructions)
+        by_register _ none never = absurd (fails never)
+        by_register again (some (width, n)) reaching =
+            let (value_is, allowed) =
+              gives_it bytes now at fits_here at_aligned same same_outside in
+            let put_there = [ (item, address, offset + at, held width n) ] in
+            Code.reaches_so {globals = globals} own frame code is_own
+              (state_at bytes now instructions) same.same_own bad wanted fails places
+              (length places) [ ((width, n), source at) ]
+              (Checker.writes_memory bad code put_there others) [] rest now instructions reaching
+              (λ _ _. refl) (λ _ _ _ _ _. refl)
+              (record { same_own = same.same_own; same_parameters = refl; is_next = is_next }) refl
+              (allowed, tt)
+              λ later after last storing is_there same_passing (reached, _) keeps.
+                let got : get width n later ≡ number at =
+                  Code.is_exactly globals code bytes now (source at) (get width n later) (exact at)
+                    reached
+                  ∙ value_is in
+                let same_later : Same later = record {
+                  same_own = is_there.same_own;
+                  same_parameters = is_there.same_parameters ∙ same.same_parameters;
+                  same_passing = same_passing ∙ same.same_passing;
+                  same_registers = λ local own_width m has_it.
+                      by_equality local (length places)
+                        (λ here. absurd (false≢true (
+                            sym (
+                              ap (λ it. Checker.has it (own_width, m))
+                                (get_or-eq_default places Checker.unknown (grind only here)))
+                            ∙ has_it)))
+                        λ differs.
+                          keeps local differs own_width m has_it
+                          ∙ same.same_registers local own_width m has_it;
+                } in
+                let there : (Code.evaluate globals code bytes later address + (offset + at))
+                      % 2 ^ 64
+                    ≡ place + at =
+                  ap (λ m. (m + (offset + at)) % 2 ^ 64) (address_is bytes later same_later)
+                  ∙ omega (is_place, small, fits_here) in
+                Code.puts_so {globals = globals} own frame code is_own (state_at bytes later last)
+                  same_later.same_own bad wanted fails put_there others after bytes later last
+                  storing
+                  (record {
+                    same_own = same_later.same_own;
+                    same_parameters = refl;
+                    is_next = is_there.is_next;
+                  })
+                  (λ _ _. refl)
+                  (ap (λ m. m % bytes_in item) there
+                      ∙ mod-eq-zero_of_dvd (bytes_in item) (
+                          dvd-add (bytes_in item) (dvd_of_mod-eq-zero (bytes_in item) aligned)
+                            (dvd_of_mod-eq-zero (bytes_in item) at_aligned)),
+                    λ i less.
+                      let spot : place + at + i ≡ place + (at + i) = omega in
+                      ap (λ m. is_writable setting first.memory first.touched (m + i)) there
+                      ∙ ap (is_writable setting first.memory first.touched) spot
+                      ∙ may_write (at + i) (omega (less, fits_here)),
+                    tt)
+                  λ final rest_there total passed is_here passing_there registers_there.
+                    subst⁻¹ (λ (it : ℕ → ℕ). Goes (state_at it final total))
+                      (λ i. with_number (bytes_in item) (there i) (got i) bytes)
+                      (again (with_number (bytes_in item) (place + at) (number at) bytes) final
+                        rest_there total passed
+                        (record {
+                          same_own = is_here.same_own;
+                          same_parameters = is_here.same_parameters ∙ same_later.same_parameters;
+                          same_passing = passing_there ∙ same_later.same_passing;
+                          same_registers = λ local own_width m has_it.
+                              registers_there own_width m
+                              ∙ same_later.same_registers local own_width m has_it;
+                        })
+                        is_here.is_next
+                        (λ address_there outside.
+                          let not_here : in_range (range (place + at) (bytes_in item)) address_there
+                              ≡ false =
+                            grind_qf only (outside, fits_here) in
+                          rw not_here (same_outside address_there outside))
+                        refl)
+
+  -- ## Numbers that aren't alike
+
+  -- What the numbers are is the same whatever the code has written of them so far.
+  abbrev pub AreSteady : (offset place size : ℕ) (before : ℕ → ℕ) → List Leaf → Type 0
+  AreSteady _ _ _ _ [] = Unit
+  AreSteady offset place size before ((item, spot, it) ∷ rest) =
+      (offset_of spot + bytes_in item ≤ size)
+      × (offset_of spot % bytes_in item ≡ 0)
+      × (place % bytes_in item ≡ 0)
+      × (Checker.is_exact it ≡ true)
+      × ((bytes : ℕ → ℕ) (now : Window)
+          → Same now
+          → ((address_there : ℕ)
+              → in_range (range place size) address_there ≡ false
+              → bytes address_there ≡ before address_there)
+          → (Code.evaluate globals code bytes now it
+              ≡ Code.evaluate globals code first.cpu.bytes began it)
+            × Code.AllowedAll globals code bytes now
+                (is_readable setting first.memory first.touched) it)
+      × AreSteady offset place size before rest
+
+  -- The code computes one number, stores it, and goes on to the next.
+  pub turns_so :
+      {A : Type 0} (bad wanted : A) (fails : ¬ (bad ≡ wanted)) (next : List Instruction → A)
+      (address : Expression) (offset place size : ℕ) (before : ℕ → ℕ)
+      → Checker.is_held_by places address ≡ true
+      → place ≡ (Code.evaluate globals code first.cpu.bytes began address + offset) % 2 ^ 64
+      → place + size < 2 ^ 64
+      → ((i : ℕ) → i < size → is_writable setting first.memory first.touched (place + i) ≡ true)
+      → (leaves : List Leaf) → AreSteady offset place size before leaves
+      → (rest : List Instruction) (bytes : ℕ → ℕ) (now : Window) (instructions : ℕ)
+      → Checker.copies_over bad code places (Checker.puts_at address offset leaves) next rest
+        ≡ wanted
+      → Same now
+      → drop now.pc code.body ≡ rest
+      → ((address_there : ℕ)
+          → in_range (range place size) address_there ≡ false
+          → bytes address_there ≡ before address_there)
+      → ((later : Window) (after : List Instruction) (last : ℕ)
+          → next after ≡ wanted
+          → Same later
+          → drop later.pc code.body ≡ after
+          → Goes (
+              state_at
+                (Code.filled_from globals code first.cpu.bytes began
+                  (Checker.puts_at address offset leaves)
+                  bytes)
+                later last))
+      → Goes (state_at bytes now instructions)
+  turns_so bad wanted fails next address offset place size before is_held is_place small may_write
+        [] _ rest bytes now instructions passes same is_next _ go_on =
+      go_on now rest instructions passes same is_next
+  turns_so {A} bad wanted fails next address offset place size before is_held is_place small
+        may_write ((item, spot, it) ∷ leaves) (inside, spot_aligned, aligned, exact, steady, others)
+        rest bytes now instructions passes same is_next same_outside go_on =
+      let width = bytes_in item in
+      let own = offset + offset_of spot in
+      let own_place = place + offset_of spot in
+      let number = Code.evaluate globals code first.cpu.bytes began it in
+      let next_ones : List Instruction → A =
+        Checker.copies_over bad code places (Checker.puts_at address offset leaves) next in
+      let is_there : own_place ≡ (Code.evaluate globals code first.cpu.bytes began address + own)
+            % 2 ^ 64 =
+        omega (is_place, small, inside) in
+      copies_so address own own_place width item (λ _. it) (λ _. number) bytes is_held is_there
+        (omega (small, inside))
+        (mod-eq-zero_of_dvd width (
+          dvd-add width (dvd_of_mod-eq-zero width aligned) (dvd_of_mod-eq-zero width spot_aligned)))
+        (λ i less.
+          ap (is_writable setting first.memory first.touched) omega
+          ∙ may_write (offset_of spot + i) (omega (less, inside)))
+        (λ _. exact)
+        (λ bytes_there now_there _ _ _ same_there outside_there.
+          steady bytes_there now_there same_there λ at_address outside.
+            outside_there at_address (grind_qf only (outside, inside))
+            ∙ same_outside at_address outside)
+        bad wanted fails next_ones 1 0 rest bytes now instructions
+        (subst⁻¹
+          (λ at.
+            Checker.copies_over bad code places [ (item, address, at, it) ] next_ones rest ≡ wanted)
+          (native.Nat.add-zero own) passes)
+        omega (zero-mod width) same is_next (λ _ _. refl)
+        λ later after last passed same_later is_next_later.
+          let one_more : ℕ → ℕ = with_number width own_place number bytes in
+          let is_one : written width (λ _. number) own_place 1 0 bytes ≡ one_more =
+            ap (λ at. with_number width at number bytes) (native.Nat.add-zero own_place) in
+          subst⁻¹ (λ (own_bytes : ℕ → ℕ). Goes (state_at own_bytes later last)) is_one
+            (turns_so bad wanted fails next address offset place size before is_held is_place small
+              may_write leaves others after one_more later last passed same_later is_next_later
+              (λ at_address outside.
+                let not_here : in_range (range own_place width) at_address ≡ false =
+                  grind_qf only (outside, inside) in
+                rw not_here (same_outside at_address outside))
+              λ final rest_there total ends same_final is_last.
+                subst⁻¹
+                  (λ at. Goes (
+                    state_at
+                      (Code.filled_from globals code first.cpu.bytes began
+                        (Checker.puts_at address offset leaves) (with_number width at number bytes))
+                      final total))
+                  is_there (go_on final rest_there total ends same_final is_last))
+
+  held_same : (it : Expression) (bytes : ℕ → ℕ) (now : Window)
+      → Checker.is_held_by places it ≡ true
+      → Same now
+      → Code.evaluate globals code bytes now it
+        ≡ Code.evaluate globals code first.cpu.bytes began it
+  held_same (held width n) _ _ there same =
+      let (local, has_it) = held_stays places width n there in
+      same.same_registers local width n has_it
+  held_same _ _ _ never _ = absurd (false≢true never)
+
+  -- `readable` keeps away from what the code writes here.
+  pub are_steady :
+      (types : TypeId → Option TypeDefinition) (offset place align size : ℕ) (readable : ℕ → Bool)
+      (leaves : List Leaf)
+      → place % align ≡ 0
+      → ((at : ℕ)
+          → readable at ≡ true
+          → (is_readable setting first.memory first.touched at ≡ true)
+            × (in_range (range place size) at ≡ false))
+      → Checker.all_steady places leaves ≡ true
+      → Storing.Inside types first.memory globals code first.cpu.bytes began align size leaves
+      → Storing.MayCompute types first.memory globals code first.cpu.bytes began readable leaves
+      → AreSteady offset place size first.cpu.bytes leaves
+  are_steady _ _ _ _ _ _ [] _ _ _ _ _ = tt
+  are_steady types offset place align size readable ((item, spot, it) ∷ leaves) aligned apart steady
+        (divides, spot_aligned, fits, inside) (allowed, others) =
+      let (is_it, are_others) =
+        both (Checker.is_steady places it) (Checker.all_steady places leaves) steady in
+      (fits, spot_aligned,
+        mod-eq-zero_of_dvd (bytes_in item) (
+          dvd_trans (bytes_in item) (dvd_of_mod-eq-zero (bytes_in item) divides)
+            (dvd_of_mod-eq-zero align aligned)),
+        (by_kind it is_it allowed).0, (by_kind it is_it allowed).1,
+        are_steady types offset place align size readable leaves aligned apart are_others inside
+          others)
+    where
+      Steady : Expression → Type 0
+      Steady own =
+          (Checker.is_exact own ≡ true)
+          × ((bytes : ℕ → ℕ) (now : Window)
+              → Same now
+              → ((address_there : ℕ)
+                  → in_range (range place size) address_there ≡ false
+                  → bytes address_there ≡ first.cpu.bytes address_there)
+              → (Code.evaluate globals code bytes now own
+                  ≡ Code.evaluate globals code first.cpu.bytes began own)
+                × Code.AllowedAll globals code bytes now
+                    (is_readable setting first.memory first.touched) own)
+
+      by_kind : (own : Expression)
+          → Checker.is_steady places own ≡ true
+          → Code.AllowedAll globals code first.cpu.bytes began readable own
+          → Steady own
+      by_kind (Checker.number _) _ _ = (refl, λ _ _ _ _. (refl, tt))
+      by_kind (held width n) is_held _ =
+          (refl, λ bytes now same _. (held_same (held width n) bytes now is_held same, tt))
+      by_kind (Checker.loaded from address at) is_held (is_aligned, may) = (refl,
+          λ bytes now same same_outside.
+            let there : (Code.evaluate globals code bytes now address + at) % 2 ^ 64
+                ≡ (Code.evaluate globals code first.cpu.bytes began address + at) % 2 ^ 64 =
+              ap (λ m. (m + at) % 2 ^ 64) (held_same address bytes now is_held same) in
+            (ap
+                  (λ m.
+                    extended from (number_at (bytes_in from) bytes m)
+                    % 2 ^ bits (register_for from))
+                  there
+                ∙ ap (λ m. extended from m % 2 ^ bits (register_for from))
+                    (Pieces.number_at_same (bytes_in from) bytes first.cpu.bytes _
+                      λ i less. same_outside _ (apart _ (may i less)).1),
+              (ap (λ m. m % bytes_in from) there ∙ is_aligned,
+              λ i less.
+                ap (λ m. is_readable setting first.memory first.touched (m + i)) there
+                ∙ (apart _ (may i less)).0)))
+      by_kind _ never _ = absurd (false≢true never)

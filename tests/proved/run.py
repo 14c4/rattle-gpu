@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables, wide, branches and frames, and the ray tracer's pixel kernel in a program of
+Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables, wide, branches, frames, loops, enums and arrays, and the ray tracer's pixel kernel in a program of
 its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
@@ -65,6 +65,11 @@ SMALL = {
                  "limited": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "frames": {"kept": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "nested": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
                "copied": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "ignored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
+    "loops": {"divisor": ("u64", "u64", ["0x9e3779b97f4a7c40_u64"]), "halved": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
+              "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
+              "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
+    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked")},
+    "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -84,7 +89,9 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "max": "core::num::floats::impl-f64::max", "min": "core::num::floats::impl-f64::min",
           "turns_of": "core::num::elementary::quarter_turns::turns_of",
           "reduce": "core::num::elementary::quarter_turns::reduce",
-          "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine"}
+          "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine",
+          "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit",
+          "next": "core::slice::iter::impl-Iterator-for-Iter-a-T::next", "dice_shifted": "plain_gpu::dice::shifted"}
 
 
 def dump_program(kernels):
@@ -187,7 +194,9 @@ def main():
             "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"],
             "numbers": [f"numbers={root}/kernels/numbers"], "conversions": [f"conversions={root}/kernels/conversions"],
             "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"],
-            "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"]}
+            "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"],
+            "loops": [f"loops={root}/kernels/loops"], "enums": [f"enums={root}/kernels/enums"],
+            "arrays": [f"arrays={root}/kernels/arrays"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -197,10 +206,16 @@ def main():
     jobs["pixel, false clause"] = crates(f"{out}/crates/clause")
     edit(f"{out}/crates/clause/plain_gpu/src/lib.rt", "scene.now lines.throws at }", "scene.now lines.throws (at + 1) }")
 
+    # One with an instruction that no proof covers.
+    jobs["counted"] = [f"counted={out}/crates/counted"]
+    shutil.copytree(f"{root}/kernels/arrays", f"{out}/crates/counted")
+    with open(f"{out}/crates/counted/src/main.rt", "w") as file:
+        file.write("pub fn counted(context: &u32, index: u32) -> u32 {\n    (*context ^ index).count_ones()\n}\n\nfn main() -> u8 {\n    0\n}\n")
+
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         running = {name: pool.submit(prove, f"{out}/{name.replace(', ', '_').replace(' ', '_')}", words) for name, words in jobs.items()}
         done = {name: job.result() for name, job in running.items()}
-    for name in ("pixel", *SMALL):
+    for name in ("pixel", "counted", *SMALL):
         report = done[name].stdout + done[name].stderr
         say(f"{name}: a verdict with no axioms", done[name].returncode == 0 and "with no axioms" in report, report)
     for name, crate, goal in (("double, wrong body", "double", "`double` has goals"),
@@ -216,8 +231,8 @@ def main():
     say(f"pixel: its PTX equals {given}", right and open(f"{out}/pixel.ptx").read() == open(given).read())
 
     # A kernel that is too much for a proof is refused one, and gets its PTX all the same.
-    _, report = compile_verdict("plain_gpu::pixel_kernel", "pixel", f"{out}/pixel/pixel_program.mir", proof="pixel")
-    say("pixel: no proof, since it has bytes and loops", "no proof of plain_gpu::pixel_kernel" in report, report)
+    _, report = compile_verdict("counted::counted", "counted", f"{out}/counted/counted.mir", proof="counted")
+    say("counted: no proof, since it counts bits", "no proof of " in report and os.path.exists(f"{out}/counted.ptx"), report)
 
     # Functions that it calls, and all that they call.
     for name, path in WITHIN.items():

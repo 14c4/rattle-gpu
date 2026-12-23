@@ -13,8 +13,7 @@ from RattleLanguage.Layout.Shapes use Field, decode_fields
 from RattleLanguage.Options use only_if, pair_up, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use TypeDefinition, TypeId, u64, u8
-from RattleLanguage.Types use
-    Concrete, Declarations, array_of, instance_of, maybe_uninit_of, scalar, simd_of
+from RattleLanguage.Types use Concrete, Declarations, array_of, scalar
 use RattleLanguage.Value
 from RattleLanguage.Value use
     Byte, Provenance, Value, Values, byte, from_bits, next_value, no_values, uninit
@@ -35,13 +34,14 @@ from RattlePtx.Statement use declaring, depth
 use RattlePtx.Storing
 from RattlePtx.Storing use item_fits, number_below
 from RattlePtx.Structs use field_at, head_is, is_struct, tail_is
-from RattlePtx.Syntax use Function, block, field, register_for
+from RattlePtx.Syntax use Function, Kind, block, field, register_for
+from native.Bits use two-pow-pos
 from native.Bool use all_below, eqb, leb
-from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, mod-eq_of_lt
+from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_trans, mod-eq-zero_of_dvd, mod-eq_of_lt, mod-lt
 from std.Bool use Bool, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Option use Option, none-ne-some, some, some-injective
+from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- ## Bytes and numbers
@@ -104,6 +104,106 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
           → Public (byte_provenance it)
       of_byte uninit _ _ = tt
       of_byte (byte _ _) _ (_, public_too) = public_too
+
+  -- A register gets every bit of what it loads, whatever that is.
+  mutual
+    pub loaded_whole :
+        (address : Expression) (kind : Kind) (type : Concrete) (from at : ℕ) (homes : Tree Home)
+        (tree : Tree Sized)
+        → Checker.loaded_in types address kind type from at homes ≡ some tree
+        → Meaning.AreWhole Public globals code bytes window tree
+    loaded_whole _ _ _ _ _ Checker.unknown tree same =
+        subst (Meaning.AreWhole Public globals code bytes window)
+          (some-injective Checker.unknown tree same) tt
+    loaded_whole _ _ _ _ _ (Checker.kept _) tree never = absurd (none-ne-some tree never)
+    loaded_whole address kind type from at (single (own, _)) tree same =
+        let (_, is_tree) =
+          only_if_found
+            (Checker.is_scalar (scalar_of type) own && has_place kind (item_of own) (field at)) _
+            same in
+        subst (Meaning.AreWhole Public globals code bytes window) is_tree
+          (mod-lt _ (two-pow-pos (bits (register_for (item_of own)))), refl)
+    loaded_whole _ _ _ _ _ (Checker.halves _ _) tree never = absurd (none-ne-some tree never)
+    loaded_whole address kind type from at (Checker.struct variant homes) tree same =
+        let (_, _, one) =
+          bind_found (only_if (Checker.has_fields types type && eqb variant 0) tt) _ same in
+        let (fields, _, two) = bind_found (fields_of alone type) _ one in
+        let (trees, are_trees, is_tree) =
+          bind_found (Checker.all_loaded_in types address kind fields from at homes) _ two in
+        subst (Meaning.AreWhole Public globals code bytes window) (some-injective _ tree is_tree)
+          (all_loaded_whole address kind fields from at homes trees are_trees)
+
+    all_loaded_whole :
+        (address : Expression) (kind : Kind) (fields : List (ℕ × Concrete)) (from at : ℕ)
+        (homes : Trees Home) (trees : Trees Sized)
+        → Checker.all_loaded_in types address kind fields from at homes ≡ some trees
+        → Meaning.AllWhole Public globals code bytes window trees
+    all_loaded_whole _ _ [] _ _ no_trees trees same =
+        subst (Meaning.AllWhole Public globals code bytes window)
+          (some-injective no_trees trees same) tt
+    all_loaded_whole address kind ((more, type) ∷ fields) from at (next_tree home homes) trees
+          same =
+        let (tree, is_tree, one) =
+          bind_found (Checker.loaded_in types address kind type from (at + more) home) _ same in
+        let (rest, are_rest, all_trees) =
+          bind_found (Checker.all_loaded_in types address kind fields from at homes)
+            (λ there. some (next_tree tree there)) one in
+        subst (Meaning.AllWhole Public globals code bytes window)
+          (some-injective (next_tree tree rest) trees all_trees)
+          (loaded_whole address kind type from (at + more) home tree is_tree,
+            all_loaded_whole address kind fields from at homes rest are_rest)
+    all_loaded_whole _ _ [] _ _ (next_tree _ _) trees never = absurd (none-ne-some trees never)
+    all_loaded_whole _ _ (_ ∷ _) _ _ no_trees trees never = absurd (none-ne-some trees never)
+
+  -- What a load of all of an array gives has its numbers in a row.
+  pub in_a_row :
+      (address : Expression) (kind : Kind) (type : Concrete) (from at : ℕ) (tree : Tree Sized)
+      (trees : Trees Sized)
+      → Checker.loaded_in types address kind type from at (Checker.homes_for types type) ≡ some tree
+      → Checker.trees_in types tree ≡ some trees
+      → tree ≡ Checker.struct 0 trees
+  in_a_row address kind type from at tree trees is_tree are_trees =
+      by_homes (Checker.homes_for types type) (are_rows type) is_tree
+    where
+      IsRow : Tree Home → Type 0
+      IsRow Checker.unknown = Unit
+      IsRow (Checker.struct variant _) = variant ≡ 0
+      IsRow _ = ⊥
+
+      are_rows : (own : Concrete) → IsRow (Checker.homes_for types own)
+      are_rows (array_of element count) = by_scalar (scalar_of element) refl
+        where
+          by_scalar : (found : Option Scalar)
+              → scalar_of element ≡ found
+              → IsRow (Checker.homes_for types (array_of element count))
+          by_scalar none same = rw same tt
+          by_scalar (some own) same = rw same refl
+      are_rows (scalar _) = tt
+      are_rows _ = tt
+
+      by_homes : (homes : Tree Home)
+          → IsRow homes
+          → Checker.loaded_in types address kind type from at homes ≡ some tree
+          → tree ≡ Checker.struct 0 trees
+      by_homes Checker.unknown _ same = absurd (
+          none-ne-some trees (
+            subst⁻¹ (λ it. Checker.trees_in types it ≡ some trees)
+              (some-injective Checker.unknown tree same) are_trees))
+      by_homes (Checker.struct variant homes) is_first same =
+          let (_, _, one) =
+            bind_found (only_if (Checker.has_fields types type && eqb variant 0) tt) _ same in
+          let (fields, _, two) = bind_found (fields_of alone type) _ one in
+          let (found, _, is_tree_too) =
+            bind_found (Checker.all_loaded_in types address kind fields from at homes) _ two in
+          let is_struct_there : Checker.struct variant found ≡ tree =
+            some-injective _ tree is_tree_too in
+          let same_trees : found ≡ trees =
+            some-injective found trees
+              (subst⁻¹ (λ it. Checker.trees_in types it ≡ some trees) is_struct_there are_trees) in
+          sym is_struct_there ∙ ap₂ (λ n own. Checker.struct n own) is_first same_trees
+      by_homes (single _) never _ = absurd never
+      by_homes (Checker.halves _ _) never _ = absurd never
+      by_homes (Checker.kept _) never _ = absurd never
 
   mod _ (address : Expression) (from align size place : ℕ) (readable : ℕ → Bool)
       (is_place : place ≡ (number_of address + from) % 2 ^ 64) (small : place + size < 2 ^ 64)
@@ -216,6 +316,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
       type_loads _ _ Checker.unknown tree value _ _ _ _ _ same _ _ =
           subst (λ it. StandsFor it value × AreAllowed it)
             (some-injective Checker.unknown tree same) (tt, tt)
+      type_loads _ _ (Checker.kept _) tree _ _ _ _ _ _ never _ _ = absurd (none-ne-some tree never)
       type_loads type at (single (own, _)) tree value limit layout part _ is_layout same agrees
             is_value =
           leaf_loads type at own tree value limit layout part same is_layout agrees is_value
@@ -223,17 +324,21 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
           absurd (none-ne-some tree never)
       type_loads _ _ (Checker.struct _ _) _ _ zero layout _ _ never _ _ _ =
           absurd (none-ne-some layout never)
-      type_loads (instance_of id arguments) at (Checker.struct variant homes) tree value (suc limit)
-            layout part less is_layout same agrees is_value =
-          let type = instance_of id arguments in
-          let (_, is_first, one) = bind_found (only_if (eqb variant 0) tt) _ same in
-          let (first_variant, _) = only_if_found (eqb variant 0) tt is_first in
+      type_loads type at (Checker.struct variant homes) tree value (suc limit) layout part less
+            is_layout same agrees is_value =
+          let (_, is_first, one) =
+            bind_found (only_if (Checker.has_fields types type && eqb variant 0) tt) _ same in
+          let (tests, _) =
+            only_if_found (Checker.has_fields types type && eqb variant 0) tt is_first in
+          let (made_of_fields, first_variant) =
+            both (Checker.has_fields types type) (eqb variant 0) tests in
           let (fields, are_fields, two) = bind_found (fields_of alone type) _ one in
           let (trees, are_trees, is_tree) =
             bind_found (Checker.all_loaded_in types address (block align size) fields from at homes)
               _ two in
           let made =
-            is_struct types id arguments limit layout fields (omega less) is_layout are_fields in
+            is_struct types type limit layout fields made_of_fields (omega less) is_layout
+              are_fields in
           let (values, same_value, are_values) = made.decodes part value is_value in
           let (stand, allowed) =
             fields_load made.offsets made.types_in made.layouts at homes trees values limit part
@@ -250,18 +355,6 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
                 StandsFor (Checker.struct variant trees) it
                 × AreAllowed (Checker.struct variant trees))
               same_value ((sym (grind only first_variant), stand), allowed))
-      type_loads (scalar _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
-      type_loads (array_of _ _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
-      type_loads (simd_of _ _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
-      type_loads (maybe_uninit_of _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
-      type_loads (Concrete.a_const _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
-      type_loads (Concrete.witness_of _ _) _ (Checker.struct _ _) tree _ (suc _) _ _ _ _ never _ _ =
-          absurd (none-ne-some tree never)
 
       fields_load :
           (offsets : List ℕ) (types_in : List Concrete) (layouts : List Layout) (at : ℕ)

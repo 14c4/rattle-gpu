@@ -1749,3 +1749,156 @@ ALL 83 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E48. Proofs with loops (M8, step 3b, the first part)
+
+**Thirty-one small kernels have a proof now, from twenty-seven.** New are the four of `kernels/loops`: `divisor`, `halved`, `rounds` and `stored`. They have loops in loops, ways out of two at once, to the next round and by a `return`, and a struct in memory around a loop, which each round reads and writes.
+AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted. It is still 76 of the pixel kernel's 88 functions, since each loop there has a call in it.
+
+**The rule.** A loop begins at a label, and the checker takes its body once, from there. Each end of the body, and each exit to the loop, has to lead back to that label. An exit further out goes on after the `block` that it leaves. Nothing has to be found out about the loop by hand: a local of MIR has the same registers all the time, so what holds at the
+label is only that these have the locals' values, and that the frame is as it was.
+
+**The proof.** Upstream's `Simulation` lets a proof stop at a loop's head, if both sides have moved since it last stopped. MIR takes a silent step before each new round, and the code goes past the label. What comes after the round is written down as data (`rounds` in `src/Joins.antt`, `AtHead` in `src/Sound.antt`), as it is for a call. So the theorem also holds for a loop that never ends: then neither side
+does. It says nothing of whether one ends. Rattle's proof of the kernel can.
+
+**Broken on purpose,** with two kinds of changes more: a jump back that is left out, and one that goes back to one instruction later.
+
+| Proof | Changed instructions refused | of these, with a branch or a jump back by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `divisor` | 185 | 6 | 42 | 305 | 1 |
+| `halved` | 287 | 6 | 40 | 389 | 1 |
+| `rounds` | 1,417 | 32 | 315 | 1,408 | 2 |
+| `stored` | 1,244 | 14 | 231 | 1,338 | 3 |
+
+**Left out:** a loop with a call. rattle-ptx adds a zero to each integer that such a loop assigns, made from the thread's number (E27), and the model has neither `%tid.x` nor `mad.lo.u32`.
+
+**For a run on a GPU.** `divisor`, `halved`, `rounds` and `stored` in `golden/proved` haven't run on one yet. That makes 87 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E49. Proofs with calls in loops (M8, step 3b, the second part)
+
+**Thirty-two small kernels have a proof now, from thirty-one.** New is `called` of `kernels/loops`: a loop in a loop, with calls in both, of a function that has a loop and a frame of its own, and a `return` from inside. AnTT accepts it, with no axioms, and nobody wrote anything for it by hand.
+`Statement.antt`, `Abi.antt` and `golden/pixel.ptx` are as they were. It is still 76 of the pixel kernel's 88 functions. Those with a loop need more: `shifted` has arrays in its frame, and `first_hit` and `pixel` have enums.
+
+**The zero.** In a loop with a call, rattle-ptx adds a zero to each integer that the loop assigns, so that ptxas doesn't let threads share it (E27). It makes the zero from the thread's number n, as the lowest bit of n * n + n, which ptxas doesn't see through. The proof does: n * n + n is even, for each n.
+So the two registers that keep the zero, one of 32 bits and one of 64, are 0 for the whole call. An addition of one of them to a register, back into that register, changes nothing, and the checker goes past it. Any other use of `%tid.x` or `mad.lo.u32` is refused.
+
+**New in the model of PTX,** from the PTX ISA 9.5 (CLAIMS.md, C31): `mov.u32` from `%tid.x`, and `mad.lo.u32`. The model takes any number for `%tid.x`, and another at each read, so nothing is assumed of it but that it is a number. What has to be read grew from 1,831 lines to 1,859.
+
+**The model against the simulator.** They agree on 400 random programs, in which `%tid.x` has a random number each time. All 105 broken models are found out, five of them new: `mad.lo.u32` with one factor twice, without its addend, or with the high half of its sum, a thread's number that is always 0, and one that goes to another register. In the first full run an older one was missed: an `addc` that reads its second source too early. It shows only where the sum's low half goes to that register, and by chance no program had that. The test now makes that case, and the one with the first source, on purpose, and fails without them.
+
+**Broken on purpose,** with changes to the zero too: without its mask, with a mask of two bits, without the product, with the steps in another order, and with another register added in its place. The simulator runs one thread, whose number is 0, so it can't tell most of these from the right code. The checker refuses each. The regular check breaks only `shorter`, the function that `called` calls, in every way, and in `called` the zero, stores and loads. All of `called` was broken once: 3,089 changed instructions, each refused as it had to be.
+
+| Proof | Changed instructions refused | of these, with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `called` | 503 | 16 | 108 | 687 | 3 |
+
+**For a run on a GPU.** `called` in `golden/proved` hasn't run on one yet, nor have the four of E48. That makes 88 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E50. Proofs with enums and `switch` (M8, step 3a, the last part)
+
+**80 of the pixel kernel's 88 functions have a proof now, from 76, and thirty-five small kernels, from thirty-two.** New are `chord`, `hit_block`, `hit_ball` and `hit`, which make an `Option` in the frame, give it back, take one, and ask which variant it is, and the three of `kernels/enums`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. `golden/pixel.ptx` and `Statement.antt` are as they were.
+
+**How enums are in the PTX.** rattle-ptx keeps none in registers. Each has a place in the function's frame, and crosses a call as the bytes that it has there: numbers without a sign, one after another, each as large as the enum's alignment. MIR has an enum as a value like any other.
+
+**The proof.**
+
+- **A local in the frame.** For each, a proof keeps that the bytes at its place are some that MIR would store for its value. A byte that MIR never wrote, as behind a smaller variant, can be anything. These places overlap no other and no block that is open, so MIR has nothing there, and the code may write and read them at any time.
+- **Making one** stores the fields of a variant and then its tag, if it has one. `variant_encodes` and `tag_encodes` in `src/Storing.antt` show that these are the enum's bytes.
+- **Copies** go number by number, through a register each: from a `.param` variable to the frame, from there into a block, and from the frame to a `.param` variable. `src/Copies.antt` has one lemma for the first two, and `src/Pieces.antt` what the numbers have to do with the bytes.
+- **Which variant** it is, the code finds by comparing the tag with the number of each variant that has one. `src/Variants.antt` shows that this gives what MIR reads.
+- **A `switch`** compares with one key after another and jumps to the arm's body. What follows is checked once, as after an `if`. Where MIR has `unreachable`, as after the last variant, the checker wants a `trap`. MIR is undefined there, so the theorem would hold for any code, and would say nothing.
+
+**New in the trusted files.** The text of `Abi.antt` for enums, and three instructions from the PTX ISA 9.5: `selp.b32` of 1 and a register, `setp.eq.b32` of a register and a constant, and `@%p bra` (CLAIMS.md, C32). What has to be read grew from 1,860 lines to 1,937.
+
+**The model against the simulator.** They agree on 400 random programs, which now have jumps with either guard, and comparisons of bits where all are equal, where one differs, and where one of the upper half does. All 113 broken models are found out, eight of them new: a choice of 1 that is upside down or gives 2, a comparison of bits that is upside down, looks at half of them, or takes a larger number for equal, and a guard that is upside down, reads another predicate, or may have two labels to go to.
+
+**Broken on purpose,** with changes to a tag, a question for a variant, a `switch` and a copy too: another variant's number or key, one left out, an arm that is reached from another key, a jump to the next arm, and a copy that stores before it loads.
+
+| Proof | Changed instructions refused | of these, with an enum or a `switch` by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `asked` | 1,629 | 66 | 348 | 2,086 | 8 |
+| `enclosed` | 2,547 | 54 | 496 | 2,265 | 21 |
+| `picked` | 901 | 23 | 174 | 1,129 | 8 |
+
+These found one rule that was too generous. The checker took any code where MIR has `unreachable`, so a function whose last `return` was changed into that still had a theorem, which said nothing. It now wants the `trap`.
+
+In the pixel kernel, `chord` (608 changed instructions and 1,793 bytes of MIR refused) and `hit` (2,420 and 373) are broken too, by themselves and not with what they call. 3 changed bytes are accepted, as they should be: they ask for a field of the other variant at the same place, where MIR is undefined, or change nothing.
+
+**Left out:** an enum with more than two variants that have a number, since `selp.b32` is in the model only for 0 and 1; an enum in a struct that crosses a call; one that is loaded from memory as a whole, or moved from one local to another; and one with a `maybe_nan` in it, whose NaN has no bits yet when the code writes it. None of the four functions has one.
+
+**For a run on a GPU.** `asked`, `enclosed` and `picked` in `golden/proved` haven't run on one yet, nor have the five of E48 and E49. That makes 91 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E51. `dice::shifted`: whole arrays, and the check for the stack (M8, step 3b, the third part)
+
+**82 of the pixel kernel's 88 functions have a proof now, from 80, and thirty-seven small kernels, from thirty-five.** New are `dice::shifted`, which shifts the dice of one throw by a pixel's noise, `Iter::next`, and the two of `kernels/arrays`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. `golden/pixel.ptx`, `Statement.antt` and `Abi.antt` are as they were.
+
+**Arrays.** rattle-ptx keeps a local that is an array in the function's frame, as it does an enum. Four things are new, each one step in MIR and several in the code: an array with one value in every element, a load of a whole one, a store of one, and one as a function's result.
+
+- Upstream lays out an array as it does a struct whose fields all have one type. So the lemmas about structs and enums now hold for all three (`is_struct`, `is_variant` and `is_enum` in `src/Structs.antt`), and most of the proof didn't change.
+- The code computes each number and stores it before it goes on to the next. `turns_so` in `src/Copies.antt` shows that this leaves the same bytes as storing all at once, if what is still to be read is elsewhere. A load from MIR's memory is, since MIR has nothing where the locals are kept.
+- An array crosses a call as a struct does, each element where it is in memory. `Abi.antt` said so already.
+- An element of a slice is found as one of an array is (`at_further` in `src/Meaning.antt`). MIR's number of steps has no bound there, and the address is taken modulo 2⁶⁴ on both sides.
+
+**The check for the stack.** Before a store through a pointer that may lead anywhere, the code has `isspacep.local` and `@!%p trap`. MIR has no such step, and would store. So the two aren't the same where the check fails. As decided, the model has no step there, and **the theorem says nothing of what happens after a check that fails**. It is one line in `GoesOn` (`src/Machine.antt`), next to the one about a call that finds no room. The model doesn't say which addresses pass. The checker takes the two lines only right before a store, and only for the address that is stored to. What has to be read grew from 1,937 lines to 1,954.
+
+For `dice::shifted` and the two kernels every such store is to the frame of a call that is under way, so on a GPU none of them can trap there. But that is an argument, not a proof.
+
+**The model against the simulator.** They agree on 400 random programs, which now have such checks too: 120 that pass and 9 that don't. All 116 broken models are found out, three of them new: a check that goes on where it fails, one that looks at another register, and one that leaves 0 in its predicate.
+
+**Broken on purpose,** with a check of another register, one that is there twice, that comes after its store or at the function's start, and one with a second trap:
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with a check by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|
+| `filled` | 4,861 | 177 | 8 | 844 | 2,176 | 35 |
+| `drawn` | 1,603 | 108 | 0 | 302 | 1,103 | 4 |
+| `next` | 175 | 36 | 8 | 40 | 561 | 6 |
+| `dice_shifted` | 2,416 | 886 | 8 | 254 | 1,432 | 14 |
+
+Of `dice_shifted` only its own function is broken, and not the ones that it calls. It has more than 300 instructions, so of the changes to one instruction or register only 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
+
+**Left out:** an array in the frame that a function gets as a parameter or as a call's answer, which `sample` needs; one that becomes a slice; one of anything but scalars; and the store of a constant.
+
+**For a run on a GPU.** `filled` and `drawn` in `golden/proved` haven't run on one yet, nor have the eight of E48 to E50. That makes 93 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E52. The thirteenth run on a GPU: all 93 tests pass, with loops, enums and arrays
+
+`scripts/gpu_test.sh` at commit `9212708`, on the machine of E16. The project's owner ran it. All 93 tests passed: the 83 of E47, and the ten that E48 to E51 added. No other PTX in `golden/` has changed since E47. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T06:47Z
+commit  9212708
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  asked, proved                PASS  0.000 s
+  called, proved               PASS  0.000 s
+  divisor, proved              PASS  0.000 s
+  drawn, proved                PASS  0.000 s
+  enclosed, proved             PASS  0.000 s
+  filled, proved               PASS  0.000 s
+  halved, proved               PASS  0.000 s
+  picked, proved               PASS  0.000 s
+  rounds, proved               PASS  0.000 s
+  stored, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.287 s
+  ray tracer 320x240           PASS  13.757 s
+  ray tracer 64x48, managed    PASS  2.260 s
+
+ALL 93 PASS
+```
+
+- **All 37 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- `called` and `filled` have a loop with a call, and so the zero made from `%tid.x` (C31). `asked`, `enclosed` and `picked` have an enum and a `switch` (C32).
+- `filled` has a check for the stack (C33). It would have trapped if the check had said no, so it said yes each time.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU

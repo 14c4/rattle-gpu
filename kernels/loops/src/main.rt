@@ -1,0 +1,122 @@
+//! Small map kernels with loops, for the proofs that rattle-ptx writes (refinement/). The loops of the first
+//! four have no call, so rattle-ptx adds nothing to them (docs/EVIDENCE.md, E27).
+
+/// A `while` with a remainder: the greatest common divisor.
+pub fn divisor(context: &u64, index: u32) -> u64 {
+    let mut a = *context;
+    let mut b = index as u64;
+    while b != 0 {
+        let rest = a % b;
+        a = b;
+        b = rest;
+    }
+    a
+}
+
+/// A `while` in a `while`, with a way out of both, one to the next round, and a return from inside.
+pub fn rounds(context: &u64, index: u32) -> u64 {
+    let mut sum: u64 = index as u64;
+    let mut i: u64 = (index % 32) as u64;
+    'outer: while i > 0 {
+        i = i / 2;
+        if i % 7 == 3 {
+            continue;
+        }
+        let mut j: u64 = i;
+        while j > 0 {
+            j = j / 3;
+            sum = (sum / 3) ^ j ^ *context;
+            if sum % 64 == 5 {
+                break 'outer;
+            }
+            if sum % 64 == 7 {
+                return sum ^ *context;
+            }
+            if sum % 16 == 9 {
+                continue 'outer;
+            }
+        }
+        sum = sum ^ i;
+    }
+    sum
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub one: u64,
+    pub other: f64,
+}
+
+/// A loop right after an `if`, with a loop at the start of its body, and with a struct in memory around it. Each round reads and writes it.
+pub fn stored(context: &u64, index: u32) -> u64 {
+    let mut pair = Pair { one: *context, other: 0.5 };
+    let kept = &mut pair;
+    if index % 2 == 0 {
+        *kept = Pair { one: index as u64, other: 1.5 };
+    }
+    loop {
+        while kept.one % 3 == 1 {
+            *kept = Pair { one: kept.one / 3, other: 2.5 };
+        }
+        if kept.one < 10 {
+            break;
+        }
+        *kept = Pair { one: kept.one / 2, other: kept.other };
+    }
+    pair.one
+}
+
+/// Without a call.
+pub fn halved(context: &u64, index: u32) -> u64 {
+    let mut left = *context ^ index as u64;
+    let mut count = 0u64;
+    while left > 1 {
+        left = left / 2;
+        count = count ^ left;
+    }
+    count
+}
+
+/// Has a loop of its own, whose rounds differ from thread to thread, and a frame.
+pub fn shorter(pair: &Pair, by: u32) -> u64 {
+    let mut left = pair.one;
+    let mut other = Pair { one: 0, other: pair.other };
+    let kept = &mut other;
+    while left > by as u64 {
+        left = left / 4;
+        *kept = Pair { one: kept.one ^ left, other: 0.25 };
+    }
+    other.one
+}
+
+/// Calls in loops. rattle-ptx adds a zero, made from the thread's number, to each integer that such a loop assigns (docs/EVIDENCE.md, E27). There
+/// are some of 16, 32 and 64 bits, a `bool`, and a struct.
+pub fn called(context: &u64, index: u32) -> u64 {
+    let mut sum: u64 = *context ^ index as u64;
+    let mut small: u16 = 5;
+    let mut turned = false;
+    let mut i: u32 = index % 8;
+    while i > 0 {
+        i = i / 2;
+        let pair = Pair { one: sum, other: 1.5 };
+        let more = shorter(&pair, i);
+        small = small ^ (more % 65536) as u16;
+        turned = more % 3 == 1;
+        let mut j: u32 = i % 4;
+        while j > 0 {
+            j = j - 1;
+            sum = (sum / 3) ^ shorter(&pair, j);
+            if sum % 16 == 9 {
+                return sum;
+            }
+        }
+        if turned {
+            sum = sum ^ more;
+        }
+    }
+    sum ^ small as u64
+}
+
+fn main() -> u8 {
+    0
+}

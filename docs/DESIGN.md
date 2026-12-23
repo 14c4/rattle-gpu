@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty-seven small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of thirty-two small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -236,6 +236,8 @@ behind it:
 - **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
   return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
   check needs only the types of its callees' parameters.
+- **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
+- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
 - **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says: its own blocks and those of its callers are as they were, and where its pointers lead there may be other numbers.
 - **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
   has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
@@ -303,6 +305,12 @@ behind it:
 - **A store writes only registers that were ready when the statement began.** So nothing has to be known of the order of loads, computing and stores. rattle-ptx puts a constant into a register within the statement, so a store of a constant is refused. No function that has a proof has one.
 - **A load of a whole struct needs its target.** Any other assignment is checked by what MIR says alone. Here the registers of the local say which numbers there are and where each goes, so the checker works from those, and compares each with the struct's layout.
 - **A block's place is found, not given.** The checker reads the offset from the first `add.u64` to the frame's address, and then looks whether the block is aligned, fits, and overlaps no block that is open. So rattle-ptx may use a place again, and the proof doesn't have to say where anything is.
+- **An enum in the frame is known by its bytes.** A struct in registers has an expression for each number. An enum has no fixed ones, so a proof keeps that the bytes at its place are some that MIR would store for the value. So it doesn't need to know which variant there is, and a copy is right whatever is in it.
+- **An enum crosses a call as bytes, a struct as numbers.** That is what rattle-ptx does, so `Abi.antt` says it. Which of the two a type does depends on its layout alone, and the checker works it out by upstream's definitions.
+- **A copy loads and stores by turns.** The rule for stores wants every number ready beforehand, and an enum can have more than there are registers for. So copies have a rule of their own: one load, one store, and nothing in between that a local has. The proof shows that a store never changes what is still to be loaded.
+- **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
+- **An array is a struct with many fields of one type.** Upstream lays it out so, and so do the checker and its proof. A function with an array of 16 numbers gets 16 loads and 16 stores for each copy, and the checker looks at each.
+- **A failed check for the stack ends the theorem.** The code traps there, and MIR goes on, so no proof can have both. The other way would be to prove that each such pointer leads to the stack, which MIR's memory doesn't say. The checker takes the check only right before the store that it guards, so no other `trap` can hide behind this.
 - **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
   complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 

@@ -11,6 +11,8 @@ pub enum Place {
     /// An integer of 128 bits: the type of its high half, which has the sign, and the registers of its low and its high half.
     Halves(&'static str, u32, u32),
     Struct(Vec<Place>),
+    /// In the function's frame, this far from its start, as rattle-ptx keeps an enum.
+    Kept(u64),
 }
 
 fn write_place(place: &Place) -> String {
@@ -18,6 +20,7 @@ fn write_place(place: &Place) -> String {
         Place::Unknown => String::from("unknown"),
         Place::Single(scalar, number) => format!("single ({}, {})", scalar, number),
         Place::Halves(kind, low, high) => format!("halves (an_integer u64, {}) ({}, {})", low, kind, high),
+        Place::Kept(offset) => format!("kept {}", offset),
         Place::Struct(fields) => {
             let mut parts: Vec<String> = Vec::new();
             for field in fields {
@@ -71,15 +74,15 @@ from RattleLanguage.Syntax use
 from RattleLanguage.Types use
     a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
 from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
-from RattlePtx.Checker use halves, single, struct, to_trees, unknown
+from RattlePtx.Checker use halves, kept, single, struct, to_trees, unknown
 from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
     add, add_f64, add_u128, address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
-    bits_xor, block, bra, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
+    bits_xor, block, bra, bra_if, check_local, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
     eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
-    le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
-    rem, ret, retval, saturate_f64, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
+    le_f64, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, read_thread, real,
+    rem, ret, retval, saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
 use RattlePtxFiles as Given
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
@@ -273,6 +276,10 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
                 body.push(sum(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);
                 continue;
             }
+            if line.starts_with("isspacep.local ") {
+                body.push(stack_check(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);
+                continue;
+            }
             body.push(instruction(line, &numbers)?);
         }
     }
@@ -291,6 +298,16 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
     // The pointer to the frame is kept as a local that MIR doesn't have.
     if frame != "0" {
         registers.push(String::from("single (a_pointer, 0)"));
+    }
+    // So are the zeros that a loop with a call adds. The code makes them from the thread's number, first of all.
+    let begin = if frame != "0" { 2 } else { 0 };
+    let made = (body.get(begin).and_then(|it| it.strip_prefix("read_thread ")), body.get(begin + 3).and_then(|it| it.strip_prefix("convert u64 u32 ")));
+    if let (Some(narrow), Some(wide)) = made {
+        if frame == "0" {
+            registers.push(String::from("unknown"));
+        }
+        registers.push(format!("single (an_integer u32, {})", narrow));
+        registers.push(format!("single (an_integer u64, {})", wide.split(' ').next().unwrap_or("")));
     }
     // The registers of each local of MIR.
     out.push_str(format!("  places = [\n    {}\n  ];\n}}\n\n", registers.join(",\n    ")).as_str());
@@ -391,6 +408,17 @@ fn sum(line: &str, next: &str) -> Result<String, String> {
     Ok(format!("add_u128 {}", found.join(" ")))
 }
 
+/// `isspacep.local` and the line after it, which has to trap if the answer is no. The model has the two as one.
+fn stack_check(line: &str, next: &str) -> Result<String, String> {
+    let Some((test, address)) = line.trim_start_matches("isspacep.local ").split_once(", ") else {
+        return no("this check", line);
+    };
+    if next != format!("@!{} trap", test) {
+        return no("a check whether an address is on the stack that doesn't trap", next);
+    }
+    Ok(format!("check_local {} {}", register(test)?.1, register(address)?.1))
+}
+
 fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if line == "ret" || line == "trap" {
         return Ok(String::from(line));
@@ -409,6 +437,9 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     }
     if let Some((test, label)) = line.strip_prefix("@!").and_then(|it| it.split_once(" bra $L")) {
         return Ok(format!("bra_unless {} {}", register(test)?.1, label));
+    }
+    if let Some((test, label)) = line.strip_prefix("@").and_then(|it| it.split_once(" bra $L")) {
+        return Ok(format!("bra_if {} {}", register(test)?.1, label));
     }
     if line.starts_with(".param ") {
         if let Ok(kind) = kind(line, "r") {
@@ -460,6 +491,12 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if (op == "selp.b32" || op == "selp.b64") && operands.len() == 4 && operands[1] == "0" && operands[2].starts_with("%") {
         let (width, to) = register(operands[0])?;
         return Ok(format!("selp_0 {} {} {} {}", width, to, register(operands[2])?.1, register(operands[3])?.1));
+    }
+    if op == "selp.b32" && operands.len() == 4 && operands[1] == "1" && operands[2].starts_with("%") {
+        return Ok(format!("selp_1 {} {} {}", register(operands[0])?.1, register(operands[2])?.1, register(operands[3])?.1));
+    }
+    if op == "setp.eq.b32" && operands.len() == 3 && operands[2].starts_with("0x") {
+        return Ok(format!("setp_eq_b32 {} {} (digits {})", register(operands[0])?.1, register(operands[1])?.1, operands[2]));
     }
     if op == "selp.b64" && operands.len() == 4 && operands[1].starts_with("%") && operands[2].starts_with("%") {
         let (to, one, other) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1);
@@ -526,6 +563,13 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if op == "mad.lo.u64" && operands.len() == 4 && operands[2].starts_with("%") {
         let (to, left, right, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1, register(operands[3])?.1);
         return Ok(format!("mad_lo_u64_of {} {} {} {}", to, left, right, addend));
+    }
+    if op == "mad.lo.u32" && operands.len() == 4 {
+        let (to, left, right, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1, register(operands[3])?.1);
+        return Ok(format!("mad_lo_u32 {} {} {} {}", to, left, right, addend));
+    }
+    if op == "mov.u32" && operands[1] == "%tid.x" {
+        return Ok(format!("read_thread {}", register(operands[0])?.1));
     }
     if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" {
         let (width, to) = register(operands[0])?;

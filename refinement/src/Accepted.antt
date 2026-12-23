@@ -41,7 +41,7 @@ from RattlePtx.Types use instantiates, layouts_so, same_environment
 from RattleTrees.Node use fault, op
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-node
 from RattleTrees.Tree use node, ◌>>=◌
-from native.List use drop, get_elem?
+from native.List use drop, get_elem?, length
 from std.Bool use cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -164,11 +164,19 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (part.mir.result ∷ local_types part.mir)
           ≡ true)
       × (Checker.begins_frame types tables parts part places
-            (Checker.enters types tables parts part places 0 part.code.parameters parameters
-              λ instructions. Checker.always_returns (
-                Checker.runs types tables parts part places environment [] part.mir.body
-                  instructions))
+            (Checker.begins_zeros part.code places
+              (length (local_types part.mir))
+              (Checker.zeros_of places (length (local_types part.mir)))
+              (Checker.enters types tables parts part places environment 0 part.code.parameters
+                parameters
+                λ instructions. Checker.always_returns (
+                  Checker.runs types tables parts part places environment
+                    (Checker.regions types tables parts part places environment, [])
+                    part.mir.body instructions)))
             part.code.body
+          ≡ true)
+      × (Checker.regions_fit part.code.frame
+            (Checker.regions types tables parts part places environment)
           ≡ true)
   tests =
       let a = all is_some environment in
@@ -176,9 +184,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         all (λ type. is_some (type_layout (Checker.context types environment) type))
           (part.mir.result ∷ local_types part.mir) in
       let c = Checker.are_homes types environment (local_types part.mir) places in
-      let (three, entering) = both (a && b && c) _ passes in
+      let d =
+        Checker.regions_fit part.code.frame
+          (Checker.regions types tables parts part places environment) in
+      let (four, entering) = both (a && b && c && d) _ passes in
+      let (three, fit) = both (a && b && c) d four in
       let (two, _) = both (a && b) c three in
-      let (has_terms, are_laid_out) = both a b two in (has_terms, are_laid_out, entering)
+      let (has_terms, are_laid_out) = both a b two in (has_terms, are_laid_out, entering, fit)
 
   result_found :
       (type : Concrete) × (concrete (Checker.context types environment) part.mir.result ≡ some type)
@@ -365,24 +377,28 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           let Stops =
             Sound.Stops types tables parts setting contains index part is_part places environment
               site start starts_here is_entry caller windows has_caller result_found.0 is_result
-              result_found.1 in
+              result_found.1 tests.3 in
           let Resumes =
             Sound.Resumes types tables parts setting contains index part is_part places environment
               site start starts_here is_entry caller windows has_caller result_found.0 is_result
-              result_found.1 in
+              result_found.1 tests.3 in
+          let AtHead =
+            Sound.AtHead types tables parts setting contains index part is_part places environment
+              site start starts_here is_entry caller windows has_caller result_found.0 is_result
+              result_found.1 tests.3 in
           let Goes =
             Sound.Goes types tables parts setting contains index part is_part places environment
               site start starts_here is_entry caller windows has_caller result_found.0 is_result
-              result_found.1 in
+              result_found.1 tests.3 in
           let goes_on : (now : Now)
               → Goes now
               → Reaches (ptx globals (file_of parts)) setting
                   (λ next.
                     IsExit (ptx globals (file_of parts)) setting site start next
                     ⊎ (BothMoved (ptx globals (file_of parts)) setting now next
-                        × (((start ≡ next) ⊎ Resumes next)
+                        × (((start ≡ next) ⊎ Resumes next ⊎ AtHead next)
                             ⊎ CallsThen (ptx globals (file_of parts)) setting
-                                (λ it. (start ≡ it) ⊎ Resumes it) next)))
+                                (λ it. (start ≡ it) ⊎ Resumes it ⊎ AtHead it) next)))
                   now =
             λ now goes.
               reaches_then now.steps now.instructions
@@ -390,10 +406,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   | inl exits ↦ arrives (inl exits)
                   | inr enters ↦
                       reaches_then 0 0
-                        (λ after _ _ (more, more_too, (callee_site, enters_it, resumes)). arrives (
+                        (λ after _ _ (more, more_too, where_to). arrives (
                           inr ((more, more_too),
-                            inr
-                              (callee_site, enters_it, λ later exits. inr (resumes later exits)))))
+                            elim where_to [
+                              | inl (callee_site, enters_it, resumes) ↦ inr (callee_site, enters_it,
+                                  λ later exits. inr (inl (resumes later exits)))
+                              | inr at_head ↦ inl (inr (inr at_head))
+                            ])))
                         (enters now.steps now.instructions a b) omega omega
                 ])
                 goes omega omega in
@@ -405,14 +424,16 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 does_run
                 (Sound.begins_so types tables parts setting contains index part is_part places
                   environment site start starts_here is_entry caller windows has_caller
-                  result_found.0 is_result result_found.1
+                  result_found.0 is_result result_found.1 tests.3
                   (from_locals part.mir part.generic_args types given contains.has_types
                     contains.has_depth environment is_environment tests.0 tests.1 result_found.0
                     result_found.1 (get_elem? site.arguments))
-                  (Checker.enters types tables parts part places 0 part.code.parameters parameters
+                  (Checker.enters types tables parts part places environment 0 part.code.parameters
+                    parameters
                     λ instructions. Checker.always_returns (
-                      Checker.runs types tables parts part places environment [] part.mir.body
-                        instructions))
+                      Checker.runs types tables parts part places environment
+                        (Checker.regions types tables parts part places environment, [])
+                        part.mir.body instructions))
                   part.code.body
                   (record {
                     memory = start.memory;
@@ -427,8 +448,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   λ later after last passes_rest same_parameters framed stands.
                     Sound.enters_so types tables parts setting contains index part is_part places
                       environment site start starts_here is_entry caller windows has_caller
-                      result_found.0 is_result result_found.1 part.code.parameters parameters
-                      site.arguments 0 after
+                      result_found.0 is_result result_found.1 tests.3 part.code.parameters
+                      parameters site.arguments 0 after
                       (record {
                         memory = start.memory;
                         bytes = start.cpu.bytes;
@@ -447,14 +468,18 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         same_parameters from_zero)
                       (λ _ _ never _. absurd omega) framed stands) in
           record {
-            Invariant = λ now. (start ≡ now) ⊎ Resumes now;
+            Invariant = λ now. (start ≡ now) ⊎ Resumes now ⊎ AtHead now;
             at_start = inl refl;
             is_kept = λ now holds. goes_on now (elim holds [
               | inl same ↦ subst Goes same from_start
-              | inr resumes ↦
+              | inr (inr at_head) ↦
+                  Sound.next_round_so types tables parts setting contains index part is_part places
+                    environment site start starts_here is_entry caller windows has_caller
+                    result_found.0 is_result result_found.1 tests.3 now at_head
+              | inr (inl resumes) ↦
                   Sound.resumes_so types tables parts setting contains index part is_part places
                     environment site start starts_here is_entry caller windows has_caller
-                    result_found.0 is_result result_found.1 now resumes
+                    result_found.0 is_result result_found.1 tests.3 now resumes
             ]);
           }
 

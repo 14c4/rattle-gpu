@@ -146,11 +146,15 @@ pub data Instruction : Type 0 where
   global_to_generic : (to from : ℕ) → Instruction  -- such an address as one that `ld` takes
   mad_lo_u64 : (to left factor addend : ℕ) → Instruction  -- `%rd` times a constant, plus `%rd`
   mad_lo_u64_of : (to left right addend : ℕ) → Instruction  -- `%rd` times `%rd`, plus `%rd`
+  mad_lo_u32 : (to left right addend : ℕ) → Instruction  -- `%r` times `%r`, plus `%r`
+  read_thread : (to : ℕ) → Instruction  -- the thread's number in its block, `%tid.x`, into `%r`
   sub_from_u32 : (to number right : ℕ) → Instruction  -- a constant less `%r`
   -- `add.cc.u64 low, a, b;` and on the next line `addc.u64 high, c, d;`. The carry is in no register, so the two are one instruction here.
   add_u128 : (low high a b c d : ℕ) → Instruction
+  setp_eq_b32 : (to left : ℕ) → Literal → Instruction  -- whether an `%r` has the same bits as a constant
   selp_1_0 : (to test : ℕ) → Instruction  -- `%r` is 1 if `%p` holds, and 0 if not
   selp_0 : Width → (to other test : ℕ) → Instruction  -- 0 if `%p` holds, and the other register if not
+  selp_1 : (to other test : ℕ) → Instruction  -- the same of 1 and an `%r`
   selp_b64 : (to one other test : ℕ) → Instruction  -- the first `%rd` if `%p` holds, and the other if not
   st_param : Item → (from : ℕ) → Outgoing → Spot → Instruction
   -- A call has a scope of its own, with a variable for each argument and one for the answer.
@@ -159,8 +163,11 @@ pub data Instruction : Type 0 where
   declare_answer : Kind → Instruction
   call : (name : String) (argument_count : ℕ) (answers : Bool) → Instruction  -- `answers` is false for a function with no result
   ret trap : Instruction
+  -- `isspacep.local test, address;` and on the next line `@!test trap;`: it traps unless `%rd` leads to the thread's stack.
+  check_local : (test address : ℕ) → Instruction
   label : ℕ → Instruction  -- a place in the code, which does nothing by itself
   bra : (to : ℕ) → Instruction  -- to a label
+  bra_if : (test to : ℕ) → Instruction  -- to a label, if `%p` holds
   bra_unless : (test to : ℕ) → Instruction  -- to a label, if `%p` doesn't hold
 
 pub record Function : Type 0 where

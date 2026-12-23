@@ -154,6 +154,26 @@ mod _ {setting : Setting} {start : Start setting} {Describes : Provenance → Ty
                     was_private)
             ]
 
+      -- And in its own frame, what no block of its own has.
+      pub private_here : (address : ℕ)
+          → in_range start.own address ≡ true
+          → ((id : BlockId) (part : Block)
+              → slots id ≡ some part
+              → ¬ (has_byte address part ≡ true))
+          → is_private setting memory address ≡ true
+      private_here address inside unowned =
+          let was_private = start.is_free address inside in
+          private_unless_owned setting memory some_bytes address well_formed
+            (start.is_on_stack address inside)
+            λ id part found has. elim (whose_block id part found) [
+              | inl is_slot ↦ unowned id part is_slot has
+              | inr is_old ↦
+                  let old = own_found setting start.memory id part is_old in
+                  let same = (same_place setting (is_real old.0) old.0 part old.3).1 address in
+                  grind_qf only (any_at (has_byte address) start.memory id old.0 old.1 (same ∙ has),
+                    was_private)
+            ]
+
       pub callers_stay_private :
           (address : ℕ) → is_callers start address ≡ true → is_private setting memory address ≡ true
       callers_stay_private address was_private =
