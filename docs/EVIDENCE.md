@@ -1709,3 +1709,43 @@ At first an older one was missed, a carry that comes one too early. The broken m
 **What the other twelve functions need.** Enums: `chord` and `hit_block`, and with `switch` also `hit_ball` and `hit`. `Iter::next` has an enum too, and a `trap` for a pointer that doesn't lead to the stack. Loops: `shifted`, `first_hit` and `pixel`. Recursion: `radiance`. `sunlight`, `sample` and `pixel_kernel` call one of those.
 
 Rerun: `scripts/check.sh --full`
+
+## E47. The twelfth run on a GPU: all 83 tests pass, with branches, 128-bit arithmetic and frames
+
+`scripts/gpu_test.sh` at commit `7fb1986`, on the machine of E16. The project's owner ran it. All 83 tests passed: the 70 of E40, and the thirteen that E41 to E46 added. No other PTX in `golden/` has changed since E40. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T01:06Z
+commit  7fb1986
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  frames_apart                 PASS  0.000 s
+  frames_in_recursion          PASS  0.000 s
+  wide_edges                   PASS  0.000 s
+  wide_shift_edges             PASS  0.000 s
+  added, proved                PASS  0.000 s
+  copied, proved               PASS  0.000 s
+  graded, proved               PASS  0.000 s
+  ignored, proved              PASS  0.000 s
+  kept, proved                 PASS  0.000 s
+  limited, proved              PASS  0.000 s
+  nested, proved               PASS  0.000 s
+  shifted, proved              PASS  0.000 s
+  sorted, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.733 s
+  ray tracer 320x240           PASS  15.240 s
+  ray tracer 64x48, managed    PASS  2.521 s
+
+ALL 83 PASS
+```
+
+- **No frame overlapped that of a call still under way, and each was at a multiple of 16** (CLAIMS.md, C30), in the nested calls of `frames_apart` and in those of `frames_in_recursion`, up to four calls of a function by itself. The kernels count each number of a frame that isn't as its call wrote it, and each frame that is misplaced, and the counts were 0, as on the CPU. They don't say whether a frame is above or below its caller's.
+- **128-bit sums, products and shifts gave the CPU's bytes** on the edge values of `wide_edges` and `wide_shift_edges` (C29).
+- **All twenty-seven kernels whose PTX is proved** have now run, each for one context and 1,024 indices.
+- **What it doesn't show.** It is a test on one GPU, of each kernel as a whole. So C29 and C30 are still assumed for all other inputs, functions and GPUs. That a call finds room on the stack was so in these runs, with 16,384 bytes for each thread, and nothing more is known of it.
+
+HMM and other GPUs are still open.
+
+Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
