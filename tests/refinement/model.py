@@ -81,6 +81,8 @@ MUTANTS = [
     ("a call goes to the function before", "λ n. some (suc n))", "λ n. some n)"),
     ("a caller goes on in its callee's registers", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
      "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { rd = it.now.rd }; callers = rest }"),
+    ("a call may take an answer that there isn't", "× (answers ≡ is_some callee.result)", "× (answers ≡ answers)"),
+    ("a call may have another kind of answer", "Takes (some kind) declared_as = declared_as ≡ some kind", "Takes (some kind) declared_as = Unit"),
     ("an answer is lost", "record caller { passing.answered.cells = result }", "record caller { passing.answered.cells = nothing }"),
     ("a float register keeps fewer bits", "set window.fd to (value % 2 ^ 64)", "set window.fd to (value % 2 ^ 63)"),
     ("a float sum is a difference", "calculate add_f64 = Ieee.add binary64", "calculate add_f64 = Ieee.sub binary64"),
@@ -354,7 +356,7 @@ class Function:
     def __init__(self, rng, name, callees):
         self.name = name
         self.kinds = ["word b64"] + [self.kind(rng) for _ in range(rng.randrange(1, 4))]
-        self.result = self.kind(rng)
+        self.result = self.kind(rng) if rng.random() < 0.8 else None  # and None if it gives nothing
         self.leaves = [self.parts(kind) for kind in self.kinds]
         self.count = {"b": rng.randrange(1, 3), "s": rng.randrange(1, 3), "r": rng.randrange(3, 6), "d": rng.randrange(4, 7), "w": rng.randrange(3, 6)}
         self.rng, self.terms = rng, []
@@ -497,6 +499,8 @@ class Function:
 
     def parts(self, kind):
         """The items in it, each with its place."""
+        if kind is None:
+            return []
         first, *rest = kind.split()
         if first == "word":
             return [(ITEM_OF[rest[0]], "whole")]
@@ -535,11 +539,14 @@ class Function:
             self.rng.shuffle(parts)
             for width, spot in parts:
                 self.store(width, f"(argument {i}) {spot}", i == 0)
-        self.terms.append(f"declare_answer ({callee.result})")
+        if callee.result:
+            self.terms.append(f"declare_answer ({callee.result})")
         count = len(callee.kinds)
         if self.rng.random() < 0.03:  # ptxas would refuse it, and the model stops
             count += 1
-        self.terms.append(f'call "{callee.name}" {count}')
+        # ptxas would refuse this too: an answer from a function that gives none, or none taken from one that does.
+        answers = bool(callee.result) if self.rng.random() < 0.97 else not callee.result
+        self.terms.append(f'call "{callee.name}" {count} {str(answers).lower()}')
         for width, spot in self.parts(callee.result):
             if self.rng.random() < 0.9:
                 self.load(width, f"answer {spot}")
@@ -579,7 +586,7 @@ class Function:
     def antt(self):
         return f"""record {{
     name = "{self.name}";
-    result = {self.result};
+    result = {f'some ({self.result})' if self.result else 'none'};
     parameters = [ {', '.join(self.kinds)} ];
     frame = {self.frame};
     p_count = {self.count['b']};
@@ -702,7 +709,7 @@ class Sample:
                     rows.append([index, passed + 1] + values)
             self.last, self.before, self.last_place = split(function.terms[pc]), dict(regs), pc
             ran.append(self.last[0])
-            called = re.fullmatch(r'call "(\w+)" (\d+)', function.terms[pc])
+            called = re.fullmatch(r'call "(\w+)" (\d+) \w+', function.terms[pc])
             if called and int(called[2]) != len(own[called[1]][1].kinds):
                 raise ptxsim.Trap("a call with the wrong number of arguments")
             jump = re.fullmatch(r"bra(?:_unless \d+)? (\d+)", function.terms[pc])
@@ -763,6 +770,7 @@ class Sample:
     def antt(self, rows):
         lists = ",\n    ".join("[ " + ", ".join(map(str, row)) + " ]" if row else "[]" for row in rows)
         given = ", ".join("[ " + ", ".join(f"({at}, {term_of(item).strip('()')}, {value})" for at, item, value in parts) + " ]" for parts in self.arguments)
+        asked = "[ " + ", ".join(str(at) for at, _ in self.asked()) + " ]" if self.asked() else "[]"
         nans = "[ " + ", ".join(map(str, self.nans)) + " ]" if self.nans else "[]"
         between = ",\n  ".join(function.antt() for function in self.functions)
         frames = [f"range {at} {size}" for at, size in zip(self.frames, self.frame_sizes)]
@@ -777,7 +785,7 @@ class Sample:
 unfolding {self.name}
 {self.name}_is_written = refl
 
-{self.name}_agrees : steps {len(rows) + 5} [ {', '.join(str(at) for at, _ in self.asked())} ] {nans} {later} globals {self.name}
+{self.name}_agrees : steps {len(rows) + 5} {asked} {nans} {later} globals {self.name}
       (start [ {given} ] ({frames[0]}) {self.at} [ {', '.join(map(str, self.memory))} ])
     ≡ [ {lists} ]
 unfolding {self.name} globals
@@ -859,7 +867,9 @@ from RattleLanguage.Syntax use {', '.join(TYPES)}
 from RattlePtx.Syntax use b32, b64, f64, {', '.join(names)}
 from RattlePtx.Text use function
 from RattlePtxSamples.Samples use placed, start, steps
+from std.Bool use false, true
 from std.List use [], ◌∷◌
+from std.Option use none, some
 from std.Path use refl, ◌≡◌
 
 abbrev texts : File → String
@@ -915,12 +925,19 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
         print(f"  WRONG: {stops} of {len(samples)} functions stopped early")
         bad += 1
 
+    # The broken models run on the first 100 programs, and on later ones for results that fewer than 3 of those have: some models differ only there.
+    chosen = list(range(min(100, len(samples))))
+    for operation, some in kinds.items():
+        for kind in some:
+            having = [index for index, sample in enumerate(samples) if (operation, kind) in sample.kinds]
+            enough = sum(index in chosen for index in having)
+            chosen += [index for index in having if index not in chosen][:max(0, 3 - enough)]
     jobs = [("the model", ())] + ([] if options.no_mutants else [(name, [(old, new)]) for name, old, new in MUTANTS])
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         # The first one alone, since it fills the cache, which is empty at first, with the libraries.
         running = []
         for name, edits in jobs:
-            some = cases + "".join(texts[:100] if edits else texts)
+            some = cases + "".join([texts[index] for index in chosen] if edits else texts)
             running.append(pool.submit(check, f"{out}/{re.sub('[^a-z0-9]+', '_', name)}", mounts, f"{out}/cache", some, edits))
             if not edits:
                 running[0].result()
@@ -935,8 +952,8 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `finds_room` to the model's IsSafe and FindsRoom. A model
             # that doesn't check at all would say nothing.
             differ = {name for name in failed if name.endswith("_agrees")}
-            ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "defined_if", "only_if_defined"} | ROOM
-            said = "found, " + (f"{len(differ)} of 100 functions differ" if differ else f"its {'FindsRoom' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
+            ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "takes_if", "only_if_takes", "defined_if", "only_if_defined"} | ROOM
+            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'FindsRoom' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
         bad += not ok
         print(f"  {name}: " + (said if ok else f"WRONG\n{report[:4000]}"), flush=True)
     print("the model of PTX: " + (f"{bad} problems" if bad else "all as expected"))

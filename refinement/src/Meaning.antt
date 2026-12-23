@@ -1,7 +1,7 @@
 -- What the checker finds about MIR is what upstream's semantics says: an assignment either is undefined,
 -- or gives the value that the checker's expressions stand for.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Action, Context, concrete, has_type, performs, with_layout
 from RattleDenotation.Denotation use or_fault, run_action, run_rvalue
 from RattleDenotation.Expressions use
@@ -12,7 +12,6 @@ from RattleDenotation.Tables use late_method
 from RattleFunction.Proofs.Blocks use by_test
 from RattleIeee.Bits use nan_bits, of_bits, to_bits
 use RattleIeee.Convert
-from RattleIeee.Convert use of_int
 from RattleIeee.Float use binary32, binary64, is_nan
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌
 from RattleIntegers.Proofs.Modulo use modulo-lt
@@ -38,8 +37,8 @@ from RattleLanguage.Types use
     Concrete, Declarations, Environment, array_of, scalar, simd_of, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use
-    Pointer, Provenance, Value, Values, aggregate, bool, eqb_IntTy, fits, float, from_bits,
-    from_values, int, next_value, no_values, ptr, to_values
+    Pointer, Provenance, Value, Values, aggregate, bool, fits, float, from_bits, from_values, int,
+    next_value, no_values, ptr, to_values
 from RattlePtx.Abi use
     IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits, bits_in, bytes_in,
     high_half, item_of, low_half, scalar_of
@@ -59,14 +58,13 @@ use RattlePtx.Floats
 use RattlePtx.Integers
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    Globals, IsDefined, Window, apply, apply_f64, eqb_Width, extended, float_of, fma_bits, get,
-    sqrt_bits
+    Globals, IsDefined, Window, apply, apply_f64, eqb_Width, extended, fma_bits, get, sqrt_bits
 from RattlePtx.Statement use Table, declaring, depth
 use RattlePtx.Syntax as Ptx
 from RattlePtx.Syntax use
-    Arithmetic, FloatComparison, FloatOperation, Function, Item, Logical, Operation, Width, add,
-    add_f64, arithmetic, b32, b64, bits_and, bits_or, compare_f64, div_f64, f64, integer, logical,
-    mul_f64, mul_lo, nan_f64, real, register_for, result_of, shl, shr, sub_f64
+    FloatComparison, FloatOperation, Function, Logical, Operation, Width, add, add_f64, arithmetic,
+    b32, b64, bits_or, compare_f64, div_f64, integer, logical, mul_f64, mul_lo, nan_f64,
+    register_for, result_of, shl, shr, sub_f64
 from RattlePtx.Types use layouts_so, shapes_so, variants_so
 use RattlePtx.Wide
 from RattleTrees.Node use choose, fault, op, ω

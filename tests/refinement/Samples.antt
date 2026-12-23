@@ -6,26 +6,27 @@ from Prim.Native.String use String
 from RattleFunction.Processor use Access, Cpu, reads, updates, writes
 from RattleIntegers.Integer use ◌/ℤ◌
 from RattleLanguage.Bytes use Range, end_of, in_range, range
-from RattleLanguage.Options use bind
+from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy, eqb_IntTy_refl
 from RattleLanguage.Syntax use IntTy
 from RattleLanguage.Value use fits, from_bits, is_signed
 from RattlePtx.Abi use Cells, bytes_in, nothing, offset_of, unsigned
 from RattlePtx.Machine use
-    File, FindsRoom, Globals, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Param, Registers, Unknown, Window,
-    access_of, address_in, bottom, cells_in, eqb_Width, execute, find_function, frame_in, get, has_place, in_frames, is_declared,
-    kind_of_incoming, kind_of_outgoing, number_in, passes_nothing, same_item, same_name,
-    times_label
+    File, FindsRoom, Globals, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Param, Registers,
+    Takes, Window, access_of, address_in, bottom, cells_in, eqb_Width, execute, find_function,
+    frame_in, get, has_place, in_frames, is_declared, kind_of_incoming, kind_of_outgoing, number_in,
+    passes_nothing, same_item, same_name, times_label
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
-    binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld, ld_param, number_of,
-    pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st, st_param, trap, width_of, word
+    binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld,
+    ld_param, number_of, pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st, st_param,
+    trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌≡◌
 
 -- ## `IsDefined` and `IsSafe` as tests
 
@@ -60,12 +61,22 @@ have_kinds [] _ = true
 have_kinds (kind ∷ kinds) arguments =
     is_kind (arguments 0).kind kind && have_kinds kinds λ n. arguments (suc n)
 
-abbrev pub may_call : (callee : Option Function) (count : ℕ) → Cpu Registers → Bool
-may_call (some callee) count cpu =
+-- Whether there is a variable for the answer, of its kind.
+abbrev pub takes : (result declared_as : Option Kind) → Bool
+takes (some kind) declared_as = is_kind declared_as kind
+takes none _ = true
+
+abbrev pub alike_flags : (one other : Bool) → Bool
+alike_flags true other = other
+alike_flags false other = not other
+
+abbrev pub may_call : (callee : Option Function) (count : ℕ) (answers : Bool) → Cpu Registers → Bool
+may_call (some callee) count answers cpu =
     eqb count (length callee.parameters)
     && have_kinds callee.parameters cpu.registers.now.passing.arguments
-    && is_kind cpu.registers.now.passing.answered.kind callee.result
-may_call none _ _ = false
+    && takes callee.result cpu.registers.now.passing.answered.kind
+    && alike_flags answers (is_some callee.result)
+may_call none _ _ _ = false
 
 abbrev pub is_safe : File → Function → Instruction → Cpu Registers → Bool
 is_safe _ f (ld_param item _ from spot) cpu =
@@ -73,8 +84,8 @@ is_safe _ f (ld_param item _ from spot) cpu =
     && has_number (cells_in from cpu.registers.now (offset_of spot)) item
 is_safe _ f (st_param item _ to spot) cpu =
     fits_in (kind_of_outgoing f to cpu.registers.now.passing) item spot
-is_safe file _ (call name count) cpu =
-    may_call (bind (find_function name file) λ own. get_elem? file own) count cpu
+is_safe file _ (call name count answers) cpu =
+    may_call (bind (find_function name file) λ own. get_elem? file own) count answers cpu
 is_safe _ _ (ld item _ address offset) cpu =
     eqb (address_in address offset cpu.registers.now % bytes_in item) 0
 is_safe _ _ (st item _ address offset) cpu =
@@ -204,6 +215,26 @@ only_if_defined (arithmetic div type) a b (one, two) = rw (is_positive b one) tw
 only_if_defined (arithmetic rem type) _ b (one, two) = rw (one, is_positive b two) refl
 only_if_defined _ _ _ _ = refl
 
+takes_if :
+    (result declared_as : Option Kind) → takes result declared_as ≡ true → Takes result declared_as
+takes_if (some kind) declared_as holds = kind_if declared_as kind holds
+takes_if none _ _ = tt
+
+only_if_takes :
+    (result declared_as : Option Kind) → Takes result declared_as → takes result declared_as ≡ true
+only_if_takes (some kind) declared_as same = only_if_kind declared_as kind same
+only_if_takes none _ _ = refl
+
+flags_if : (one other : Bool) → alike_flags one other ≡ true → one ≡ other
+flags_if true true _ = refl
+flags_if false false _ = refl
+flags_if true false never = absurd (false≢true never)
+flags_if false true never = absurd (false≢true never)
+
+only_if_flags : (one other : Bool) → one ≡ other → alike_flags one other ≡ true
+only_if_flags true other same = sym same
+only_if_flags false other same = ap not (sym same)
+
 pub safe_if : (file : File) (f : Function) (instruction : Instruction) (cpu : Cpu Registers)
     → is_safe file f instruction cpu ≡ true
     → IsSafe file f instruction cpu
@@ -214,35 +245,40 @@ safe_if _ f (ld_param item _ from spot) cpu holds =
       number_if (cells_in from cpu.registers.now (offset_of spot)) item two)
 safe_if _ f (st_param item _ to spot) cpu holds =
     fits_if (kind_of_outgoing f to cpu.registers.now.passing) item spot holds
-safe_if file _ (call name count) cpu holds = by_name (find_function name file) refl holds
+safe_if file _ (call name count answers) cpu holds = by_name (find_function name file) refl holds
   where
     by_callee : (own : ℕ)
         → find_function name file ≡ some own
         → (found : Option Function) → get_elem? file own ≡ found
-        → may_call found count cpu ≡ true
+        → may_call found count answers cpu ≡ true
         → (it : ℕ) × (callee : Function) × (find_function name file ≡ some it)
           × (get_elem? file it ≡ some callee)
           × (count ≡ length callee.parameters)
           × HaveKinds callee.parameters cpu.registers.now.passing.arguments
-          × (cpu.registers.now.passing.answered.kind ≡ some callee.result)
+          × Takes callee.result cpu.registers.now.passing.answered.kind
+          × (answers ≡ is_some callee.result)
     by_callee own is_own (some callee) is_callee passes =
         let a = eqb count (length callee.parameters) in
         let b = have_kinds callee.parameters cpu.registers.now.passing.arguments in
-        let (two, answers) = both (a && b) _ passes in
+        let c = takes callee.result cpu.registers.now.passing.answered.kind in
+        let (three, same_flags) = both (a && b && c) _ passes in
+        let (two, taken) = both (a && b) c three in
         let (counted, given) = both a b two in
         (own, callee, is_own, is_callee, grind only counted,
           kinds_if callee.parameters cpu.registers.now.passing.arguments given,
-          kind_if cpu.registers.now.passing.answered.kind callee.result answers)
+          takes_if callee.result cpu.registers.now.passing.answered.kind taken,
+          flags_if answers (is_some callee.result) same_flags)
     by_callee _ _ none _ never = absurd (false≢true never)
 
     by_name : (found : Option ℕ)
         → find_function name file ≡ found
-        → may_call (bind found λ own. get_elem? file own) count cpu ≡ true
+        → may_call (bind found λ own. get_elem? file own) count answers cpu ≡ true
         → (it : ℕ) × (callee : Function) × (find_function name file ≡ some it)
           × (get_elem? file it ≡ some callee)
           × (count ≡ length callee.parameters)
           × HaveKinds callee.parameters cpu.registers.now.passing.arguments
-          × (cpu.registers.now.passing.answered.kind ≡ some callee.result)
+          × Takes callee.result cpu.registers.now.passing.answered.kind
+          × (answers ≡ is_some callee.result)
     by_name (some own) is_own passes = by_callee own is_own (get_elem? file own) refl passes
     by_name none _ never = absurd (false≢true never)
 safe_if _ _ (ld _ _ _ _) _ holds = grind only holds
@@ -272,12 +308,14 @@ only_if_safe _ f (ld_param item _ from spot) cpu (fit, there) =
       (only_if_number (cells_in from cpu.registers.now (offset_of spot)) item there)
 only_if_safe _ f (st_param item _ to spot) cpu fit =
     only_if_fits (kind_of_outgoing f to cpu.registers.now.passing) item spot fit
-only_if_safe file _ (call name count) cpu
-      (own, callee, is_own, is_callee, counted, given, answers) =
+only_if_safe file _ (call name count answers) cpu
+      (own, callee, is_own, is_callee, counted, given, taken, same_flags) =
     let is_count : eqb count (length callee.parameters) ≡ true = grind only counted in
     rw (is_own, is_callee, is_count,
         only_if_kinds callee.parameters cpu.registers.now.passing.arguments given)
-      (only_if_kind cpu.registers.now.passing.answered.kind callee.result answers)
+      (ap₂ (λ a b. a && b)
+        (only_if_takes callee.result cpu.registers.now.passing.answered.kind taken)
+        (only_if_flags answers (is_some callee.result) same_flags))
 only_if_safe _ _ (ld _ _ _ _) _ holds = grind only holds
 only_if_safe _ _ (st _ _ _ _) _ holds = grind only holds
 only_if_safe _ _ (binary o _ left right) cpu holds =
@@ -298,7 +336,7 @@ abbrev pub apart : (one other : Range) → Bool
 apart one other =
     eqb one.size 0
     || (eqb other.size 0
-      || (leb (one.start + one.size) other.start || leb (other.start + other.size) one.start))
+        || (leb (one.start + one.size) other.start || leb (other.start + other.size) one.start))
 
 abbrev pub apart_from_all : Globals → Range → List Window → Bool
 apart_from_all _ _ [] = true
@@ -309,11 +347,12 @@ abbrev pub has_room : Globals → Function → (now : Window) (callers : List Wi
 has_room globals f now callers =
     leb globals.stack.start (bottom globals now)
     && (leb (bottom globals now + f.frame) (end_of globals.stack)
-      && (eqb (bottom globals now % 16) 0
-        && (eqb now.frame.size f.frame && apart_from_all globals (frame_in globals now) callers)))
+        && (eqb (bottom globals now % 16) 0
+            && (eqb now.frame.size f.frame
+                && apart_from_all globals (frame_in globals now) callers)))
 
 abbrev pub finds_room : Globals → File → Instruction → (after : Registers) → Bool
-finds_room globals file (call _ _) after = elim (get_elem? file after.now.own) [
+finds_room globals file (call _ _ _) after = elim (get_elem? file after.now.own) [
   | none ↦ false
   | some f ↦ has_room globals f after.now after.callers
 ]
@@ -329,8 +368,7 @@ apart_if one other address holds inside = grind_qf only (holds, inside)
 only_if_apart : (one other : Range)
     → ((address : ℕ) → in_range one address ≡ true → in_range other address ≡ false)
     → apart one other ≡ true
-only_if_apart one other none_shared =
-    grind_qf only (none_shared one.start, none_shared other.start)
+only_if_apart one other none_shared = grind_qf only (none_shared one.start, none_shared other.start)
 
 all_apart_if : (globals : Globals) (own : Range) (callers : List Window) (address : ℕ)
     → apart_from_all globals own callers ≡ true
@@ -384,10 +422,12 @@ only_if_has_room globals f now callers (one, two, three, four, none_shared) =
           (ap₂ (λ p q. p && q) d
             (only_if_all_apart globals (frame_in globals now) callers none_shared))))
 
-pub room_if : (globals : Globals) (file : File) (name : String) (count : ℕ) (after : Registers)
-    → finds_room globals file (call name count) after ≡ true
-    → FindsRoom globals file (call name count) after
-room_if globals file _ _ after holds = by_function (get_elem? file after.now.own) refl holds
+pub room_if :
+    (globals : Globals) (file : File) (name : String) (count : ℕ) (answers : Bool)
+    (after : Registers)
+    → finds_room globals file (call name count answers) after ≡ true
+    → FindsRoom globals file (call name count answers) after
+room_if globals file _ _ _ after holds = by_function (get_elem? file after.now.own) refl holds
   where
     by_function : (found : Option Function)
         → get_elem? file after.now.own ≡ found
@@ -398,10 +438,12 @@ room_if globals file _ _ after holds = by_function (get_elem? file after.now.own
     by_function (some f) is_f fits_it =
         (f, is_f, has_room_if globals f after.now after.callers fits_it)
 
-pub only_if_room : (globals : Globals) (file : File) (name : String) (count : ℕ) (after : Registers)
-    → FindsRoom globals file (call name count) after
-    → finds_room globals file (call name count) after ≡ true
-only_if_room globals file _ _ after (f, is_f, fits_it) =
+pub only_if_room :
+    (globals : Globals) (file : File) (name : String) (count : ℕ) (answers : Bool)
+    (after : Registers)
+    → FindsRoom globals file (call name count answers) after
+    → finds_room globals file (call name count answers) after ≡ true
+only_if_room globals file _ _ _ after (f, is_f, fits_it) =
     rw is_f (only_if_has_room globals f after.now after.callers fits_it)
 
 -- ## Steps
@@ -500,7 +542,7 @@ is_calculation (saturate_f64 _ _ _) = true
 is_calculation _ = false
 
 abbrev pub is_call : Instruction → Bool
-is_call (call _ _) = true
+is_call (call _ _ _) = true
 is_call _ = false
 
 abbrev pub after_one : {A : Type 0} → List A → List A
@@ -511,37 +553,39 @@ after_one (_ ∷ rest) = rest
 -- `frames` has where the simulator put the frame of each call.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
-abbrev pub steps :
-    (fuel : ℕ) (offsets nans : List ℕ) (frames : List Range)
-    → Globals → File → Cpu Registers
+abbrev pub steps : (fuel : ℕ) (offsets nans : List ℕ) (frames : List Range)
+    → Globals
+    → File
+    → Cpu Registers
     → List (List ℕ)
 steps zero _ _ _ _ _ _ = []
-steps (suc fuel) offsets nans frames globals file cpu = elim (get_elem? file cpu.registers.now.own) [
-  | none ↦ [ [] ]
-  | some f ↦
-      let instruction = get_or f.body cpu.registers.now.pc trap in
-      let after =
-        execute globals file
-          (record {
-            window = record fresh { frame = get_or frames 0 (range 0 0) };
-            nan = get_or nans 0 0;
-          })
-          instruction cpu in
-      cond
-        (is_declared f instruction
-          && is_safe file f instruction cpu
-          && finds_room globals file instruction after.registers)
-        (elim after.registers.callers [
-          | [] ↦
-              [ after.registers.now.own
-                  ∷ after.registers.now.pc
-                  ∷ answers offsets after.registers.now.passing.answered.cells ]
-          | _ ∷ _ ↦
-              (touched (access_of instruction cpu)
-                ++ left_there (access_of instruction cpu) after.bytes
-                ++ shown file after.registers.now)
-              ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans)
-                  (cond (is_call instruction) (after_one frames) frames) globals file after
-        ])
-        [ [] ]
-]
+steps (suc fuel) offsets nans frames globals file cpu =
+    elim (get_elem? file cpu.registers.now.own) [
+      | none ↦ [ [] ]
+      | some f ↦
+          let instruction = get_or f.body cpu.registers.now.pc trap in
+          let after =
+            execute globals file
+              (record {
+                window = record fresh { frame = get_or frames 0 (range 0 0) };
+                nan = get_or nans 0 0;
+              })
+              instruction cpu in
+          cond
+            (is_declared f instruction
+              && is_safe file f instruction cpu
+              && finds_room globals file instruction after.registers)
+            (elim after.registers.callers [
+              | [] ↦
+                  [ after.registers.now.own
+                      ∷ after.registers.now.pc
+                      ∷ answers offsets after.registers.now.passing.answered.cells ]
+              | _ ∷ _ ↦
+                  (touched (access_of instruction cpu)
+                    ++ left_there (access_of instruction cpu) after.bytes
+                    ++ shown file after.registers.now)
+                  ∷ steps fuel offsets (cond (is_calculation instruction) (after_one nans) nans)
+                      (cond (is_call instruction) (after_one frames) frames) globals file after
+            ])
+            [ [] ]
+    ]

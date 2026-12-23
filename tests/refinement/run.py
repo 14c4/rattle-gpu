@@ -182,7 +182,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
-    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied")] + [
+    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
@@ -219,7 +219,8 @@ class Function:
         self.claim = re.match(r"abbrev pub (\w+) : Claim", text)[1]
         self.id = int(re.search(r"^  id = (\d+);", text, re.M)[1])
         self.name = re.search(r'name = "(\w+)";', text)[1]
-        self.result = re.search(r"result = (.*);", text)[1]
+        result = re.search(r"result = (.*);", text)[1]
+        self.result = None if result == "none" else re.fullmatch(r"some \((.*)\)", result)[1]
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
         self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
@@ -399,12 +400,13 @@ def changes(proof, function):
 
         yield f"without `{written_as(term)}`", with_term([])
         if term.startswith("call "):
-            _, callee, count = term.split()
+            _, callee, count, answers = term.split()
             for other in proof.functions:
                 if f'"{other.name}"' != callee:
-                    yield f"`{written_as(term)}` calls {other.name}", with_term([f'call "{other.name}" {count}'])
+                    yield f"`{written_as(term)}` calls {other.name}", with_term([f'call "{other.name}" {count} {answers}'])
             for new in {max(int(count) - 1, 0), int(count) + 1} - {int(count)}:
-                yield f"`{written_as(term)}` with {new} arguments", with_term([f"call {callee} {new}"])
+                yield f"`{written_as(term)}` with {new} arguments", with_term([f"call {callee} {new} {answers}"])
+            yield f"`{written_as(term)}` {'without its' if answers == 'true' else 'with an'} answer", with_term([f"call {callee} {count} {'false' if answers == 'true' else 'true'}"])
             continue
         kinds = INSTRUCTIONS[name][1].split()
         for other, (_, others) in INSTRUCTIONS.items():
@@ -607,7 +609,7 @@ def results(proof, inputs, changed=None, terms=None):
         machine.place_tables()
         machine.memory.write(AT, memory)
         try:
-            given.append(bytes(machine.run(proof.first.name, arguments)))
+            given.append(bytes(machine.run(proof.first.name, arguments) or b""))
         except (ptxsim.Trap, ValueError, RecursionError):  # a changed call may be one of the function itself, without end
             given.append(None)
         except KeyError as key:  # a register or an argument that nobody has written, or a frame that isn't there

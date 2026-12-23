@@ -331,6 +331,8 @@ class Machine:
             if base == 'call':
                 m = re.match(r'(?:\((\w+)\), )?(\w+), \((.*)\)', rest)
                 result, callee, arglist = m.group(1), m.group(2), m.group(3)
+                if bool(result) != bool(self.functions[callee].result):  # ptxas refuses it
+                    raise Trap(f'a call with another result than that of {callee}')
                 argv = [params[a.strip()] for a in arglist.split(',') if a.strip()]
                 out = self.run(callee, argv)
                 if result:

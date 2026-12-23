@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for twenty-six small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches` and `kernels/frames`), and for 75 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39 and E41 to E45, has the results.
+there are proofs for twenty-seven small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches` and `kernels/frames`), and for 76 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39 and E41 to E46, has the results.
 
 ## What a proof says
 
@@ -120,6 +120,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 - on `bool` `|`;
 - memory for a struct or a number in the function's frame, its address, and stores there of what is in registers;
 - loads of whole structs, from anywhere that MIR lets them;
+- functions with no result, and calls of them;
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
 - on `u128` moves, calls, fields of structs in registers, constants, casts from `u64` and to it, `+` and `*`, wrapping or not, and shifts by less than 128; and on `i128` the shift to the right, and the casts from `u128` and to `i64`.
 
@@ -185,7 +186,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of whether the stack is large enough. A call that finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 13 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 12 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.

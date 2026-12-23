@@ -93,7 +93,7 @@ mir = record {
 abbrev code : Function
 code = record {
   name = "line";
-  result = word b64;
+  result = some (word b64);
   parameters = [ word b64, word b32 ];
   frame = 16;
   p_count = 0;
@@ -149,7 +149,7 @@ outer_mir = record {
 abbrev outer_code : Function
 outer_code = record {
   name = "outer";
-  result = word b64;
+  result = some (word b64);
   parameters = [ word b64, word b32 ];
   frame = 16;
   p_count = 0;
@@ -162,10 +162,11 @@ outer_code = record {
       binary_constant (arithmetic add u64) 10 9 (decimal 4), st (integer u32) 0 10 0, begin_call,
       declare_argument 0 (word b64), st_param (integer u64) 1 (argument 0) whole,
       declare_argument 1 (word b32), st_param (integer u32) 0 (argument 1) whole,
-      declare_answer (word b64), Instruction.call "line" 2, ld_param (integer u64) 2 answer whole,
-      end_call, ld (integer u32) 1 10 0, convert u64 u32 11 1, mov_constant b64 8 (digits 42),
-      binary (arithmetic sub u64) 4 2 8, address_of_global 3 "table", global_to_generic 3 3,
-      mad_lo_u64 6 4 8 3, ld (integer u64) 5 6 0, binary (arithmetic add u64) 7 2 5,
+      declare_answer (word b64), Instruction.call "line" 2 true,
+      ld_param (integer u64) 2 answer whole, end_call, ld (integer u32) 1 10 0,
+      convert u64 u32 11 1, mov_constant b64 8 (digits 42), binary (arithmetic sub u64) 4 2 8,
+      address_of_global 3 "table", global_to_generic 3 3, mad_lo_u64 6 4 8 3,
+      ld (integer u64) 5 6 0, binary (arithmetic add u64) 7 2 5,
       binary (arithmetic add u64) 12 7 11, st_param (integer u64) 12 retval whole, ret ];
 }
 
@@ -489,7 +490,10 @@ after (suc count) cpu =
 
 -- The 13th instruction is the call. The frame of `line` starts where that of `outer` ends.
 finds_room :
-    FindsRoom globals (file_of parts) (Instruction.call "line" 2) (after 13 start.cpu).registers
+    FindsRoom globals
+      (file_of parts)
+      (Instruction.call "line" 2 true)
+      (after 13 start.cpu).registers
 finds_room = (code, refl, (omega, omega, refl, refl, λ address inside. grind only inside))
 
 is_above :

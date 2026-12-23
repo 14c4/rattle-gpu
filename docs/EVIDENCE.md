@@ -1680,3 +1680,32 @@ offsets, is now in `src/Structs.antt`. A part that has no register, such as a fi
 **For a run on a GPU.** `copied` in `golden/proved` hasn't run on one yet. With the eleven of E44 that makes twelve, of 82 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E46. A function with no result (M8, step 3a, the third part)
+
+**76 of the pixel kernel's 88 functions have a proof now, from 75,** and twenty-seven small kernels, from twenty-six. New are `Iter`'s `drop`, and `ignored` of `kernels/frames`, which calls such a function with a struct in memory, and again in an `if`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand.
+`Statement.antt`, `Abi.antt` and `golden/pixel.ptx` are as they were.
+
+**What changed.** rattle-ptx writes `.func NAME(...)` for a function whose MIR result is `()`, and `call NAME, (...);` for a call of it. In the model a function's result is now optional, and a call says whether it takes an answer. What has to be read about it, 26 lines:
+
+- A call has to take an answer exactly if the function gives one. ptxas asks for the same.
+- If the function gives none, what it returns has to be the value `()` of the type `()`. The theorem for a caller then has MIR's `()` as the result of the call.
+
+The checker takes `return` of a local of the type `()`, or of its constant. MIR has no value for a constant of that type with a number other than 0. At first the checker took those too. The theorem was right about them, but it said nothing, so the checker now refuses them.
+
+**The model against the simulator.** They agree on 400 random programs, in which one function in five gives nothing, and some calls take an answer that there isn't, or leave one. `tools/ptxsim.py` now stops at such a call, as ptxas refuses the file. All 100 broken models are found out, two of them new: a call that may take an answer that there isn't, and one with an answer of another kind.
+At first an older one was missed, a carry that comes one too early. The broken models ran on the first 100 programs, and the rare sum that shows it had moved to a later one. They now also run on later programs, until each kind of result is there three times, if the 400 have it that often. That makes 162.
+
+**Broken on purpose,** with one change more: each call without its answer, or with one that there isn't.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `ignored` | 1,370 | 91 | 740 | 2,012 | 22 |
+
+`drop` isn't broken like that: it loads a parameter that nothing uses, and returns, so few changes to it could be seen. `tests/refinement/survey.py` checks its proof.
+
+**For a run on a GPU.** `ignored` in `golden/proved` hasn't run on one yet. That makes thirteen, of 83 tests. No other PTX in `golden/` has changed.
+
+**What the other twelve functions need.** Enums: `chord` and `hit_block`, and with `switch` also `hit_ball` and `hit`. `Iter::next` has an enum too, and a `trap` for a pointer that doesn't lead to the stack. Loops: `shifted`, `first_hit` and `pixel`. Recursion: `radiance`. `sunlight`, `sample` and `pixel_kernel` call one of those.
+
+Rerun: `scripts/check.sh --full`

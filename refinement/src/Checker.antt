@@ -1065,6 +1065,28 @@ mod _ (types : TypeId → Option TypeDefinition) where
   received_as _ (word _) _ _ = none
   received_as from (block align size) type place = received_in from (block align size) type 0 place
 
+-- MIR's `()`, which a function with no result gives.
+abbrev pub is_unit : Concrete → Bool
+is_unit (scalar Ty.unit) = true
+is_unit _ = false
+
+-- The only constant of its type has the number 0. MIR has no value for another, and then a proof would say nothing.
+abbrev pub may_be_unit : Operand → Bool
+may_be_unit (Syntax.constant _ n) = eqb n 0
+may_be_unit (copy _) = true
+
+abbrev pub answered_as : (types : TypeId → Option TypeDefinition)
+    → Option Kind
+    → Concrete
+    → Tree Home
+    → Option (Tree Sized)
+answered_as types (some kind) type place = received_as types answer kind type place
+answered_as _ none type _ = only_if (is_unit type) unknown
+
+abbrev pub expects : Option Kind → List Step
+expects (some kind) = [ declares_answer kind ]
+expects none = []
+
 abbrev pub high_half_of : Concrete → Option Scalar
 high_half_of (scalar type) = high_type type
 high_half_of _ = none
@@ -1188,17 +1210,22 @@ abbrev pub returns : List Instruction → Bool
 returns (ret ∷ _) = true
 returns _ = false
 
+abbrev pub same_answer : (one other : Bool) → Bool
+same_answer true other = other
+same_answer false other = not other
+
 -- The code calls the function with this number.
 abbrev pub calls : {A : Type 0} (bad : A)
     → File
-    → (own count : ℕ) (next : List Instruction → A) → List Instruction
+    → (own count : ℕ) (answers : Bool) (next : List Instruction → A) → List Instruction
     → A
-calls bad file own count next (call name given ∷ rest) =
+calls bad file own count answers next (call name given takes ∷ rest) =
     cond
       (elim (find_function name file) [ some found ↦ eqb found own | none ↦ false ]
-        && eqb given count)
+        && eqb given count
+        && same_answer takes answers)
       (next rest) bad
-calls bad _ _ _ _ _ = bad
+calls bad _ _ _ _ _ _ = bad
 
 abbrev pub ends_call : {A : Type 0} (bad : A) (next : List Instruction → A) → List Instruction → A
 ends_call _ next (end_call ∷ rest) = next rest
@@ -1315,6 +1342,7 @@ find_part wanted (first ∷ rest) =
 pub record Plan : Type 0 where
   pub own : ℕ
   pub count : ℕ
+  pub answers : Bool
   pub steps : List Step
   pub targets : List (Register × Expression)
 
@@ -1344,20 +1372,25 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (read_all types environment places sources)
       type ← bind (get_elem? (local_types part.mir) to) (concrete (context types environment))
       let place = place_of types environment places to
-      tree ← received_as types answer callee.code.result type place
+      tree ← answered_as types callee.code.result type place
       targets ← targets_of place tree
       some (record {
         own = own;
         count = length callee.code.parameters;
-        steps = begins ∷ passed ++ [ declares_answer callee.code.result ];
+        answers = is_some callee.code.result;
+        steps = begins ∷ passed ++ expects callee.code.result;
         targets = targets;
       })
 
     abbrev pub result_steps : Environment → Operand → Option (List Step)
     result_steps environment source = do
       type ← concrete (context types environment) part.mir.result
-      leaves ← sent_as types part.code.result type (read types environment places source)
-      some (stores_in retval leaves)
+      elim part.code.result [
+        | none ↦ only_if (is_unit type && may_be_unit source) []
+        | some kind ↦
+            bind (sent_as types kind type (read types environment places source))
+              λ leaves. some (stores_in retval leaves)
+      ]
 
     -- A `bool` holds if its register isn't 0.
     abbrev pub branches :
@@ -1459,7 +1492,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           | none ↦ refused
           | some plan ↦
               sends refused part.code places plan.steps
-                (calls refused (file_of parts) plan.own plan.count (
+                (calls refused (file_of parts) plan.own plan.count plan.answers (
                   reaches refused part.code places to plan.targets
                     (ends_call refused (runs environment opens rest)) []))
                 [] instructions

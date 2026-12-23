@@ -27,7 +27,7 @@ def reason(said):
     what, _, text = said.strip().splitlines()[-1].split("refinement/ doesn't have ")[1].partition(": ")
     if what == "this instruction":
         return f"the instruction {text.split('%')[0].split(' __')[0].strip()}"
-    return what if what == "a function with no result" else f"{what}, as {re.sub(r'%[a-z]+[0-9]+', '%', text)}"
+    return f"{what}, as {re.sub(r'%[a-z]+[0-9]+', '%', text)}"
 
 
 def survey(proved, out, cache):

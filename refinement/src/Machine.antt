@@ -13,7 +13,7 @@ use Prim.Native.String
 from Prim.Native.String use String
 from RattleFunction.Cache use Cache
 from RattleFunction.Processor use
-    Access, Cpu, Processor, Rights, atomic, function, plain, reads, updates, writes
+    Access, Cpu, Encoding, Processor, Rights, atomic, function, plain, reads, updates, writes
 use RattleIeee.Arithmetic as Ieee
 from RattleIeee.Bits use of_bits, to_bits
 use RattleIeee.Compare
@@ -24,11 +24,11 @@ from RattleIntegers.Integer use
 from RattleLanguage.Bytes use Range, end_of, in_range, range
 from RattleLanguage.Floats use some_nan
 from RattleLanguage.Operators use clamp
-from RattleLanguage.Options use bind
-from RattleLanguage.Syntax use IntTy, u32
-from RattleLanguage.Types use Concrete
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Syntax use IntTy, u32, unit
+from RattleLanguage.Types use Concrete, Declarations, scalar
 use RattleLanguage.Value
-from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
+from RattleLanguage.Value use Value, eqb_IntTy, fits, from_bits, is_signed
 from RattlePtx.Abi use
     AreRepresented, Cells, Represents, bits, bits_in, bytes_in, declarations_in, item_in, nothing,
     offset_of, parameter_types, stored, unsigned
@@ -439,7 +439,7 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
     registers.now.passing.arguments = set cpu.registers.now.passing.arguments n (declared kind);
   }
   effect (declare_answer kind) cpu = record cpu { registers.now.passing.answered = declared kind }
-  effect (call name _) cpu = record cpu {
+  effect (call name _ _) cpu = record cpu {
     registers = called (find_function name file) unknown cpu.registers;
   }
   effect end_call cpu = record cpu {
@@ -597,7 +597,7 @@ kind_of_incoming _ answer window = window.passing.answered.kind
 
 abbrev pub kind_of_outgoing : Function → Outgoing → Passing → Option Kind
 kind_of_outgoing _ (argument n) passing = (passing.arguments n).kind
-kind_of_outgoing f retval _ = some f.result
+kind_of_outgoing f retval _ = f.result
 
 abbrev pub HaveKinds : List Kind → (ℕ → Param) → Type 0
 HaveKinds [] _ = Unit
@@ -612,6 +612,11 @@ Permits (plain _ writable) (some (writes part)) =
     (i : ℕ) → i < part.size → writable (part.start + i) ≡ true
 Permits (plain _ _) (some (updates _)) = ⊥
 Permits (atomic expected) actual = actual ≡ some expected
+
+-- The caller has a variable for the answer, of its kind, if there is one.
+abbrev pub Takes : (result declared_as : Option Kind) → Type 0
+Takes (some kind) declared_as = declared_as ≡ some kind
+Takes none _ = Unit
 
 -- A load's address has to be a multiple of its size, and what is read of a `.param` has to have been stored there. A
 -- call has the callee's kinds, in order. `trap` ends the whole launch, so it never may run.
@@ -632,12 +637,13 @@ IsSafe _ _ (binary_constant o _ left n) cpu =
     IsDefined o (get (width_of o) left cpu.registers.now) (number_of n)
 IsSafe _ f (st_param item _ to spot) cpu =
     HasPlace (kind_of_outgoing f to cpu.registers.now.passing) item spot
-IsSafe file _ (call name count) cpu =
+IsSafe file _ (call name count answers) cpu =
     (own : ℕ) × (callee : Function) × (find_function name file ≡ some own)
     × (get_elem? file own ≡ some callee)
     × (count ≡ length callee.parameters)
     × HaveKinds callee.parameters cpu.registers.now.passing.arguments
-    × (cpu.registers.now.passing.answered.kind ≡ some callee.result)
+    × Takes callee.result cpu.registers.now.passing.answered.kind
+    × (answers ≡ is_some callee.result)
 IsSafe _ _ ret cpu =
     (caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest)
 IsSafe _ _ trap _ = ⊥
@@ -669,10 +675,18 @@ HasRoom globals f now callers =
 
 -- **An assumption:** a call finds room. The model has no step for one that doesn't, so nothing is said of what happens then.
 abbrev pub FindsRoom : Globals → File → Instruction → (after : Registers) → Type 0
-FindsRoom globals file (call _ _) after =
+FindsRoom globals file (call _ _ _) after =
     (f : Function) × (get_elem? file after.now.own ≡ some f)
     × HasRoom globals f after.now after.callers
 FindsRoom _ _ _ _ = Unit
+
+-- ## What a function gives back
+
+-- Its result, as the ABI has it. A function with no result gives MIR's `()`.
+abbrev pub Answers : Encoding → Declarations → Cells → Option Kind → Concrete → Value → Type 0
+Answers encoding declarations cells (some kind) type value =
+    Represents encoding declarations cells kind type value
+Answers _ _ _ none type value = (type ≡ scalar unit) × (value ≡ Value.unit)
 
 -- ## The processor
 
@@ -728,7 +742,7 @@ ptx globals file = record {
   Returns = λ setting encoding. elim [
     | function _ type _ ↦ λ _ start result cpu.
         (f : Function) × (cells : Cells) × (get_elem? file start.registers.now.own ≡ some f)
-        × Represents encoding (declarations_in setting) cells f.result type result
+        × Answers encoding (declarations_in setting) cells f.result type result
         × (cpu.registers ≡ returned_to start.registers.callers cells start.registers)
     | _ ↦ λ _ _ _ _. ⊥
   ];

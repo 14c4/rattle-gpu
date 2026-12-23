@@ -63,8 +63,8 @@ from RattlePtx.Abi use
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Expression, Home, Left, Places, Plan, Register, Sized, Step, Tree, certainty, chooses,
-    compare_parts, declares_answer, find_part, finds, gives, goal_of, leads, loads, plan_of, points,
-    received_as, refused, result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown
+    compare_parts, find_part, finds, gives, goal_of, leads, loads, plan_of, points, received_as,
+    refused, result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown
 use RattlePtx.Code
 from RattlePtx.Code use both, identity, not_refused, same_is
 use RattlePtx.Crossing
@@ -75,7 +75,7 @@ use RattlePtx.Loading
 from RattlePtx.Loading use extended_is_small, numbers_agree
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    Globals, HasRoom, HaveKinds, Passing, Registers, Unknown, Window, declared, entered, extended,
+    Answers, Globals, HasRoom, HaveKinds, Passing, Registers, Unknown, Window, entered, extended,
     generic_address, get, given_back, number_at, ptx, returned_to
 use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Fine, Is, Stands
@@ -534,13 +534,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             memory bytes touched steps instructions
             (record { now = given_back window cells; callers = origin.cpu.registers.callers })
       pub holds : Holds memory locals window
-      pub kind : Kind
-      pub is_kind : window.passing.answered.kind ≡ some kind
+      pub kind : Option Kind
+      pub is_kind : Machine.Takes kind window.passing.answered.kind
       pub type : Concrete
       pub represents :
-          Represents (Encodes (λ _. Unit) memory) (declarations_in setting) cells kind type value
+          Answers (Encodes (λ _. Unit) memory) (declarations_in setting) cells kind type value
       pub tree : Tree Sized
-      pub is_tree : received_as types answer kind type (at_place to) ≡ some tree
+      pub is_tree : Checker.answered_as types kind type (at_place to) ≡ some tree
       pub targets : List (Register × Expression)
       pub are_targets : targets_of (at_place to) tree ≡ some targets
       pub rest : List Instruction
@@ -575,7 +575,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- Both sides have returned.
     exits : (world : World []) (value : Value) (cells : Cells)
-        → Represents
+        → Answers
             (Encodes (λ _. Unit) world.memory)
             (declarations_in setting)
             cells code.result result_type value
@@ -593,7 +593,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         returns = (code, cells, ap (get_elem? (file_of parts)) starts_here ∙ is_own,
             subst⁻¹
               (λ type.
-                Represents (Encodes (λ _. Unit) world.memory) (declarations_in setting) cells
+                Answers (Encodes (λ _. Unit) world.memory) (declarations_in setting) cells
                   code.result type value)
               is_result represents,
             sym (ap (λ all. returned_to all cells origin.cpu.registers) has_caller));
@@ -1447,10 +1447,11 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           bind (get_elem? (local_types mir) to) (concrete (Checker.context types environment_there))
           ≡ some type
       tree : Tree Sized
-      is_tree : received_as types answer callee.code.result type (at_place to) ≡ some tree
+      is_tree : Checker.answered_as types callee.code.result type (at_place to) ≡ some tree
       are_targets : targets_of (at_place to) tree ≡ some plan.targets
       has_count : plan.count ≡ length callee.code.parameters
-      has_steps : plan.steps ≡ Checker.begins ∷ passed ++ [ declares_answer callee.code.result ]
+      has_answers : plan.answers ≡ is_some callee.code.result
+      has_steps : plan.steps ≡ Checker.begins ∷ passed ++ Checker.expects callee.code.result
 
     abbrev a_plan : Plan → Option Plan
     a_plan = some
@@ -1476,13 +1477,14 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (bind (get_elem? (local_types mir) to) (concrete (Checker.context types environment))) _
             five in
         let (tree, is_tree, seven) =
-          bind_found (received_as types answer callee.code.result type (at_place to)) _ six in
+          bind_found (Checker.answered_as types callee.code.result type (at_place to)) _ six in
         let (targets, are_targets, is_plan) =
           bind_found (targets_of (at_place to) tree)
             (λ (targets : List (Register × Expression)). a_plan (record {
               own = found;
               count = length callee.code.parameters;
-              steps = Checker.begins ∷ passed ++ [ declares_answer callee.code.result ];
+              answers = is_some callee.code.result;
+              steps = Checker.begins ∷ passed ++ Checker.expects callee.code.result;
               targets = targets;
             }))
             seven in
@@ -1510,6 +1512,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             is_tree = is_tree;
             are_targets = are_targets;
             has_count = refl;
+            has_answers = refl;
             has_steps = refl;
           })
 
@@ -1526,6 +1529,22 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           ≡ true
     kept_too address mine kept above = grind_qf only (kept, above)
 
+    -- What the code does for the answer changes nothing of the arguments.
+    expected_ready : (bytes : ℕ → ℕ) (window : Window) (result : Option Kind) (passing : Passing)
+        → Code.AreReady globals code bytes window (Checker.expects result) passing
+    expected_ready _ _ (some _) _ = (tt, tt)
+    expected_ready _ _ none _ = tt
+
+    expected_so : (bytes : ℕ → ℕ) (window : Window) (result : Option Kind) (passing : Passing)
+        → ((Code.after_steps globals code bytes window (Checker.expects result) passing).arguments
+            ≡ passing.arguments)
+          × Machine.Takes result
+              (Code.after_steps globals code bytes window
+                (Checker.expects result)
+                passing).answered.kind
+    expected_so _ _ (some _) _ = (refl, refl)
+    expected_so _ _ none _ = (refl, tt)
+
     -- MIR and the code have entered the callee, and the caller waits.
     enters_callee :
         (on : Onward) (callee_index : ℕ) (callee : Part) (values : List Value) (type : Concrete)
@@ -1540,8 +1559,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (declarations_in setting)
             callee.code.parameters parameters values
             (λ n. (window.passing.arguments n).cells)
-        → window.passing.answered.kind ≡ some callee.code.result
-        → received_as types answer callee.code.result type (at_place to) ≡ some tree
+        → Machine.Takes callee.code.result window.passing.answered.kind
+        → Checker.answered_as types callee.code.result type (at_place to) ≡ some tree
         → targets_of (at_place to) tree ≡ some targets
         → Checker.reaches refused code places to targets
             (Checker.ends_call refused
@@ -1636,7 +1655,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               represents =
                   subst⁻¹
                     (λ (it : Function).
-                      Represents (Encodes (λ _. Unit) later.memory) (declarations_in setting) cells
+                      Answers (Encodes (λ _. Unit) later.memory) (declarations_in setting) cells
                         it.result type exited.result)
                     same_code represents;
               tree = tree;
@@ -1687,7 +1706,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         (steps instructions : ℕ) (window : Window)
         → Planned environment to id arguments sources plan
         → sends refused code places plan.steps
-            (Checker.calls refused (file_of parts) plan.own plan.count (
+            (Checker.calls refused (file_of parts) plan.own plan.count plan.answers (
               Checker.reaches refused code places to plan.targets
                 (Checker.ends_call refused
                   (runs types tables parts part places environment (opens_on on) more))
@@ -1743,7 +1762,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 plans.passed window.passing plans.are_passed stand total in
             let after_passed =
               Code.after_steps globals code world.bytes window plans.passed window.passing in
-            let last_passing : Passing = record after_passed { answered = declared kind } in
+            let last_passing : Passing =
+              Code.after_steps globals code world.bytes window (Checker.expects kind)
+                after_passed in
             let is_last : Code.after_steps globals code world.bytes window plan.steps window.passing
                 ≡ last_passing =
               ap
@@ -1751,7 +1772,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   Code.after_steps globals code world.bytes window steps_here window.passing)
                 plans.has_steps
               ∙ Crossing.after_both types given contains.has_types contains.has_depth world.memory
-                  globals code world.bytes window plans.passed [ declares_answer kind ]
+                  globals code world.bytes window plans.passed (Checker.expects kind)
                   window.passing in
             let all_ready : Code.AreReady globals code world.bytes window plan.steps
                 window.passing =
@@ -1760,8 +1781,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   Code.AreReady globals code world.bytes window steps_here window.passing)
                 plans.has_steps (tt,
                   Crossing.ready_both types given contains.has_types contains.has_depth world.memory
-                    globals code world.bytes window plans.passed [ declares_answer kind ]
-                    window.passing ready (tt, tt)) in
+                    globals code world.bytes window plans.passed (Checker.expects kind)
+                    window.passing ready (expected_ready world.bytes window kind after_passed)) in
+            let (same_arguments, takes) = expected_so world.bytes window kind after_passed in
             let start =
               state (frames_of (scopes on.frames)) (at_node (op (inr invocation) next) callers)
                 world.memory world.bytes touched steps instructions
@@ -1776,7 +1798,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 (root-node (op (inr invocation) next))
                 (Code.sends_so {globals = globals} own_index own_frame code is_own start own_is
                   refused (wanted on) (fails on) places plan.steps
-                  (Checker.calls refused (file_of parts) plan.own plan.count (
+                  (Checker.calls refused (file_of parts) plan.own plan.count plan.answers (
                     Checker.reaches refused code places to plan.targets
                       (Checker.ends_call refused
                         (runs types tables parts part places environment (opens_on on) more))
@@ -1795,17 +1817,29 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                             (Checker.ends_call refused
                               (runs types tables parts part places environment (opens_on on) more))
                             [])
-                          after later count again
+                          after later count
+                          (subst
+                            (λ it.
+                              Checker.calls refused (file_of parts) plan.own plan.count it
+                                (Checker.reaches refused code places to plan.targets
+                                  (Checker.ends_call refused (
+                                    runs types tables parts part places environment (opens_on on)
+                                      more))
+                                  [])
+                                after
+                              ≡ wanted on)
+                            plans.has_answers again)
                           (record {
                             same_own = is_there.same_own;
                             same_parameters = is_there.same_parameters;
                             is_next = is_there.is_next;
                           })
                           (code_at parts plan.own plans.callee plans.is_callee) plans.has_count
-                          (subst⁻¹
-                            (λ (it : Passing). HaveKinds plans.callee.code.parameters it.arguments)
-                            is_passed have_kinds)
-                          (ap (λ (it : Passing). it.answered.kind) is_passed)
+                          (subst⁻¹ (HaveKinds plans.callee.code.parameters)
+                            (ap (λ (it : Passing). it.arguments) is_passed ∙ same_arguments)
+                            have_kinds)
+                          (subst⁻¹ (λ (it : Passing). Machine.Takes kind it.answered.kind) is_passed
+                            takes)
                           λ fresh after' passes' is_there' room.
                             by_step (goes_in invocation next callers) (
                               arrives (omega a, omega b,
@@ -1814,13 +1848,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                                   (suc count) (record later { pc = suc later.pc }) fresh plans.tree
                                   plan.targets after' plans.is_callee plans.are_parameters
                                   (subst⁻¹
-                                    (λ (it : Passing).
+                                    (λ all_arguments.
                                       AreRepresented (Encodes (λ _. Unit) world.memory)
                                         (declarations_in setting) plans.callee.code.parameters
-                                        plans.parameters values λ k. (it.arguments k).cells)
-                                    is_passed represented)
-                                  (ap (λ (it : Passing). it.answered.kind) is_passed) plans.is_tree
-                                  plans.are_targets passes'
+                                        plans.parameters values λ k. (all_arguments k).cells)
+                                    (ap (λ (it : Passing). it.arguments) is_passed ∙ same_arguments)
+                                    represented)
+                                  (subst⁻¹ (λ (it : Passing). Machine.Takes kind it.answered.kind)
+                                    is_passed takes)
+                                  plans.is_tree plans.are_targets passes'
                                   (still_holds world.memory world.memory locals window
                                     (record later { pc = suc later.pc }) grows_reflexive
                                     (λ local width k is_its.
@@ -1959,6 +1995,89 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               λ last touched_last steps_last more.
                 go_on last touched_last steps_last (grows_transitive grows more)
 
+    -- A value of the type of `()` is that.
+    is_unit_value : (value : Value)
+        → has_type context value mir.result ≡ true
+        → (type : Concrete) → concrete (Checker.context types environment) mir.result ≡ some type
+        → Checker.is_unit type ≡ true
+        → (type ≡ Concrete.scalar Ty.unit) × (value ≡ Value.unit)
+    is_unit_value value fits type is_type passes =
+        let is_it = unit_is type passes in
+        let same_layout : concrete context mir.result ≡ some (Concrete.scalar Ty.unit) =
+          is_type ∙ ap some is_it in
+        (is_it, by_value value (rw same_layout at fits))
+      where
+        unit_is : (own : Concrete) → Checker.is_unit own ≡ true → own ≡ Concrete.scalar Ty.unit
+        unit_is (Concrete.scalar Ty.unit) _ = refl
+        unit_is _ never = absurd (false≢true never)
+
+        by_value : (it : Value)
+            → is_some (
+                bind
+                  (layout_of context.declarations (Concrete.scalar Ty.unit))
+                  λ own_layout. own_layout.encode 0 it)
+              ≡ true
+            → it ≡ Value.unit
+        by_value Value.unit _ = refl
+        by_value _ never = absurd (false≢true never)
+
+    -- What the code stores for its caller is the result, if there is one.
+    gives_back :
+        {open_now : List Scope} (source : Operand) (value : Value) (type : Concrete)
+        (steps_given : List Step) (world : World open_now) (touched : List History.Access)
+        (window : Window) (result : Option Kind)
+        → code.result ≡ result
+        → concrete (Checker.context types environment) mir.result ≡ some type
+        → (elim result [
+          | none ↦ only_if (Checker.is_unit type && Checker.may_be_unit source) []
+          | some kind ↦
+              bind
+                (Checker.sent_as types kind type (Checker.read types environment places source))
+                λ leaves. some (Checker.stores_in retval leaves)
+        ])
+          ≡ some steps_given
+        → Stands
+            (Meaning.stands_for (Public world.memory) globals code world.bytes window)
+            (Checker.read types environment places source)
+            value
+        → Meaning.AreTotal
+            (Public world.memory)
+            globals code world.bytes window
+            (Checker.read types environment places source)
+        → has_type context value mir.result ≡ true
+        → Code.AreReady globals code world.bytes window steps_given window.passing
+          × Answers
+              (Encodes (λ _. Unit) world.memory)
+              (declarations_in setting)
+              (Code.after_steps globals code world.bytes window steps_given window.passing).result
+              result type value
+    gives_back source value type steps_given world _ window none _ is_type same _ _ fits =
+        let (tests, no_steps) =
+          only_if_found (Checker.is_unit type && Checker.may_be_unit source) [] same in
+        let (passes, _) = both (Checker.is_unit type) (Checker.may_be_unit source) tests in
+        (subst (λ it. Code.AreReady globals code world.bytes window it window.passing) no_steps tt,
+          is_unit_value value fits type is_type passes)
+    gives_back source value type steps_given world _ window (some kind) is_result _ same stands
+          total _ =
+        let tree = Checker.read types environment places source in
+        let (leaves, are_leaves, is_steps) =
+          bind_found (Checker.sent_as types kind type tree)
+            (λ leaves. some (Checker.stores_in retval leaves)) same in
+        let same_steps = some-injective (Checker.stores_in retval leaves) steps_given is_steps in
+        let (fit, apart, represents) =
+          Crossing.sent_so types given contains.has_types contains.has_depth world.memory globals
+            code world.bytes window kind type tree value leaves are_leaves stands total in
+        let (ready, held, _) =
+          Crossing.stores_so types given contains.has_types contains.has_depth world.memory globals
+            code world.bytes window retval leaves window.passing kind is_result fit apart in
+        subst
+          (λ it.
+            Code.AreReady globals code world.bytes window it window.passing
+            × Represents (Encodes (λ _. Unit) world.memory) (declarations_in setting)
+                (Code.after_steps globals code world.bytes window it window.passing).result kind
+                type value)
+          same_steps (ready, represents _ held)
+
     -- A return: the code passes its result on and goes back to its caller.
     returns_this :
         (on : Onward) (source : Operand) (value : Value) (locals : Locals) (steps_given : List Step)
@@ -2001,22 +2120,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   bind_found (concrete (Checker.context types environment) mir.result) _ same in
                 let same_type : type ≡ result_type =
                   some-injective type result_type (sym is_type ∙ has_result) in
-                let (leaves, are_leaves, is_steps) =
-                  bind_found
-                    (Checker.sent_as types code.result type
-                      (Checker.read types environment places source))
-                    (λ leaves. some (Checker.stores_in retval leaves)) one in
-                let same_steps =
-                  some-injective (Checker.stores_in retval leaves) steps_given is_steps in
-                let (fit, apart, represents) =
-                  Crossing.sent_so types given contains.has_types contains.has_depth world.memory
-                    globals code world.bytes window code.result type
-                    (Checker.read types environment places source) other leaves are_leaves stands
-                    total in
-                let (ready, held, _) =
-                  Crossing.stores_so types given contains.has_types contains.has_depth world.memory
-                    globals code world.bytes window retval leaves window.passing code.result refl
-                    fit apart in
+                let (ready, represents) =
+                  gives_back source other type steps_given world touched window code.result refl
+                    is_type one stands total fits_result in
                 let start =
                   state origin.frames (at_node (ret other) callers) world.memory world.bytes touched
                     steps instructions (record origin.cpu.registers { now = window }) in
@@ -2032,10 +2138,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                       (λ after. cond (Checker.returns after) (leads none []) refused) [] rest window
                       instructions passes (λ _ _. refl) (λ _ _ _ _ _. refl)
                       (record { same_own = own_is; same_parameters = refl; is_next = is_next })
-                      (subst
-                        (λ all_steps.
-                          Code.AreReady globals code world.bytes window all_steps window.passing)
-                        same_steps ready)
+                      ready
                       λ later after count again is_there same_passing _.
                         Code.returns_so {globals = globals} own_index own_frame code is_own start
                           own_is caller windows after later count
@@ -2046,23 +2149,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                             exits world other later.passing.result
                               (subst
                                 (λ own_type.
-                                  Represents (Encodes (λ _. Unit) world.memory)
+                                  Answers (Encodes (λ _. Unit) world.memory)
                                     (declarations_in setting) later.passing.result code.result
                                     own_type other)
                                 same_type
-                                (represents later.passing.result (
-                                  subst⁻¹
-                                    (λ (it : Passing).
-                                      Crossing.AreHeld types given contains.has_types
-                                        contains.has_depth world.memory globals code world.bytes
-                                        window leaves it.result)
-                                    (same_passing
-                                      ∙ ap
-                                          (λ all_steps.
-                                            Code.after_steps globals code world.bytes window
-                                              all_steps window.passing)
-                                          (sym same_steps))
-                                    held)))
+                                (subst⁻¹
+                                  (λ (it : Passing).
+                                    Answers (Encodes (λ _. Unit) world.memory)
+                                      (declarations_in setting) it.result code.result type other)
+                                  same_passing represents))
                               touched steps last)))
               λ differs.
                 is_undefined _ (reads other is_read ∙ simp differs refl) world touched steps
@@ -3466,7 +3561,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               | none ↦ refused
               | some plan ↦
                   sends refused code places plan.steps
-                    (Checker.calls refused (file_of parts) plan.own plan.count (
+                    (Checker.calls refused (file_of parts) plan.own plan.count plan.answers (
                       Checker.reaches refused code places to plan.targets
                         (Checker.ends_call refused (
                           runs types tables parts part places environment
@@ -3662,6 +3757,31 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         Joins.exit_holds context (local_types mir) finish own_bottom check Goes_from every_good
           no_end no_exit free_so on.frames depth place (on.right_exits depth place found)
 
+    -- What the registers get of an answer. If there is none, MIR's `()` needs no register.
+    answered_so :
+        (memory : Memory) (bytes : ℕ → ℕ) (window : Window) (readable : ℕ → Bool)
+        (kind : Option Kind) (type : Concrete) (place : Tree Home) (tree : Tree Sized)
+        (value : Value)
+        → Machine.Takes kind window.passing.answered.kind
+        → Checker.answered_as types kind type place ≡ some tree
+        → Answers
+            (Encodes (λ _. Unit) memory)
+            (declarations_in setting)
+            window.passing.answered.cells kind type value
+        → Stands (Meaning.stands_for (Public memory) globals code bytes window) tree value
+          × Meaning.AreAllowed (Public memory) globals code bytes window readable tree
+    answered_so memory bytes window readable (some kind) type place tree value is_kind is_tree
+          represents =
+        Crossing.received_so types given contains.has_types contains.has_depth memory globals code
+          bytes window readable answer kind type place tree value is_kind is_tree represents
+    answered_so memory bytes window readable none type _ tree value _ is_tree _ =
+        let (_, is_nothing) = only_if_found (Checker.is_unit type) unknown is_tree in
+        subst
+          (λ it.
+            Stands (Meaning.stands_for (Public memory) globals code bytes window) it value
+            × Meaning.AreAllowed (Public memory) globals code bytes window readable it)
+          is_nothing (tt, tt)
+
     pub resumes_so : (now : Now) → Resumes now → Goes now
     resumes_so now it =
         let window = given_back it.window it.cells in
@@ -3677,8 +3797,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             } in
             let readable = is_readable setting it.memory it.touched in
             let (stands_value, allowed) =
-              Crossing.received_so types given contains.has_types contains.has_depth it.memory
-                globals code it.bytes window readable answer it.kind it.type (at_place it.to)
+              answered_so it.memory it.bytes window readable it.kind it.type (at_place it.to)
                 it.tree it.value it.is_kind it.is_tree it.represents in
             by_step (goes_back it.value next callers) (
               code_so it.on it.to it.more it.locals it.value it.tree it.targets

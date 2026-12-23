@@ -141,6 +141,31 @@ pub fn copied(context: &u64, index: u32) -> u64 {
     weighed(one) ^ weighed(other.small).wrapping_mul(5) ^ other.more as u64
 }
 
+/// Gives nothing back, but has a frame and a call of its own.
+#[total]
+pub fn looked_at(large: &Large) {
+    let other = Large { more: large.more / 2, small: large.small };
+    let small = part(&other);
+    if small.byte == 7 {
+        return;
+    }
+    weighed(small);
+}
+
+/// Calls of a function with no result, while a struct is in memory and in both arms of an `if`.
+#[total]
+pub fn ignored(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let small = Small { byte: (index % 256) as u8, real: f64::from_bits(bits), half: ((index % 65536) as i32 - 32768) as i16 };
+    let large = Large { more: index, small };
+    looked_at(&large);
+    if bits % 2 == 0 {
+        looked_at(&large);
+        return weighed(part(&large));
+    }
+    weighed(part(&large)) ^ large.more as u64
+}
+
 fn main() -> u8 {
     let context = 0x9e37_79b9_7f4a_7c15_u64;
     if kept(&context, 1) == nested(&context, 1) { 1 } else { 0 }

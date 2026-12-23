@@ -81,7 +81,9 @@ from RattlePtx.Syntax use
     le_f64, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real,
     rem, ret, retval, saturate_f64, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
 use RattlePtxFiles as Given
+from std.Bool use false, true
 from std.List use List, [], ◌∷◌
+from std.Option use none, some
 from std.Path use refl
 
 ";
@@ -213,13 +215,19 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             break;
         }
     }
-    let Some(rest) = header.strip_prefix(".func (") else {
-        return no("a function with no result", header);
-    };
-    let Some((result, rest)) = rest.split_once(") ") else {
+    let Some(rest) = header.strip_prefix(".func ") else {
         return no("this header", header);
     };
-    let result = kind(result, "retval")?;
+    // A function with no result has none in its header.
+    let (result, rest) = match rest.strip_prefix("(") {
+        Some(rest) => {
+            let Some((result, rest)) = rest.split_once(") ") else {
+                return no("this header", header);
+            };
+            (format!("some ({})", kind(result, "retval")?), rest)
+        }
+        None => (String::from("none"), rest),
+    };
     let Some((function, rest)) = rest.split_once("(") else {
         return no("this header", header);
     };
@@ -416,12 +424,16 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         return no("this instruction", line);
     };
     if op == "call" {
-        let Some((name, arguments)) = rest.strip_prefix("(r), ").and_then(|it| it.split_once(", (")) else {
-            return no("a call with no answer", line);
+        let (answers, rest) = match rest.strip_prefix("(r), ") {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let Some((name, arguments)) = rest.split_once(", (") else {
+            return no("this call", line);
         };
         let arguments = arguments.trim_end_matches(')');
         let count = if arguments.is_empty() { 0 } else { arguments.split(", ").count() };
-        return Ok(format!("call \"{}\" {}", name, count));
+        return Ok(format!("call \"{}\" {} {}", name, count, answers));
     }
     let operands: Vec<&str> = rest.split(", ").collect();
     if let Some(suffix) = op.strip_prefix("ld.param.") {

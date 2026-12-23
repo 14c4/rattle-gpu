@@ -1,7 +1,7 @@
 -- What the checker finds about code holds when it runs: the registers get the numbers that the
 -- expressions stand for, no other local changes, arguments and results are passed on, and nothing undefined happens.
 
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Operations use is_readable, is_writable
 from RattleFunction.Processor use Cpu, Setting
 from RattleFunction.Proofs.Blocks use by_test
@@ -14,13 +14,14 @@ from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Bytes use Range
 from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Operators use clamp
-from RattleLanguage.Options use all, any, bind, only_if
+from RattleLanguage.Options use all, any, bind, is_some, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Proofs.Value use eq_of_eqb_IntTy
 from RattleLanguage.Syntax use IntTy, Local, i16, i32, u16, u32, u64
 use RattleLanguage.Value
-from RattleLanguage.Value use eqb_IntTy, fits, from_bits, is_signed
+from RattleLanguage.Value use eqb_IntTy, from_bits, is_signed
 from RattlePtx.Abi use Cells, bits, bits_in, bytes_in, offset_of, unsigned
+use RattlePtx.Checker
 from RattlePtx.Checker use
     Certainty, Expression, Known, Left, Places, Put, Register, Step, begins, but_for_its_nan,
     calculated, calls, carried, certainty, choice, chosen, clamped, compare_expressions,
@@ -47,9 +48,9 @@ from RattlePtx.Syntax use
     binary_constant, binary_f64, bra, bra_unless, call, compare_f64, convert, declare_answer,
     declare_argument, div, end_call, f64, fma_f64, global_to_generic, integer, integer_to_f64,
     label, ld, ld_param, local_to_generic, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_hi_u64, mul_lo, nan_f64, number_of, parameter, pred, real,
-    register_for, register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, selp_b64, sqrt_f64, st, st_param, sub, sub_from_u32, width_of
+    mov_constant, mov_f64_b64, mul_lo, nan_f64, number_of, parameter, pred, real, register_for,
+    register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of, selp_0, selp_1_0,
+    selp_b64, sqrt_f64, st, st_param, sub, sub_from_u32, width_of
 from native.Bits use two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-drop
@@ -1696,12 +1697,12 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
         {A : Type 0} (bad wanted : A) (fails : ¬ (bad ≡ wanted)) (called_own count : ℕ)
         (callee : Function) (next : List Instruction → A) (rest : List Instruction) (now : Window)
         (instructions : ℕ)
-        → calls bad file called_own count next rest ≡ wanted
+        → calls bad file called_own count (is_some callee.result) next rest ≡ wanted
         → IsHere now rest
         → get_elem? file called_own ≡ some callee
         → count ≡ length callee.parameters
         → HaveKinds callee.parameters now.passing.arguments
-        → now.passing.answered.kind ≡ some callee.result
+        → Machine.Takes callee.result now.passing.answered.kind
         → ((fresh : Unknown) (after : List Instruction)
             → next after ≡ wanted
             → IsHere (moved now) after
@@ -1716,20 +1717,26 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
               instructions = suc instructions;
             }))
         → Goes (at now instructions)
-    calls_so bad wanted fails called_own count callee next (call name given ∷ rest) now instructions
-          passes is_here is_callee has_count have_kinds has_result go_on =
+    calls_so bad wanted fails called_own count callee next (call name given takes ∷ rest) now
+          instructions passes is_here is_callee has_count have_kinds has_result go_on =
         let named : Bool = elim (find_function name file) [
           | some found ↦ eqb found called_own
           | none ↦ false
         ] in
-        let (two, more) = through bad wanted fails (named && eqb given count) (next rest) passes in
-        let (is_named, same_count) = both named (eqb given count) two in
+        let (two, more) =
+          through bad wanted fails
+            (named && eqb given count && Checker.same_answer takes (is_some callee.result))
+            (next rest) passes in
+        let (first_two, same_takes) =
+          both (named && eqb given count) (Checker.same_answer takes (is_some callee.result)) two in
+        let (is_named, same_count) = both named (eqb given count) first_two in
         let found : find_function name file ≡ some called_own =
           is_found (find_function name file) is_named in
-        let (is_next, _) = drops code.body now.pc (call name given) rest is_here.is_next in
-        executes_with_room (at now instructions) (call name given) is_here.same_own is_next refl
-          (called_own, callee, found, is_callee,
-            (eqb-eq-true_iff given count).0 same_count ∙ has_count, have_kinds, has_result)
+        let (is_next, _) = drops code.body now.pc (call name given takes) rest is_here.is_next in
+        executes_with_room (at now instructions) (call name given takes) is_here.same_own is_next
+          refl (called_own, callee, found, is_callee,
+            (eqb-eq-true_iff given count).0 same_count ∙ has_count, have_kinds, has_result,
+            same_flag takes (is_some callee.result) same_takes)
           tt
           λ fresh room.
             let (f, is_f, fits_it) =
@@ -1748,13 +1755,19 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
               }))
               found
               (go_on fresh rest more
-                (goes_on_here now (moved now) (call name given) rest is_here refl refl refl)
+                (goes_on_here now (moved now) (call name given takes) rest is_here refl refl refl)
                 (subst
                   (λ (it : Function).
                     HasRoom globals it (entered called_own fresh.window (moved now))
                       (moved now ∷ start.cpu.registers.callers))
                   (some-injective f callee (sym is_f ∙ is_callee)) fits_it))
       where
+        same_flag : (one other : Bool) → Checker.same_answer one other ≡ true → one ≡ other
+        same_flag true true _ = refl
+        same_flag false false _ = refl
+        same_flag true false never = absurd (false≢true never)
+        same_flag false true never = absurd (false≢true never)
+
         is_found : (it : Option ℕ)
             → (elim it [ some found ↦ eqb found called_own | none ↦ false ]) ≡ true
             → it ≡ some called_own

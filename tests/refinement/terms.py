@@ -172,8 +172,8 @@ def joined(name, values):
 
 def written_as(term):
     if term.startswith("call "):
-        name, count = re.fullmatch(r'call "(\w+)" (\d+)', term).groups()
-        return f"call (r), {name}, ({', '.join(f'a{i}' for i in range(int(count)))});"
+        name, count, answers = re.fullmatch(r'call "(\w+)" (\d+) (true|false)', term).groups()
+        return f"call {'(r), ' if answers == 'true' else ''}{name}, ({', '.join(f'a{i}' for i in range(int(count)))});"
     name, values = split(term)
     return INSTRUCTIONS[name][0].format(*(value if isinstance(value, Name) else Offset(value) for value in values))
 
@@ -190,9 +190,10 @@ def size_of(kind):
 
 
 def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms, frame=0):
-    """As rattle-ptx writes a function."""
+    """As rattle-ptx writes a function. `result` is None if it has none."""
     given = ", ".join(declared(kind, f"p{i}") for i, kind in enumerate(parameters))
     counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
     registers = "".join(f"    .reg .{kind}<{count}>;\n" for kind, count in counts if count)
     body = "".join(("" if term.startswith("label ") else "    ") + f"{written_as(term)}\n" for term in terms)
-    return f".func ({declared(result, 'retval')}) {name}({given})\n{{\n{f"    .local .align 16 .b8 __frame[{frame}];{chr(10)}" if frame else ""}{registers}{body}}}\n"
+    given_back = f"({declared(result, 'retval')}) " if result else ""
+    return f".func {given_back}{name}({given})\n{{\n{f"    .local .align 16 .b8 __frame[{frame}];{chr(10)}" if frame else ""}{registers}{body}}}\n"

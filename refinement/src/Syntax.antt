@@ -3,7 +3,9 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from RattleLanguage.Syntax use IntTy, i16, i32, i64, i8, u16, u32, u64, u8
+from std.Bool use Bool
 from std.List use List
+from std.Option use Option
 
 -- A register has one bit, 16, 32 or 64, or a float's 64 bits. `pred` is PTX's name for the first kind.
 pub data Width : Type 0 where
@@ -155,7 +157,7 @@ pub data Instruction : Type 0 where
   begin_call end_call : Instruction
   declare_argument : ℕ → Kind → Instruction
   declare_answer : Kind → Instruction
-  call : (name : String) (argument_count : ℕ) → Instruction
+  call : (name : String) (argument_count : ℕ) (answers : Bool) → Instruction  -- `answers` is false for a function with no result
   ret trap : Instruction
   label : ℕ → Instruction  -- a place in the code, which does nothing by itself
   bra : (to : ℕ) → Instruction  -- to a label
@@ -163,7 +165,7 @@ pub data Instruction : Type 0 where
 
 pub record Function : Type 0 where
   pub name : String
-  pub result : Kind
+  pub result : Option Kind  -- none if it gives nothing
   pub parameters : List Kind
   pub frame : ℕ  -- how many bytes its `.local` variable `__frame` has, or 0 if there is none
   pub p_count : ℕ  -- how many `%p` it declares
