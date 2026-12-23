@@ -2096,3 +2096,29 @@ A NaN may have other bits than the CPU's. **It is no proof about the picture yet
 **For a run on a GPU.** `given` and `sliced` in `golden/proved` haven't run on one yet. That makes 101 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E59. The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
+
+`scripts/gpu_test.sh` at commit `a365e31`, on the machine of E16. The project's owner ran it. All 101 tests passed: the 99 of E56, and the two that E57 and E58 added. No other PTX in `golden/` has changed since E56. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T23:35Z
+commit  a365e31
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  given, proved                PASS  0.000 s
+  sliced, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.709 s
+  ray tracer 320x240           PASS  15.572 s
+  ray tracer 64x48, managed    PASS  2.832 s
+
+ALL 101 PASS
+```
+
+- **All 45 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- **The ray tracer has the same PTX as in E56,** and all 88 functions of its pixel kernel have a proof now (E58). So this is a run of proved functions, but it is no test of the proof's assumptions in general: it is one scene at two sizes, on one GPU, and the `.entry` and the launch have no proof.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU

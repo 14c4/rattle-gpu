@@ -25,7 +25,7 @@ At **Level 0** of the trust ladder ([docs/ROADMAP.md](docs/ROADMAP.md)). In shor
   its proved MIR says, for every input, if PTX instructions do what `refinement/src/Machine.antt` says. They have only
   integers up to 64 bits, `u128` with sums, products and shifts, `f64`, structs, loads, constant tables, calls, recursion, `if`s, `switch`es, loops, returns, and structs, enums and arrays in memory of their own. The `.entry` around the pixel kernel has no such proof, and that the stack is large enough is assumed ([refinement/](refinement/README.md)).
 - **It runs on a GPU.** On an RTX 4080 SUPER, the ray tracer, the image filter and all 49 small kernels give the CPU's
-  bytes, and so do 43 of the 45 that are proved. The other two haven't run on one yet. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
+  bytes, and so do the 45 that are proved. A kernel that panics and one that writes shared memory both make their launch fail, as they have to.
 
 [docs/CLAIMS.md](docs/CLAIMS.md) is the authoritative list of what is shown, assumed and open.
 
