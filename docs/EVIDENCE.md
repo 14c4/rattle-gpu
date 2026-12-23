@@ -2041,7 +2041,14 @@ rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.ant
 | `sample` | 1,716 | 166 | 24 | 0 | 582 | 2,705 | 4 |
 | `sliced` | 3,815 | 151 | 12 | 32 | 1,301 | 2,364 | 30 |
 
-Of `radiance` and `sample` 1,500 of the changes to one instruction or register are tried in each function that is broken, picked by chance, and of the functions that they call only those are broken that are in no other proof. Their tables are changed only in `mark` and `word`, which have the same two.
+Of `radiance` and `sample` 1,500 of the changes to one instruction or register are tried in each function that is broken, picked by chance. Of the functions that they call only `index` of a slice is broken with them, in `sample`. Their tables are changed only in `mark` and `word`, which have the same two.
+
+**What isn't broken in full.** 29 of the 86 proved functions of the pixel kernel are in no proof whose regular test changes their instructions one by one, or their MIR:
+
+- Ten that only `radiance` and `sample` lead to: `trig::split`, `f64::sin_cos`, `signed_sine`, `cosine`, `small_sin`, `small_cos`, `rounded`, `on_sphere`, `mirrored`, and `mul` of two `Vec3`s; with `trig::split` only its frame, its stores and its loads are changed, and the other nine have none.
+- Nineteen in older proofs, where only frames, stores and loads are changed: `trig::sine`, `nearest_mark`, `CLOSE`, `bits_of_number`, `reduce_small`, `quarter_turn`, `WHOLE`, `exact::sum`, `sum`, `mul` and `normalized` of a `Double`, `hit_ball`, `hit_block`, `aim`, `ZERO`, `Iter`'s `drop`, and `add`, `sub` and `mul` by a number of a `Vec3`. All of `sine` was broken once (E45).
+
+They are proved like the others, since no proof rests on these tests. The tests show that the checker says no where it should, and for these functions that hasn't been tried in full.
 
 **Two gaps in the test itself.** `tests/refinement/run.py` tried changes to one instruction or register only up to a function's first `ret`. So where a function returns early, what comes after that was never changed in this way, though changes by name were tried there. And it broke nothing in a proof whose main function calls itself. Both are fixed. The first made more changes for thirteen older proofs: `graded`, `kept`, `copied`, `ignored`, `rounds`, `asked`, `folded`, `layered`, `traded`, `reduce`, `chord`, `next` and `sunlight`. **Each new change that alters a result is refused,** so nothing was wrong, but the numbers in E41 to E55 for these are for fewer changes than they seem to be.
 
