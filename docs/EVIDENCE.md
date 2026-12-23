@@ -1994,3 +1994,34 @@ These broken versions take AnTT up to 7 GB, so `tests/refinement/run.py` now che
 **For a run on a GPU.** `joined` in `golden/proved` hasn't run on one yet, nor have the five of E53 and E54. That makes 99 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E56. The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
+
+`scripts/gpu_test.sh` at commit `e4c703d`, on the machine of E16. The project's owner ran it. All 99 tests passed: the 93 of E52, and the six that E53 to E55 added. No other PTX in `golden/` has changed since E52. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T18:43Z
+commit  e4c703d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  folded, proved               PASS  0.000 s
+  joined, proved               PASS  0.000 s
+  layered, proved              PASS  0.000 s
+  loaded, proved               PASS  0.000 s
+  moved, proved                PASS  0.000 s
+  traded, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.576 s
+  ray tracer 320x240           PASS  15.541 s
+  ray tracer 64x48, managed    PASS  2.399 s
+
+ALL 99 PASS
+```
+
+- **All 43 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- `folded`, `layered` and `traded` have recursion of up to eight calls (C30). The stack of 16,384 bytes for each thread was enough for it. That says nothing of deeper ones.
+- The ray tracer has the same PTX as in E52, and took 2.6 s and 15.5 s, where it was 2.3 s and 13.8 s. Each time is one run on a desktop, so this is no measurement of its speed.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
