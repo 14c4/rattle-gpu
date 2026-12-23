@@ -368,11 +368,11 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     abbrev AllStandFor : Trees Sized → Values → Type 0
     AllStandFor = AllStand (Meaning.stands_for Public globals code bytes window)
 
-    abbrev AreTotal : Tree Sized → Type 0
-    AreTotal = Meaning.AreTotal Public globals code bytes window
+    abbrev AreWhole : Tree Sized → Type 0
+    AreWhole = Meaning.AreWhole Public globals code bytes window
 
-    abbrev AllTotal : Trees Sized → Type 0
-    AllTotal = Meaning.AllTotal Public globals code bytes window
+    abbrev AllWhole : Trees Sized → Type 0
+    AllWhole = Meaning.AllWhole Public globals code bytes window
 
     -- ## Sending
 
@@ -443,9 +443,9 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         → leaf_of kind type at own it ≡ some leaves
         → AreHeld leaves cells
         → Meaning.stands_for Public globals code bytes window own it value
-        → Meaning.IsTotal Public globals code bytes window own it
+        → Meaning.IsWhole Public globals code bytes window own it
         → Lies encode here cells type value at
-    leaf_lies kind type at own it value leaves cells same held stands (small, plain) =
+    leaf_lies kind type at own it value leaves cells same held stands (small, exact) =
         let item = unsigned (item_of own) in
         let a = is_scalar (scalar_of type) own in
         let b = has_place kind item (field at) in
@@ -458,7 +458,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             ∙ ap₂ (λ (key : Item) (size : ℕ). some (key, number_of it % 2 ^ size))
                 (unsigned_once (item_of own)) (unsigned_size (item_of own)))
           (Meaning.shown Public globals code bytes window (certainty it) own value (number_of it)
-            (Code.plain_is_exact globals code bytes window it plain) stands)
+            exact stands)
           small
 
     leaf_fits :
@@ -511,7 +511,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → leaves_of types kind type at tree ≡ some leaves
           → AreHeld leaves cells
           → StandsFor tree value
-          → AreTotal tree
+          → AreWhole tree
           → Lies encode here cells type value at × AllFit kind leaves
       lies_so _ _ _ unknown _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
       lies_so _ _ _ (Checker.kept _) _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
@@ -570,7 +570,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → all_leaves_of types kind fields at trees ≡ some leaves
           → AreHeld leaves cells
           → AllStandFor trees values
-          → AllTotal trees
+          → AllWhole trees
           → AllLie encode here cells fields values at × AllFit kind leaves
       all_lie_so kind [] _ no_trees no_values leaves _ same _ _ _ =
           (tt, subst (AllFit kind) (some-injective [] leaves same) tt)
@@ -723,11 +723,11 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (kind : Kind) (type : Concrete) (tree : Tree Sized) (value : Value) (leaves : List Leaf)
         → sent_as types kind type tree ≡ some leaves
         → StandsFor tree value
-        → AreTotal tree
+        → AreWhole tree
         → AllFit kind leaves
           × (all_apart leaves ≡ true)
           × ((cells : Cells) → AreHeld leaves cells → Represents encode here cells kind type value)
-    sent_so (word width) type (single (own, it)) value leaves same stands (small, plain) =
+    sent_so (word width) type (single (own, it)) value leaves same stands (small, exact) =
         let (item, is_item, rest) = bind_found (item_in width) _ same in
         let a = is_scalar (scalar_of type) own in
         let b = eqb_Width (width_for own) width in
@@ -756,8 +756,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                   (size ∙ ap bits (sym same_own))
                   (sent_is_public own (bits (width_for own)) value (number_of it) (
                     Meaning.shown Public globals code bytes window (certainty it) own value
-                      (number_of it) (Code.plain_is_exact globals code bytes window it plain)
-                      stands)))))
+                      (number_of it) exact stands)))))
     sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (Checker.kept _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)

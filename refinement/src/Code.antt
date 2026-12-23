@@ -24,20 +24,21 @@ from RattlePtx.Abi use Cells, bits, bits_in, bytes_in, offset_of, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Certainty, Expression, Known, Left, Places, Put, Register, Step, Tag, adds_zero, begins,
-    but_for_its_nan, calculated, calls, carried, certainty, choice, chosen, clamped,
+    but_for_its_nan, calculated, calls, carried, certainty, checks_first, choice, chosen, clamped,
     compare_expressions, compare_instructions, compare_kinds, compare_outgoing, compare_spots,
     computed, conversion, converted, declares, declares_answer, ends_call, every_bit, exactly,
     floating, framed, fused, generic, generic_local, global, has, head_at, head_of, held, holds,
     is_certain, is_exact, is_for, is_free, is_label, is_narrow, is_plain, is_reached, is_step,
-    is_total, is_within, leads, loaded, makes_zeros, number, past_zeros, place_of_rest, reaches,
-    received, refused, returns, root, same_by, same_register, saturated, selected, sends, settled,
-    splits, stores, target, unknown, unless_nan, writes, writes_memory, writes_tag, writes_two
+    is_stored_at, is_total, is_within, leads, loaded, makes_zeros, number, past_check, past_zeros,
+    place_of_rest, reaches, received, refused, returns, root, same_by, same_register, saturated,
+    selected, sends, settled, splits, stores, target, unknown, unless_nan, writes, writes_memory,
+    writes_tag, writes_two
 from RattlePtx.Floats use
     SameNumber, clamped_fits, integer_of_float, same_fma, same_result, same_root
 from RattlePtx.Integers use widens_16
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    File, FindsRoom, Globals, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Passing, Permits,
+    File, Globals, GoesOn, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Passing, Permits,
     Registers, Unknown, Window, access_of, address_in, apply, apply_f64, cells_in, declared,
     entered, eqb_Width, execute, extended, fetched, find_function, find_label, float_of, fma_bits,
     get, given_back, has_register, is_declared, jumped, kind_of_incoming, kind_of_outgoing,
@@ -46,13 +47,13 @@ from RattlePtx.Machine use
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, add_u128,
     address_of_frame, address_of_global, answer, arithmetic, b16, b32, b64, begin_call, binary,
-    binary_constant, binary_f64, bits_and, bra, bra_if, bra_unless, call, compare_f64, convert,
-    decimal, declare_answer, declare_argument, div, end_call, f64, fma_f64, global_to_generic,
-    integer, integer_to_f64, is_eq, label, ld, ld_param, local_to_generic, logical, mad_lo_u32,
-    mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_lo, nan_f64,
-    number_of, parameter, pred, read_thread, real, register_for, register_of, rem, result_of, ret,
-    saturate_f64, saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32,
-    sqrt_f64, st, st_param, sub, sub_from_u32, width_of
+    binary_constant, binary_f64, bits_and, bra, bra_if, bra_unless, call, check_local, compare_f64,
+    convert, decimal, declare_answer, declare_argument, div, end_call, f64, fma_f64,
+    global_to_generic, integer, integer_to_f64, is_eq, label, ld, ld_param, local_to_generic,
+    logical, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64,
+    mul_lo, nan_f64, number_of, parameter, pred, read_thread, real, register_for, register_of, rem,
+    result_of, ret, saturate_f64, saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64,
+    setp_eq_b32, sqrt_f64, st, st_param, sub, sub_from_u32, width_of
 from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-drop
@@ -593,7 +594,7 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
       → IsSafe file code instruction now.cpu
       → Permits (plain_rights (ptx globals file) setting now) (access_of instruction now.cpu)
       → ((fresh : Unknown)
-          → FindsRoom globals file instruction
+          → GoesOn globals file instruction
               (execute globals file fresh instruction now.cpu).registers
           → Goes (
               after_instruction
@@ -623,9 +624,8 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
             ap (λ it. execute globals file fresh it now.cpu) same ∙ went in
           subst (λ after. Goes (after_instruction (ptx globals file) setting now after)) went_here
             (rest fresh (
-              subst⁻¹
-                (λ (after : Cpu Registers). FindsRoom globals file instruction after.registers)
-                went_here (subst⁻¹ (λ it. FindsRoom globals file it cpu.registers) same room)))
+              subst⁻¹ (λ (after : Cpu Registers). GoesOn globals file instruction after.registers)
+                went_here (subst⁻¹ (λ it. GoesOn globals file it cpu.registers) same room)))
 
   pub executes : (now : State (ptx globals file)) (instruction : Instruction)
       → identity now.cpu.registers.now ≡ (own, frame)
@@ -2576,6 +2576,91 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
     puts_so _ _ fails (_ ∷ _) _ (_ ∷ _) _ _ _ never _ _ _ _ = absurd (fails never)
 
     -- ## An enum's tag
+
+    -- A check whether a pointer leads to the stack, which disturbs no local. If it fails, the model has no step.
+    is_the_check : (instructions : List Instruction) (test address : ℕ) (rest : List Instruction)
+        → checks_first instructions ≡ some (test, address, rest)
+        → instructions ≡ check_local test address ∷ rest
+    is_the_check (check_local own at ∷ after) test address rest same =
+        ap (λ (it : ℕ × ℕ × List Instruction). check_local it.0 it.1 ∷ it.2)
+          (some-injective (own, at, after) (test, address, rest) same)
+    is_the_check [] test address rest never =
+        absurd (none-ne-some {A = ℕ × ℕ × List Instruction} (test, address, rest) never)
+    is_the_check (_ ∷ _) test address rest never =
+        absurd (none-ne-some {A = ℕ × ℕ × List Instruction} (test, address, rest) never)
+
+    pub check_so :
+        (places : Places) (puts : List Put) (rest : List Instruction) (bytes : ℕ → ℕ) (now : Window)
+        (instructions : ℕ)
+        → IsHere now rest
+        → ((later : Window) (count : ℕ)
+            → IsHere later (past_check code places puts rest)
+            → ((local : Local) (width : Width) (n : ℕ)
+                → has (get_or places local unknown) (width, n) ≡ true
+                → get width n later ≡ get width n now)
+            → Goes (at_bytes bytes later count))
+        → Goes (at_bytes bytes now instructions)
+    check_so places puts rest bytes now instructions is_here go_on =
+        by_first (checks_first rest) refl go_on
+      where
+        Then : List Instruction → Type 0
+        Then left =
+            (later : Window) (count : ℕ)
+            → IsHere later left
+            → ((local : Local) (width : Width) (n : ℕ)
+                → has (get_or places local unknown) (width, n) ≡ true
+                → get width n later ≡ get width n now)
+            → Goes (at_bytes bytes later count)
+
+        by_first : (found : Option (ℕ × ℕ × List Instruction))
+            → checks_first rest ≡ found
+            → Then (elim found [
+              | some (test, address, after) ↦
+                  cond
+                    (is_declared code (check_local test address)
+                      && (is_stored_at puts address && is_free places (length places) (pred, test)))
+                    after rest
+              | none ↦ rest
+            ])
+            → Goes (at_bytes bytes now instructions)
+        by_first none _ then = then now instructions is_here λ _ _ _ _. refl
+        by_first (some (test, address, after)) is_first then =
+            by_test tests
+              (λ yes_it.
+                let (is_known, more) = both (is_declared code first) _ yes_it in
+                let (_, free) = both (is_stored_at puts address) _ more in
+                let here = after_put now pred test 1 first after is_here_first in
+                executes (at_bytes bytes now instructions) first is_here.same_own
+                  (drops code.body now.pc first after is_here_first.is_next).0 is_known tt tt
+                  λ _.
+                    subst Then (rw yes_it refl) then (put pred test 1 (moved now))
+                      (suc instructions) here.0
+                      λ local own m is_its.
+                        by_equality local (length places)
+                          (λ alike. absurd (false≢true (
+                              sym (
+                                ap (λ it. has it (own, m))
+                                  (get_or-eq_default places unknown (grind only alike)))
+                              ∙ is_its)))
+                          λ differs.
+                            get_put own pred m test 1 (moved now)
+                            ∙ rw
+                                (free_is_apart places (length places) local (pred, test) (own, m)
+                                  free differs is_its)
+                                (get_at own m (suc now.pc) now.passing now))
+              λ no_it. subst Then (rw no_it refl) then now instructions is_here λ _ _ _ _. refl
+          where
+            first : Instruction
+            first = check_local test address
+
+            tests : Bool
+            tests =
+                is_declared code first
+                && (is_stored_at puts address && is_free places (length places) (pred, test))
+
+            is_here_first : IsHere now (first ∷ after)
+            is_here_first =
+                subst (IsHere now) (is_the_check rest test address after is_first) is_here
 
     pub tag_so :
         {A : Type 0} (bad wanted : A) (fails : ¬ (bad ≡ wanted)) (places : Places) (frame : ℕ)

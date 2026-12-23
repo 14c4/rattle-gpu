@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables, wide, branches and frames, and the ray tracer's pixel kernel in a program of
+Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables, wide, branches, frames, loops, enums and arrays, and the ray tracer's pixel kernel in a program of
 its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
@@ -69,6 +69,7 @@ SMALL = {
               "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked")},
+    "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -89,7 +90,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "turns_of": "core::num::elementary::quarter_turns::turns_of",
           "reduce": "core::num::elementary::quarter_turns::reduce",
           "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine",
-          "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit"}
+          "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit",
+          "next": "core::slice::iter::impl-Iterator-for-Iter-a-T::next", "dice_shifted": "plain_gpu::dice::shifted"}
 
 
 def dump_program(kernels):

@@ -37,14 +37,14 @@ from RattlePtx.Syntax use
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
     address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
     binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if, bra_unless, call,
-    compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64,
-    f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge,
-    is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64,
-    mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64,
-    mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, read_thread, real,
-    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
-    selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64,
-    sub_from_u32, trap, whole, width_of, word
+    check_local, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
+    end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
+    local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
+    pred, read_thread, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64,
+    saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64,
+    st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -117,6 +117,7 @@ pub record Globals : Type 0 where
   pub generic : (address : ℕ) → ℕ  -- the generic one for it
   pub generic_local : (address : ℕ) → ℕ  -- the generic one for an address in the `.local` space
   pub stack : Range  -- the thread's stack, in generic addresses
+  pub is_local : (address : ℕ) → Bool  -- what `isspacep.local` says of a generic address. Nothing is assumed of it
 
 -- The generic address of a variable, which `mov.u64` and then `cvta.global.u64` give.
 abbrev pub generic_address : Globals → (name : String) → ℕ
@@ -470,6 +471,8 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   effect (label _) cpu = cpu
   -- bra
   effect (bra n) cpu = jumped (target_in file cpu.registers.now.own n) cpu
+  -- isspacep.local and a guarded trap. `GoesOn` says what happens if the address isn't local
+  effect (check_local test _) cpu = into pred test 1 cpu
   -- bra, with a guard: it jumps if the predicate holds, or the other way around
   effect (bra_if test n) cpu =
       cond (eqb (get pred test cpu.registers.now) 1)
@@ -601,6 +604,7 @@ is_declared f (selp_b64 to one other test) =
 is_declared f (st_param item from _ _) =
     is_number (register_for item) && has_register f (register_for item) from
 is_declared f (bra_if test _) = has_register f pred test
+is_declared f (check_local test address) = has_register f pred test && has_register f b64 address
 is_declared f (bra_unless test _) = has_register f pred test
 is_declared _ _ = true
 
@@ -705,12 +709,14 @@ HasRoom globals f now callers =
         → in_range (frame_in globals now) address ≡ true
         → in_frames globals callers address ≡ false)
 
--- **An assumption:** a call finds room. The model has no step for one that doesn't, so nothing is said of what happens then.
-abbrev pub FindsRoom : Globals → File → Instruction → (after : Registers) → Type 0
-FindsRoom globals file (call _ _ _) after =
+-- **Two assumptions:** a call finds room, and an address that the code checks is on the stack. The model has no step where one of them doesn't
+-- hold, so nothing is said of what happens then.
+abbrev pub GoesOn : Globals → File → Instruction → (after : Registers) → Type 0
+GoesOn globals file (call _ _ _) after =
     (f : Function) × (get_elem? file after.now.own ≡ some f)
     × HasRoom globals f after.now after.callers
-FindsRoom _ _ _ _ = Unit
+GoesOn globals _ (check_local _ address) after = globals.is_local (get b64 address after.now) ≡ true
+GoesOn _ _ _ _ = Unit
 
 -- ## What a function gives back
 
@@ -751,7 +757,7 @@ ptx globals file = record {
   Step = λ _ _ before after.
       (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
       × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after)
-      × FindsRoom globals file instruction after.registers;
+      × GoesOn globals file instruction after.registers;
   Tables = Unit;
   cache = λ _ _. no_cache;
   Passes = λ setting _ encoding is_private. elim [

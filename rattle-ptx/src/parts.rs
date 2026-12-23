@@ -242,7 +242,7 @@ impl<'p> Compiler<'p> {
             Kind::Mem => match self.parts(slot) {
                 Some(parts) => self.place_in(&parts, 0, slot.ty),
                 None => match (self.types.view(slot.ty), slot.frame) {
-                    (View::Instance(_), Some(offset)) => Place::Kept(offset),
+                    (View::Instance(_) | View::Array(_, _), Some(offset)) => Place::Kept(offset),
                     _ => Place::Unknown,
                 },
             },

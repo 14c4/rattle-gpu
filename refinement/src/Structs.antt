@@ -10,14 +10,14 @@ from RattleLanguage.Layout use
 from RattleLanguage.Layout.Rules use arrangement_of
 from RattleLanguage.Layout.Scalars use if_outside, niche, restricted
 from RattleLanguage.Layout.Shapes use
-    Field, Shape, aggregate_layout, decode_fields, encode_fields, read_variant, tag_of_variant,
-    tags_differ, with_tag
-from RattleLanguage.Options use bind, is_some, pair_up, traverse
+    Field, Shape, aggregate_layout, array_shape, decode_fields, elements, encode_fields,
+    read_variant, tag_of_variant, tags_differ, with_tag
+from RattleLanguage.Options use bind, is_some, pair_up, repeat, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use TypeDefinition, TypeId
 from RattleLanguage.Target use max_type_size, x86_64
 from RattleLanguage.Types use
-    Concrete, Declarations, GenericArgs, instance_of, same_type, variants_of
+    Concrete, Declarations, GenericArgs, array_of, instance_of, same_type, scalar, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use Value, Values, aggregate, from_values, next_value
 from RattlePtx.Abi use fields_of, only_variant
@@ -155,8 +155,8 @@ mod _ (types : TypeId → Option TypeDefinition) where
         λ other. absurd (none-ne-some new (rw other at same))
 
   -- A struct's layout is made of the layouts of its fields, and this is all that has to do with how. The checker looks at the same shape.
-  pub record IsStruct (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
-      (fields : List (ℕ × Concrete)) : Type 0 where
+  pub record IsStruct (type : Concrete) (limit : ℕ) (layout : Layout) (fields : List (ℕ × Concrete))
+      : Type 0 where
     pub offsets : List ℕ
     pub types_in : List Concrete
     pub layouts : List Layout
@@ -168,22 +168,22 @@ mod _ (types : TypeId → Option TypeDefinition) where
           types_in
     pub decodes : (part : Bytes) (value : Value)
         → layout.decode part ≡ some value
-        → (values : Values) × (value ≡ aggregate (instance_of id arguments) 0 values)
+        → (values : Values) × (value ≡ aggregate type 0 values)
           × (decode_fields (pair_up field_at offsets layouts) part ≡ some values)
     pub encodes :
-        Checker.writes_no_tag types (instance_of id arguments) ≡ true
+        Checker.writes_no_tag types type ≡ true
         → (nans : ℕ) (own : Concrete) (values : Values) (new : Bytes)
         → layout.encode nans (aggregate own 0 values) ≡ some new
         → encode_fields nans (pair_up field_at offsets layouts) values ≡ some new
 
-  pub is_struct :
+  instance_is_struct :
       (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
       (fields : List (ℕ × Concrete))
       → limit ≤ depth
       → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
       → fields_of alone (instance_of id arguments) ≡ some fields
-      → IsStruct id arguments limit layout fields
-  is_struct id arguments limit layout fields less is_layout are_fields =
+      → IsStruct (instance_of id arguments) limit layout fields
+  instance_is_struct id arguments limit layout fields less is_layout are_fields =
       let type = instance_of id arguments in
       let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
       let (definition, is_definition, one) = bind_found (types id) _ is_layout in
@@ -318,10 +318,10 @@ mod _ (types : TypeId → Option TypeDefinition) where
       by_index (suc n) is_first is_found _ later = later n is_first is_found
 
   -- One variant of an enum, as `IsStruct` has a struct's only one. `shape` says which numbers are its tags.
-  pub record IsVariant (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
-      (variant : ℕ) (fields : List (ℕ × Concrete)) : Type 0 where
+  pub record IsVariant (type : Concrete) (limit : ℕ) (layout : Layout) (variant : ℕ)
+      (fields : List (ℕ × Concrete)) : Type 0 where
     pub shape : Shape
-    pub is_shape : shape_of alone (instance_of id arguments) ≡ some shape
+    pub is_shape : shape_of alone type ≡ some shape
     pub same_size : layout.size ≡ shape.size
     pub offsets : List ℕ
     pub types_in : List Concrete
@@ -335,19 +335,19 @@ mod _ (types : TypeId → Option TypeDefinition) where
     pub is_variant : get_elem? shape.variants variant ≡ some (pair_up field_at offsets layouts)
     pub decodes : (part : Bytes) (value : Value)
         → layout.decode part ≡ some value
-        → (aggregate_layout x86_64 (instance_of id arguments) shape).decode part ≡ some value
+        → (aggregate_layout x86_64 type shape).decode part ≡ some value
     pub encodes : (nans : ℕ) (value : Value) (new : Bytes)
         → layout.encode nans value ≡ some new
-        → (aggregate_layout x86_64 (instance_of id arguments) shape).encode nans value ≡ some new
+        → (aggregate_layout x86_64 type shape).encode nans value ≡ some new
 
-  pub is_variant :
+  instance_is_variant :
       (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout) (variant : ℕ)
       (fields : List (ℕ × Concrete))
       → limit ≤ depth
       → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
       → Checker.variant_fields types (instance_of id arguments) variant ≡ some fields
-      → IsVariant id arguments limit layout variant fields
-  is_variant id arguments limit layout variant fields less is_layout are_fields =
+      → IsVariant (instance_of id arguments) limit layout variant fields
+  instance_is_variant id arguments limit layout variant fields less is_layout are_fields =
       let type = instance_of id arguments in
       let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
       let (definition, is_definition, one) = bind_found (types id) _ is_layout in
@@ -432,19 +432,19 @@ mod _ (types : TypeId → Option TypeDefinition) where
       sizes (some _) _ = refl
 
   -- What is so for an enum, whichever variant it is.
-  pub record IsEnum (id : TypeId) (arguments : GenericArgs) (layout : Layout) : Type 0 where
+  pub record IsEnum (type : Concrete) (layout : Layout) : Type 0 where
     pub shape : Shape
-    pub is_shape : shape_of alone (instance_of id arguments) ≡ some shape
+    pub is_shape : shape_of alone type ≡ some shape
     pub same_size : layout.size ≡ shape.size
     pub decodes : (part : Bytes) (value : Value)
         → layout.decode part ≡ some value
-        → (aggregate_layout x86_64 (instance_of id arguments) shape).decode part ≡ some value
+        → (aggregate_layout x86_64 type shape).decode part ≡ some value
 
-  pub is_enum : (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+  instance_is_enum : (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
       → limit ≤ depth
       → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
-      → IsEnum id arguments layout
-  is_enum id arguments limit layout less is_layout =
+      → IsEnum (instance_of id arguments) layout
+  instance_is_enum id arguments limit layout less is_layout =
       let type = instance_of id arguments in
       let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
       let (definition, is_definition, one) = bind_found (types id) _ is_layout in
@@ -487,6 +487,196 @@ mod _ (types : TypeId → Option TypeDefinition) where
           → (restricted x86_64 valid plain).size ≡ plain.size
       sizes none _ = refl
       sizes (some _) _ = refl
+
+  -- ## Arrays
+
+  -- An array is laid out as a struct is whose fields all have one type.
+  abbrev steps : (size start count : ℕ) → List ℕ
+  steps _ _ zero = []
+  steps size start (suc count) = start ∷ steps size (start + size) count
+
+  are_elements : (own : Layout) (start count : ℕ)
+      → elements own start count ≡ pair_up field_at (steps own.size start count) (repeat count own)
+  are_elements _ _ zero = refl
+  are_elements own start (suc count) =
+      ap (λ rest. field_at start own ∷ rest) (are_elements own (start + own.size) count)
+
+  all_the_same : {A B : Type 0} (f : A → Option B) (own : A) (found : B) (count : ℕ)
+      → f own ≡ some found
+      → traverse f (repeat count own) ≡ some (repeat count found)
+  all_the_same _ _ _ zero _ = refl
+  all_the_same f own found (suc count) same = rw (same, all_the_same f own found count same) refl
+
+  record IsArray (element : Concrete) (count limit : ℕ) (layout : Layout) : Type 0 where
+    own : Layout
+    is_own : layout_within alone limit element ≡ some own
+    is_aggregate : aggregate_layout x86_64 (array_of element count) (array_shape own count) ≡ layout
+    is_shape : shape_of alone (array_of element count) ≡ some (array_shape own count)
+    are_places :
+        (array_shape own count).variants
+        ≡ [ pair_up field_at (steps own.size 0 count) (repeat count own) ]
+
+  is_array : (element : Concrete) (count limit : ℕ) (layout : Layout)
+      → limit ≤ depth
+      → layout_within alone (suc limit) (array_of element count) ≡ some layout
+      → IsArray element count limit layout
+  is_array element count limit layout less is_layout =
+      let type = array_of element count in
+      let layouts_at : Concrete → Option Layout = λ it. layout_within alone limit it in
+      let (shape, small_shape, is_aggregate) =
+        bind_found (bind (shape_by alone layouts_at type) (if_small alone)) _ is_layout in
+      let (whole, is_whole, is_small) =
+        bind_found (shape_by alone layouts_at type) (if_small alone) small_shape in
+      let same_shape : whole ≡ shape =
+        (only_if_found (leb whole.size (max_type_size x86_64)) whole is_small).1 in
+      let (own, is_own, is_it) =
+        bind_found (layouts_at element) (λ it. some (array_shape it count)) is_whole in
+      let from_own : array_shape own count ≡ shape = some-injective _ whole is_it ∙ same_shape in
+      record {
+        own = own;
+        is_own = is_own;
+        is_aggregate =
+            ap (aggregate_layout x86_64 type) from_own ∙ some-injective _ layout is_aggregate;
+        is_shape =
+            shapes_within types alone (λ _ _ same. same) omega limit less type
+              (array_shape own count) (is_whole ∙ ap some (sym (some-injective _ whole is_it)));
+        are_places = ap (λ it. [ it ]) (are_elements own 0 count);
+      }
+
+  array_is_struct :
+      (element : Concrete) (count limit : ℕ) (layout : Layout) (fields : List (ℕ × Concrete))
+      → limit ≤ depth
+      → layout_within alone (suc limit) (array_of element count) ≡ some layout
+      → fields_of alone (array_of element count) ≡ some fields
+      → IsStruct (array_of element count) limit layout fields
+  array_is_struct element count limit layout fields less is_layout are_fields =
+      let type = array_of element count in
+      let it = is_array element count limit layout less is_layout in
+      let shape = array_shape it.own count in
+      let offsets = steps it.own.size 0 count in
+      let layouts = repeat count it.own in
+      let places = pair_up field_at offsets layouts in
+      record {
+        offsets = offsets;
+        types_in = repeat count element;
+        layouts = layouts;
+        have_layouts =
+            all_the_same (λ own. layout_within alone limit own) element it.own count it.is_own;
+        are_fields = some-injective fields _ (
+            sym are_fields
+            ∙ rw it.is_shape (
+                ap
+                  (λ all_places. some (
+                    pair_up (λ (at : Field) own. (at.offset, own)) all_places
+                      (repeat count element)))
+                  (are_elements it.own 0 count)));
+        decodes = λ part value same.
+            struct_values type shape places part value it.are_places
+              (subst⁻¹ (λ (own : Layout). own.decode part ≡ some value) it.is_aggregate same);
+        encodes = λ _ nans own values new is_new.
+            struct_bytes type shape places nans own values new
+              (ap (λ variants. get_elem? variants 0) it.are_places) refl
+              (subst⁻¹ (λ (at : Layout). at.encode nans (aggregate own 0 values) ≡ some new)
+                it.is_aggregate is_new);
+      }
+
+  array_is_variant :
+      (element : Concrete) (count limit : ℕ) (layout : Layout) (variant : ℕ)
+      (fields : List (ℕ × Concrete))
+      → limit ≤ depth
+      → layout_within alone (suc limit) (array_of element count) ≡ some layout
+      → Checker.variant_fields types (array_of element count) variant ≡ some fields
+      → IsVariant (array_of element count) limit layout variant fields
+  array_is_variant element count limit layout variant fields less is_layout are_fields =
+      let type = array_of element count in
+      let it = is_array element count limit layout less is_layout in
+      let shape = array_shape it.own count in
+      let offsets = steps it.own.size 0 count in
+      let layouts = repeat count it.own in
+      let (places, are_places, one) =
+        bind_found (bind (shape_of alone type) λ found. get_elem? found.variants variant) _
+          are_fields in
+      let (types_in, are_types, two) =
+        bind_found (bind (variants_of alone type) λ found. get_elem? found variant) _ one in
+      let own_places : get_elem? [ pair_up field_at offsets layouts ] variant ≡ some places =
+        ap (λ all_places. get_elem? all_places variant) (sym it.are_places)
+        ∙ rw it.is_shape at are_places in
+      let (is_0, places_are) =
+        only_first (pair_up field_at offsets layouts) variant places own_places in
+      let (_, types_are) = only_first (repeat count element) variant types_in are_types in
+      record {
+        shape = shape;
+        is_shape = it.is_shape;
+        same_size = sym (ap (λ (own : Layout). own.size) it.is_aggregate);
+        offsets = offsets;
+        types_in = types_in;
+        layouts = layouts;
+        have_layouts =
+            subst
+              (λ all_types.
+                traverse (λ own. layout_within alone limit own) all_types ≡ some layouts)
+              types_are
+              (all_the_same (λ own. layout_within alone limit own) element it.own count it.is_own);
+        are_fields =
+            some-injective _ _ (sym two)
+            ∙ ap (λ all_places. pair_up (λ (at : Field) own. (at.offset, own)) all_places types_in)
+                (sym places_are);
+        is_variant =
+            ap (λ all_places. get_elem? all_places variant) it.are_places
+            ∙ ap (get_elem? [ pair_up field_at offsets layouts ]) is_0;
+        decodes = λ part value same.
+            subst⁻¹ (λ (own : Layout). own.decode part ≡ some value) it.is_aggregate same;
+        encodes = λ nans value new is_new.
+            subst⁻¹ (λ (own : Layout). own.encode nans value ≡ some new) it.is_aggregate is_new;
+      }
+
+  -- ## Structs, enums and arrays
+
+  pub is_struct : (type : Concrete) (limit : ℕ) (layout : Layout) (fields : List (ℕ × Concrete))
+      → Checker.has_fields types type ≡ true
+      → limit ≤ depth
+      → layout_within alone (suc limit) type ≡ some layout
+      → fields_of alone type ≡ some fields
+      → IsStruct type limit layout fields
+  is_struct (instance_of id arguments) limit layout fields _ less is_layout are_fields =
+      instance_is_struct id arguments limit layout fields less is_layout are_fields
+  is_struct (array_of element count) limit layout fields _ less is_layout are_fields =
+      array_is_struct element count limit layout fields less is_layout are_fields
+  is_struct (scalar _) _ _ _ never _ _ _ = absurd (false≢true never)
+  is_struct _ _ _ _ never _ _ _ = absurd (false≢true never)
+
+  pub is_variant :
+      (type : Concrete) (limit : ℕ) (layout : Layout) (variant : ℕ) (fields : List (ℕ × Concrete))
+      → Checker.has_fields types type ≡ true
+      → limit ≤ depth
+      → layout_within alone (suc limit) type ≡ some layout
+      → Checker.variant_fields types type variant ≡ some fields
+      → IsVariant type limit layout variant fields
+  is_variant (instance_of id arguments) limit layout variant fields _ less is_layout are_fields =
+      instance_is_variant id arguments limit layout variant fields less is_layout are_fields
+  is_variant (array_of element count) limit layout variant fields _ less is_layout are_fields =
+      array_is_variant element count limit layout variant fields less is_layout are_fields
+  is_variant (scalar _) _ _ _ _ never _ _ _ = absurd (false≢true never)
+  is_variant _ _ _ _ _ never _ _ _ = absurd (false≢true never)
+
+  pub is_enum : (type : Concrete) (limit : ℕ) (layout : Layout)
+      → Checker.has_fields types type ≡ true
+      → limit ≤ depth
+      → layout_within alone (suc limit) type ≡ some layout
+      → IsEnum type layout
+  is_enum (instance_of id arguments) limit layout _ less is_layout =
+      instance_is_enum id arguments limit layout less is_layout
+  is_enum (array_of element count) limit layout _ less is_layout =
+      let it = is_array element count limit layout less is_layout in
+      record {
+        shape = array_shape it.own count;
+        is_shape = it.is_shape;
+        same_size = sym (ap (λ (own : Layout). own.size) it.is_aggregate);
+        decodes = λ part value same.
+            subst⁻¹ (λ (own : Layout). own.decode part ≡ some value) it.is_aggregate same;
+      }
+  is_enum (scalar _) _ _ never _ _ = absurd (false≢true never)
+  is_enum _ _ _ never _ _ = absurd (false≢true never)
 
   -- A field of a value that was read, by its number: it was read from its own place, by its type's layout.
   pub field_there :

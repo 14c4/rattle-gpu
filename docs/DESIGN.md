@@ -309,6 +309,8 @@ behind it:
 - **An enum crosses a call as bytes, a struct as numbers.** That is what rattle-ptx does, so `Abi.antt` says it. Which of the two a type does depends on its layout alone, and the checker works it out by upstream's definitions.
 - **A copy loads and stores by turns.** The rule for stores wants every number ready beforehand, and an enum can have more than there are registers for. So copies have a rule of their own: one load, one store, and nothing in between that a local has. The proof shows that a store never changes what is still to be loaded.
 - **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
+- **An array is a struct with many fields of one type.** Upstream lays it out so, and so do the checker and its proof. A function with an array of 16 numbers gets 16 loads and 16 stores for each copy, and the checker looks at each.
+- **A failed check for the stack ends the theorem.** The code traps there, and MIR goes on, so no proof can have both. The other way would be to prove that each such pointer leads to the stack, which MIR's memory doesn't say. The checker takes the check only right before the store that it guards, so no other `trap` can hide behind this.
 - **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
   complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 

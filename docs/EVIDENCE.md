@@ -1833,3 +1833,34 @@ In the pixel kernel, `chord` (608 changed instructions and 1,793 bytes of MIR re
 **For a run on a GPU.** `asked`, `enclosed` and `picked` in `golden/proved` haven't run on one yet, nor have the five of E48 and E49. That makes 91 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E51. `dice::shifted`: whole arrays, and the check for the stack (M8, step 3b, the third part)
+
+**82 of the pixel kernel's 88 functions have a proof now, from 80, and thirty-seven small kernels, from thirty-five.** New are `dice::shifted`, which shifts the dice of one throw by a pixel's noise, `Iter::next`, and the two of `kernels/arrays`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. `golden/pixel.ptx`, `Statement.antt` and `Abi.antt` are as they were.
+
+**Arrays.** rattle-ptx keeps a local that is an array in the function's frame, as it does an enum. Four things are new, each one step in MIR and several in the code: an array with one value in every element, a load of a whole one, a store of one, and one as a function's result.
+
+- Upstream lays out an array as it does a struct whose fields all have one type. So the lemmas about structs and enums now hold for all three (`is_struct`, `is_variant` and `is_enum` in `src/Structs.antt`), and most of the proof didn't change.
+- The code computes each number and stores it before it goes on to the next. `turns_so` in `src/Copies.antt` shows that this leaves the same bytes as storing all at once, if what is still to be read is elsewhere. A load from MIR's memory is, since MIR has nothing where the locals are kept.
+- An array crosses a call as a struct does, each element where it is in memory. `Abi.antt` said so already.
+- An element of a slice is found as one of an array is (`at_further` in `src/Meaning.antt`). MIR's number of steps has no bound there, and the address is taken modulo 2⁶⁴ on both sides.
+
+**The check for the stack.** Before a store through a pointer that may lead anywhere, the code has `isspacep.local` and `@!%p trap`. MIR has no such step, and would store. So the two aren't the same where the check fails. As decided, the model has no step there, and **the theorem says nothing of what happens after a check that fails**. It is one line in `GoesOn` (`src/Machine.antt`), next to the one about a call that finds no room. The model doesn't say which addresses pass. The checker takes the two lines only right before a store, and only for the address that is stored to.
+
+For `dice::shifted` and the two kernels every such store is to the frame of a call that is under way, so on a GPU none of them can trap there. But that is an argument, not a proof.
+
+**The model against the simulator.** They agree on 400 random programs, which now have such checks too: @checks@. All 116 broken models are found out, three of them new: a check that goes on where it fails, one that looks at another register, and one that leaves 0 in its predicate.
+
+**Broken on purpose,** with a check of another register, one that is there twice, that comes after its store or at the function's start, and one with a second trap:
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with a check by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|
+@table@
+
+Of `dice_shifted` only its own function is broken, and not the ones that it calls.
+
+**Left out:** an array in the frame that a function gets as a parameter or as a call's answer, which `sample` needs; one that becomes a slice; one of anything but scalars; and the store of a constant.
+
+**For a run on a GPU.** `filled` and `drawn` in `golden/proved` haven't run on one yet, nor have the eight of E48 to E50. That makes 93 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

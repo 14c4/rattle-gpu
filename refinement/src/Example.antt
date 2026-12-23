@@ -32,7 +32,7 @@ from RattlePtx.Abi use Cells, Represents, a_pointer, an_integer, nothing, stored
 from RattlePtx.Accepted use all_implement
 from RattlePtx.Checker use Places, find_part, single
 from RattlePtx.Machine use
-    FindsRoom, Globals, Registers, Unknown, Window, bottom, execute, generic_address, given_back,
+    Globals, GoesOn, Registers, Unknown, Window, bottom, execute, generic_address, given_back,
     passes_nothing, ptx
 from RattlePtx.Sound use part_found
 from RattlePtx.Statement use Contains, Part, Table, callee_of, file_of
@@ -199,6 +199,7 @@ globals = record {
   address = λ _. 4096;
   generic = λ address. address + 12288;
   generic_local = λ address. address + 65536;
+  is_local = λ _. false;
   stack = range 65536 4096;
 }
 
@@ -490,10 +491,7 @@ after (suc count) cpu =
 
 -- The 13th instruction is the call. The frame of `line` starts where that of `outer` ends.
 finds_room :
-    FindsRoom globals
-      (file_of parts)
-      (Instruction.call "line" 2 true)
-      (after 13 start.cpu).registers
+    GoesOn globals (file_of parts) (Instruction.call "line" 2 true) (after 13 start.cpu).registers
 finds_room = (code, refl, (omega, omega, refl, refl, λ address inside. grind only inside))
 
 is_above :

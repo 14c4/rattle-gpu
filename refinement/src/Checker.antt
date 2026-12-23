@@ -40,8 +40,8 @@ from RattlePtx.Syntax use
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
     address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
     binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if, bra_unless, call,
-    compare, compare_f64, convert, decimal, declare_answer, declare_argument, div, div_f64,
-    end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
+    check_local, compare, compare_f64, convert, decimal, declare_answer, declare_argument, div,
+    div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
     integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
     local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
     mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
@@ -478,6 +478,13 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     read_all [] = no_trees
     read_all (first ∷ rest) = next_tree (read first) (read_all rest)
 
+    -- The numbers of an array with one value in every element.
+    abbrev pub repeated_in : Ty → Operand → Option (Trees Sized)
+    repeated_in type source = elim (concrete context type) [
+      | some (array_of _ count) ↦ some (read_all (RattleLanguage.Options.repeat count source))
+      | _ ↦ none
+    ]
+
     -- An address and an offset, so many times a size further. rattle-ptx adds a constant to the offset.
     abbrev pub indexed :
         (index : Expression) (size : ℕ) (address : Expression) (offset : ℕ) → Expression × ℕ
@@ -503,6 +510,12 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       (size, own) ← elements_of type
       let at = indexed index size address offset
       some (at.0, at.1, own)
+    locate (Syntax.further place source) = do
+      (address, offset, type) ← locate place
+      index ← read_scalar (an_integer u64) source
+      layout ← layout_of (declaring types) type
+      let at = indexed index layout.size address offset
+      some (at.0, at.1, type)
     locate _ = none
 
     abbrev pub load_of : Place → Option Goal
@@ -1022,14 +1035,18 @@ mod _ (types : TypeId → Option TypeDefinition) where
     own ← bind (variants_of (declaring types) type) λ all_types. get_elem? all_types variant
     some (pair_up (λ (it : Field) other. (it.offset, other)) places own)
 
+  -- Whether it is a struct, an enum or an array. The proof knows how these lie in memory.
+  abbrev pub has_fields : Concrete → Bool
+  has_fields (instance_of _ _) = true
+  has_fields (array_of _ _) = true
+  has_fields _ = false
+
   -- Whether a struct in memory has nothing but its fields. MIR stores a number for the variant of some enums too.
   abbrev pub writes_no_tag : Concrete → Bool
-  writes_no_tag (instance_of id arguments) =
-      elim (shape_of (declaring types) (instance_of id arguments)) [
-        | some shape ↦ not (is_some (tag_of_variant shape 0))
-        | none ↦ false
-      ]
-  writes_no_tag _ = false
+  writes_no_tag type = has_fields type && elim (shape_of (declaring types) type) [
+    | some shape ↦ not (is_some (tag_of_variant shape 0))
+    | none ↦ false
+  ]
 
   -- And the structs in it, too. A `u128` isn't stored yet.
   abbrev mutual
@@ -1048,11 +1065,6 @@ mod _ (types : TypeId → Option TypeDefinition) where
         has_no_tags type first && have_no_tags fields rest
     have_no_tags _ _ = false
 
-  -- Whether it is a struct, or an enum, and not an array. The proof knows how these lie in memory.
-  abbrev pub is_instance : Concrete → Bool
-  is_instance (instance_of _ _) = true
-  is_instance _ = false
-
   -- A load of a whole struct, into the registers of a local: each number from its place. A part with no register, as one with no size, isn't loaded.
   abbrev mutual
     pub loaded_in :
@@ -1064,7 +1076,7 @@ mod _ (types : TypeId → Option TypeDefinition) where
           (single (own, loaded (item_of own) address (from + at)))
     loaded_in _ _ _ _ _ (halves _ _) = none
     loaded_in address kind type from at (struct variant homes) =
-        bind (only_if (is_instance type && eqb variant 0) tt) λ _.
+        bind (only_if (has_fields type && eqb variant 0) tt) λ _.
           bind (fields_of (declaring types) type) λ fields.
             bind (all_loaded_in address kind fields from at homes)
               λ trees. some (struct variant trees)
@@ -1079,6 +1091,23 @@ mod _ (types : TypeId → Option TypeDefinition) where
         bind (loaded_in address kind type from (at + more) first) λ here.
           bind (all_loaded_in address kind fields from at rest) λ there. some (next_tree here there)
     all_loaded_in _ _ _ _ _ _ = none
+
+  -- A home for each number of an array, for a load of all of them. Which registers these name doesn't matter.
+  abbrev pub as_many : ℕ → Tree Home → Trees Home
+  as_many zero _ = no_trees
+  as_many (suc count) home = next_tree home (as_many count home)
+
+  abbrev pub homes_for : Concrete → Tree Home
+  homes_for (array_of element count) = elim (scalar_of element) [
+    | some own ↦ struct 0 (as_many count (single (own, 0)))
+    | none ↦ unknown
+  ]
+  homes_for _ = unknown
+
+  -- The numbers without what holds them together.
+  abbrev pub trees_in : Tree Sized → Option (Trees Sized)
+  trees_in (struct _ trees) = some trees
+  trees_in _ = none
 
   abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
   sent_as (word width) type (single (own, it)) = do
@@ -1379,6 +1408,25 @@ writes_memory bad code ((item, address, offset, it) ∷ puts) next (st own from 
       (writes_memory bad code puts next rest) bad
 writes_memory bad _ _ _ _ = bad
 
+-- Before a store through a pointer that may lead anywhere, the code asks whether it leads to the stack, and traps if not.
+abbrev pub checks_first : List Instruction → Option (ℕ × ℕ × List Instruction)
+checks_first (check_local test address ∷ rest) = some (test, address, rest)
+checks_first _ = none
+
+abbrev pub is_stored_at : List Put → (address : ℕ) → Bool
+is_stored_at ((_, held b64 n, _, _) ∷ _) address = eqb address n
+is_stored_at _ _ = false
+
+abbrev pub past_check : Function → Places → List Put → List Instruction → List Instruction
+past_check code places puts instructions = elim (checks_first instructions) [
+  | some (test, address, rest) ↦
+      cond
+        (is_declared code (check_local test address)
+          && (is_stored_at puts address && is_free places (length places) (pred, test)))
+        rest instructions
+  | none ↦ instructions
+]
+
 -- The code copies numbers one by one: each into a register that no local has, and from there into memory.
 abbrev pub next_stored : List Instruction → Option Register
 next_stored [] = none
@@ -1411,6 +1459,18 @@ pieces_over source item (suc count) address offset at =
 abbrev pub is_held_by : Places → Expression → Bool
 is_held_by places (held width n) = any (λ place. has place (width, n)) places
 is_held_by _ _ = false
+
+-- Whether this is the same number while the code writes to the frame: a constant, a local's register, or what is in memory
+-- at an address that a local has.
+abbrev pub is_steady : Places → Expression → Bool
+is_steady _ (number _) = true
+is_steady places (held width n) = is_held_by places (held width n)
+is_steady places (loaded _ address _) = is_held_by places address
+is_steady _ _ = false
+
+abbrev pub all_steady : Places → List Leaf → Bool
+all_steady _ [] = true
+all_steady places ((_, _, it) ∷ rest) = is_steady places it && all_steady places rest
 
 -- The number for an enum's variant, which goes to its place in the frame after the fields: what, the number, and how far from the frame's address.
 abbrev pub Tag : Type 0
@@ -1467,11 +1527,12 @@ variant_in address offset shape = do
       (found_by_tag (loaded item address (offset + shape.tag.start)) (tag_type shape.tag.size) 0
         (number (first_variant shape.untagged)) shape.tags)
 
--- An enum is made: the numbers of its fields, and then which variant it is, if a number says that.
+-- An enum is made, or an array: the numbers of its fields, and then which variant it is, if a number says that.
 pub record Making : Type 0 where
   pub frame : ℕ
   pub puts : List Put
   pub tag : Option Tag
+  pub steady : Bool  -- whether each number stays the same until the code gets to it
 
 abbrev pub writes_tag : {A : Type 0} (bad : A)
     → Function
@@ -1790,7 +1851,24 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               bind (lands_in environment to offset from own_kind type) λ puts. some ([], puts)
         ]
 
-    -- What goes into a `.param` variable for an operand: its scalars, or the bytes of an enum in the frame. The type of that has to be the right one.
+    -- An enum or an array in the frame: the register with the frame's address, how far from there it is, and what it is.
+    abbrev pub kept_enum : Environment → Local → Option (ℕ × ℕ × Concrete × Layout)
+    kept_enum environment local = do
+      offset ← offset_of_home (place_of types environment places local)
+      own ← bind (get_elem? (local_types part.mir) local) (concrete (context types environment))
+      layout ← layout_of (declaring types) own
+      frame ← own_frame
+      only_if (has_fields types own && ltb 0 layout.size) (frame, offset, own, layout)
+
+    -- What the code finds in the frame for an array: each of its numbers.
+    abbrev pub kept_numbers : Environment → Local → Option (Tree Sized)
+    kept_numbers environment local = do
+      (frame, offset, type, layout) ← kept_enum environment local
+      _ ← only_if (eqb (offset % layout.align) 0 && eqb (16 % layout.align) 0) tt
+      loaded_in types (held b64 frame) (block layout.align layout.size) type offset 0
+          (homes_for types type)
+
+    -- What goes into a `.param` variable for an operand: its scalars, the bytes of an enum in the frame, or the numbers of an array there. The type of those has to be the right one.
     abbrev pub passed_as : Environment → Kind → Concrete → Operand → Option (List Leaf)
     passed_as environment kind type (copy local) =
         elim (offset_of_home (place_of types environment places local)) [
@@ -1799,7 +1877,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 bind (get_elem? (local_types part.mir) local) (concrete (context types environment))
             _ ← only_if (same_type own type) tt
             frame ← own_frame
-            sent_from types frame offset kind type
+            cond (crosses_in_bytes (declaring types) type) (sent_from types frame offset kind type)
+                (bind (kept_numbers environment local) λ tree. sent_as types kind type tree)
           | none ↦ sent_as types kind type (read types environment places (copy local))
         ]
     passed_as environment kind type source =
@@ -1862,15 +1941,6 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           ]
         ]
 
-    -- An enum in the frame: the register with the frame's address, how far from there it is, and what it is.
-    abbrev pub kept_enum : Environment → Local → Option (ℕ × ℕ × Concrete × Layout)
-    kept_enum environment local = do
-      offset ← offset_of_home (place_of types environment places local)
-      own ← bind (get_elem? (local_types part.mir) local) (concrete (context types environment))
-      layout ← layout_of (declaring types) own
-      frame ← own_frame
-      only_if (is_instance types own && ltb 0 layout.size) (frame, offset, own, layout)
-
     abbrev pub whole_load : Environment → Local → Rvalue → Option Goal
     whole_load environment to (Syntax.load place) = do
       (address, offset, type) ← locate types environment places place
@@ -1918,7 +1988,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       leaves ← leaves_of types (block layout.align layout.size) type 0 tree
       only_if (all_apart leaves && has_no_tags types type tree) (puts_at address offset leaves)
 
-    -- A store of an enum in the frame copies its bytes. `kept_enum` says where it is.
+    -- A store of an enum or an array in the frame copies its bytes. `kept_enum` says where it is.
     abbrev pub copies_of : Environment → Place → Operand → Option (List Put)
     copies_of environment place (copy local) = do
       (frame, start, own, layout) ← kept_enum environment local
@@ -1937,26 +2007,46 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- ### Locals in the frame
 
-    abbrev pub making_of :
-        Environment → (to offset variant : ℕ) (sources : List Operand) → Option Making
-    making_of environment to offset variant sources = do
+    abbrev pub making_with :
+        Environment → (to offset variant : ℕ) (trees : Trees Sized) → Option Making
+    making_with environment to offset variant trees = do
       own ← get_elem? (local_types part.mir) to
       type ← concrete (context types environment) own
       layout ← layout_of (declaring types) type
       shape ← shape_of (declaring types) type
       fields ← variant_fields types type variant
       frame ← own_frame
-      let trees = read_all types environment places sources
       leaves ← all_leaves_of types (block layout.align layout.size) fields 0 trees
       tag ← tag_for shape variant offset
       only_if
-          (is_instance types type
+          (has_fields types type
             && (ltb 0 layout.size
                 && (eqb (offset % layout.align) 0
                     && (eqb (16 % layout.align) 0
                         && (all_apart leaves
                             && (have_no_tags types fields trees && have_no_loose_nans trees))))))
-          (record { frame = frame; puts = puts_at (held b64 frame) offset leaves; tag = tag })
+          (record {
+            frame = frame;
+            puts = puts_at (held b64 frame) offset leaves;
+            tag = tag;
+            steady = all_steady places leaves;
+          })
+
+    abbrev pub making_of :
+        Environment → (to offset variant : ℕ) (sources : List Operand) → Option Making
+    making_of environment to offset variant sources =
+        making_with environment to offset variant (read_all types environment places sources)
+
+    -- Those of an array in memory.
+    abbrev pub numbers_at : Environment → Place → Option (Trees Sized)
+    numbers_at environment place = do
+      (address, offset, type) ← locate types environment places place
+      layout ← layout_of (declaring types) type
+      _ ← only_if (ltb 0 layout.size) tt
+      bind
+          (loaded_in types address (block layout.align layout.size) type offset 0
+            (homes_for types type))
+          (trees_in types)
 
     -- Where the next address in the frame is.
     abbrev pub next_offset : (frame : ℕ) → List Instruction → Option ℕ
@@ -2001,6 +2091,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       | _ ↦ none
     ]
 
+    -- The code computes each number and stores it, before it goes on to the next.
+    abbrev pub by_turns : Option Making → (next : List Instruction → Left) → List Instruction → Left
+    by_turns none _ _ = refused
+    by_turns (some making) next instructions =
+        cond making.steady
+          (copies_over refused part.code places making.puts
+            (writes_tag refused part.code places making.frame making.tag next) instructions)
+          refused
+
     -- What the code does for a local in the frame.
     abbrev pub keeps :
         Environment
@@ -2014,6 +2113,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               writes_memory refused part.code making.puts
                 (writes_tag refused part.code places making.frame making.tag next) instructions
         ]
+    keeps environment to offset (Syntax.intrinsic (Syntax.repeat type) [ source ]) next
+          instructions =
+        by_turns
+          (bind (repeated_in types environment places type source)
+            (making_with environment to offset 0))
+          next instructions
+    keeps environment to offset (Syntax.load place) next instructions =
+        by_turns (bind (numbers_at environment place) (making_with environment to offset 0)) next
+          instructions
     keeps _ _ _ _ _ _ = refused
 
     -- Says where the code goes on after this body.
@@ -2091,11 +2199,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               | none ↦ refused
               | some puts ↦
                   copies_over refused part.code places puts
-                    (λ code_left. runs environment around rest (past code_left)) instructions
+                    (λ code_left. runs environment around rest (past code_left))
+                    (past_check part.code places puts instructions)
             ]
             | some puts ↦
                 writes_memory refused part.code puts
-                  (λ code_left. runs environment around rest (past code_left)) instructions
+                  (λ code_left. runs environment around rest (past code_left))
+                  (past_check part.code places puts instructions)
           ]
       runs environment around (seq (Syntax.with_storage to type body) rest) instructions =
           elim (opening environment around.0 to type instructions) [

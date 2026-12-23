@@ -163,6 +163,8 @@ pub data Instruction : Type 0 where
   declare_answer : Kind → Instruction
   call : (name : String) (argument_count : ℕ) (answers : Bool) → Instruction  -- `answers` is false for a function with no result
   ret trap : Instruction
+  -- `isspacep.local test, address;` and on the next line `@!test trap;`: it traps unless `%rd` leads to the thread's stack.
+  check_local : (test address : ℕ) → Instruction
   label : ℕ → Instruction  -- a place in the code, which does nothing by itself
   bra : (to : ℕ) → Instruction  -- to a label
   bra_if : (test to : ℕ) → Instruction  -- to a label, if `%p` holds

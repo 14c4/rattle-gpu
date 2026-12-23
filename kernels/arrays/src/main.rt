@@ -1,0 +1,42 @@
+//! Small map kernels with whole arrays in the frame, for the proofs that rattle-ptx writes (refinement/). Their
+//! contracts say nothing of the results.
+
+/// Four numbers of 16 bits from one.
+#[total]
+pub fn part(bits: u64, i: u16) -> u16 {
+    ((bits ^ i as u64 * 40503) % 65521) as u16
+}
+
+/// Stores through a pointer that it was given, so the code asks first whether that leads to the stack.
+pub fn add_to(sum: &mut u64, one: u16) {
+    *sum = (*sum).wrapping_mul(31) ^ one as u64;
+}
+
+/// An array with one value in every element, which a loop with a call then overwrites. What it had is copied before the last change.
+pub fn filled(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let mut parts = [part(bits, 9); 4];
+    for i in 0..3 {
+        parts[i] = part(bits, i as u16);
+    }
+    let copy = parts;
+    parts[1] = part(bits, 8);
+    let mut sum = parts[1] as u64;
+    for i in 0..4 {
+        add_to(&mut sum, copy[i]);
+    }
+    sum
+}
+
+const ROWS: [[u32; 3]; 4] = [[1, 4294967294, 3], [2147483648, 5, 2147483647], [0, 4294967295, 77], [1000003, 11, 99]];
+
+/// A whole row of a table, or one that is made here.
+pub fn drawn(context: &u64, index: u32) -> u64 {
+    let row = if index % 5 == 0 { [index / 7; 3] } else { ROWS[index as usize % 4] };
+    let at = (*context ^ index as u64) % 3;
+    row[at as usize] as u64 ^ (row[0] as u64).wrapping_mul(3)
+}
+
+fn main() -> u8 {
+    0
+}

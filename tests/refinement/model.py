@@ -8,7 +8,7 @@ structs as arguments and results. Some have a frame, and store numbers there and
 caller's, above it, or further away, and now and then where the model has no room for it. Many operations get operands at an edge: the least and greatest of each integer type, NaNs, infinities, and floats just
 inside and outside of a type's range. A function may branch, and jump forward and back. Where an operation of floats gives a NaN, a random one takes its place, and where a NaN is converted to an integer, a random number. AnTT then has to get the same by the rules of
 Machine.antt, for the function whose text (Text.antt) is what the simulator read. Both have to stop at the same
-place too: at a `trap`, a misaligned load or store, or a call without room.
+place too: at a `trap`, a misaligned load or store, a call without room, or a check for an address that isn't on the stack.
 
 A test with the model broken in one way at a time shows that a difference is found.
 
@@ -160,13 +160,16 @@ MUTANTS = [
     ("a guard that has to hold is upside down", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 0)"),
     ("a guard that has to hold reads another predicate", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred (suc test) cpu.registers.now) 1)"),
     ("a jump with such a guard may have two labels to go to", "IsSafe _ f (bra_if _ n) _ = times_label n f.body ≡ 1", "IsSafe _ f (bra_if _ n) _ = 0 < times_label n f.body"),
+    ("a check for the stack goes on where it fails", "globals.is_local (get b64 address after.now) ≡ true", "globals.is_local (get b64 address after.now) ≡ globals.is_local (get b64 address after.now)"),
+    ("a check for the stack looks at the next register", "globals.is_local (get b64 address after.now) ≡ true", "globals.is_local (get b64 (suc address) after.now) ≡ true"),
+    ("a check for the stack leaves 0 in its predicate", "effect (check_local test _) cpu = into pred test 1 cpu", "effect (check_local test _) cpu = into pred test 0 cpu"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
 SUMS = [0]  # how many of `add_u128` have operands at an edge
 USED = {}  # how often the random files have each instruction
-# The lemmas about the test for room.
-ROOM = {"room_if", "only_if_room", "has_room_if", "only_if_has_room", "all_apart_if", "only_if_all_apart"}
+# The lemmas about the test for whether there is a next step: a call's room, and an address on the stack.
+ROOM = {"room_if", "only_if_room", "has_room_if", "only_if_has_room", "all_apart_if", "only_if_all_apart", "local_if", "only_if_local"}
 FRAMES = [0, 0, 8, 16, 24, 40, 64]  # bytes
 PLACES = {}  # how often a call's frame was put where
 STACK_SIZE = ptxsim.STACK - ptxsim.LOCAL
@@ -410,6 +413,8 @@ class Function:
                 self.frame_address()
             elif pick < 0.42:
                 self.same_bits()
+            elif pick < 0.43:
+                self.stack_check()
             elif pick < 0.46:
                 self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
             elif pick < 0.75:
@@ -432,6 +437,15 @@ class Function:
         register = self.target("r")
         self.terms.append(f"mov_constant b32 {register} (digits {value})")
         self.put(f"setp_eq_b32 {self.target('b')} {register} (digits {other})")
+
+    def stack_check(self):
+        """`isspacep.local` and a `trap`, for an address on the stack or, now and then, one that isn't, at either end of the stack or elsewhere."""
+        rng = self.rng
+        inside = [ptxsim.LOCAL, ptxsim.STACK - 1, rng.randrange(ptxsim.LOCAL, ptxsim.STACK)]
+        value = rng.choice(inside if rng.random() < 0.93 else [ptxsim.LOCAL - 1, ptxsim.STACK, ptxsim.GLOBAL, 0, rng.getrandbits(64) | 1 << 63])
+        register = self.target("d")
+        self.terms.append(f"mov_constant b64 {register} (digits {value})")
+        self.put(f"check_local {self.target('b')} {register}")
 
     def branch(self, may, callees):
         """An `if` with both arms, one of them perhaps empty, or two jumps that go back and forth. Only what both ways have written may be read after that."""
@@ -685,8 +699,8 @@ class Sample:
         read, write, run = machine.memory.read, machine.memory.write, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
         # The simulator's code has no labels, so its positions are others.
-        # An `add_u128` is two instructions there, and one step in the model.
-        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ") for _ in range(2 if term.startswith("add_u128 ") else 1)]
+        # An `add_u128` is two instructions there, and one step in the model. So is a `check_local`.
+        places = {function.name: [i for i, term in enumerate(function.terms) if not term.startswith("label ") for _ in range(2 if term.startswith(("add_u128 ", "check_local ")) else 1)]
                   for function in self.functions}
 
         def reading(address, size):
@@ -710,7 +724,7 @@ class Sample:
             regs["%tid.x"] = self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)])  # the model takes any number each time
             at, pc = pc, places[stack[-1]][pc]
             if at and places[stack[-1]][at - 1] == pc:
-                return  # between the two halves of a sum
+                return  # between the two halves of a sum, or of a check
             if ran:
                 if ran[-1].startswith("read_thread"):
                     self.nans.append(regs[f"%r{self.last[1][0]}"])
@@ -724,6 +738,8 @@ class Sample:
                 elif ran[-1].startswith("setp_eq_b32"):
                     value, other = self.before[f"%r{self.last[1][1]}"], self.last[1][2]
                     self.kinds.append(("setp_eq_b32", "holds" if value == other else "fails above bit 16" if value % 2**16 == other % 2**16 else "fails"))
+                elif ran[-1].startswith("check_local"):
+                    self.kinds.append(("check_local", "on the stack"))
                 elif ran[-1].startswith("add_u128"):
                     a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
                     self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
@@ -768,6 +784,8 @@ class Sample:
             stopped = False
         except ptxsim.Trap as trap:
             assert re.match("trap in|misaligned|integer division|a call with|a jump with", str(trap)), trap
+            if ran and ran[-1].startswith("check_local"):
+                self.kinds.append(("check_local", "elsewhere"))
             rows.append([])
             stopped = True
         machine.memory.read, machine.memory.write, machine.watch, machine.run = read, write, None, run
@@ -876,7 +894,7 @@ def check(folder, mounts, cache, cases, edits=()):
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
-    options.add_argument("--seed", type=int, default=11)
+    options.add_argument("--seed", type=int, default=15)
     options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
@@ -938,7 +956,7 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {"bra": ["forward", "back"], "bra_if": ["forward", "goes on"], "bra_unless": ["forward", "goes on"], "setp_eq_b32": ["holds", "fails", "fails above bit 16"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
+    wanted = {"check_local": ["on the stack", "elsewhere"], "bra": ["forward", "back"], "bra_if": ["forward", "goes on"], "bra_unless": ["forward", "goes on"], "setp_eq_b32": ["holds", "fails", "fails above bit 16"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):
@@ -990,11 +1008,11 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             ok = code == 0 and summary is not None and summary[2] == "0" and "axiom" not in report
             said = f"{len(samples)} random functions, {sum(ran.values())} instructions, {stops} functions stop early: the simulator agrees"
         else:
-            # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `finds_room` to the model's IsSafe and FindsRoom. A model
+            # A comparison has to fail, or the lemmas that tie the tests `is_safe` and `goes_on` to the model's IsSafe and GoesOn. A model
             # that doesn't check at all would say nothing.
             differ = {name for name in failed if name.endswith("_agrees")}
             ok = code == 1 and failed and failed <= differ | {"safe_if", "only_if_safe", "takes_if", "only_if_takes", "defined_if", "only_if_defined"} | ROOM
-            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'FindsRoom' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
+            said = "found, " + (f"{len(differ)} of {len(chosen)} functions differ" if differ else f"its {'GoesOn' if failed & ROOM else 'IsSafe'} isn't the test that agrees")
         bad += not ok
         print(f"  {name}: " + (said if ok else f"WRONG\n{report[:4000]}"), flush=True)
     print("the model of PTX: " + (f"{bad} problems" if bad else "all as expected"))

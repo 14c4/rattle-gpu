@@ -135,6 +135,7 @@ INSTRUCTIONS.update({
     "declare_answer (block # #)": (".param .align {0} .b8 r[{1}];", "k k"),
     "ret": ("ret;", ""),
     "trap": ("trap;", ""),
+    "check_local # #": ("isspacep.local %p{0}, %rd{1};\n    @!%p{0} trap;", "B d"),
     "label #": ("$L{0}:", "l"),
     "bra #": ("bra $L{0};", "l"),
     "bra_if # #": ("@%p{0} bra $L{1};", "b l"),

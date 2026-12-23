@@ -184,14 +184,18 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
-    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit")]
+    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
 # passed once (docs/EVIDENCE.md, E45), and so did all of `called` (E49).
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
-               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",)}
+               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",),
+               "dice_shifted": ("dice__shifted_",)}
+
+# Functions with so many instructions and registers that only this many changes are tried of those that `changes` has, by chance. All the others are tried in full.
+CHANGES_TRIED = {"dice_shifted": 1500}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -217,10 +221,24 @@ SAME_MEANING = {
     # The first field that the other variant would have, which has the same place. MIR leaves it undefined.
     ("hit", 11, 90, 1),
     ("hit", 11, 41, 255),
+    # `usize` for `u64`, which are one type here.
+    ("filled", 0, 600, 3),
+    # The array's 0 written in another way, as in `into_iter`.
+    ("dice_shifted", 0, 415, 1),
+    ("dice_shifted", 0, 264, 1),
+    # A loop's counter that may wrap, and doesn't.
+    ("dice_shifted", 0, 147, 255),
+    # A block's last exit left out, or an exit to an outer block, where nothing stands between the two ends.
+    *(("filled", 0, at, 255) for at in (496, 466)),
+    *(("dice_shifted", 0, at, 255) for at in (225, 195)),
+    ("dice_shifted", 0, 16, 1),
+    ("dice_shifted", 0, 16, 3),
+    ("dice_shifted", 0, 14, 1),
 }
 # And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
-# MIR. Here it is a `u128` where there is room for a `u64`, and an `f32` in place of an enum.
-REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255)}
+# MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger or no type at all.
+REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255), ("drawn", 0, 342, 1), ("drawn", 0, 342, 255), ("filled", 0, 629, 255), ("filled", 0, 620, 255),
+                  ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255)}
 
 
 def width_of(scalar):
@@ -594,6 +612,27 @@ def broken_enums(function):
                 yield f"`{written_as(term)}` and its store left out", with_terms({at: [], at + 1: []})
 
 
+def broken_checks(function):
+    """The function's instructions with something wrong with a check whether a pointer leads to the stack. The checker has to refuse each. One that is left out
+    is no mistake: the store after it has to be right by itself."""
+    terms = function.terms
+
+    def with_terms(changed):
+        return [new for at, term in enumerate(terms) for new in changed.get(at, [term])]
+
+    for at, term in enumerate(terms):
+        if term.startswith("check_local "):
+            test, address = split(term)[1]
+            what = f"`{written_as(term)}`"
+            others = [n for n in range(function.counts[3]) if n != address]
+            for other in others[:3] + others[-1:]:
+                yield f"{what} for %rd{other}", with_terms({at: [f"check_local {test} {other}"]})
+            yield f"{what} twice", with_terms({at: [term] * 2})
+            yield f"{what} after the store", with_terms({at: [terms[at + 1]], at + 1: [term]})
+            yield f"{what} at the start", with_terms({0: [term, terms[0]], at: []})
+            yield f"{what} and a trap", with_terms({at: [term, "trap"]})
+
+
 def broken_carries(function):
     """The function's instructions with something wrong with a sum or a product of 128 bits. The checker has to refuse each, also where the inputs
     here have no carry, or lose it."""
@@ -697,9 +736,10 @@ def results(proof, inputs, changed=None, terms=None):
         machine.memory = ptxsim.Memory()
         machine.steps, machine.limit = 0, 5000  # a changed jump may go round without end
         machine.place_tables()
-        machine.memory.write(AT, memory)
+        machine.memory.write(memory_of(proof), memory)
         try:
-            given.append(bytes(machine.run(proof.first.name, arguments) or b""))
+            # With what is then in memory, for a function that stores there.
+            given.append(bytes(machine.run(proof.first.name, arguments) or b"") + bytes(machine.memory.read(memory_of(proof), len(memory))))
         except (ptxsim.Trap, ValueError, RecursionError):  # a changed call may be one of the function itself, without end
             given.append(None)
         except KeyError as key:  # a register or an argument that nobody has written, or a frame that isn't there
@@ -717,6 +757,13 @@ def parse_function(text):
 
 
 AT = 0x10000
+
+
+def memory_of(proof):
+    """Where the memory is that the first argument leads to. An iterator is in its caller's frame, and the code asks whether it is on the stack."""
+    return ptxsim.LOCAL + AT if proof.name == "next" else AT
+
+
 # Functions that take an index into a table, or the bits of a positive float, and what these are below.
 WITHIN_TABLES = {"mark": 1 << 64, "word": 21, "digits": 1280, "turns_of": 2047 << 52}
 # Arguments of `looked_up` that lead to a number of 16 bits with the highest one set: with a context of 1, these indices do. It is the only
@@ -745,7 +792,7 @@ def random_argument(proof, kind, rng):
     if proof.name == "reduce":  # an angle, most of the time one that needs 128 bits
         return ptxsim.bits64(10.0 ** rng.uniform(-3, 300)).to_bytes(8, "little")
     if kind == "word b64":
-        return AT.to_bytes(8, "little")
+        return memory_of(proof).to_bytes(8, "little")
     if kind == "word b32":
         return rng.getrandbits(rng.choice([3, 8, 32])).to_bytes(4, "little")
     if kind == "word f64":
@@ -760,6 +807,9 @@ def random_argument(proof, kind, rng):
 
 def random_arguments(proof, rng):
     """All of them. For a ray and what it may meet, half of the rays go toward it."""
+    if proof.name == "dice_shifted":  # up to two rows, any pixel and one of the throws
+        rows = rng.randrange(3)
+        return [AT.to_bytes(8, "little") + rows.to_bytes(8, "little"), rng.getrandbits(32).to_bytes(4, "little"), rng.randrange(289).to_bytes(4, "little")]
     if proof.name not in ("chord", "hit"):
         return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
     # A 16-bit number stands for itself divided by 2 ** 15.
@@ -786,6 +836,9 @@ def random_memory(proof, rng):
         return b"".join(some_float(rng) for _ in range(8))
     if proof.name in ("rounded", "clamped", "ordered"):
         return rng.randbytes(8) + any_float(rng) + rng.randbytes(48)
+    if proof.name == "next":  # where the slice is, how many elements it has, and how many of them were there already
+        count = rng.randrange(4)
+        return b"".join(n.to_bytes(8, "little") for n in (AT, count, rng.randrange(count + 1)))
     return rng.randbytes(64)
 
 
@@ -821,10 +874,13 @@ def claims(proof, rng):
         listed = [f"record {f.claim} {{ code.body = [ {', '.join(terms)} ]{other_frame} }}" if f is changed else f.claim for f in proof.functions]
         return f"[ {', '.join(listed)} ]"
 
-    same, wrong, moved, halved, branched, carries, framed, asked = 0, [], [], 0, 0, 0, 0, 0
+    same, wrong, moved, halved, branched, carries, framed, asked, checked = 0, [], [], 0, 0, 0, 0, 0, 0
     broken = to_break(proof)
     for function in broken:
-        for what, terms in changes(proof, function):
+        tried = list(changes(proof, function))
+        if proof.name in CHANGES_TRIED:
+            tried = random.Random(7).sample(tried, CHANGES_TRIED[proof.name])
+        for what, terms in tried:
             if results(proof, inputs, function, terms) == right:
                 same += 1
             else:
@@ -842,6 +898,10 @@ def claims(proof, rng):
         for what, terms in broken_enums(function):
             assert terms != function.terms
             asked += 1
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
+        for what, terms in broken_checks(function):
+            assert terms != function.terms
+            checked += 1
             wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
         for terms in filter(None, (renumbered(function), respelled(function))):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
@@ -949,7 +1009,7 @@ abbrev is_fine : Change → Bool
 is_fine (_, _, some known) = known
 is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
 
-{"".join(mir_part(number, part) for number, part in enumerate(parts))}""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked
+{"".join(mir_part(number, part) for number, part in enumerate(parts))}""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
 def check(proof, out, cache):
@@ -998,7 +1058,7 @@ def check(proof, out, cache):
 
     if proof.first is None:
         return said, bad
-    text, codes, same, bodies, moved, halved, branched, carries, framed, asked = claims(proof, random.Random(6))
+    text, codes, same, bodies, moved, halved, branched, carries, framed, asked, checked = claims(proof, random.Random(6))
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
@@ -1015,7 +1075,8 @@ def check(proof, out, cache):
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
         + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
         + (f". {branched} have a branch without its label, with two or with a wrong test, a loop that doesn't go back to its head, or a zero that isn't one" if branched else "")
-        + (f". {asked} have something wrong with an enum's tag, its copy, or a `switch`" if asked else ""),
+        + (f". {asked} have something wrong with an enum's tag, its copy, or a `switch`" if asked else "")
+        + (f". {checked} have something wrong with a check whether a pointer leads to the stack" if checked else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
@@ -1023,6 +1084,7 @@ def check(proof, out, cache):
         and (framed > 20 or not any(function.frame for function in proof.functions))
         and (branched > 2) == (any(line.startswith("bra_unless ") for function in to_break(proof) for line in function.terms)
                                or any(line.startswith("read_thread ") for function in proof.functions for line in function.terms))
+        and (checked > 5) == any(line.startswith("check_local ") for function in to_break(proof) for line in function.terms)
         and (asked > 5 or not any(line.startswith("bra_if ") for function in proof.functions for line in function.terms)), report)
     return said, bad
 
