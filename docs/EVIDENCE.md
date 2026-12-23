@@ -1594,3 +1594,65 @@ gives the wrong static, AnTT named another part of the theorem for `reduce` than
 **For a run on a GPU.** `wide_edges` and `wide_shift_edges` in `golden/kernels`, and `added` and `shifted` in `golden/proved`, haven't run on one yet. Neither have `sorted` and `graded` of E41 and `limited` of E42. No other PTX in `golden/` has changed. That makes 77 tests.
 
 Rerun: `scripts/check.sh --full`
+
+## E44. Proofs with frames and stores (M8, step 3a, the first part)
+
+**69 of the pixel kernel's 88 functions have a proof now, from 67,** and twenty-five small kernels, from twenty-three. New are `Iter`'s `split_further` and the slice index `RangeFrom::index`, and `kept` and `nested` of `kernels/frames`. AnTT accepts them, with no axioms, and nobody wrote
+anything for one by hand. The theorem now covers a `.local` frame, blocks of memory in it (MIR's `with_storage`), and stores. `Statement.antt` and `Abi.antt` are as they were, and so is `golden/pixel.ptx`.
+
+**Two is few,** since most functions with a frame also load whole structs from it, which comes next. What frames needed is most of the work for those too.
+
+**What is newly trusted,** each from the PTX ISA 9.5 where it says something. All of it is claim C30.
+
+- `st.u8` to `.s64` and `.f64` write the register's low bytes, the least significant first, at the address and offset. "The address must be naturally aligned to a multiple of the access size" (6.4.1), so in the model a misaligned store can't be run.
+- `mov.u64` of `__frame`: "mov places the non-generic address of the variable (i.e., the address of the variable in its state space) into the destination register", and the generic one is made "using the cvta instruction" (9.7.10.3). Nothing is assumed of how the two numbers go together.
+- `.local` variables "are allocated on the stack" (5.1.5). That is all that the ISA says. The model adds that a call's frame is inside of the thread's stack and overlaps no frame of a call that is still under way.
+- The generic address of a frame is a multiple of 16. rattle-ptx writes `.align 16`, and the ISA promises that only for the address in the `.local` space.
+- Every call finds such a place. For one that doesn't, the model has no step, and the theorem says nothing from there on.
+- When the first proved function is called, MIR has no block on the stack outside of the frames of the calls under way. The `.entry` has none. Between proved functions this is proved.
+
+What has to be read grew from 1,718 lines to 1,805.
+
+**Where ptxas puts frames.** An earlier trial had a callee's frame below its caller's, as on x86. That is false for ptxas 12.9. In `golden/pixel.ptx`, for sm_89, `pixel`'s frame is at 0x40 to 0x80 of the entry's stack, and `shifted` and `sample`, which it calls, both have theirs from 0x80 on: above it. Without
+recursion, every frame that was looked at has a fixed place in the entry's, and wherever two of a caller and its callee could be compared, the callee's was above, for sm_89 and sm_75 alike. ptxas lowers the stack's pointer and rounds it to a multiple of 16 at a call only in functions that call themselves, and in what those call. So
+the model says only that frames don't overlap. This is from reading machine code, not from a run, and a driver has its own compiler. To see it: `ptxas -arch=sm_89 golden/pixel.ptx -o p.cubin`, `nvdisasm -c p.cubin`, and look for `IADD3 ..., R1, 0x...` in those functions.
+
+**The proof.** What a function has done to memory since it began, and that its callers' blocks and its own stay as they are through calls, `if`s and returns, is upstream's `Proofs/Frame.antt` and `Moves.antt`, changed for frames that may be anywhere (`src/Room.antt`). MIR stores all of a value at once, and the code one number after another.
+`src/Storing.antt` proves that the bytes are the same in the end, by an induction over a struct's fields. Where MIR has a NaN with no bits, it stores any, and the proof picks those that the code stored. Two conditions turned up on the way. Every byte of memory has to be below 256, or a byte of padding could spill into such a NaN, and upstream
+has that. And MIR may store a number for a struct's variant. The checker now tests that it doesn't (`has_no_tags`). rattle-ptx already keeps such types out of registers.
+
+**The model isn't empty.** A call without room has no step in the model, so a mistake in that rule could leave the theorem with nothing to say. In `src/Example.antt` both functions now have a frame and store in it, the call finds room, with the callee's frame right above its caller's, and both sides give 164. Afterwards both frames still hold what was stored there.
+
+**The model against the simulator.** They agree on 400 random programs, from 300, which now have frames, stores to them and to other memory, and calls in those. `tools/ptxsim.py` puts a frame below its caller's. In this test it also goes above it, below or above all others, far away, or to an end of the stack. Now and then it goes where the model has no
+room, and then both have to stop: over its caller's or an outer caller's, past an end of the stack, or at 8 modulo 16. `Samples.antt` proves that its test for room says the same as the model's rule. All 98 broken models are found out, seventeen of them new: a store with its bytes reversed, of twice its size or half, without its offset, from the next
+register, misaligned, or that counts as a load; an address of the frame that is generic at once or never; a callee's frame over its caller's or an outer caller's, outside of the stack at either end, at a multiple of 8, or too small; one that isn't given back; and a caller that goes on with its callee's. In `ptxsim.py` an address in the `.local` space is
+now another number than the generic one, as it already was for `.global`, so code that mixes the two up goes wrong.
+
+**Broken on purpose,** as in E41, with one kind more. For each store: left out, twice, moved by 8, from other registers, and after the next one. For each load in a function with a frame or a store: left out, and moved by 8. For each frame: too small, missing, its address never taken or never made generic, its register overwritten, and a block at a place
+that isn't aligned, doesn't fit, or belongs to another one. The checker has to refuse all of those, whatever the simulator says.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `kept` | 1,148 | 142 | 250 | 1,391 | 7 |
+| `nested` | 2,255 | 148 | 400 | 1,840 | 11 |
+
+Of `kept`, the other changes are to `turned` only, and of `nested` to `nested` itself. `Alike.antt` has a new rule for changed MIR: a block of memory for a value of another type is at the same place, and if it is too small for what is stored there, MIR is undefined. So the checker is right to accept that. The list of changed MIR is now checked in parts,
+since it had become too long for AnTT's limit of steps, and a count that AnTT can't give is now a failure. Before, it would have been shown as 0.
+
+**What it costs.** AnTT's time for a function that makes a struct in memory and calls another function with it, so many times in a row, from a cache with the theorem and with about 0.5 s for starting. The machine was busy with other tests:
+
+| structs in a row | 1 | 16 | 64 | 128 | 256 |
+|---|---|---|---|---|---|
+| instructions | 29 | 314 | 1,226 | 2,442 | 4,874 |
+| time | 0.57 s | 0.68 s | 1.25 s | 2.62 s | 7.25 s |
+
+That grows faster than the length. It did before, too: the same calls with the struct in registers take 4.2 s for 3,848 instructions, now and with the checker of E43. The largest function of the pixel kernel that the checker was tried on has 319 instructions.
+
+**What is tested, but not proved:** `golden/kernels` has two new kernels, `frames_apart` and `frames_in_recursion`. Each function in them notes where the memory of the calls under way is. It checks that its own overlaps none of that, is at a multiple of 16, and still holds its numbers after the calls that it makes. ptxas gives the first one fixed places, and in the
+second it moves the stack's pointer. In the simulator, with frames below their caller's or above, both give the CPU's bytes. With a frame over that of a caller, or at 8 modulo 16, both differ or trap.
+
+**Left out:** loads of whole structs, a function with no result, enums, `switch`, loops, a store through a pointer that may lead out of the function's frame, for which rattle-ptx writes `isspacep.local`, and the store of a constant: the checker takes a store only of what is in registers when the statement begins.
+
+**For a run on a GPU.** `frames_apart` and `frames_in_recursion` in `golden/kernels`, and `kept` and `nested` in `golden/proved`, haven't run on one yet. With the seven of E41 to E43 that makes eleven, of 81 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

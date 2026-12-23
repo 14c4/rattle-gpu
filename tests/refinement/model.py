@@ -12,7 +12,7 @@ place too: at a `trap`, a misaligned load or store, or a call without room.
 
 A test with the model broken in one way at a time shows that a difference is found.
 
-usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants]        (half a minute)
+usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants]        (three minutes on four cores)
 
 It is agreement between two models that one project wrote. Neither is a GPU.
 Needs scripts/setup.sh's environment.
