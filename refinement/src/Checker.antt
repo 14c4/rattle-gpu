@@ -985,6 +985,37 @@ mod _ (types : TypeId → Option TypeDefinition) where
         has_no_tags type first && have_no_tags fields rest
     have_no_tags _ _ = false
 
+  -- Whether it is a struct, or an enum, and not an array. The proof knows how these lie in memory.
+  abbrev pub is_instance : Concrete → Bool
+  is_instance (instance_of _ _) = true
+  is_instance _ = false
+
+  -- A load of a whole struct, into the registers of a local: each number from its place. A part with no register, as one with no size, isn't loaded.
+  abbrev mutual
+    pub loaded_in :
+        (address : Expression) → Kind → Concrete → (from at : ℕ) → Tree Home → Option (Tree Sized)
+    loaded_in _ _ _ _ _ unknown = some unknown
+    loaded_in address kind type from at (single (own, _)) =
+        only_if (is_scalar (scalar_of type) own && has_place kind (item_of own) (field at))
+          (single (own, loaded (item_of own) address (from + at)))
+    loaded_in _ _ _ _ _ (halves _ _) = none
+    loaded_in address kind type from at (struct variant homes) =
+        bind (only_if (is_instance type && eqb variant 0) tt) λ _.
+          bind (fields_of (declaring types) type) λ fields.
+            bind (all_loaded_in address kind fields from at homes)
+              λ trees. some (struct variant trees)
+
+    pub all_loaded_in : (address : Expression)
+        → Kind
+        → List (ℕ × Concrete)
+        → (from at : ℕ) → Trees Home
+        → Option (Trees Sized)
+    all_loaded_in _ _ [] _ _ no_trees = some no_trees
+    all_loaded_in address kind ((more, type) ∷ fields) from at (next_tree first rest) =
+        bind (loaded_in address kind type from (at + more) first) λ here.
+          bind (all_loaded_in address kind fields from at rest) λ there. some (next_tree here there)
+    all_loaded_in _ _ _ _ _ _ = none
+
   abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
   sent_as (word width) type (single (own, it)) = do
     item ← item_in width
@@ -1346,6 +1377,23 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           ]
         ]
 
+    abbrev pub whole_load : Environment → Local → Rvalue → Option Goal
+    whole_load environment to (Syntax.load place) = do
+      (address, offset, type) ← locate types environment places place
+      layout ← layout_of (declaring types) type
+      _ ← only_if (ltb 0 layout.size) tt
+      tree ←
+          loaded_in types address (block layout.align layout.size) type offset 0
+            (place_of types environment places to)
+      some (gives tree)
+    whole_load _ _ _ = none
+
+    abbrev pub goal_for : Environment → Local → Rvalue → Option Goal
+    goal_for environment to value = elim (goal_of types environment places tables value) [
+      | some goal ↦ some goal
+      | none ↦ whole_load environment to value
+    ]
+
     -- What a store has to write: each scalar at its place.
     abbrev pub puts_of : Environment → Place → Operand → Option (List Put)
     puts_of environment place source = do
@@ -1395,7 +1443,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     ]
     runs environment opens (seq (assign to value) rest) instructions =
         cond (is_made_for (get_elem? (local_types part.mir) to) value)
-          (elim (goal_of types environment places tables value) [
+          (elim (goal_for environment to value) [
             | none ↦ refused
             | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
               | none ↦ refused

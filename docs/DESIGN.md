@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty-five small kernels and of 69 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of twenty-six small kernels and of 75 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -301,6 +301,7 @@ behind it:
 - **The frame's address is a local that MIR doesn't have.** rattle-ptx keeps it in one register for the whole function. The checker gives that register to a local after MIR's last one, so the rule that a statement disturbs no other local covers it.
 - **MIR stores first, and then the code.** MIR's store is one step, and the code's are several. In between, the two memories differ, but nothing looks. The proof takes the code's stores together, and then the memories agree again.
 - **A store writes only registers that were ready when the statement began.** So nothing has to be known of the order of loads, computing and stores. rattle-ptx puts a constant into a register within the statement, so a store of a constant is refused. No function that has a proof has one.
+- **A load of a whole struct needs its target.** Any other assignment is checked by what MIR says alone. Here the registers of the local say which numbers there are and where each goes, so the checker works from those, and compares each with the struct's layout.
 - **A block's place is found, not given.** The checker reads the offset from the first `add.u64` to the frame's address, and then looks whether the block is aligned, fits, and overlaps no block that is open. So rattle-ptx may use a place again, and the proof doesn't have to say where anything is.
 - **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
   complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.

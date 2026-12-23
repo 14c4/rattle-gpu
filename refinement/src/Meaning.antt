@@ -18,7 +18,7 @@ from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ, ◌*ℤ◌,
 from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Bytes use Bytes, read_digits, read_provenance
 from RattleLanguage.Floats use forget_nan, some_nan
-from RattleLanguage.Layout use Layout, layout_of, layout_within, shape_of
+from RattleLanguage.Layout use Layout, layout_of, layout_within, scalar_layout, shape_of
 from RattleLanguage.Layout.Shapes use Field, array_shape, elements
 from RattleLanguage.MemoryOp use load
 use RattleLanguage.Operators
@@ -524,6 +524,113 @@ is_fine (scalar (Ty.float binary64)) found same = subst Fine (some-injective a_f
 is_fine (scalar (Ty.maybe_nan binary64)) found same =
     subst Fine (some-injective a_maybe_nan found same) tt
 is_fine _ found never = absurd (none-ne-some found never)
+
+-- What MIR reads from memory.
+mod _ (IsPublic : Provenance → Type 0) where
+  -- What MIR makes of loaded bytes is nothing, or a value that their number stands for.
+  abbrev pub Decodes : Scalar → (Bytes → Option Value) → Type 0
+  Decodes type decode =
+      (loaded : Bytes)
+      → let size = bytes_in (item_of type) in
+        ((m : ℕ) → read_digits size loaded ≡ some m → m < 2 ^ bits_in (item_of type))
+        → IsPublic (read_provenance size loaded)
+        → (decode loaded ≡ none)
+          ⊎ ((result : Value) × (m : ℕ) × (decode loaded ≡ some result)
+              × (read_digits size loaded ≡ some m)
+              × Is IsPublic type result (extended (item_of type) m))
+
+  -- By the number in the bytes, if they have one.
+  by_digits : (type : Scalar) (decoded : Option Value) (loaded : Bytes) (made : ℕ → Option Value)
+      → decoded ≡ bind (read_digits (bytes_in (item_of type)) loaded) made
+      → ((m : ℕ)
+          → read_digits (bytes_in (item_of type)) loaded ≡ some m
+          → m < 2 ^ bits_in (item_of type))
+      → ((m : ℕ)
+          → m < 2 ^ bits_in (item_of type)
+          → (made m ≡ none)
+            ⊎ ((result : Value) × (made m ≡ some result)
+                × Is IsPublic type result (extended (item_of type) m)))
+      → (decoded ≡ none)
+        ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
+            × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
+            × Is IsPublic type result (extended (item_of type) m))
+  by_digits type decoded loaded made same small each =
+      found (read_digits (bytes_in (item_of type)) loaded) refl
+    where
+      found : (it : Option ℕ)
+          → read_digits (bytes_in (item_of type)) loaded ≡ it
+          → (decoded ≡ none)
+            ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
+                × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
+                × Is IsPublic type result (extended (item_of type) m))
+      found none is_none = inl (same ∙ ap (λ it. bind it made) is_none)
+      found (some m) is_some =
+          let made_is : decoded ≡ made m = same ∙ ap (λ it. bind it made) is_some in
+          elim (each m (small m is_some)) [
+            | inl nothing_made ↦ inl (made_is ∙ nothing_made)
+            | inr (result, is_made, is_value) ↦
+                inr (result, m, made_is ∙ is_made, is_some, is_value)
+          ]
+
+  decodes_pointer : (lowest : ℕ)
+      → Decodes a_pointer λ loaded. bind (read_digits 8 loaded) λ n.
+        only_if (leb lowest n) (ptr (record { address = n; provenance = read_provenance 8 loaded }))
+  decodes_pointer lowest loaded small public =
+      let made : ℕ → Option Value = λ n.
+        only_if (leb lowest n)
+          (ptr (record { address = n; provenance = read_provenance 8 loaded })) in
+      by_digits a_pointer (bind (read_digits 8 loaded) made) loaded made refl small λ n less.
+        by_test (leb lowest n)
+          (λ above. inr (ptr (record { address = n; provenance = read_provenance 8 loaded }),
+            rw above refl, (_, refl, grind_qf only less, public)))
+          λ below. inl (rw below refl)
+
+  -- A scalar's layout says how it is read, too.
+  pub layout_decodes : (type : Concrete) (found : Scalar) (layout : Layout)
+      → scalar_of type ≡ some found
+      → (elim type as (λ _. Option Layout) [ scalar ty ↦ scalar_layout x86_64 ty | _ ↦ none ])
+        ≡ some layout
+      → Decodes found layout.decode
+  layout_decodes (scalar (Ty.int type)) found layout is_scalar is_layout =
+      let (short, is_it) = only_if_found (leb (Value.width type) 64) (an_integer type) is_scalar in
+      subst (λ it. Decodes it layout.decode) is_it
+        (subst (λ (it : Layout). Decodes (an_integer type) it.decode)
+          (some-injective _ layout is_layout)
+          λ loaded small _.
+            by_digits (an_integer type) _ loaded (λ m. some (int type (from_bits type m))) refl
+              small
+              λ m less. inr (int type (from_bits type m), refl, (from_bits type m, refl,
+                fits-from_bits type m less, refl)))
+  layout_decodes (scalar Ty.bool) found layout is_scalar is_layout =
+      subst (λ it. Decodes it layout.decode) (some-injective a_bool found is_scalar)
+        (subst (λ (it : Layout). Decodes a_bool it.decode) (some-injective _ layout is_layout)
+          λ loaded small _.
+            by_digits a_bool _ loaded (λ m. only_if (ltb m 2) (bool (eqb m 1))) refl small
+              λ m _.
+                by_test (ltb m 2)
+                  (λ less. inr (bool (eqb m 1), rw less refl, (eqb m 1, refl, grind_qf only less)))
+                  λ more. inl (rw more refl))
+  layout_decodes (scalar Ty.raw_pointer) found layout is_scalar is_layout =
+      subst (λ it. Decodes it layout.decode) (some-injective a_pointer found is_scalar)
+        (subst (λ (it : Layout). Decodes a_pointer it.decode) (some-injective _ layout is_layout)
+          (decodes_pointer 0))
+  layout_decodes (scalar Ty.non_null) found layout is_scalar is_layout =
+      subst (λ it. Decodes it layout.decode) (some-injective a_pointer found is_scalar)
+        (subst (λ (it : Layout). Decodes a_pointer it.decode) (some-injective _ layout is_layout)
+          (decodes_pointer 1))
+  layout_decodes (scalar (Ty.float binary64)) found layout is_scalar is_layout =
+      subst (λ it. Decodes it layout.decode) (some-injective a_float found is_scalar)
+        (subst (λ (it : Layout). Decodes a_float it.decode) (some-injective _ layout is_layout)
+          λ loaded small _.
+            by_digits a_float _ loaded (λ m. some (float binary64 m)) refl small
+              λ m _. inr (float binary64 m, refl, refl))
+  layout_decodes (scalar (Ty.maybe_nan binary64)) found layout is_scalar is_layout =
+      subst (λ it. Decodes it layout.decode) (some-injective a_maybe_nan found is_scalar)
+        (subst (λ (it : Layout). Decodes a_maybe_nan it.decode) (some-injective _ layout is_layout)
+          λ loaded small _.
+            by_digits a_maybe_nan _ loaded (λ m. some (forget_nan binary64 m)) refl small
+              λ m _. inr (forget_nan binary64 m, refl, refl))
+  layout_decodes _ found _ never _ = absurd (none-ne-some found never)
 
 mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     (knows_types : (id : TypeId) (definition : TypeDefinition)
@@ -2836,18 +2943,6 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     locates (Syntax.unaligned _) address offset own never =
         absurd (none-ne-some (address, offset, own) never)
 
-    -- What MIR makes of loaded bytes is nothing, or a value that their number stands for.
-    abbrev pub Decodes : Scalar → (Bytes → Option Value) → Type 0
-    Decodes type decode =
-        (loaded : Bytes)
-        → let size = bytes_in (item_of type) in
-          ((m : ℕ) → read_digits size loaded ≡ some m → m < 2 ^ bits_in (item_of type))
-          → IsPublic (read_provenance size loaded)
-          → (decode loaded ≡ none)
-            ⊎ ((result : Value) × (m : ℕ) × (decode loaded ≡ some result)
-                × (read_digits size loaded ≡ some m)
-                × Is IsPublic type result (extended (item_of type) m))
-
     -- What an assignment does, if it loads.
     abbrev pub Loads : Rvalue → Scalar → (address : Expression) (offset : ℕ) → Type 0
     Loads value type address offset =
@@ -2856,43 +2951,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         (run ≡ node fault)
         ⊎ ((pointer : Pointer) × (decode : Bytes → Option Value) × (run ≡ node
                 (op (inl (on_memory (load pointer size size))) λ loaded. or_fault (decode loaded)))
-            × Decodes type decode
+            × Decodes IsPublic type decode
             × (pointer.address % 2 ^ 64 ≡ (number_of address + offset) % 2 ^ 64)
             × IsPublic pointer.provenance
             × Fine type)
-
-    -- By the number in the bytes, if they have one.
-    by_digits : (type : Scalar) (decoded : Option Value) (loaded : Bytes) (made : ℕ → Option Value)
-        → decoded ≡ bind (read_digits (bytes_in (item_of type)) loaded) made
-        → ((m : ℕ)
-            → read_digits (bytes_in (item_of type)) loaded ≡ some m
-            → m < 2 ^ bits_in (item_of type))
-        → ((m : ℕ)
-            → m < 2 ^ bits_in (item_of type)
-            → (made m ≡ none)
-              ⊎ ((result : Value) × (made m ≡ some result)
-                  × Is IsPublic type result (extended (item_of type) m)))
-        → (decoded ≡ none)
-          ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
-              × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
-              × Is IsPublic type result (extended (item_of type) m))
-    by_digits type decoded loaded made same small each =
-        found (read_digits (bytes_in (item_of type)) loaded) refl
-      where
-        found : (it : Option ℕ)
-            → read_digits (bytes_in (item_of type)) loaded ≡ it
-            → (decoded ≡ none)
-              ⊎ ((result : Value) × (m : ℕ) × (decoded ≡ some result)
-                  × (read_digits (bytes_in (item_of type)) loaded ≡ some m)
-                  × Is IsPublic type result (extended (item_of type) m))
-        found none is_none = inl (same ∙ ap (λ it. bind it made) is_none)
-        found (some m) is_some =
-            let made_is : decoded ≡ made m = same ∙ ap (λ it. bind it made) is_some in
-            elim (each m (small m is_some)) [
-              | inl nothing_made ↦ inl (made_is ∙ nothing_made)
-              | inr (result, is_made, is_value) ↦
-                  inr (result, m, made_is ∙ is_made, is_some, is_value)
-            ]
 
     abbrev LoadsScalar : (type : Concrete) → Scalar → Pointer → (align : ℕ → ℕ) → Type 0
     LoadsScalar type found pointer align =
@@ -2901,7 +2963,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             with_layout context type λ layout.
               performs (on_memory (load pointer layout.size (align layout.align))) layout.decode)
           ≡ node (op (inl (on_memory (load pointer size size))) λ loaded. or_fault (decode loaded)))
-        × Decodes found decode
+        × Decodes IsPublic found decode
 
     loads_integer : (type : IntTy) (pointer : Pointer) (align : ℕ → ℕ)
         → Integers.IsShort type
@@ -2912,11 +2974,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             bind (read_digits (bytes_in (integer type)) loaded)
               λ m. some (int type (from_bits type m)),
           rw (is_aligned type short, same (Value.width type / 8)) refl,
-          λ loaded small _.
-            by_digits (an_integer type) _ loaded (λ m. some (int type (from_bits type m))) refl
-              small
-              λ m less. inr (int type (from_bits type m), refl, (from_bits type m, refl,
-                fits-from_bits type m less, refl)))
+          layout_decodes IsPublic (scalar (Ty.int type)) (an_integer type) _ (rw short refl) refl)
       where
         is_aligned : (own : IntTy)
             → Integers.IsShort own
@@ -2932,21 +2990,6 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         is_aligned u128 never = absurd (false≢true never)
         is_aligned i128 never = absurd (false≢true never)
 
-    decodes_pointer : (lowest : ℕ)
-        → Decodes a_pointer λ loaded. bind (read_digits 8 loaded) λ n.
-          only_if
-            (leb lowest n)
-            (ptr (record { address = n; provenance = read_provenance 8 loaded }))
-    decodes_pointer lowest loaded small public =
-        let made : ℕ → Option Value = λ n.
-          only_if (leb lowest n)
-            (ptr (record { address = n; provenance = read_provenance 8 loaded })) in
-        by_digits a_pointer (bind (read_digits 8 loaded) made) loaded made refl small λ n less.
-          by_test (leb lowest n)
-            (λ above. inr (ptr (record { address = n; provenance = read_provenance 8 loaded }),
-              rw above refl, (_, refl, grind_qf only less, public)))
-            λ below. inl (rw below refl)
-
     -- A scalar's layout.
     loads_scalar : (type : Concrete) (found : Scalar) (pointer : Pointer) (align : ℕ → ℕ)
         → scalar_of type ≡ some found
@@ -2961,35 +3004,26 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         subst (λ it. LoadsScalar (scalar Ty.bool) it pointer align)
           (some-injective a_bool found is_scalar)
           (λ loaded. bind (read_digits 1 loaded) λ m. only_if (ltb m 2) (bool (eqb m 1)),
-            rw (same 1) refl,
-            λ loaded small _.
-              by_digits a_bool _ loaded (λ m. only_if (ltb m 2) (bool (eqb m 1))) refl small
-                λ m _.
-                  by_test (ltb m 2)
-                    (λ less.
-                      inr (bool (eqb m 1), rw less refl, (eqb m 1, refl, grind_qf only less)))
-                    λ more. inl (rw more refl))
+            rw (same 1) refl, layout_decodes IsPublic (scalar Ty.bool) a_bool _ refl refl)
     loads_scalar (scalar Ty.raw_pointer) found pointer align is_scalar same =
         subst (λ it. LoadsScalar (scalar Ty.raw_pointer) it pointer align)
-          (some-injective a_pointer found is_scalar) (_, rw (same 8) refl, decodes_pointer 0)
+          (some-injective a_pointer found is_scalar)
+          (_, rw (same 8) refl, decodes_pointer IsPublic 0)
     loads_scalar (scalar Ty.non_null) found pointer align is_scalar same =
         subst (λ it. LoadsScalar (scalar Ty.non_null) it pointer align)
-          (some-injective a_pointer found is_scalar) (_, rw (same 8) refl, decodes_pointer 1)
+          (some-injective a_pointer found is_scalar)
+          (_, rw (same 8) refl, decodes_pointer IsPublic 1)
     loads_scalar (scalar (Ty.float binary64)) found pointer align is_scalar same =
         subst (λ it. LoadsScalar (scalar (Ty.float binary64)) it pointer align)
           (some-injective a_float found is_scalar)
           (λ loaded. bind (read_digits 8 loaded) λ m. some (float binary64 m), rw (same 8) refl,
-            λ loaded small _.
-              by_digits a_float _ loaded (λ m. some (float binary64 m)) refl small
-                λ m _. inr (float binary64 m, refl, refl))
+            layout_decodes IsPublic (scalar (Ty.float binary64)) a_float _ refl refl)
     loads_scalar (scalar (Ty.maybe_nan binary64)) found pointer align is_scalar same =
         subst (λ it. LoadsScalar (scalar (Ty.maybe_nan binary64)) it pointer align)
           (some-injective a_maybe_nan found is_scalar)
           (λ loaded. bind (read_digits 8 loaded) λ m. some (forget_nan binary64 m),
             rw (same 8) refl,
-            λ loaded small _.
-              by_digits a_maybe_nan _ loaded (λ m. some (forget_nan binary64 m)) refl small
-                λ m _. inr (forget_nan binary64 m, refl, refl))
+            layout_decodes IsPublic (scalar (Ty.maybe_nan binary64)) a_maybe_nan _ refl refl)
     loads_scalar _ found _ _ never _ = absurd (none-ne-some found never)
 
     loads_so : (place : Place) (what : Scalar) (address : Expression) (offset : ℕ) (type : Concrete)

@@ -1656,3 +1656,27 @@ second it moves the stack's pointer. In the simulator, with frames below their c
 **For a run on a GPU.** `frames_apart` and `frames_in_recursion` in `golden/kernels`, and `kept` and `nested` in `golden/proved`, haven't run on one yet. With the seven of E41 to E43 that makes eleven, of 81 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E45. Proofs with loads of whole structs (M8, step 3a, the second part)
+
+**75 of the pixel kernel's 88 functions have a proof now, from 69,** and twenty-six small kernels, from twenty-five. New are `sine`, `split`, `cosine`, `signed_sine`, `sin_cos` and `on_sphere`, and `copied` of `kernels/frames`. So the whole of `sin_cos` is proved, for every angle and with its tables and its 128-bit arithmetic. AnTT accepts them,
+with no axioms, and nobody wrote anything for one by hand. `Statement.antt`, `Abi.antt`, `golden/pixel.ptx` and the model of PTX are as they were, so nothing is newly trusted.
+
+**The load.** MIR loads all of a struct at once, and the code loads each of its numbers into a register of its own. `src/Loading.antt` proves that each register gets what MIR makes of those bytes, by an induction over the struct's fields. It mirrors the one for stores. What both need, that a struct's bytes are those of its fields at their
+offsets, is now in `src/Structs.antt`. A part that has no register, such as a field with no size, isn't loaded, and then nothing is said of it. The checker takes structs, not arrays, `u128`s or enums, and any with fields that rattle-ptx keeps in registers.
+
+**Broken on purpose,** as in E44. Loads are now broken by name in every function, with or without a frame, and there is one kind more: two loads beside each other, each into the other's register.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `copied` | 1,367 | 53 | 340 | 2,118 | 18 |
+| `split_further` | 580 | 37 | 112 | 698 | 4 |
+| `sine` | 284 | 72 | 41 | 302 | 1 |
+
+`split_further` is one of E44 that wasn't broken there. For `sine`, all kinds of changes to `sine` itself were tried once: 4,609 changed instructions and 2,026 changed bytes of MIR were refused, as they had to be, and 435 and 2 more made no difference. That takes four minutes, so `scripts/check.sh` breaks only its frame, stores and loads, and all of `mark`.
+
+**A mistake in the test of E44.** It took a frame that is 8 bytes smaller than rattle-ptx makes it for too small. But rattle-ptx rounds the size up, and `copied` uses 24 bytes of 32, so the checker was right to accept that. The test now takes sizes below what the stores need.
+
+**For a run on a GPU.** `copied` in `golden/proved` hasn't run on one yet. With the eleven of E44 that makes twelve, of 82 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

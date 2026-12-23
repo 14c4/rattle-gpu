@@ -182,12 +182,14 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     ("product", "pixel/pixel_program", "pixel"), ("narrow", "numbers/numbers", "narrow"), ("signed", "numbers/numbers", "signed")] + [
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
-    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce")]
+    (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied")] + [
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
-# is broken in a proof of its own. What is wrong with a frame is tried in every function that has one.
-BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",)}
+# is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
+# passed once (docs/EVIDENCE.md, E45).
+BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
+               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",)}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -522,7 +524,7 @@ def broken_carries(function):
 
 
 def broken_frames(function):
-    """The function with something wrong with its frame, its stores, or its loads from memory, as its instructions and the size of its frame. The checker has to
+    """The function with something wrong with its frame, a store or a load, as its instructions and the size of its frame. The checker has to
     refuse each, also where the inputs here lead to the same result."""
     terms, frame = function.terms, function.frame
     stores = [at for at, term in enumerate(terms) if term.startswith("st ")]
@@ -547,17 +549,25 @@ def broken_frames(function):
         if at + 1 in stores:
             yield f"{what} after the next one", with_terms({at: [terms[at + 1]], at + 1: [terms[at]]}), frame
     for at, term in enumerate(terms):
-        if term.startswith("ld ") and (stores or frame):
+        if term.startswith("ld "):
             name, (to, base, offset) = split(term)
             yield f"`{written_as(term)}` left out", with_terms({at: []}), frame
             yield f"`{written_as(term)}` moved by 8", with_terms({at: [joined(name, [to, base, offset + 8])]}), frame
+            following = terms[at + 1] if at + 1 < len(terms) else ""
+            # Two numbers of one load of a struct, each into the other's register.
+            if following.startswith("ld ") and split(following)[1][0] != to and split(following)[1][1] == base and split(following)[0] == name:
+                other, there = split(following)[1][0], split(following)[1][2]
+                yield f"`{written_as(term)}` and the next load exchanged", with_terms({at: [joined(name, [other, base, offset])], at + 1: [joined(name, [to, base, there])]}), frame
     if not frame:
         return
     assert terms[0].startswith("address_of_frame ") and terms[1].startswith("local_to_generic ")
     register = split(terms[1])[1][0]
-    for size in (0, 8, frame - 8, frame - 1):
-        if size < frame:
-            yield f"a frame of {size} bytes", terms, size
+    # A frame's size is rounded up, so only one that ends before the last number stored in it is too small.
+    parts = {split(terms[at])[1][0]: split(terms[at])[1][2] for at in blocks}
+    ends = [parts[base] + offset + int(re.search(r"[ui](\d+)|real", terms[at])[1] or 64) // 8
+            for at in stores for _, base, offset in [split(terms[at])[1]] if base in parts]
+    for size in sorted({0, 8, max(ends, default=frame) - 8, max(ends, default=frame) - 1}):
+        yield f"a frame of {size} bytes", terms, size
     yield "the frame's address not made generic", with_terms({1: []}), frame
     yield "the frame's address never taken", with_terms({0: []}), frame
     yield "the frame's address is overwritten", with_terms({1: [terms[1], f"mov_constant b64 {register} (digits 0)"]}), frame
@@ -873,13 +883,13 @@ def check(proof, out, cache):
         "Accepted: other registers for what is in between, and constants written the other way"
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
-        + (f". {framed} have something wrong with a frame, or a store or load in a function with one" if framed else "")
+        + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
         + (f". {branched} have a branch without its label, with two, or with a wrong test" if branched else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
         and (carries > 3) == any("add_u128 " in line for function in proof.functions for line in function.terms)
-        and (framed > 20) == any(function.frame for function in proof.functions)
+        and (framed > 20 or not any(function.frame for function in proof.functions))
         and (branched > 2) == any("bra_unless " in line for function in proof.functions for line in function.terms), report)
     return said, bad
 

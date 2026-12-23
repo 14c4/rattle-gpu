@@ -97,6 +97,50 @@ pub fn nested(context: &u64, index: u32) -> u64 {
     total ^ index as u64
 }
 
+/// With bytes between its fields that belong to none.
+#[derive(Clone, Copy)]
+pub struct Small {
+    pub byte: u8,
+    pub real: f64,
+    pub half: i16,
+}
+
+#[derive(Clone, Copy)]
+pub struct Large {
+    pub more: u32,
+    pub small: Small,
+}
+
+#[total]
+pub fn weighed(small: Small) -> u64 {
+    small.real.to_bits().wrapping_mul(3) ^ (small.half as i32 + 32768) as u64 * 257 ^ small.byte as u64
+}
+
+/// All of a struct from memory at once, into its registers.
+#[total]
+pub fn whole(large: &Large) -> Large {
+    *large
+}
+
+/// And a struct in it.
+#[total]
+pub fn part(large: &Large) -> Small {
+    large.small
+}
+
+#[total]
+pub fn copied(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let small = Small { byte: (index % 256) as u8, real: f64::from_bits(bits), half: ((bits % 65536) as i32 - 32768) as i16 };
+    let large = Large { more: index ^ 0xffff_0000, small };
+    let one = part(&large);
+    if index % 5 == 0 {
+        return weighed(one);
+    }
+    let other = whole(&large);
+    weighed(one) ^ weighed(other.small).wrapping_mul(5) ^ other.more as u64
+}
+
 fn main() -> u8 {
     let context = 0x9e37_79b9_7f4a_7c15_u64;
     if kept(&context, 1) == nested(&context, 1) { 1 } else { 0 }

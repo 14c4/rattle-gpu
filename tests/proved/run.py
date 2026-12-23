@@ -63,7 +63,8 @@ SMALL = {
     },
     "branches": {"sorted": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "graded": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
                  "limited": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
-    "frames": {"kept": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "nested": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
+    "frames": {"kept": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "nested": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
+               "copied": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -82,7 +83,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "to_bits": "core::num::elementary::double::to_bits",
           "max": "core::num::floats::impl-f64::max", "min": "core::num::floats::impl-f64::min",
           "turns_of": "core::num::elementary::quarter_turns::turns_of",
-          "reduce": "core::num::elementary::quarter_turns::reduce"}
+          "reduce": "core::num::elementary::quarter_turns::reduce",
+          "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine"}
 
 
 def dump_program(kernels):

@@ -1,7 +1,7 @@
 -- What the checker accepts implements its MIR, whatever the function: from the start of a call, or from the return of a
 -- function that it called, to the next call or to its own return.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Context use
     Action, Context, concrete, has_type, performs, type_layout, with_layout
@@ -9,7 +9,8 @@ from RattleDenotation.Denotation use
     Flow, after_block, and_then, choose_nans, exiting, finish_with, normally, or_fault,
     returned_value, returning, run_action, run_body, write
 from RattleDenotation.Expressions use
-    Locals, begin_storage, end_storage, needed_align, read, read_known, store_action, update
+    Locals, begin_storage, end_storage, evaluate, needed_align, read, read_known, store_action,
+    update
 from RattleDenotation.Operations use Builtin, BuiltinAnswer, Call, Op, call, on_memory
 from RattleDenotation.Tables use late_method
 from RattleFunction.Agreement use
@@ -20,7 +21,7 @@ from RattleFunction.Operations use
     HasFaulted, IsShared, is_readable, is_writable, resumed, touched_after
 from RattleFunction.Processor use Setting, program_in
 from RattleFunction.Proofs.Blocks use
-    any_at, by_equality, by_test, free_is_possible, load_is_possible, store_is_possible,
+    any_at, by_equality, by_test, free_is_possible, load_is_possible, load_reads, store_is_possible,
     store_writes, when_done
 from RattleFunction.Proofs.Frame use
     Grows, grows_reflexive, grows_transitive, own_found, own_view, same_place, stack_is_low,
@@ -30,7 +31,6 @@ from RattleFunction.Proofs.Moves use
 from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_memory, by_step, faults
 from RattleFunctionTests.Goes use reads_number
 from RattleFunctionTests.Rules use loaded_encodes, may_load, may_store
-from RattleFunctionTests.Toy use from_digits
 from RattleIeee.Float use binary64
 from RattleInstances.Program use enter
 from RattleInstances.Thread use calls as goes_in, chooses as picks, returns as goes_back
@@ -44,13 +44,12 @@ from RattleLanguage.Proofs.Options use bind_found, only_if_found
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     Body, FunctionId, GenericArg, Local, Operand, Rvalue, StaticId, Ty, TypeDefinition, TypeId,
-    assign, local_types, return, seq, u32, u64, u8
+    assign, local_types, return, seq, u32, u64
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, Environment, concrete_type
 use RattleLanguage.Value
 from RattleLanguage.Value use
-    BlockId, Byte, Pointer, Provenance, Value, byte, float, from_bits, has_nan, ptr, to_values,
-    uninit
+    BlockId, Byte, Pointer, Provenance, Value, byte, float, has_nan, ptr, to_values, uninit
 use RattleMachine.History
 from RattleMachine.Thread use Caller, Computation, Thread, at_node
 from RattleMachine.World use access_at
@@ -72,6 +71,8 @@ use RattlePtx.Crossing
 use RattlePtx.Integers
 use RattlePtx.Joins
 from RattlePtx.Joins use Frame, Scope, block_end, follows, freeing, frees, opens_of, scopes
+use RattlePtx.Loading
+from RattlePtx.Loading use extended_is_small, numbers_agree
 use RattlePtx.Machine
 from RattlePtx.Machine use
     Globals, HasRoom, HaveKinds, Passing, Registers, Unknown, Window, declared, entered, extended,
@@ -82,6 +83,7 @@ from RattlePtx.Room use
     InFrame, Slots, Start, callers_stay_private, frame_after_allocation, frame_after_free,
     frame_after_others, frame_after_store, frame_at_exit, may_follow_slot, no_slots, or_else,
     stays_private, with_slot, with_slot_here
+use RattlePtx.Statement
 from RattlePtx.Statement use Contains, Part, Table, callee_of, declaring, file_of
 use RattlePtx.Storing
 from RattlePtx.Storing use item_fits, number_below
@@ -104,36 +106,23 @@ from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- ## Numbers in memory
 
-numbers_agree : (size : ℕ) (bytes : ℕ → ℕ) (address : ℕ)
-    → from_digits size (λ i. bytes (address + i)) ≡ number_at size bytes address
-numbers_agree zero _ _ = refl
-numbers_agree (suc size) bytes address =
-    let next : (λ i. bytes (address + suc i)) ≡ (λ i. bytes (address + 1 + i)) =
-      λ j i. bytes (shifted i j) in
-    ap₂ (λ a b. a + 256 * b) (ap bytes omega)
-      (ap (from_digits size) next ∙ numbers_agree size bytes (address + 1))
-  where
-    shifted : (i : ℕ) → address + suc i ≡ address + 1 + i
-    shifted i = omega
-
--- What a load leaves in a register has no more bits than that.
-extended_is_small : (type : Scalar) (m : ℕ)
-    → Fine type
-    → m < 2 ^ bits_in (item_of type)
-    → extended (item_of type) m % 2 ^ bits (register_for (item_of type)) ≡ extended (item_of type) m
-extended_is_small (an_integer type) m _ _ =
-    mod-eq_of_lt (Integers.register_is_small type (from_bits type m))
-extended_is_small a_bool m _ _ = mod-eq_of_lt (Integers.register_is_small u8 (from_bits u8 m))
-extended_is_small a_pointer m _ _ = mod-eq_of_lt (Integers.register_is_small u64 (from_bits u64 m))
-extended_is_small a_float _ _ small = mod-eq_of_lt small
-extended_is_small a_maybe_nan _ _ small = mod-eq_of_lt small
-
-is_aligned : (item : Item) (memory : Memory) (pointer : Pointer) (loaded : Bytes)
-    → load_bytes memory pointer (bytes_in item) (bytes_in item) ≡ done loaded
-    → pointer.address % bytes_in item ≡ 0
-is_aligned item memory pointer loaded went =
-    by_test (eqb (pointer.address % bytes_in item) 0) (λ same. grind only same)
+is_aligned : (memory : Memory) (pointer : Pointer) (size align : ℕ) (loaded : Bytes)
+    → load_bytes memory pointer size align ≡ done loaded
+    → pointer.address % align ≡ 0
+is_aligned memory pointer size align loaded went =
+    by_test (eqb (pointer.address % align) 0) (λ same. grind only same)
       λ differs. absurd (when_done (λ _. ⊥) undefined (rw differs at went) tt)
+
+-- There is nothing beyond what was loaded.
+nothing_beyond : (memory : Memory) (pointer : Pointer) (size align : ℕ) (loaded : Bytes)
+    → 0 < size
+    → load_bytes memory pointer size align ≡ done loaded
+    → (i : ℕ) → size ≤ i
+    → loaded i ≡ uninit
+nothing_beyond memory pointer size align loaded positive went i beyond =
+    let (_, block, _, same) = load_reads memory pointer size align loaded positive went in
+    let misses : in_range (range 0 size) i ≡ false = grind_qf only beyond in
+    sym (λ j. same j i) ∙ rw misses refl
 
 -- An action of MIR, and what comes after it.
 performs_bind :
@@ -826,12 +815,12 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- MIR goes first, and nothing is left to prove if its load is undefined.
     mir_loads :
-        {open_now : List Scope} (pointer : Pointer) (size : ℕ) (next : Bytes → Computation)
+        {open_now : List Scope} (pointer : Pointer) (size align : ℕ) (next : Bytes → Computation)
         (world : World open_now) (touched : List History.Access) (steps instructions : ℕ)
         (window : Window)
         → IsShared world.memory pointer
         → ((loaded : Bytes)
-            → load_bytes world.memory pointer size size ≡ done loaded
+            → load_bytes world.memory pointer size align ≡ done loaded
             → Goes (
                 at
                   (next loaded)
@@ -841,22 +830,23 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   instructions window))
         → Goes (
             at
-              (node (op (inl (on_memory (load pointer size size))) next))
+              (node (op (inl (on_memory (load pointer size align))) next))
               world touched steps instructions window)
-    mir_loads {open_now} pointer size next world touched steps instructions window is_shared go_on =
-        let first = op (inl (on_memory (load pointer size size))) next in
+    mir_loads {open_now} pointer size align next world touched steps instructions window is_shared
+          go_on =
+        let first = op (inl (on_memory (load pointer size align))) next in
         subst⁻¹
           (λ top. Goes (
             state (frames_of open_now) (at_node top callers) world.memory world.bytes touched steps
               instructions (record origin.cpu.registers { now = window })))
           (root-node first)
-          (by_memory {o = load pointer size size} refl tt
+          (by_memory {o = load pointer size align} refl tt
             (may_follow_shared setting world.memory pointer is_shared)
-            (λ _. load_is_possible world.memory pointer size size)
+            (λ _. load_is_possible world.memory pointer size align)
             λ _ answer after went.
               let (loaded, is_loaded, same) =
-                mapped_done (load_bytes world.memory pointer size size) (λ own. (own, world.memory))
-                  (answer, after) went in
+                mapped_done (load_bytes world.memory pointer size align)
+                  (λ own. (own, world.memory)) (answer, after) went in
               subst
                 (λ (pair : Bytes × Memory).
                   Goes
@@ -952,7 +942,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (subst (λ word. word < 256 ^ size) is_word
               (number_below size world.bytes pointer.address world.well_formed.has_bytes)) in
         (ap (λ at. number_at size world.bytes at) no_wrap ∙ is_word, small,
-          ap (λ at. at % size) no_wrap ∙ is_aligned item world.memory pointer loaded went,
+          ap (λ at. at % size) no_wrap ∙ is_aligned world.memory pointer size size loaded went,
           λ i inside.
             ap
               (λ at.
@@ -1093,7 +1083,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           >>= go on in
         subst⁻¹ (λ own_tree. Goes (at own_tree world touched steps instructions window))
           (simp (plain, same, node-bind) refl)
-          (mir_loads pointer size next world touched steps instructions window
+          (mir_loads pointer size size next world touched steps instructions window
             (public_is_shared (λ _. Unit) world.memory pointer public)
             λ loaded went. by_value loaded went (
               decodes loaded (loaded_is_small world what pointer loaded fine public went)
@@ -1255,6 +1245,180 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               λ later after count passes holds_later is_there.
                 again (update locals to (float binary64 n)) after world touched steps_now count
                   later passes holds_later is_there
+
+    -- MIR loads all of a struct, and the code each of its numbers.
+    loads_whole :
+        (on : Onward) (to : Local) (place : Syntax.Place) (more : Body) (locals : Locals)
+        (goal : Checker.Goal) (targets : List (Register × Expression)) (rest : List Instruction)
+        (world : World (scopes on.frames)) (touched : List History.Access) (steps instructions : ℕ)
+        (window : Window)
+        → Checker.whole_load types tables parts part places environment to (Syntax.load place)
+          ≡ some goal
+        → Holds world.memory locals window
+        → targets_of (at_place to) (tree_of goal) ≡ some targets
+        → Checker.reaches refused code places to targets
+            (runs types tables parts part places environment (opens_on on) more)
+            [] rest
+          ≡ wanted on
+        → Stands_at window rest
+        → Again on more
+        → Goes (
+            at
+              (whole on to (Syntax.load place) more locals)
+              world touched steps instructions window)
+    loads_whole on to place more locals goal targets rest world touched steps instructions window
+          is_goal holds are_targets reaching stands again =
+        let (located, is_located, one) =
+          bind_found (Checker.locate types environment places place) _ is_goal in
+        let (layout, is_layout, two) = bind_found (layout_of (declaring types) located.2) _ one in
+        let (_, is_positive, three) = bind_found (only_if (ltb 0 layout.size) tt) _ two in
+        let (tree, is_tree, last) =
+          bind_found
+            (Checker.loaded_in types located.0 (bytes_of layout.align layout.size) located.2
+              located.1 0 (at_place to))
+            (λ (it : Tree Sized). some (gives it)) three in
+        by_place located.0 located.1 located.2 layout tree is_located is_layout
+          (grind only (only_if_found _ tt is_positive).0) is_tree
+          (subst⁻¹ (λ it. targets_of (at_place to) (tree_of it) ≡ some targets)
+            (some-injective (gives tree) goal last) are_targets)
+      where
+        by_place :
+            (address : Expression) (offset : ℕ) (type : Concrete) (layout : Layout)
+            (tree : Tree Sized)
+            → Checker.locate types environment places place ≡ some (address, offset, type)
+            → layout_of (declaring types) type ≡ some layout
+            → 0 < layout.size
+            → Checker.loaded_in types address
+                (bytes_of layout.align layout.size)
+                type offset 0
+                (at_place to)
+              ≡ some tree
+            → targets_of (at_place to) tree ≡ some targets
+            → Goes (
+                at
+                  (whole on to (Syntax.load place) more locals)
+                  world touched steps instructions window)
+        by_place address offset type layout tree is_located is_layout positive is_tree
+              are_targets' =
+            let (same_align, at_it) =
+              Meaning.locates types given contains.has_types contains.has_depth environment
+                (Public world.memory) tables places locals globals code world.bytes window holds.0
+                place address offset type is_located in
+            elim (at_it λ pointer own. with_layout context own λ own_layout.
+              performs
+                (on_memory (load pointer own_layout.size (needed_align place own_layout.align)))
+                own_layout.decode) [
+                  | inl nothing_there ↦
+                      is_undefined (whole on to (Syntax.load place) more locals)
+                        (simp (nothing_there, fault-bind) refl) world touched steps instructions
+                        window
+                  | inr (pointer, goes_on, same_address, public, _) ↦
+                      let align = needed_align place layout.align in
+                      let next : Bytes → Computation = λ loaded.
+                        or_fault (layout.decode loaded)
+                        >>= finish_with context (local_types mir) locals to
+                        >>= and_then (run_body context (local_types mir) more)
+                        >>= go on in
+                      let is_shared = public_is_shared (λ _. Unit) world.memory pointer public in
+                      let is_loading : evaluate context locals (Syntax.load place)
+                          ≡ performs (on_memory (load pointer layout.size align)) layout.decode =
+                        goes_on
+                        ∙ rw
+                            (layouts_so types given contains.has_types contains.has_depth type
+                              layout is_layout)
+                            refl in
+                      subst⁻¹
+                        (λ own_tree. Goes (at own_tree world touched steps instructions window))
+                        (simp (is_loading, node-bind) refl)
+                        (mir_loads pointer layout.size align next world touched steps instructions
+                          window is_shared
+                          λ loaded went.
+                            by_value pointer align same_align same_address public loaded went
+                              (layout.decode loaded) refl)
+                ]
+          where
+            by_value : (pointer : Pointer) (align : ℕ)
+                → ((n : ℕ) → needed_align place n ≡ n)
+                → pointer.address % 2 ^ 64
+                  ≡ (Code.evaluate globals code world.bytes window address + offset) % 2 ^ 64
+                → Public world.memory pointer.provenance
+                → (loaded : Bytes)
+                → load_bytes world.memory pointer layout.size (needed_align place layout.align)
+                  ≡ done loaded
+                → (found : Option Value) → layout.decode loaded ≡ found
+                → Goes (
+                    at
+                      (or_fault (layout.decode loaded)
+                        >>= finish_with context (local_types mir) locals to
+                        >>= and_then (run_body context (local_types mir) more)
+                        >>= go on)
+                      world
+                      (touched_after (access_at pointer layout.size false false) touched)
+                      (suc steps)
+                      instructions window)
+            by_value pointer _ _ _ _ loaded _ none is_none =
+                is_undefined _ (simp (is_none, fault-bind) refl) world _ (suc steps) instructions
+                  window
+            by_value pointer _ same_align same_address public loaded went (some value) is_value =
+                let now_touched =
+                  touched_after (access_at pointer layout.size false false) touched in
+                let size = layout.size in
+                let align = needed_align place layout.align in
+                let is_shared = public_is_shared (λ _. Unit) world.memory pointer public in
+                let last = size - 1 in
+                let (id, block, _, found, has, _) =
+                  loaded_from world.memory pointer size align loaded is_shared went last
+                    (omega positive) in
+                let mapped = world.well_formed.is_mapped (pointer.address + last) (
+                  rw (any_at (has_byte (pointer.address + last)) world.memory id block found has)
+                    refl) in
+                let below : pointer.address + size < 2 ^ 47 = omega (mapped.1, positive) in
+                let is_place : pointer.address ≡ (Code.evaluate globals code world.bytes window
+                          address
+                        + offset)
+                      % 2 ^ 64 =
+                  sym (mod-eq_of_lt (omega only below)) ∙ same_address in
+                let aligned : pointer.address % layout.align ≡ 0 =
+                  ap (λ n. pointer.address % n) (sym (same_align layout.align))
+                  ∙ is_aligned world.memory pointer size align loaded went in
+                let agrees : (i : ℕ)
+                    → Encodes (λ _. Unit) world.memory (loaded i)
+                        (world.bytes (pointer.address + 0 + i)) =
+                  λ i.
+                    by_test (ltb i size)
+                      (λ less.
+                        subst
+                          (λ spot.
+                            Encodes (λ _. Unit) world.memory (loaded i) (world.bytes (spot + i)))
+                          omega
+                          (loaded_encodes (λ _. Unit) world.memory world.bytes pointer size align
+                            loaded world.frame.agree is_shared went i (grind only less)))
+                      λ more_than.
+                        subst⁻¹
+                          (λ it.
+                            Encodes (λ _. Unit) world.memory it
+                              (world.bytes (pointer.address + 0 + i)))
+                          (nothing_beyond world.memory pointer size align loaded positive went i
+                            (grind only more_than))
+                          tt in
+                let (stand, allowed) =
+                  Loading.type_loads types world.memory globals code world.bytes window
+                    world.well_formed.has_bytes address offset layout.align size pointer.address
+                    (is_readable setting world.memory now_touched) is_place (omega only below)
+                    aligned
+                    (may_load setting world.memory touched pointer size align loaded is_shared went)
+                    type 0 (at_place to) tree value (suc Statement.depth) layout loaded omega
+                    is_layout is_tree agrees is_value in
+                subst⁻¹
+                  (λ own_tree. Goes (at own_tree world now_touched (suc steps) instructions window))
+                  (simp (is_value, pure-bind) refl)
+                  (code_so on to more locals value tree targets
+                    (runs types tables parts part places environment (opens_on on) more) rest world
+                    now_touched (suc steps) instructions window are_targets' reaching holds stands
+                    stand allowed
+                    λ later after count passes holds_later is_there.
+                      again (update locals to value) after world now_touched (suc steps) count later
+                        passes holds_later is_there)
 
     -- ### Calls
 
@@ -3131,7 +3295,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         made :
             cond
                 (Checker.is_made_for (get_elem? (local_types mir) to) value)
-                (elim (goal_of types environment places tables value) [
+                (elim (Checker.goal_for types tables parts part places environment to value) [
                   | none ↦ refused
                   | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
                     | none ↦ refused
@@ -3146,7 +3310,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 refused
               ≡ leads end exits
             → (Checker.is_made_for (get_elem? (local_types mir) to) value ≡ true)
-              × (elim (goal_of types environment places tables value) [
+              × (elim (Checker.goal_for types tables parts part places environment to value) [
                 | none ↦ refused
                 | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
                   | none ↦ refused
@@ -3192,8 +3356,47 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               rest world touched steps instructions window holds plain does (made passes).0
               are_targets reaching stands again
 
-        by_goal : (found : Option Checker.Goal)
-            → goal_of types environment places tables value ≡ found
+        by_whole : (place : Syntax.Place)
+            → value ≡ Syntax.load place
+            → (goal : Checker.Goal)
+            → Checker.whole_load types tables parts part places environment to value ≡ some goal
+            → (found : Option (List (Register × Expression)))
+            → targets_of (at_place to) (tree_of goal) ≡ found
+            → (elim found [
+              | none ↦ refused
+              | some targets ↦
+                  Checker.reaches refused code places to targets
+                    (runs types tables parts part places environment
+                      (opens_of (scopes frames))
+                      more)
+                    [] rest
+            ])
+              ≡ leads end exits
+            → Again (onward frames end exits ends_so exits_so) more
+            → Goes (
+                at
+                  (whole (onward frames end exits ends_so exits_so) to value more locals)
+                  world touched steps instructions window)
+        by_whole _ _ _ _ none _ never _ = absurd (not_refused end exits never)
+        by_whole place same goal is_goal (some targets) are_targets reaching again =
+            subst⁻¹
+              (λ it. Goes (
+                at (whole (onward frames end exits ends_so exits_so) to it more locals) world
+                  touched steps instructions window))
+              same
+              (loads_whole (onward frames end exits ends_so exits_so) to place more locals goal
+                targets rest world touched steps instructions window
+                (subst
+                  (λ it.
+                    Checker.whole_load types tables parts part places environment to it ≡ some goal)
+                  same is_goal)
+                holds are_targets reaching stands again)
+
+        -- Only a load has another goal.
+        by_load : (it : Rvalue)
+            → value ≡ it
+            → (found : Option Checker.Goal)
+            → Checker.whole_load types tables parts part places environment to value ≡ found
             → (elim found [
               | none ↦ refused
               | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
@@ -3212,7 +3415,44 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                 at
                   (whole (onward frames end exits ends_so exits_so) to value more locals)
                   world touched steps instructions window)
-        by_goal none _ never _ = absurd (not_refused end exits never)
+        by_load _ _ none _ never _ = absurd (not_refused end exits never)
+        by_load (Syntax.load place) same (some goal) is_goal passes' again =
+            by_whole place same goal is_goal (targets_of (at_place to) (tree_of goal)) refl passes'
+              again
+        by_load _ same (some goal) is_goal _ _ = absurd (
+            none-ne-some goal (
+              subst
+                (λ it.
+                  Checker.whole_load types tables parts part places environment to it ≡ some goal)
+                same is_goal))
+
+        by_goal : (found : Option Checker.Goal)
+            → goal_of types environment places tables value ≡ found
+            → (elim (elim found as (λ _. Option Checker.Goal) [
+              | some goal ↦ some goal
+              | none ↦ Checker.whole_load types tables parts part places environment to value
+            ]) [
+              | none ↦ refused
+              | some goal ↦ elim (targets_of (at_place to) (tree_of goal)) [
+                | none ↦ refused
+                | some targets ↦
+                    Checker.reaches refused code places to targets
+                      (runs types tables parts part places environment
+                        (opens_of (scopes frames))
+                        more)
+                      [] rest
+              ]
+            ])
+              ≡ leads end exits
+            → Again (onward frames end exits ends_so exits_so) more
+            → Goes (
+                at
+                  (whole (onward frames end exits ends_so exits_so) to value more locals)
+                  world touched steps instructions window)
+        by_goal none _ passes' again =
+            by_load value refl
+              (Checker.whole_load types tables parts part places environment to value) refl passes'
+              again
         by_goal (some goal) is_goal passes' again =
             by_targets goal is_goal (targets_of (at_place to) (tree_of goal)) refl passes' again
     body_so (seq (Syntax.call to (Syntax.function id arguments) sources) more) frames end exits
