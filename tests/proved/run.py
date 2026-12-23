@@ -70,6 +70,7 @@ SMALL = {
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked")},
     "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn")},
+    "recursion": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("folded", "layered", "traded")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -196,7 +197,7 @@ def main():
             "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"],
             "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"],
             "loops": [f"loops={root}/kernels/loops"], "enums": [f"enums={root}/kernels/enums"],
-            "arrays": [f"arrays={root}/kernels/arrays"]}
+            "arrays": [f"arrays={root}/kernels/arrays"], "recursion": [f"recursion={root}/kernels/recursion"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")

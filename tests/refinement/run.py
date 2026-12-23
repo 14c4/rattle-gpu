@@ -185,6 +185,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
     (name, "enums/enums", name) for name in ("asked", "enclosed", "picked")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
+    (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`

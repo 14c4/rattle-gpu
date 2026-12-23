@@ -1902,3 +1902,36 @@ ALL 93 PASS
 - These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E53. Proofs with recursion (M8, step 3b, the fourth part)
+
+**Forty small kernels have a proof now, from thirty-seven.** New are the three of `kernels/recursion`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. **Nothing had to change for them:** `refinement/src`, rattle-ptx and `golden/pixel.ptx` are as they were, so nothing is newly trusted.
+It is still 82 of the pixel kernel's 88 functions, since `radiance`, the only recursive one there, also loads an enum from memory.
+
+- **`folded`** leads to a function that calls itself in both arms of an `if`, as `radiance` does, and in one of them again with the first call's result. It has no frame.
+- **`layered`** has one with a struct in its frame. Each call reads its caller's, and its own again when the call inside comes back.
+- **`traded`** has two that call each other. One has a frame, and the other returns early.
+
+None goes deeper than eight calls. That is so by reading the kernels, and no contract or proof says it.
+
+**Why it works.** Each function is proved by itself, with what upstream asks of its callees, and `functions_compose` joins them. A callee may be the function itself.
+
+**What the stack has to do with it.** Three things are not in the theorem (CLAIMS.md, C30):
+
+- It gives no limit for the depth, and doesn't say that a recursion ends.
+- A call whose frame finds no room has no step in the model, and the theorem says nothing from there on.
+- The model counts only the frame that the PTX declares. ptxas 12.9 adds to it. For sm_89 that makes 48 bytes of the 0 of `folded`'s function, 72 of the 16 of `layered`'s, 72 of 16 and 32 of 0 for the two of `traded`, and 536 of the 192 of `radiance`. If only that part overflows, the theorem says that the code goes on, and a GPU may not. That the launch sets a large enough stack was assumed before, too, but without recursion there is a limit to what a kernel can need.
+
+**Broken on purpose,** in every function that each leads to. Among the changed instructions are calls of another function in place of the function itself, and a number of rounds that comes from another argument, so that the code calls itself on and on.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with a branch by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|
+| `folded` | 278 | 6 | 8 | 44 | 1,325 | 4 |
+| `layered` | 674 | 58 | 4 | 140 | 1,732 | 8 |
+| `traded` | 585 | 56 | 12 | 108 | 1,917 | 9 |
+
+The simulator gives the CPU's bytes for each, for 1,024 indices.
+
+**For a run on a GPU.** `folded`, `layered` and `traded` in `golden/proved` haven't run on one yet. That makes 96 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

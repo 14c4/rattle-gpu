@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for thirty-seven small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames`, `kernels/loops`, `kernels/enums` and `kernels/arrays`), and for 82 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46 and E48 to E51, has the results.
+there are proofs for forty small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames`, `kernels/loops`, `kernels/enums`, `kernels/arrays` and `kernels/recursion`), and for 82 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46, E48 to E51 and E53, has the results.
 
 ## What a proof says
 
@@ -22,7 +22,7 @@ as on a bad pointer or an overflow, the theorem promises nothing. The verdict ru
 
 It comes in two steps. First each function by itself, by upstream's `Implements`, the statement that its x86 backends prove of each
 function: it does what its MIR says, if each function that it calls returns as MIR allows. Then upstream's `functions_compose` joins
-them, and no such assumption is left. That holds for functions that call themselves too, though none has a proof yet.
+them, and no such assumption is left. That holds for functions that call themselves too, and those of `kernels/recursion` have a proof.
 
 ## How it works
 
@@ -204,7 +204,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of the text around the tables and functions. A comment that starts before a proved function and ends after it would leave the theorem true, and the function out of the file.
   rattle-ptx writes no such comments, and nothing checks that.
 - Nothing of what comes after a check for the stack that fails. The code traps there.
-- Nothing of whether the stack is large enough. A call that finds no room ends what the theorem says, and that the launch sets a large enough stack is
+- Nothing of whether the stack is large enough (see "Recursion"). A call whose frame finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
 - Nothing of any other function. rattle-ptx is still trusted for those, the other 6 of the pixel kernel among them.
@@ -214,9 +214,16 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
   and a reader puts them together.
 
-## What recursion will need
+## Recursion
 
-- **Recursion.** Nothing in the theorem, and the checker has the branches that it needs to end. No such function has been tried: the pixel kernel's only one, `radiance`, has a frame.
+A function that calls itself, or two that call each other, need nothing of their own (`kernels/recursion`). The checker looks at each function once, and at a call it needs only the types of the callee's parameters. `functions_compose` joins them.
+
+**The stack matters more here,** since each call that is under way takes some, and nothing says how many there are:
+
+- **The theorem gives no limit for the depth,** and doesn't say that a recursion ends. If MIR's doesn't, neither does the code's.
+- **A call whose frame finds no room** has no step in the model. The theorem says nothing from there on.
+- **The model counts only the frame that the PTX declares.** ptxas adds room for registers and the return, also to a function without a frame. In the model such a call always finds room, so there the theorem goes on where a GPU's stack may be full.
+  That the stack is large enough for all of it is assumed of the launch (`src/Machine.antt`, at the top).
 
 ## Working on it
 

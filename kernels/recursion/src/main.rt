@@ -1,0 +1,68 @@
+//! Small map kernels with functions that call themselves, for the proofs that rattle-ptx writes (refinement/). None goes deeper than eight calls.
+
+/// Calls itself in both arms of an `if`, as the ray tracer's `radiance` does, and in one of them again with what the first call gave.
+pub fn folded_from(by: &u64, x: u64, left: u32) -> u64 {
+    if left == 0 {
+        return x ^ *by;
+    }
+    if x % 3 == 0 {
+        folded_from(by, x / 3, left - 1) ^ x
+    } else {
+        let one = folded_from(by, x ^ *by, left - 1);
+        one.wrapping_mul(3) ^ folded_from(by, one / 5, left / 2)
+    }
+}
+
+pub fn folded(context: &u64, index: u32) -> u64 {
+    folded_from(context, *context ^ index as u64, index % 7)
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub one: u64,
+    pub other: f64,
+}
+
+/// Has a struct in its frame, which the next call reads and which has to be as it was when that comes back.
+pub fn layered_on(under: &Pair, left: u32) -> u64 {
+    let own = Pair { one: under.one / 3 ^ left as u64, other: f64::from_bits(under.one) };
+    if left == 0 {
+        return own.one;
+    }
+    let more = layered_on(&own, left - 1);
+    more.wrapping_mul(5) ^ own.one ^ own.other.to_bits().wrapping_mul(3) ^ under.one
+}
+
+pub fn layered(context: &u64, index: u32) -> u64 {
+    let first = Pair { one: *context ^ index as u64, other: 1.5 };
+    layered_on(&first, index % 8) ^ first.one
+}
+
+/// Two that call each other. This one has a frame.
+pub fn traded_there(pair: &Pair, left: u32) -> u64 {
+    if left == 0 {
+        return pair.one;
+    }
+    let own = Pair { one: pair.one / 7 ^ left as u64, other: pair.other };
+    traded_back(&own, pair.one, left - 1) ^ own.one
+}
+
+/// And this one has none.
+pub fn traded_back(pair: &Pair, x: u64, left: u32) -> u64 {
+    if x % 4 == 1 {
+        return x ^ pair.other.to_bits();
+    }
+    if left == 0 {
+        return x / 3;
+    }
+    traded_there(pair, left - 1).wrapping_mul(3) ^ x
+}
+
+pub fn traded(context: &u64, index: u32) -> u64 {
+    let first = Pair { one: *context ^ index as u64, other: 0.5 };
+    traded_there(&first, index % 8)
+}
+
+fn main() -> u8 {
+    0
+}
