@@ -1,7 +1,7 @@
 -- What the checker finds about code holds when it runs: the registers get the numbers that the
 -- expressions stand for, no other local changes, arguments and results are passed on, and nothing undefined happens.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Operations use is_readable, is_writable
 from RattleFunction.Processor use Cpu, Setting
 from RattleFunction.Proofs.Blocks use by_test
@@ -23,14 +23,15 @@ from RattleLanguage.Value use eqb_IntTy, from_bits, is_signed
 from RattlePtx.Abi use Cells, bits, bits_in, bytes_in, offset_of, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
-    Certainty, Expression, Known, Left, Places, Put, Register, Step, begins, but_for_its_nan,
-    calculated, calls, carried, certainty, choice, chosen, clamped, compare_expressions,
-    compare_kinds, compare_outgoing, compare_spots, computed, conversion, converted, declares,
-    declares_answer, ends_call, every_bit, exactly, floating, framed, fused, generic, generic_local,
-    global, has, head_at, head_of, held, holds, is_certain, is_exact, is_for, is_free, is_label,
-    is_narrow, is_plain, is_reached, is_step, is_total, is_within, leads, loaded, number,
-    place_of_rest, reaches, received, refused, returns, root, same_by, same_register, saturated,
-    sends, settled, splits, stores, target, unknown, unless_nan, writes, writes_memory, writes_two
+    Certainty, Expression, Known, Left, Places, Put, Register, Step, adds_zero, begins,
+    but_for_its_nan, calculated, calls, carried, certainty, choice, chosen, clamped,
+    compare_expressions, compare_instructions, compare_kinds, compare_outgoing, compare_spots,
+    computed, conversion, converted, declares, declares_answer, ends_call, every_bit, exactly,
+    floating, framed, fused, generic, generic_local, global, has, head_at, head_of, held, holds,
+    is_certain, is_exact, is_for, is_free, is_label, is_narrow, is_plain, is_reached, is_step,
+    is_total, is_within, leads, loaded, makes_zeros, number, past_zeros, place_of_rest, reaches,
+    received, refused, returns, root, same_by, same_register, saturated, sends, settled, splits,
+    stores, target, unknown, unless_nan, writes, writes_memory, writes_two
 from RattlePtx.Floats use
     SameNumber, clamped_fits, integer_of_float, same_fma, same_result, same_root
 from RattlePtx.Integers use widens_16
@@ -39,19 +40,20 @@ from RattlePtx.Machine use
     File, FindsRoom, Globals, HasPlace, HasRoom, HaveKinds, IsDefined, IsSafe, Passing, Permits,
     Registers, Unknown, Window, access_of, address_in, apply, apply_f64, cells_in, declared,
     entered, eqb_Width, execute, extended, fetched, find_function, find_label, float_of, fma_bits,
-    get, given_back, is_declared, jumped, kind_of_incoming, kind_of_outgoing, number_at, number_in,
-    passes_on, ptx, put, returned_to, same_item, set, sqrt_bits, target_in, times_label, undeclared,
-    with_number
+    get, given_back, has_register, is_declared, jumped, kind_of_incoming, kind_of_outgoing,
+    number_at, number_in, passes_on, ptx, put, returned_to, same_item, set, sqrt_bits, target_in,
+    times_label, undeclared, with_number
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, add_u128,
     address_of_frame, address_of_global, answer, arithmetic, b16, b32, b64, begin_call, binary,
-    binary_constant, binary_f64, bra, bra_unless, call, compare_f64, convert, declare_answer,
-    declare_argument, div, end_call, f64, fma_f64, global_to_generic, integer, integer_to_f64,
-    label, ld, ld_param, local_to_generic, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_lo, nan_f64, number_of, parameter, pred, real, register_for,
-    register_of, rem, result_of, ret, saturate_f64, saturated_to, second_of, selp_0, selp_1_0,
-    selp_b64, sqrt_f64, st, st_param, sub, sub_from_u32, width_of
-from native.Bits use two-pow-pos
+    binary_constant, binary_f64, bits_and, bra, bra_unless, call, compare_f64, convert, decimal,
+    declare_answer, declare_argument, div, end_call, f64, fma_f64, global_to_generic, integer,
+    integer_to_f64, label, ld, ld_param, local_to_generic, logical, mad_lo_u32, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_lo, nan_f64, number_of,
+    parameter, pred, read_thread, real, register_for, register_of, rem, result_of, ret,
+    saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, sqrt_f64, st, st_param, sub,
+    sub_from_u32, width_of
+from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, ltb, of_all_below
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-drop
 from native.Nat use mod-eq_of_lt, mul-mod, zero-mod
@@ -485,6 +487,36 @@ adds m n =
     let (b, b_is, b_low) = as_unsigned n in
     let sum : apply (arithmetic add u64) m n ≡ (a + b) % 2 ^ 64 = rw (a_is, b_is) refl in
     omega (sum, a_low, b_low)
+
+-- A zero that is added changes nothing.
+pub adds_none_32 : (m : ℕ) → apply (arithmetic add u32) (m % 2 ^ 32) 0 % 2 ^ 32 ≡ m % 2 ^ 32
+adds_none_32 m = ap (λ it. it % 2 ^ 32) (wraps_sum (m % 2 ^ 32)) ∙ omega
+  where
+    wraps_sum : (k : ℕ) → apply (arithmetic add u32) k 0 ≡ k % 2 ^ 32
+    wraps_sum k = grind
+
+pub even_there : (n : ℕ) → bit_and ((n * n + n) % 2 ^ 32) 1 % 2 ^ 32 ≡ 0
+even_there n = ap (λ it. it % 2 ^ 32) (bit_and-two-pow-sub-one 1 ((n * n + n) % 2 ^ 32)) ∙ by_half n
+  where
+    -- A square is odd if its root is.
+    square : (k : ℕ) → k * k % 2 ≡ k % 2
+    square k =
+        by_test (eqb (k % 2) 0)
+          (λ is_even.
+            let zero_left : k % 2 ≡ 0 = grind_qf only is_even in mul-mod k k 2 ∙ rw zero_left refl)
+          λ is_odd.
+            let one_left : k % 2 ≡ 1 = grind_qf only is_odd in mul-mod k k 2 ∙ rw one_left refl
+
+    by_half : (k : ℕ) → (k * k + k) % 2 ^ 32 % 2 ^ 1 % 2 ^ 32 ≡ 0
+    by_half k = omega (square k)
+
+pub adds_none_64 : (m : ℕ) → apply (arithmetic add u64) (m % 2 ^ 64) 0 % 2 ^ 64 ≡ m % 2 ^ 64
+adds_none_64 m = adds (m % 2 ^ 64) 0 ∙ omega
+
+-- What the registers for zeros hold.
+abbrev pub AreZeros : Option (ℕ × ℕ) → Window → Type 0
+AreZeros none _ = Unit
+AreZeros (some (narrow, wide)) window = (get b32 narrow window ≡ 0) × (get b64 wide window ≡ 0)
 
 -- ## Running
 
@@ -1798,6 +1830,207 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
           go_on later rest passes (goes_on_here now later end_call rest is_here refl refl refl)
             λ width n. get_at width n (suc now.pc) passing now
     ends_call_so _ _ fails _ _ _ _ never _ _ = absurd (fails never)
+
+    -- ## Zeros
+
+    adds_none : (width : Width) (now : Window) (to value : ℕ)
+        → value % 2 ^ bits width ≡ get width to now
+        → (own : Width) (n : ℕ) → get own n (put width to value (moved now)) ≡ get own n now
+    adds_none width now to value same own n =
+        get_put own width n to value (moved now)
+        ∙ by_test (same_register (width, to) (own, n))
+            (λ is_it. rw is_it (
+              same
+              ∙ let (same_width_too, same_number) = same_register_is width own to n is_it in
+                ap₂ (λ w m. get w m now) same_width_too same_number))
+            λ is_other. rw is_other (get_at own n (suc now.pc) now.passing now)
+
+    -- An instruction that adds a zero leaves every register as it is.
+    pub skips_zeros :
+        (zeros : Option (ℕ × ℕ)) (rest : List Instruction) (now : Window) (instructions : ℕ)
+        → AreZeros zeros now
+        → IsHere now rest
+        → ((later : Window) (count : ℕ)
+            → IsHere later (past_zeros code zeros rest)
+            → ((width : Width) (n : ℕ) → get width n later ≡ get width n now)
+            → Goes (at later count))
+        → Goes (at now instructions)
+    skips_zeros _ [] now instructions _ is_here go_on = go_on now instructions is_here λ _ _. refl
+    skips_zeros zeros (first ∷ rest) now instructions are_zeros is_here go_on =
+        by_test (is_declared code first && adds_zero zeros first)
+          (λ passes.
+            let (is_known, adds_it) = both (is_declared code first) _ passes in
+            by_first zeros first (skips_zeros zeros rest) is_here is_known adds_it are_zeros
+              λ later count there. go_on later count (rw passes there))
+          λ fails. go_on now instructions (rw fails is_here) λ _ _. refl
+      where
+        by_first : (own_zeros : Option (ℕ × ℕ)) (own_first : Instruction)
+            → ((later : Window) (count : ℕ)
+                → AreZeros own_zeros later
+                → IsHere later rest
+                → ((last : Window) (n : ℕ)
+                    → IsHere last (past_zeros code own_zeros rest)
+                    → ((width : Width) (m : ℕ) → get width m last ≡ get width m later)
+                    → Goes (at last n))
+                → Goes (at later count))
+            → IsHere now (own_first ∷ rest)
+            → is_declared code own_first ≡ true
+            → adds_zero own_zeros own_first ≡ true
+            → AreZeros own_zeros now
+            → ((last : Window) (n : ℕ)
+                → IsHere last (past_zeros code own_zeros rest)
+                → ((width : Width) (m : ℕ) → get width m last ≡ get width m now)
+                → Goes (at last n))
+            → Goes (at now instructions)
+        by_first (some (narrow, wide)) (binary (arithmetic add u32) to left right) go_again here
+              known is_one (zero_32, zero_64) on =
+            let (to_left, is_zero) = both (eqb to left) _ is_one in
+            let value = apply (arithmetic add u32) (get b32 left now) (get b32 right now) in
+            let nothing_more : value % 2 ^ 32 ≡ get b32 to now =
+              ap (λ it. apply (arithmetic add u32) (get b32 left now) it % 2 ^ 32)
+                (ap (λ n. get b32 n now) ((eqb-eq-true_iff right narrow).0 is_zero) ∙ zero_32)
+              ∙ adds_none_32 (now.r left)
+              ∙ sym (ap (λ n. get b32 n now) ((eqb-eq-true_iff to left).0 to_left)) in
+            let same = adds_none b32 now to value nothing_more in
+            let own_first = binary (arithmetic add u32) to left right in
+            executes (at now instructions) own_first here.same_own
+              (drops code.body now.pc own_first rest here.is_next).0 known tt tt
+              λ _.
+                go_again (put b32 to value (moved now)) (suc instructions)
+                  (same b32 narrow ∙ zero_32, same b64 wide ∙ zero_64)
+                  (after_put now b32 to value own_first rest here).0
+                  λ last n there same_too.
+                    on last n there λ width m. same_too width m ∙ same width m
+        by_first (some (narrow, wide)) (binary (arithmetic add u64) to left right) go_again here
+              known is_one (zero_32, zero_64) on =
+            let (to_left, is_zero) = both (eqb to left) _ is_one in
+            let value = apply (arithmetic add u64) (get b64 left now) (get b64 right now) in
+            let nothing_more : value % 2 ^ 64 ≡ get b64 to now =
+              ap (λ it. apply (arithmetic add u64) (get b64 left now) it % 2 ^ 64)
+                (ap (λ n. get b64 n now) ((eqb-eq-true_iff right wide).0 is_zero) ∙ zero_64)
+              ∙ adds_none_64 (now.rd left)
+              ∙ sym (ap (λ n. get b64 n now) ((eqb-eq-true_iff to left).0 to_left)) in
+            let same = adds_none b64 now to value nothing_more in
+            let own_first = binary (arithmetic add u64) to left right in
+            executes (at now instructions) own_first here.same_own
+              (drops code.body now.pc own_first rest here.is_next).0 known tt tt
+              λ _.
+                go_again (put b64 to value (moved now)) (suc instructions)
+                  (same b32 narrow ∙ zero_32, same b64 wide ∙ zero_64)
+                  (after_put now b64 to value own_first rest here).0
+                  λ last n there same_too.
+                    on last n there λ width m. same_too width m ∙ same width m
+        by_first _ _ _ _ _ never _ _ = absurd (false≢true never)
+
+    just_put : (width : Width) (n value : ℕ) (window : Window)
+        → get width n (put width n value window) ≡ value % 2 ^ bits width
+    just_put width n value window =
+        get_put width width n n value window ∙ rw (is_same_register width n) refl
+
+    -- The four instructions that make the zeros, whatever the thread's number is.
+    pub makes_so :
+        (places : Places) (locals narrow wide : ℕ) (next : List Instruction → Bool)
+        (rest : List Instruction) (now : Window) (instructions : ℕ)
+        → makes_zeros code places locals narrow wide next rest ≡ true
+        → IsHere now rest
+        → ((later : Window) (after : List Instruction) (count : ℕ)
+            → next after ≡ true
+            → AreZeros (some (narrow, wide)) later
+            → IsHere later after
+            → ((width : Width) (n : ℕ)
+                → has (get_or places locals unknown) (width, n) ≡ true
+                → get width n later ≡ get width n now)
+            → Goes (at later count))
+        → Goes (at now instructions)
+    makes_so places locals narrow wide next
+          (first_there ∷ second_there ∷ third_there ∷ fourth_there ∷ rest) now instructions passes
+          is_here go_on =
+        let first = read_thread narrow in
+        let second = mad_lo_u32 narrow narrow narrow narrow in
+        let third = binary_constant (logical bits_and b32) narrow narrow (decimal 1) in
+        let fourth = convert u64 u32 wide narrow in
+        let (is_first, after_first) =
+          both (same_by compare_instructions first_there first) _ passes in
+        let (is_second, after_second) =
+          both (same_by compare_instructions second_there second) _ after_first in
+        let (is_third, after_third) =
+          both (same_by compare_instructions third_there third) _ after_second in
+        let (is_fourth, after_fourth) =
+          both (same_by compare_instructions fourth_there fourth) _ after_third in
+        let (has_narrow, after_narrow) = both (has_register code b32 narrow) _ after_fourth in
+        let (has_wide, after_wide) = both (has_register code b64 wide) _ after_narrow in
+        let (free_narrow, after_free) =
+          both (is_free places (suc locals) (b32, narrow)) _ after_wide in
+        let (free_wide, more) =
+          both (is_free places (suc (suc locals)) (b64, wide)) (next rest) after_free in
+        let same : (first_there ∷ second_there ∷ third_there ∷ fourth_there ∷ rest)
+            ≡ (first ∷ second ∷ third ∷ fourth ∷ rest) =
+          λ i.
+            same_is compare_instructions first_there first is_first i
+            ∷ same_is compare_instructions second_there second is_second i
+            ∷ same_is compare_instructions third_there third is_third i
+            ∷ same_is compare_instructions fourth_there fourth is_fourth i
+            ∷ rest in
+        let here_1 = subst (IsHere now) same is_here in
+        executes (at now instructions) first here_1.same_own
+          (drops code.body now.pc first (second ∷ third ∷ fourth ∷ rest) here_1.is_next).0
+          has_narrow tt tt
+          λ fresh.
+            let one_done = put b32 narrow fresh.thread (moved now) in
+            let here_2 =
+              (after_put now b32 narrow fresh.thread first (second ∷ third ∷ fourth ∷ rest)
+                here_1).0 in
+            let r = get b32 narrow (moved one_done) in
+            executes (at one_done (suc instructions)) second here_2.same_own
+              (drops code.body one_done.pc second (third ∷ fourth ∷ rest) here_2.is_next).0
+              (rw has_narrow refl) tt tt
+              λ _.
+                let two_done = put b32 narrow (r * r + r) (moved one_done) in
+                let here_3 =
+                  (after_put one_done b32 narrow (r * r + r) second (third ∷ fourth ∷ rest)
+                    here_2).0 in
+                let masked = apply (logical bits_and b32) (get b32 narrow (moved two_done)) 1 in
+                executes (at two_done (suc (suc instructions))) third here_3.same_own
+                  (drops code.body two_done.pc third (fourth ∷ rest) here_3.is_next).0
+                  (rw has_narrow refl) tt tt
+                  λ _.
+                    let three_done = put b32 narrow masked (moved two_done) in
+                    let here_4 =
+                      (after_put two_done b32 narrow masked third (fourth ∷ rest) here_3).0 in
+                    let extended = Machine.converted u64 u32 (get b32 narrow (moved three_done)) in
+                    let zero_narrow : get b32 narrow three_done ≡ 0 =
+                      just_put b32 narrow masked (moved two_done)
+                      ∙ ap (λ m. bit_and m 1 % 2 ^ 32)
+                          (just_put b32 narrow (r * r + r) (moved one_done))
+                      ∙ even_there r in
+                    executes (at three_done (suc (suc (suc instructions)))) fourth here_4.same_own
+                      (drops code.body three_done.pc fourth rest here_4.is_next).0
+                      (rw (has_narrow, has_wide) refl) tt tt
+                      λ _.
+                        go_on (put b64 wide extended (moved three_done)) rest
+                          (suc (suc (suc (suc instructions)))) more (zero_narrow,
+                            just_put b64 wide extended (moved three_done)
+                              ∙ ap (λ n. Machine.converted u64 u32 n % 2 ^ 64) zero_narrow)
+                          (after_put three_done b64 wide extended fourth rest here_4).0
+                          λ width n is_its.
+                            let not_narrow =
+                              free_is_apart places (suc locals) locals (b32, narrow) (width, n)
+                                free_narrow (λ never. absurd omega) is_its in
+                            let not_wide =
+                              free_is_apart places (suc (suc locals)) locals (b64, wide) (width, n)
+                                free_wide (λ never. absurd omega) is_its in
+                            keeps_one b64 wide extended three_done width n not_wide
+                            ∙ keeps_one b32 narrow masked two_done width n not_narrow
+                            ∙ keeps_one b32 narrow (r * r + r) one_done width n not_narrow
+                            ∙ keeps_one b32 narrow fresh.thread now width n not_narrow
+      where
+        keeps_one : (own : Width) (n value : ℕ) (before : Window) (width : Width) (m : ℕ)
+            → same_register (own, n) (width, m) ≡ false
+            → get width m (put own n value (moved before)) ≡ get width m before
+        keeps_one own n value before width m differs =
+            get_put width own m n value (moved before)
+            ∙ rw differs (get_at width m (suc before.pc) before.passing before)
+    makes_so _ _ _ _ _ _ _ _ never _ _ = absurd (false≢true never)
 
     -- ## Jumps
 

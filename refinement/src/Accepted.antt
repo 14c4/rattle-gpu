@@ -41,7 +41,7 @@ from RattlePtx.Types use instantiates, layouts_so, same_environment
 from RattleTrees.Node use fault, op
 from RattleTrees.Proofs.Tree use fault-bind, pure-bind, root-node
 from RattleTrees.Tree use node, ◌>>=◌
-from native.List use drop, get_elem?
+from native.List use drop, get_elem?, length
 from std.Bool use cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -164,11 +164,14 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (part.mir.result ∷ local_types part.mir)
           ≡ true)
       × (Checker.begins_frame types tables parts part places
-            (Checker.enters types tables parts part places 0 part.code.parameters parameters
-              λ instructions. Checker.always_returns (
-                Checker.runs types tables parts part places environment
-                  ([], [])
-                  part.mir.body instructions))
+            (Checker.begins_zeros part.code places
+              (length (local_types part.mir))
+              (Checker.zeros_of places (length (local_types part.mir)))
+              (Checker.enters types tables parts part places 0 part.code.parameters parameters
+                λ instructions. Checker.always_returns (
+                  Checker.runs types tables parts part places environment
+                    ([], [])
+                    part.mir.body instructions)))
             part.code.body
           ≡ true)
   tests =

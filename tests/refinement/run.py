@@ -183,14 +183,14 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
-    (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored")] + [
+    (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
-# passed once (docs/EVIDENCE.md, E45).
+# passed once (docs/EVIDENCE.md, E45), and so did all of `called` (E49).
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
-               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",)}
+               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",)}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -203,6 +203,10 @@ SAME_MEANING = {
     # `with_addr` takes the address from its second operand, and from the first only which memory the pointer may reach. In PTX a pointer is only
     # its address, so the code is right for any pointer there. The changed one names a local that has no value yet, which MIR leaves undefined.
     ("split_at", 1, 11, 255),
+    # The type of what a pointer leads to, where only its address is taken again.
+    ("called", 0, 150, 255),
+    # The cast that keeps the low bits, from `u32` to `u64`, where it keeps them all.
+    ("called", 1, 127, 1),
 }
 
 
@@ -514,6 +518,27 @@ def broken_branches(function):
                 yield f"`{written_as(term)}` goes back to one instruction later", terms[:head] + [terms[head + 1], terms[head]] + terms[head + 2:]
 
 
+def broken_zeros(function):
+    """The function's instructions with something wrong with the zero that a loop with a call adds. The simulator has one thread, whose number is 0,
+    so it can't tell most of these from the right one."""
+    terms = function.terms
+    for at, term in enumerate(terms):
+        if not term.startswith("read_thread "):
+            continue
+        product, mask, wide = terms[at + 1:at + 4]
+        zero, high = split(term)[1][0], split(wide)[1][0]
+        yield "the zero isn't masked", terms[:at + 2] + terms[at + 3:]
+        yield "the zero has two bits", terms[:at + 2] + [re.sub(r"\d+\)$", "3)", mask)] + terms[at + 3:]
+        yield "the zero is odd or even", terms[:at + 1] + terms[at + 2:]
+        yield "the zero is masked first", terms[:at + 1] + [mask, product, wide] + terms[at + 4:]
+        yield "the wide zero is made first", terms[:at + 1] + [wide, product, mask] + terms[at + 4:]
+        yield "the wide zero isn't made", terms[:at + 3] + terms[at + 4:]
+        added = [place for place, one in enumerate(terms) if re.fullmatch(rf"binary \(arithmetic add u32\) (\d+) \1 {zero}|binary \(arithmetic add u64\) (\d+) \2 {high}", one)]
+        for place in added[:2] + added[-2:]:
+            name, (to, left, right) = split(terms[place])
+            yield f"`{written_as(terms[place])}` adds another register", terms[:place] + [joined(name, [to, left, to])] + terms[place + 1:]
+
+
 def broken_carries(function):
     """The function's instructions with something wrong with a sum or a product of 128 bits. The checker has to refuse each, also where the inputs
     here have no carry, or lose it."""
@@ -734,6 +759,10 @@ def claims(proof, rng):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
             moved.append(with_code(function, terms))
     for function in proof.functions:
+        for what, terms in broken_zeros(function):
+            assert terms != function.terms
+            branched += 1
+            wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
         for what, terms, frame in broken_frames(function):
             assert terms != function.terms or frame != function.frame
             framed += 1
@@ -894,7 +923,7 @@ def check(proof, out, cache):
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
         + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
-        + (f". {branched} have a branch without its label, with two, or with a wrong test, or a loop that doesn't go back to its head" if branched else ""),
+        + (f". {branched} have a branch without its label, with two or with a wrong test, a loop that doesn't go back to its head, or a zero that isn't one" if branched else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())

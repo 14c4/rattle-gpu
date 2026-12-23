@@ -118,6 +118,12 @@ MUTANTS = [
      "apply mul_hi_u64 a b = modulo (floor_div (from_bits RattleLanguage.Syntax.i64 a *ℤ from_bits RattleLanguage.Syntax.i64 b) (2 ^ 64)) (2 ^ 64)"),
     ("`mad.lo` of registers takes one factor twice", "(get b64 left cpu.registers.now * get b64 right cpu.registers.now", "(get b64 left cpu.registers.now * get b64 left cpu.registers.now"),
     ("`mad.lo` of registers forgets its addend", "          + get b64 addend cpu.registers.now)\n        cpu", "          + 0 * get b64 addend cpu.registers.now)\n        cpu"),
+    ("`mad.lo.u32` takes one factor twice", "(get b32 left cpu.registers.now * get b32 right cpu.registers.now", "(get b32 left cpu.registers.now * get b32 left cpu.registers.now"),
+    ("`mad.lo.u32` forgets its addend", "+ get b32 addend cpu.registers.now)", "+ 0 * get b32 addend cpu.registers.now)"),
+    ("`mad.lo.u32` gives the high half", "(get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now)",
+     "((get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now) / 2 ^ 32)"),
+    ("every thread has the number 0", "into b32 to unknown.thread cpu", "into b32 to (0 * unknown.thread) cpu"),
+    ("a thread's number goes to the register before", "effect (read_thread to) cpu = into b32 to", "effect (read_thread to) cpu = into b32 (to - 1)"),
     ("a constant less a register is turned around", "(apply (arithmetic sub u32) n (get b32 right cpu.registers.now))", "(apply (arithmetic sub u32) (get b32 right cpu.registers.now) n)"),
     ("a choice of two registers is upside down", "(cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)", "(cond (eqb (get pred test cpu.registers.now) 0) (get b64 one cpu.registers.now)"),
     ("a jump goes one too far", "jumped (some at) cpu = record cpu { registers.now.pc = at }", "jumped (some at) cpu = record cpu { registers.now.pc = suc at }"),
@@ -271,6 +277,8 @@ def edges(rng, key):
         a, c = an_integer(rng, "u64"), an_integer(rng, "u64")
         b = [an_integer(rng, "u64"), top - 1 - a, (top - a) % top][turn % 3]
         return [a, b, c, top - 1 - c if turn % 2 == 0 else an_integer(rng, "u64")]
+    if name == "mad_lo_u32":
+        return [an_integer(rng, rng.choice(["u32", "i32"])) for _ in range(3)]
     if name in ("binary mul_hi_u64", "mad_lo_u64_of", "selp_b64"):
         values = [an_integer(rng, rng.choice(["u64", "i64"])) for _ in range(3)]
         return values[:2] if "mul_hi" in name else [*values[:2], None] if name == "selp_b64" else values
@@ -333,7 +341,7 @@ def a_nan(rng):
 FLOATING = ("binary_f64", "sqrt_f64", "fma_f64")
 CALCULATIONS = FLOATING + ("saturate_f64",)
 # What computes from registers, which is where an edge matters.
-COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_b64", "add_u128", "mad_lo_u64_of")]
+COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_b64", "add_u128", "mad_lo_u32", "mad_lo_u64_of")]
 SIZES = {item: bits_of(item) // 8 for item in ITEMS}
 ITEM_OF = {width: item for item, width in WHOLE.items()}
 PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
@@ -366,7 +374,7 @@ class Function:
         if self.frame:
             self.frame_address()
         may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "st", "local_to_generic", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
-                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32") or key in COMPUTING]
+                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32", "read_thread") or key in COMPUTING]
         self.labels, self.depth = 0, 0
         self.some(rng.randrange(10, 26), may, callees)
         for width, spot in self.parts(self.result):
@@ -483,7 +491,11 @@ class Function:
             else:
                 form = "digits" if kind == "w" else self.rng.choice(["digits", "decimal"])
                 self.terms.append(f"mov_constant {'b32' if kind == 'r' else 'b64' if kind == 'd' else 'f64'} {to} ({form} {value})")
-        self.put(joined(key, [*(self.target(kind.lower()) for kind in targets), *(n for _, n in sources)]))
+        into = [self.target(kind.lower()) for kind in targets]
+        # Two sums in five put the low half where `addc` then reads the first or the second source of the high one.
+        if key == "add_u128" and SUMS[0] % 5 in (1, 3):
+            into[0] = sources[2 if SUMS[0] % 5 == 1 else 3][1]
+        self.put(joined(key, [*into, *(n for _, n in sources)]))
 
     def put(self, term):
         key = split(term)[0]
@@ -674,10 +686,13 @@ class Sample:
         def watch(pc, regs, params):
             # Before an instruction, so after the last one. That is a call before a function's first.
             index, function = own[stack[-1]]
+            regs["%tid.x"] = self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)])  # the model takes any number each time
             at, pc = pc, places[stack[-1]][pc]
             if at and places[stack[-1]][at - 1] == pc:
                 return  # between the two halves of a sum
             if ran:
+                if ran[-1].startswith("read_thread"):
+                    self.nans.append(regs[f"%r{self.last[1][0]}"])
                 if ran[-1].split()[0] in CALCULATIONS:
                     self.watch_nan(ran[-1], regs)
                 elif "compare" in ran[-1]:
@@ -688,6 +703,8 @@ class Sample:
                 elif ran[-1].startswith("add_u128"):
                     a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
                     self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
+                    low = self.last[1][0]
+                    self.kinds += [("add_u128", f"over the {which} source of `addc`") for which, n in zip(("first", "second"), self.last[1][4:]) if n == low]
                 row = [n for each in touched for n in each]
                 touched.clear()
                 # A jump goes to its label, and each label is a step in the model.
@@ -835,7 +852,7 @@ def check(folder, mounts, cache, cases, edits=()):
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
-    options.add_argument("--seed", type=int, default=6)
+    options.add_argument("--seed", type=int, default=11)
     options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
@@ -897,7 +914,7 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"], "add_u128": ["a carry", "just no carry", "no carry"]}
+    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):

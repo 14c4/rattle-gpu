@@ -19,8 +19,8 @@ from RattlePtx.Machine use
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
     binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld,
-    ld_param, number_of, pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st, st_param,
-    trap, width_of, word
+    ld_param, number_of, pred, read_thread, real, rem, ret, saturate_f64, second_of, sqrt_f64, st,
+    st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
@@ -539,6 +539,7 @@ is_calculation (binary_f64 _ _ _ _) = true
 is_calculation (sqrt_f64 _ _) = true
 is_calculation (fma_f64 _ _ _ _) = true
 is_calculation (saturate_f64 _ _ _) = true
+is_calculation (read_thread _) = true
 is_calculation _ = false
 
 abbrev pub is_call : Instruction → Bool
@@ -549,7 +550,7 @@ abbrev pub after_one : {A : Type 0} → List A → List A
 after_one [] = []
 after_one (_ ∷ rest) = rest
 
--- `nans` has what the simulator gave for each operation of floats and each conversion from one. If a NaN leaves the model open, it gives that.
+-- `nans` has what the simulator gave for each operation of floats and each conversion from one. If a NaN leaves the model open, it gives that. For `read_thread` it has the thread's number.
 -- `frames` has where the simulator put the frame of each call.
 -- One line for each instruction, up to the first function's `ret` or to one that may not run. Then its result, at
 -- these offsets.
@@ -569,6 +570,7 @@ steps (suc fuel) offsets nans frames globals file cpu =
               (record {
                 window = record fresh { frame = get_or frames 0 (range 0 0) };
                 nan = get_or nans 0 0;
+                thread = get_or nans 0 0;
               })
               instruction cpu in
           cond

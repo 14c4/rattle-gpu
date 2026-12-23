@@ -39,11 +39,12 @@ from RattlePtx.Syntax use
     binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
     compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64,
     field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt,
-    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u64,
-    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
-    nan_f64, neu_f64, number_of, parameter, pred, real, register_for, register_of, rem, result_of,
-    ret, retval, saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr,
-    sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
+    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u32,
+    mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64,
+    mul_lo, nan_f64, neu_f64, number_of, parameter, pred, read_thread, real, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
+    width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -280,6 +281,7 @@ passes_nothing = record { arguments = λ _. undeclared; answered = undeclared; r
 -- What the model leaves open at each instruction. A proof has to hold for any.
 pub record Unknown : Type 0 where
   pub window : Window  -- what a callee's registers hold when it starts
+  pub thread : ℕ  -- the number that `%tid.x` gives. It may be another each time, which a GPU's isn't
   pub nan : ℕ  -- which NaN an operation of floats gives, if it gives one, or which number the conversion of a NaN does
 
 -- A callee starts with its arguments, and with registers that hold anything, which `unknown` stands for.
@@ -404,6 +406,14 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
         (get b64 left cpu.registers.now * get b64 right cpu.registers.now
           + get b64 addend cpu.registers.now)
         cpu
+  -- mad.lo.u32: the low 32 bits of the product and sum
+  effect (mad_lo_u32 to left right addend) cpu =
+      into b32 to
+        (get b32 left cpu.registers.now * get b32 right cpu.registers.now
+          + get b32 addend cpu.registers.now)
+        cpu
+  -- mov.u32 of %tid.x
+  effect (read_thread to) cpu = into b32 to unknown.thread cpu
   -- sub.u32
   effect (sub_from_u32 to n right) cpu =
       into b32 to (apply (arithmetic sub u32) n (get b32 right cpu.registers.now)) cpu
@@ -551,6 +561,12 @@ is_declared f (mad_lo_u64_of to left right addend) =
     && has_register f b64 left
     && has_register f b64 right
     && has_register f b64 addend
+is_declared f (mad_lo_u32 to left right addend) =
+    has_register f b32 to
+    && has_register f b32 left
+    && has_register f b32 right
+    && has_register f b32 addend
+is_declared f (read_thread to) = has_register f b32 to
 is_declared f (sub_from_u32 to n right) =
     has_register f b32 to && ltb n (2 ^ 32) && has_register f b32 right
 is_declared f (add_u128 low high a b c d) =

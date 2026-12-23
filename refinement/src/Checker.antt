@@ -30,8 +30,8 @@ from RattlePtx.Abi use
     Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in,
     fields_of, is_halved, item_in, item_of, offset_of, scalar_of, unsigned
 from RattlePtx.Machine use
-    File, eqb_Width, extended, find_function, find_label, has_place, is_declared, same_item,
-    times_label
+    File, eqb_Width, extended, find_function, find_label, has_place, has_register, is_declared,
+    same_item, times_label
 from RattlePtx.Names use compare_names
 from RattlePtx.Statement use Part, Table, declaring, depth, file_of
 from RattlePtx.Syntax use
@@ -39,13 +39,14 @@ from RattlePtx.Syntax use
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
     address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
     binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
-    compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64,
-    field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt,
-    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u64,
-    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
-    nan_f64, neu_f64, number_of, parameter, pred, register_for, register_of, rem, result_of, ret,
-    retval, saturate_f64, saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64,
-    st, st_param, sub, sub_f64, sub_from_u32, whole, width_of, word
+    compare_f64, convert, decimal, declare_answer, declare_argument, div, div_f64, end_call, eq_f64,
+    f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge,
+    is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64,
+    mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64,
+    mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, read_thread, register_for,
+    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
+    selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, whole,
+    width_of, word
 from native.Bool use all_below, eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -1166,6 +1167,63 @@ mod _ {A : Type 0} (bad : A) (code : Function) (places : Places) where
         ]))
         bad
 
+-- ## Zeros
+
+-- In a loop with a call, rattle-ptx adds a zero to each integer that the loop assigns, made from the thread's number (docs/EVIDENCE.md, E27). Two
+-- registers keep it, one of each width. They are the homes of locals that MIR doesn't have.
+abbrev pub zero_registers : (narrow wide : Tree Home) → Option (ℕ × ℕ)
+zero_registers (single (an_integer u32, n)) (single (an_integer u64, m)) = some (n, m)
+zero_registers _ _ = none
+
+abbrev pub zeros_of : Places → (locals : ℕ) → Option (ℕ × ℕ)
+zeros_of places locals =
+    zero_registers (get_or places (suc locals) unknown) (get_or places (suc (suc locals)) unknown)
+
+abbrev pub adds_zero : Option (ℕ × ℕ) → Instruction → Bool
+adds_zero (some (narrow, _)) (binary (arithmetic add u32) to left right) =
+    eqb to left && eqb right narrow
+adds_zero (some (_, wide)) (binary (arithmetic add u64) to left right) =
+    eqb to left && eqb right wide
+adds_zero _ _ = false
+
+-- What is left after the instructions that change nothing, since they add a zero.
+abbrev pub past_zeros : Function → Option (ℕ × ℕ) → List Instruction → List Instruction
+past_zeros _ _ [] = []
+past_zeros code zeros (first ∷ rest) =
+    cond (is_declared code first && adds_zero zeros first) (past_zeros code zeros rest)
+      (first ∷ rest)
+
+abbrev pub compare_instructions : Discrete Instruction
+compare_instructions = hlevel (compare_numbers, compare_names)
+
+-- The code makes them: n * n + n is even.
+abbrev pub makes_zeros :
+    Function
+    → Places
+    → (locals narrow wide : ℕ) (next : List Instruction → Bool) → List Instruction
+    → Bool
+makes_zeros code places locals narrow wide next (first ∷ second ∷ third ∷ fourth ∷ rest) =
+    same_by compare_instructions first (read_thread narrow)
+    && (same_by compare_instructions second (mad_lo_u32 narrow narrow narrow narrow)
+        && (same_by compare_instructions third
+              (binary_constant (logical bits_and b32) narrow narrow (decimal 1))
+            && (same_by compare_instructions fourth (convert u64 u32 wide narrow)
+                && (has_register code b32 narrow
+                    && (has_register code b64 wide
+                        && (is_free places (suc locals) (b32, narrow)
+                            && (is_free places (suc (suc locals)) (b64, wide) && next rest)))))))
+makes_zeros _ _ _ _ _ _ _ = false
+
+abbrev pub begins_zeros :
+    Function
+    → Places
+    → (locals : ℕ) → Option (ℕ × ℕ)
+    → (next : List Instruction → Bool) → List Instruction
+    → Bool
+begins_zeros _ _ _ none next instructions = next instructions
+begins_zeros code places locals (some (narrow, wide)) next instructions =
+    makes_zeros code places locals narrow wide next instructions
+
 -- The register that has the frame's address, if the function has a frame. It is the home of a local that MIR doesn't have, the one after its last.
 abbrev pub as_pointer : Tree Home → Option ℕ
 as_pointer (single (a_pointer, n)) = some n
@@ -1507,6 +1565,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (single (a_pointer, computed (arithmetic add u64) (held b64 frame) (number offset)))
       some (offset, layout.size, targets)
 
+    abbrev pub past : List Instruction → List Instruction
+    past = past_zeros part.code (zeros_of places (length (local_types part.mir)))
+
     -- Says where the code goes on after this body.
     abbrev pub runs : Environment → (around : Around) → Body → List Instruction → Left
     runs _ around Syntax.skip instructions =
@@ -1521,8 +1582,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
               | none ↦ refused
               | some targets ↦
-                  reaches refused part.code places to targets (runs environment around rest) []
-                    instructions
+                  reaches refused part.code places to targets
+                    (λ code_left. runs environment around rest (past code_left)) [] instructions
             ]
           ])
           refused
@@ -1534,7 +1595,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               sends refused part.code places plan.steps
                 (calls refused (file_of parts) plan.own plan.count plan.answers (
                   reaches refused part.code places to plan.targets
-                    (ends_call refused (runs environment around rest)) []))
+                    (ends_call refused λ code_left. runs environment around rest (past code_left))
+                    []))
                 [] instructions
         ]
     runs environment around (seq (return source) _) instructions =
@@ -1562,7 +1624,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         elim (puts_of environment place source) [
           | none ↦ refused
           | some puts ↦
-              writes_memory refused part.code puts (runs environment around rest) instructions
+              writes_memory refused part.code puts
+                (λ code_left. runs environment around rest (past code_left)) instructions
         ]
     runs environment around (seq (Syntax.with_storage to type body) rest) instructions =
         elim (opening environment around.0 to type instructions) [
@@ -1570,7 +1633,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           | some (offset, size, targets) ↦
               continues (λ place. runs environment around rest (drop place part.code.body))
                 (reaches refused part.code places to targets
-                  (runs environment ((offset, size) ∷ around.0, around.1) body) [] instructions)
+                  (λ code_left.
+                    runs environment ((offset, size) ∷ around.0, around.1) body (past code_left))
+                  [] instructions)
         ]
     runs environment around (seq (Syntax.loop body) _) instructions =
         elim (head_of part.code.body instructions) [
@@ -1590,13 +1655,14 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     enters _ [] [] next instructions = next instructions
     enters index (kind ∷ kinds) (type ∷ others) next instructions =
         let place = get_or places index unknown in
-        cond (eqb index (length (local_types part.mir))) false
+        cond (ltb index (length (local_types part.mir)))
           (elim (bind (received_as types (parameter index) kind type place) (targets_of place)) [
             | none ↦ false
             | some targets ↦
                 reaches false part.code places index targets (enters (suc index) kinds others next)
                   [] instructions
           ])
+          false
     enters _ _ _ _ _ = false
 
     -- A function with a frame first gets its address. `places` has a register for that, after those of MIR's locals.
@@ -1618,8 +1684,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (part.mir.result ∷ local_types part.mir)
         && are_homes types environment (local_types part.mir) places
         && begins_frame
-            (enters 0 part.code.parameters parameters
-              λ instructions. always_returns (runs environment ([], []) part.mir.body instructions))
+            (begins_zeros part.code places (length (local_types part.mir))
+              (zeros_of places (length (local_types part.mir)))
+              (enters 0 part.code.parameters parameters λ instructions.
+                always_returns (runs environment ([], []) part.mir.body instructions)))
             part.code.body
 
     abbrev pub accepts : Bool

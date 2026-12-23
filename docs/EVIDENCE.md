@@ -1775,3 +1775,25 @@ does. It says nothing of whether one ends. Rattle's proof of the kernel can.
 **For a run on a GPU.** `divisor`, `halved`, `rounds` and `stored` in `golden/proved` haven't run on one yet. That makes 87 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E49. Proofs with calls in loops (M8, step 3b, the second part)
+
+**Thirty-two small kernels have a proof now, from thirty-one.** New is `called` of `kernels/loops`: a loop in a loop, with calls in both, of a function that has a loop and a frame of its own, and a `return` from inside. AnTT accepts it, with no axioms, and nobody wrote anything for it by hand.
+`Statement.antt`, `Abi.antt` and `golden/pixel.ptx` are as they were. It is still 76 of the pixel kernel's 88 functions. Those with a loop need more: `shifted` has arrays in its frame, and `first_hit` and `pixel` have enums.
+
+**The zero.** In a loop with a call, rattle-ptx adds a zero to each integer that the loop assigns, so that ptxas doesn't let threads share it (E27). It makes the zero from the thread's number n, as the lowest bit of n * n + n, which ptxas doesn't see through. The proof does: n * n + n is even, for each n.
+So the two registers that keep the zero, one of 32 bits and one of 64, are 0 for the whole call. An addition of one of them to a register, back into that register, changes nothing, and the checker goes past it. Any other use of `%tid.x` or `mad.lo.u32` is refused.
+
+**New in the model of PTX,** from the PTX ISA 9.5 (CLAIMS.md, C31): `mov.u32` from `%tid.x`, and `mad.lo.u32`. The model takes any number for `%tid.x`, and another at each read, so nothing is assumed of it but that it is a number. What has to be read grew from 1,831 lines to 1,859.
+
+**The model against the simulator.** They agree on 400 random programs, in which `%tid.x` has a random number each time. All 105 broken models are found out, five of them new: `mad.lo.u32` with one factor twice, without its addend, or with the high half of its sum, a thread's number that is always 0, and one that goes to another register. In the first full run an older one was missed: an `addc` that reads its second source too early. It shows only where the sum's low half goes to that register, and by chance no program had that. The test now makes that case, and the one with the first source, on purpose, and fails without them.
+
+**Broken on purpose,** with changes to the zero too: without its mask, with a mask of two bits, without the product, with the steps in another order, and with another register added in its place. The simulator runs one thread, whose number is 0, so it can't tell most of these from the right code. The checker refuses each. The regular check breaks only `shorter`, the function that `called` calls, in every way, and in `called` the zero, stores and loads. All of `called` was broken once: 3,089 changed instructions, each refused as it had to be.
+
+| Proof | Changed instructions refused | of these, with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `called` | 503 | 16 | 108 | 687 | 3 |
+
+**For a run on a GPU.** `called` in `golden/proved` hasn't run on one yet, nor have the four of E48. That makes 88 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

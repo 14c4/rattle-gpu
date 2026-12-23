@@ -14,11 +14,11 @@ from RattlePtx.Syntax use
     compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64,
     end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
     integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
-    local_to_generic, logical, lt_f64, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant,
-    mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
-    width_of, word
+    local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
+    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred,
+    read_thread, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64,
+    saturated_to, second_of, selp_0, selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub,
+    sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -330,6 +330,17 @@ instruction (mad_lo_u64_of to left right addend) =
     ++ ", "
     ++ register b64 addend
     ++ ";"
+instruction (mad_lo_u32 to left right addend) =
+    "mad.lo.u32 "
+    ++ register b32 to
+    ++ ", "
+    ++ register b32 left
+    ++ ", "
+    ++ register b32 right
+    ++ ", "
+    ++ register b32 addend
+    ++ ";"
+instruction (read_thread to) = "mov.u32 " ++ register b32 to ++ ", %tid.x;"
 instruction (sub_from_u32 to n right) =
     "sub.u32 " ++ register b32 to ++ ", " ++ number n ++ ", " ++ register b32 right ++ ";"
 instruction (add_u128 low high a b c d) =

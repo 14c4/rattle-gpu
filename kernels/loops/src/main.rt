@@ -1,5 +1,5 @@
-//! Small map kernels with loops, for the proofs that rattle-ptx writes (refinement/). None of them has a call, so rattle-ptx adds nothing to
-//! their loops (docs/EVIDENCE.md, E27).
+//! Small map kernels with loops, for the proofs that rattle-ptx writes (refinement/). The loops of the first
+//! four have no call, so rattle-ptx adds nothing to them (docs/EVIDENCE.md, E27).
 
 /// A `while` with a remainder: the greatest common divisor.
 pub fn divisor(context: &u64, index: u32) -> u64 {
@@ -75,6 +75,46 @@ pub fn halved(context: &u64, index: u32) -> u64 {
         count = count ^ left;
     }
     count
+}
+
+/// Has a loop of its own, whose rounds differ from thread to thread, and a frame.
+pub fn shorter(pair: &Pair, by: u32) -> u64 {
+    let mut left = pair.one;
+    let mut other = Pair { one: 0, other: pair.other };
+    let kept = &mut other;
+    while left > by as u64 {
+        left = left / 4;
+        *kept = Pair { one: kept.one ^ left, other: 0.25 };
+    }
+    other.one
+}
+
+/// Calls in loops. rattle-ptx adds a zero, made from the thread's number, to each integer that such a loop assigns (docs/EVIDENCE.md, E27). There
+/// are some of 16, 32 and 64 bits, a `bool`, and a struct.
+pub fn called(context: &u64, index: u32) -> u64 {
+    let mut sum: u64 = *context ^ index as u64;
+    let mut small: u16 = 5;
+    let mut turned = false;
+    let mut i: u32 = index % 8;
+    while i > 0 {
+        i = i / 2;
+        let pair = Pair { one: sum, other: 1.5 };
+        let more = shorter(&pair, i);
+        small = small ^ (more % 65536) as u16;
+        turned = more % 3 == 1;
+        let mut j: u32 = i % 4;
+        while j > 0 {
+            j = j - 1;
+            sum = (sum / 3) ^ shorter(&pair, j);
+            if sum % 16 == 9 {
+                return sum;
+            }
+        }
+        if turned {
+            sum = sum ^ more;
+        }
+    }
+    sum ^ small as u64
 }
 
 fn main() -> u8 {
