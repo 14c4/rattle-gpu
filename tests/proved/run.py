@@ -68,7 +68,7 @@ SMALL = {
     "loops": {"divisor": ("u64", "u64", ["0x9e3779b97f4a7c40_u64"]), "halved": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
-    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked")},
+    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked", "loaded", "moved")},
     "arrays": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("filled", "drawn")},
     "recursion": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("folded", "layered", "traded")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},

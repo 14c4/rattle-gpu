@@ -1092,7 +1092,7 @@ mod _ (types : TypeId → Option TypeDefinition) where
           bind (all_loaded_in address kind fields from at rest) λ there. some (next_tree here there)
     all_loaded_in _ _ _ _ _ _ = none
 
-  -- A home for each number of an array, for a load of all of them. Which registers these name doesn't matter.
+  -- A home for each number of an array that is passed on. Which registers these name doesn't matter.
   abbrev pub as_many : ℕ → Tree Home → Trees Home
   as_many zero _ = no_trees
   as_many (suc count) home = next_tree home (as_many count home)
@@ -1103,11 +1103,6 @@ mod _ (types : TypeId → Option TypeDefinition) where
     | none ↦ unknown
   ]
   homes_for _ = unknown
-
-  -- The numbers without what holds them together.
-  abbrev pub trees_in : Tree Sized → Option (Trees Sized)
-  trees_in (struct _ trees) = some trees
-  trees_in _ = none
 
   abbrev pub sent_as : Kind → Concrete → Tree Sized → Option (List Leaf)
   sent_as (word width) type (single (own, it)) = do
@@ -2007,6 +2002,41 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 
     -- ### Locals in the frame
 
+    -- All of a value goes to its local's place in the frame, from an address: the code copies its bytes, in numbers as large as its alignment.
+    abbrev pub whole_copy :
+        Environment
+        → (to offset : ℕ) (address : Expression) (start : ℕ) → Concrete
+        → Option (List Put)
+    whole_copy environment to offset address start type = do
+      own ← bind (get_elem? (local_types part.mir) to) (concrete (context types environment))
+      layout ← layout_of (declaring types) type
+      frame ← own_frame
+      let item = piece_of layout.align
+      let count = layout.size / bytes_in item
+      only_if
+          (same_type own type
+            && (is_held_by places address
+                && (ltb 0 layout.size
+                    && (eqb (count * bytes_in item) layout.size
+                        && (eqb (offset % bytes_in item) 0
+                            && (eqb (16 % bytes_in item) 0
+                                && eqb (layout.align % bytes_in item) 0))))))
+          (pieces_over (λ at. loaded item address (start + at)) item count (held b64 frame) offset
+            0)
+
+    -- From memory.
+    abbrev pub brings : Environment → (to offset : ℕ) → Place → Option (List Put)
+    brings environment to offset place = do
+      (address, start, type) ← locate types environment places place
+      whole_copy environment to offset address start type
+
+    -- From another local's place. The proof needs the two places apart, so no local is copied to itself.
+    abbrev pub moves : Environment → (to offset : ℕ) → Local → Option (List Put)
+    moves environment to offset local = do
+      (frame, start, type, layout) ← kept_enum environment local
+      _ ← only_if (not (eqb local to) && eqb (start % bytes_in (piece_of layout.align)) 0) tt
+      whole_copy environment to offset (held b64 frame) start type
+
     abbrev pub making_with :
         Environment → (to offset variant : ℕ) (trees : Trees Sized) → Option Making
     making_with environment to offset variant trees = do
@@ -2036,17 +2066,6 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         Environment → (to offset variant : ℕ) (sources : List Operand) → Option Making
     making_of environment to offset variant sources =
         making_with environment to offset variant (read_all types environment places sources)
-
-    -- Those of an array in memory.
-    abbrev pub numbers_at : Environment → Place → Option (Trees Sized)
-    numbers_at environment place = do
-      (address, offset, type) ← locate types environment places place
-      layout ← layout_of (declaring types) type
-      _ ← only_if (ltb 0 layout.size) tt
-      bind
-          (loaded_in types address (block layout.align layout.size) type offset 0
-            (homes_for types type))
-          (trees_in types)
 
     -- Where the next address in the frame is.
     abbrev pub next_offset : (frame : ℕ) → List Instruction → Option ℕ
@@ -2100,6 +2119,12 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (writes_tag refused part.code places making.frame making.tag next) instructions)
           refused
 
+    abbrev pub copies_all :
+        Option (List Put) → (next : List Instruction → Left) → List Instruction → Left
+    copies_all none _ _ = refused
+    copies_all (some puts) next instructions =
+        copies_over refused part.code places puts next instructions
+
     -- What the code does for a local in the frame.
     abbrev pub keeps :
         Environment
@@ -2120,8 +2145,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (making_with environment to offset 0))
           next instructions
     keeps environment to offset (Syntax.load place) next instructions =
-        by_turns (bind (numbers_at environment place) (making_with environment to offset 0)) next
-          instructions
+        copies_all (brings environment to offset place) next instructions
+    keeps environment to offset (Syntax.operand (copy local)) next instructions =
+        copies_all (moves environment to offset local) next instructions
     keeps _ _ _ _ _ _ = refused
 
     -- Says where the code goes on after this body.

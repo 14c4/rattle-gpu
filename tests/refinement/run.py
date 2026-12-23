@@ -184,7 +184,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
-    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
+    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
     (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted")]
 
@@ -193,10 +193,10 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
 # passed once (docs/EVIDENCE.md, E45), and so did all of `called` (E49).
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
                "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",),
-               "dice_shifted": ("dice__shifted_",)}
+               "dice_shifted": ("dice__shifted_",), "loaded": ("enums__again_",), "moved": ("enums__moved_",)}
 
 # Functions with so many instructions and registers that only this many changes are tried of those that `changes` has, by chance. All the others are tried in full.
-CHANGES_TRIED = {"dice_shifted": 1500}
+CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -218,6 +218,7 @@ SAME_MEANING = {
     # Casts that keep the low bits, where they keep them all, and sums and a product that may wrap, where none does.
     *(("asked", 3, at, 1) for at in (65, 54, 36)),
     *(("enclosed", 3, at, 1) for at in (181, 170, 152, 93, 82, 56, 45, 27, 16)),
+    *(("loaded", 5, at, 1) for at in (591, 580, 562, 527, 516, 498, 487, 469, 458)),
     # The first field of the other variant, which has the same address.
     ("enclosed", 3, 193, 1),
     ("enclosed", 3, 120, 255),
@@ -231,6 +232,7 @@ SAME_MEANING = {
     ("dice_shifted", 0, 264, 1),
     # A loop's counter that may wrap, and doesn't.
     ("dice_shifted", 0, 147, 255),
+    ("moved", 0, 104, 1),
     *(("filled", 0, at, 255) for at in (418, 98)),
     # A block's last exit left out, or an exit to an outer block, where nothing stands between the two ends.
     *(("filled", 0, at, 255) for at in (496, 466, 176, 146)),

@@ -1935,3 +1935,32 @@ The simulator gives the CPU's bytes for each, for 1,024 indices.
 **For a run on a GPU.** `folded`, `layered` and `traded` in `golden/proved` haven't run on one yet. That makes 96 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E54. Proofs with loads and moves of whole values in the frame (M8, step 3b, the fifth part)
+
+**Forty-two small kernels have a proof now, from forty.** New are `loaded` and `moved` of `kernels/enums`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted. It is still 82 of the pixel kernel's 88 functions.
+
+- **`loaded`** loads two enums and a struct from memory, each at once. The struct has nine numbers, too many for registers, so it is kept in the frame, too. In the pixel kernel `sample` loads one like that, and `first_hit` and `radiance` load enums and structs with one inside.
+- **`moved`** moves an enum from one local to another and back, in a loop with calls. `first_hit` keeps the nearest hit so far in this way.
+
+**The rules.** Both are one step in MIR and a copy in the code: numbers as large as the value's alignment, one after another. The checker asks that they come from where the value is, go to the local's place, and are all of it. It takes a move only between two different locals.
+
+**The proof.** What is in the frame afterwards has to be bytes that MIR would store for the value (`IsKept` in `src/Sound.antt`). For a move they are the ones that were there before. For a load it is upstream's `copies_lose` that says so: bytes that are read as a value and stored again only lose something, as a pointer's block. `src/Kept.antt` has what follows for the frame, for any type that has a layout.
+Both use one lemma about the copy (`copies_home`). The load covers arrays as well, so the rule that E51 had for those, with its proof, is gone. `filled`, `drawn` and `shifted` pass with the new one.
+
+**Broken on purpose.** Only `again`, which `loaded` calls, and `moved` itself are broken, since `asked` and `enclosed` have most of the others. Each has almost 5,000 changes to one instruction or register, of which 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `loaded` | 1,885 | 442 | 46 | 0 | 103 | 1,939 | 23 |
+| `moved` | 1,757 | 299 | 74 | 20 | 136 | 1,195 | 2 |
+
+Ten of the bytes that leave the code right had to be looked at by hand, since they are in a `switch` or a loop: casts that keep all bits, and sums and a product that may wrap, where none does.
+
+The simulator gives the CPU's bytes for both, for 1,024 indices.
+
+**Left out:** an enum or a struct that is made from others in the frame, which `first_hit` needs, an array as a parameter or a call's answer, and an array that becomes a slice.
+
+**For a run on a GPU.** `loaded` and `moved` in `golden/proved` haven't run on one yet, nor have the three of E53. That makes 98 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

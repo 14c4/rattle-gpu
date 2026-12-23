@@ -90,6 +90,74 @@ pub fn picked(context: &u64, index: u32) -> u64 {
     value.wrapping_mul(3) ^ index as u64
 }
 
+/// Too many numbers for registers, so it is kept in the frame, too. There are bytes between them that belong to none.
+#[derive(Clone, Copy)]
+pub struct Many {
+    pub byte: u8,
+    pub wide: u64,
+    pub half: i16,
+    pub real: f64,
+    pub other: u16,
+    pub word: u32,
+    pub signed: i32,
+    pub last: u8,
+    pub more: u16,
+}
+
+/// All of each from memory at once: two enums and a struct.
+#[total]
+pub fn again(one: &Small, other: &Found, all: &Many) -> u64 {
+    let small = *one;
+    let found = *other;
+    let many = *all;
+    let first = match small {
+        Small::Near(by) => (by as i32 + 32768) as u64,
+        Small::Far(by, half) => by as u64 * 3 + (half as i32 + 32768) as u64,
+    };
+    let rest = (many.half as i32 + 32768) as u64 * 65537 ^ many.byte as u64 ^ many.other as u64 * 257 ^ many.last as u64 * 4099;
+    first ^ read(found) ^ many.wide.wrapping_mul(3) ^ many.real.to_bits() ^ rest ^ many.word as u64 ^ ((many.signed as i64 + 2147483648) as u64).wrapping_mul(5)
+        ^ many.more as u64
+}
+
+#[total]
+pub fn loaded(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let half = ((bits / 3 % 65536) as i32 - 32768) as i16;
+    let many = Many {
+        byte: (bits % 256) as u8,
+        wide: bits,
+        half,
+        real: f64::from_bits(bits ^ 1),
+        other: (bits / 5 % 65536) as u16,
+        word: index,
+        signed: half as i32 * 65535,
+        last: (index % 251) as u8,
+        more: (index % 65536) as u16,
+    };
+    let one = small(bits);
+    let other = found(bits / 2);
+    again(&one, &other, &many) ^ weighed(&one)
+}
+
+/// Goes from one local to another and back, in a loop. What is moved is used again, and what was there before, too.
+pub fn moved(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let mut best = Found::Nothing;
+    let mut next = found(bits);
+    let mut i = 0_u32;
+    while i < 5 {
+        let old = best;
+        best = next;
+        if read(best) % 3 == 0 {
+            next = old;
+        } else {
+            next = found(read(old) ^ bits / 7);
+        }
+        i = i + 1;
+    }
+    read(best) ^ read(next).wrapping_mul(3)
+}
+
 fn main() -> u8 {
     0
 }
