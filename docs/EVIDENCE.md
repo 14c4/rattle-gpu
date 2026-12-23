@@ -1845,19 +1845,22 @@ Rerun: `scripts/check.sh --full`
 - An array crosses a call as a struct does, each element where it is in memory. `Abi.antt` said so already.
 - An element of a slice is found as one of an array is (`at_further` in `src/Meaning.antt`). MIR's number of steps has no bound there, and the address is taken modulo 2⁶⁴ on both sides.
 
-**The check for the stack.** Before a store through a pointer that may lead anywhere, the code has `isspacep.local` and `@!%p trap`. MIR has no such step, and would store. So the two aren't the same where the check fails. As decided, the model has no step there, and **the theorem says nothing of what happens after a check that fails**. It is one line in `GoesOn` (`src/Machine.antt`), next to the one about a call that finds no room. The model doesn't say which addresses pass. The checker takes the two lines only right before a store, and only for the address that is stored to.
+**The check for the stack.** Before a store through a pointer that may lead anywhere, the code has `isspacep.local` and `@!%p trap`. MIR has no such step, and would store. So the two aren't the same where the check fails. As decided, the model has no step there, and **the theorem says nothing of what happens after a check that fails**. It is one line in `GoesOn` (`src/Machine.antt`), next to the one about a call that finds no room. The model doesn't say which addresses pass. The checker takes the two lines only right before a store, and only for the address that is stored to. What has to be read grew from 1,937 lines to 1,954.
 
 For `dice::shifted` and the two kernels every such store is to the frame of a call that is under way, so on a GPU none of them can trap there. But that is an argument, not a proof.
 
-**The model against the simulator.** They agree on 400 random programs, which now have such checks too: @checks@. All 116 broken models are found out, three of them new: a check that goes on where it fails, one that looks at another register, and one that leaves 0 in its predicate.
+**The model against the simulator.** They agree on 400 random programs, which now have such checks too: 120 that pass and 9 that don't. All 116 broken models are found out, three of them new: a check that goes on where it fails, one that looks at another register, and one that leaves 0 in its predicate.
 
 **Broken on purpose,** with a check of another register, one that is there twice, that comes after its store or at the function's start, and one with a second trap:
 
 | Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with a check by name | with the same results | Changed bytes of MIR refused | that leave the code right |
 |---|---|---|---|---|---|---|
-@table@
+| `filled` | 4,861 | 177 | 8 | 844 | 2,176 | 35 |
+| `drawn` | 1,603 | 108 | 0 | 302 | 1,103 | 4 |
+| `next` | 175 | 36 | 8 | 40 | 561 | 6 |
+| `dice_shifted` | 2,416 | 886 | 8 | 254 | 1,432 | 14 |
 
-Of `dice_shifted` only its own function is broken, and not the ones that it calls.
+Of `dice_shifted` only its own function is broken, and not the ones that it calls. It has more than 300 instructions, so of the changes to one instruction or register only 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
 
 **Left out:** an array in the frame that a function gets as a parameter or as a call's answer, which `sample` needs; one that becomes a slice; one of anything but scalars; and the store of a constant.
 

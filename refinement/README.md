@@ -154,7 +154,7 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,965 lines:
+Read these five files, about 1,950 lines:
 
 | File | What it says |
 |---|---|
