@@ -1,0 +1,54 @@
+-- A value that MIR loads and the code copies, byte for byte: what the copy holds. For any type that has a layout, by upstream's `copies_lose`.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleFunction.Agreement use Encodes, IsPublic
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Layout use Layout, layout_of
+from RattleLanguage.Layout.Scalars use is_byte
+from RattleLanguage.Proofs.Copying use copies_lose
+from RattleLanguage.Proofs.Information use AreBytes, ByteBelow
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Byte, Provenance, Value, byte, uninit
+from RattleMemory.Memory use Memory
+from std.Bool use true
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (Describes : Provenance → Type 0) (memory : Memory) where
+  -- A byte that lost its provenance, or was never written, stands for the same number.
+  pub lower_encodes : (less more : Byte) (actual : ℕ)
+      → ByteBelow less more
+      → Encodes Describes memory more actual
+      → Encodes Describes memory less actual
+  lower_encodes uninit _ _ _ _ = tt
+  lower_encodes (byte _ _) uninit _ never _ = absurd never
+  lower_encodes (byte _ p) (byte _ _) _ (same, provenance) (is_it, public) = (is_it ∙ sym same,
+      elim provenance [
+        | inl lost ↦ subst⁻¹ (IsPublic Describes memory) lost tt
+        | inr kept ↦ subst⁻¹ (IsPublic Describes memory) kept public
+      ])
+
+  is_a_byte : (own : Byte) (actual : ℕ)
+      → actual < 256
+      → Encodes Describes memory own actual
+      → is_byte own ≡ true
+  is_a_byte uninit _ _ _ = refl
+  is_a_byte (byte n _) actual small (is_it, _) = grind only (small, is_it)
+
+  -- What the frame holds after a copy of what MIR loaded: bytes that MIR would store for the value.
+  pub copy_holds :
+      (declarations : Declarations) (type : Concrete) (layout : Layout) (loaded : Bytes)
+      (value : Value) (actual : ℕ → ℕ)
+      → layout_of declarations type ≡ some layout
+      → layout.decode loaded ≡ some value
+      → ((i : ℕ) → actual i < 256)
+      → ((i : ℕ) → Encodes Describes memory (loaded i) (actual i))
+      → (nans : ℕ) × (bytes : Bytes) × (layout.encode nans value ≡ some bytes)
+        × ((i : ℕ) → i < layout.size → Encodes Describes memory (bytes i) (actual i))
+  copy_holds declarations type layout loaded value actual is_layout is_value small agrees =
+      let are_bytes : AreBytes loaded = λ i. is_a_byte (loaded i) (actual i) (small i) (agrees i) in
+      let (nans, (bytes, is_stored, below)) =
+        copies_lose declarations type layout is_layout loaded value are_bytes is_value in
+      (nans, bytes, is_stored,
+        λ i less. lower_encodes (bytes i) (loaded i) (actual i) (below i less) (agrees i))

@@ -339,6 +339,11 @@ mod _ (types : TypeId → Option TypeDefinition) where
     pub encodes : (nans : ℕ) (value : Value) (new : Bytes)
         → layout.encode nans value ≡ some new
         → (aggregate_layout x86_64 type shape).encode nans value ≡ some new
+    pub is_decoded :
+        Checker.is_bare types type ≡ true
+        → (part : Bytes) (value : Value)
+        → (aggregate_layout x86_64 type shape).decode part ≡ some value
+        → layout.decode part ≡ some value
 
   instance_is_variant :
       (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout) (variant : ℕ)
@@ -424,6 +429,17 @@ mod _ (types : TypeId → Option TypeDefinition) where
                   (some-injective _ inner is_restricted) from_inner) in
             subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
               (some-injective _ plain is_aggregate) from_plain;
+        is_decoded = λ bare part value same.
+            let from_plain : plain.decode part ≡ some value =
+              subst (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ plain is_aggregate) same in
+            let from_inner : inner.decode part ≡ some value =
+              subst (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ inner is_restricted)
+                (subst⁻¹ (λ valid. (restricted x86_64 valid plain).decode part ≡ some value)
+                  (is_nothing definition.repr.valid (rw is_definition at bare)) from_plain) in
+            subst (λ (it : Layout). it.decode part ≡ some value) (some-injective _ layout is_outer)
+              from_inner;
       }
     where
       sizes : (valid : Option (ℕ × ℕ)) (plain : Layout)
@@ -628,6 +644,8 @@ mod _ (types : TypeId → Option TypeDefinition) where
             subst⁻¹ (λ (own : Layout). own.decode part ≡ some value) it.is_aggregate same;
         encodes = λ nans value new is_new.
             subst⁻¹ (λ (own : Layout). own.encode nans value ≡ some new) it.is_aggregate is_new;
+        is_decoded = λ _ part value same.
+            subst (λ (own : Layout). own.decode part ≡ some value) it.is_aggregate same;
       }
 
   -- ## Structs, enums and arrays

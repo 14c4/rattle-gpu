@@ -155,56 +155,6 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
     all_loaded_whole _ _ [] _ _ (next_tree _ _) trees never = absurd (none-ne-some trees never)
     all_loaded_whole _ _ (_ ∷ _) _ _ no_trees trees never = absurd (none-ne-some trees never)
 
-  -- What a load of all of an array gives has its numbers in a row.
-  pub in_a_row :
-      (address : Expression) (kind : Kind) (type : Concrete) (from at : ℕ) (tree : Tree Sized)
-      (trees : Trees Sized)
-      → Checker.loaded_in types address kind type from at (Checker.homes_for types type) ≡ some tree
-      → Checker.trees_in types tree ≡ some trees
-      → tree ≡ Checker.struct 0 trees
-  in_a_row address kind type from at tree trees is_tree are_trees =
-      by_homes (Checker.homes_for types type) (are_rows type) is_tree
-    where
-      IsRow : Tree Home → Type 0
-      IsRow Checker.unknown = Unit
-      IsRow (Checker.struct variant _) = variant ≡ 0
-      IsRow _ = ⊥
-
-      are_rows : (own : Concrete) → IsRow (Checker.homes_for types own)
-      are_rows (array_of element count) = by_scalar (scalar_of element) refl
-        where
-          by_scalar : (found : Option Scalar)
-              → scalar_of element ≡ found
-              → IsRow (Checker.homes_for types (array_of element count))
-          by_scalar none same = rw same tt
-          by_scalar (some own) same = rw same refl
-      are_rows (scalar _) = tt
-      are_rows _ = tt
-
-      by_homes : (homes : Tree Home)
-          → IsRow homes
-          → Checker.loaded_in types address kind type from at homes ≡ some tree
-          → tree ≡ Checker.struct 0 trees
-      by_homes Checker.unknown _ same = absurd (
-          none-ne-some trees (
-            subst⁻¹ (λ it. Checker.trees_in types it ≡ some trees)
-              (some-injective Checker.unknown tree same) are_trees))
-      by_homes (Checker.struct variant homes) is_first same =
-          let (_, _, one) =
-            bind_found (only_if (Checker.has_fields types type && eqb variant 0) tt) _ same in
-          let (fields, _, two) = bind_found (fields_of alone type) _ one in
-          let (found, _, is_tree_too) =
-            bind_found (Checker.all_loaded_in types address kind fields from at homes) _ two in
-          let is_struct_there : Checker.struct variant found ≡ tree =
-            some-injective _ tree is_tree_too in
-          let same_trees : found ≡ trees =
-            some-injective found trees
-              (subst⁻¹ (λ it. Checker.trees_in types it ≡ some trees) is_struct_there are_trees) in
-          sym is_struct_there ∙ ap₂ (λ n own. Checker.struct n own) is_first same_trees
-      by_homes (single _) never _ = absurd never
-      by_homes (Checker.halves _ _) never _ = absurd never
-      by_homes (Checker.kept _) never _ = absurd never
-
   mod _ (address : Expression) (from align size place : ℕ) (readable : ℕ → Bool)
       (is_place : place ≡ (number_of address + from) % 2 ^ 64) (small : place + size < 2 ^ 64)
       (is_aligned : place % align ≡ 0)

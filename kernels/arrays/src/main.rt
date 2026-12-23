@@ -37,6 +37,26 @@ pub fn drawn(context: &u64, index: u32) -> u64 {
     row[at as usize] as u64 ^ (row[0] as u64).wrapping_mul(3)
 }
 
+/// Goes through a slice of any length.
+pub fn all_of(parts: &[u16], by: u64) -> u64 {
+    let mut sum = by;
+    for i in 0..parts.len() {
+        sum = sum.wrapping_mul(31) ^ parts[i] as u64;
+    }
+    sum
+}
+
+/// An array as a slice: all of it, and from the third element on. Its length comes from its type.
+pub fn sliced(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let mut parts = [part(bits, 3); 6];
+    for i in 0..5 {
+        parts[i] = part(bits, i as u16);
+    }
+    let first = all_of(&parts, bits);
+    first ^ all_of(&parts[2..], index as u64).wrapping_mul(7)
+}
+
 fn main() -> u8 {
     0
 }

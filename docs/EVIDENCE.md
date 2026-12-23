@@ -1862,7 +1862,7 @@ For `dice::shifted` and the two kernels every such store is to the frame of a ca
 
 Of `dice_shifted` only its own function is broken, and not the ones that it calls. It has more than 300 instructions, so of the changes to one instruction or register only 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
 
-**Left out:** an array in the frame that a function gets as a parameter or as a call's answer, which `sample` needs; one that becomes a slice; one of anything but scalars; and the store of a constant.
+**Left out:** an array in the frame that a function gets as a parameter, or as a call's answer, which `pixel` needs, since it calls `shifted`; one that becomes a slice; one of anything but scalars; and the store of a constant.
 
 **For a run on a GPU.** `filled` and `drawn` in `golden/proved` haven't run on one yet, nor have the eight of E48 to E50. That makes 93 tests. No other PTX in `golden/` has changed.
 
@@ -1902,3 +1902,156 @@ ALL 93 PASS
 - These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E53. Proofs with recursion (M8, step 3b, the fourth part)
+
+**Forty small kernels have a proof now, from thirty-seven.** New are the three of `kernels/recursion`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. **Nothing had to change for them:** `refinement/src`, rattle-ptx and `golden/pixel.ptx` are as they were, so nothing is newly trusted.
+It is still 82 of the pixel kernel's 88 functions, since `radiance`, the only recursive one there, also loads an enum from memory.
+
+- **`folded`** leads to a function that calls itself in both arms of an `if`, as `radiance` does, and in one of them again with the first call's result. It has no frame.
+- **`layered`** has one with a struct in its frame. Each call reads its caller's, and its own again when the call inside comes back.
+- **`traded`** has two that call each other. One has a frame, and the other returns early.
+
+None goes deeper than eight calls. That is so by reading the kernels, and no contract or proof says it.
+
+**Why it works.** Each function is proved by itself, with what upstream asks of its callees, and `functions_compose` joins them. A callee may be the function itself.
+
+**What the stack has to do with it.** Three things are not in the theorem (CLAIMS.md, C30):
+
+- It gives no limit for the depth, and doesn't say that a recursion ends.
+- A call whose frame finds no room has no step in the model, and the theorem says nothing from there on.
+- The model counts only the frame that the PTX declares. ptxas 12.9 adds to it. For sm_89 that makes 48 bytes of the 0 of `folded`'s function, 72 of the 16 of `layered`'s, 72 of 16 and 32 of 0 for the two of `traded`, and 536 of the 192 of `radiance`. If only that part overflows, the theorem says that the code goes on, and a GPU may not. That the launch sets a large enough stack was assumed before, too, but without recursion there is a limit to what a kernel can need.
+
+**Broken on purpose,** in every function that each leads to. Among the changed instructions are calls of another function in place of the function itself, and a number of rounds that comes from another argument, so that the code calls itself on and on.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with a branch by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|
+| `folded` | 278 | 6 | 8 | 44 | 1,325 | 4 |
+| `layered` | 674 | 58 | 4 | 140 | 1,732 | 8 |
+| `traded` | 585 | 56 | 12 | 108 | 1,917 | 9 |
+
+The simulator gives the CPU's bytes for each, for 1,024 indices.
+
+**For a run on a GPU.** `folded`, `layered` and `traded` in `golden/proved` haven't run on one yet. That makes 96 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E54. Proofs with loads and moves of whole values in the frame (M8, step 3b, the fifth part)
+
+**Forty-two small kernels have a proof now, from forty.** New are `loaded` and `moved` of `kernels/enums`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted. It is still 82 of the pixel kernel's 88 functions.
+
+- **`loaded`** loads two enums and a struct from memory, each at once. The struct has nine numbers, too many for registers, so it is kept in the frame, too. In the pixel kernel `sample` loads one like that, and `first_hit` and `radiance` load enums and structs with one inside.
+- **`moved`** moves an enum from one local to another and back, in a loop with calls. `first_hit` keeps the nearest hit so far in this way.
+
+**The rules.** Both are one step in MIR and a copy in the code: numbers as large as the value's alignment, one after another. The checker asks that they come from where the value is, go to the local's place, and are all of it. It takes a move only between two different locals.
+
+**The proof.** What is in the frame afterwards has to be bytes that MIR would store for the value (`IsKept` in `src/Sound.antt`). For a move they are the ones that were there before. For a load it is upstream's `copies_lose` that says so: bytes that are read as a value and stored again only lose something, as a pointer's block. `src/Kept.antt` has what follows for the frame, for any type that has a layout.
+Both use one lemma about the copy (`copies_home`). The load covers arrays as well, so the rule that E51 had for those, with its proof, is gone. `filled`, `drawn` and `shifted` pass with the new one.
+
+**Broken on purpose.** Only `again`, which `loaded` calls, and `moved` itself are broken, since `asked` and `enclosed` have most of the others. Each has almost 5,000 changes to one instruction or register, of which 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `loaded` | 1,885 | 442 | 46 | 0 | 103 | 1,939 | 23 |
+| `moved` | 1,757 | 299 | 74 | 20 | 136 | 1,195 | 2 |
+
+Ten of the bytes that leave the code right had to be looked at by hand, since they are in a `switch` or a loop: casts that keep all bits, and sums and a product that may wrap, where none does.
+
+The simulator gives the CPU's bytes for both, for 1,024 indices.
+
+**Left out:** an enum or a struct that is made from others in the frame, which `first_hit` needs, an array as a parameter or a call's answer, and an array that becomes a slice.
+
+**For a run on a GPU.** `loaded` and `moved` in `golden/proved` haven't run on one yet, nor have the three of E53. That makes 98 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E55. `first_hit`, `sunlight` and `radiance`: values made of others in the frame (M8, step 3b, the sixth part)
+
+**85 of the pixel kernel's 88 functions have a proof now, from 82, and forty-three small kernels, from forty-two.** New are `first_hit`, which finds the nearest thing that a ray meets, `sunlight`, which calls it, `radiance`, which calls both and itself, and `joined` of `kernels/enums`. AnTT accepts them, each with all that it calls, with no axioms, and nobody wrote anything for one by hand.
+rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted.
+
+**The rule.** `first_hit` makes a pair of two `Option`s that are in the frame, a pair of a thing from the frame and a hit from registers, and `Some` of that. MIR does each at once. The code goes from part to part: it copies one that is in the frame, stores the numbers of one that is in registers, and then stores the number for the variant, if there is one.
+
+**The proof.** What is in the frame afterwards has to be bytes that MIR would store for the whole value. Each part's place has such bytes for the part. That isn't enough by itself, since MIR picks the bits of all NaNs in a value with one number, and the parts come with NaNs of their own. So `src/Joined.antt` shows that MIR would read all of the bytes as the whole value, tag or niche included, and then `copies_lose` says that they are bytes that it would store (`src/Kept.antt`, E54).
+Its lemmas are adapted from upstream's `Proofs/Layout.antt`, which has them for one number for all NaNs.
+
+**`radiance` needed nothing of its own.** It loads a thing out of an `Option` in memory, which E54 covers, and calls itself, as in E53. Its proof has 75 functions, and AnTT checks it in 4 s. It isn't broken on purpose yet. For what it takes of the stack see CLAIMS.md, C30.
+
+**Broken on purpose,** each function by itself. `first_hit` runs on small scenes of up to three things, picked by chance. Of `joined` and `first_hit`, 1,500 of the changes to one instruction or register are tried, picked by chance out of 13,807 and 24,890. Those by name, and those of MIR, are all tried. Those of a frame, a store or a load are tried in every function, so `sunlight` has those of `first_hit`, too.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `joined` | 2,053 | 565 | 151 | 20 | 183 | 2,865 | 18 |
+| `first_hit` | 3,397 | 1,745 | 291 | 16 | 155 | 1,793 | 19 |
+| `sunlight` | 2,345 | 1,822 | 30 | 10 | 623 | 734 | 1 |
+
+26 of the bytes that leave the code right had to be looked at by hand. Most are of the kinds of E51 and E54. New are a block that becomes a loop whose body always leaves it, and a block of memory that is too small for what is stored there next, where MIR is undefined. Four more changes are refused though the code would be right for them: a block of memory for something larger.
+
+These broken versions take AnTT up to 7 GB, so `tests/refinement/run.py` now checks only one such proof at a time.
+
+**Left out:** an enum that is taken out of another local in the frame and kept there, an array as a parameter or a call's answer, and an array that becomes a slice. The last two are all that the pixel kernel still needs: `sample` makes a slice of an array, `pixel` gets one from `shifted`, and `pixel_kernel` calls `pixel`.
+
+**For a run on a GPU.** `joined` in `golden/proved` hasn't run on one yet, nor have the five of E53 and E54. That makes 99 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E56. The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
+
+`scripts/gpu_test.sh` at commit `e4c703d`, on the machine of E16. The project's owner ran it. All 99 tests passed: the 93 of E52, and the six that E53 to E55 added. No other PTX in `golden/` has changed since E52. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T18:43Z
+commit  e4c703d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  folded, proved               PASS  0.000 s
+  joined, proved               PASS  0.000 s
+  layered, proved              PASS  0.000 s
+  loaded, proved               PASS  0.000 s
+  moved, proved                PASS  0.000 s
+  traded, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.576 s
+  ray tracer 320x240           PASS  15.541 s
+  ray tracer 64x48, managed    PASS  2.399 s
+
+ALL 99 PASS
+```
+
+- **All 43 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- `folded`, `layered` and `traded` have recursion of up to eight calls (C30). The stack of 16,384 bytes for each thread was enough for it. That says nothing of deeper ones.
+- The ray tracer has the same PTX as in E52, and took 2.6 s and 15.5 s, where it was 2.3 s and 13.8 s. Each time is one run on a desktop, so this is no measurement of its speed.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E57. `sample`: an array's length from its type (M8, step 3b, the seventh part)
+
+**86 of the pixel kernel's 88 functions have a proof now, from 85, and forty-four small kernels, from forty-three.** New are `sample`, which follows one path of light for a pixel, and `sliced` of `kernels/arrays`. AnTT accepts them, each with all that it calls, with no axioms, and nobody wrote anything for one by hand. `sample` has 77 functions, and AnTT checks its proof in 3 s.
+rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted.
+
+**The rule.** An array that is passed as a slice becomes its address and its length. MIR takes the length from the array's type (`const_value`), and the code has it as a constant. The checker finds the number among the function's generic arguments, as MIR does.
+
+**`radiance` is broken on purpose now, too,** which E55 left out.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `radiance` | 1,416 | 375 | 72 | 12 | 543 | 3,290 | 10 |
+| `sample` | 1,716 | 166 | 24 | 0 | 582 | 2,705 | 4 |
+| `sliced` | 3,815 | 151 | 12 | 32 | 1,301 | 2,364 | 30 |
+
+Of `radiance` and `sample` 1,500 of the changes to one instruction or register are tried in each function that is broken, picked by chance. Of the functions that they call only `index` of a slice is broken with them, in `sample`. Their tables are changed only in `mark` and `word`, which have the same two.
+
+**What isn't broken in full.** 29 of the 86 proved functions of the pixel kernel are in no proof whose regular test changes their instructions one by one, or their MIR:
+
+- Ten that only `radiance` and `sample` lead to: `trig::split`, `f64::sin_cos`, `signed_sine`, `cosine`, `small_sin`, `small_cos`, `rounded`, `on_sphere`, `mirrored`, and `mul` of two `Vec3`s; with `trig::split` only its frame, its stores and its loads are changed, and the other nine have none.
+- Nineteen in older proofs, where only frames, stores and loads are changed: `trig::sine`, `nearest_mark`, `CLOSE`, `bits_of_number`, `reduce_small`, `quarter_turn`, `WHOLE`, `exact::sum`, `sum`, `mul` and `normalized` of a `Double`, `hit_ball`, `hit_block`, `aim`, `ZERO`, `Iter`'s `drop`, and `add`, `sub` and `mul` by a number of a `Vec3`. All of `sine` was broken once (E45).
+
+They are proved like the others, since no proof rests on these tests. The tests show that the checker says no where it should, and for these functions that hasn't been tried in full.
+
+**Two gaps in the test itself.** `tests/refinement/run.py` tried changes to one instruction or register only up to a function's first `ret`. So where a function returns early, what comes after that was never changed in this way, though changes by name were tried there. And it broke nothing in a proof whose main function calls itself. Both are fixed. The first made more changes for thirteen older proofs: `graded`, `kept`, `copied`, `ignored`, `rounds`, `asked`, `folded`, `layered`, `traded`, `reduce`, `chord`, `next` and `sunlight`. **Each new change that alters a result is refused,** so nothing was wrong, but the numbers in E41 to E55 for these are for fewer changes than they seem to be.
+
+**For a run on a GPU.** `sliced` in `golden/proved` hasn't run on one yet. That makes 100 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
