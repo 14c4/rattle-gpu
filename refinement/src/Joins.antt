@@ -18,7 +18,7 @@ from RattleMachine.Thread use Computation
 from RattleMemory.Memory use pointer_into
 from RattlePtx.Checker use
     Around, Left, continues, enclose, exits_at, goes_on, join, leads, leads_to, loops, meet, meets,
-    refused
+    merge, refused
 from RattlePtx.Code use both, not_refused, through
 from RattleTrees.Node use op, ◌⊕◌
 use RattleTrees.Proofs.Tree as Rounds
@@ -142,9 +142,10 @@ scopes (block_end ∷ frames) = scopes frames
 scopes (frees scope ∷ frames) = scope ∷ scopes frames
 scopes (rounds _ _ ∷ frames) = scopes frames
 
-abbrev pub opens_of : List Scope → List (ℕ × ℕ)
-opens_of [] = []
-opens_of (scope ∷ rest) = (scope.offset, scope.size) ∷ opens_of rest
+-- The parts of the frame that are in use: those of open blocks, and after them those where locals are kept all the time.
+abbrev pub opens_of : (always : List (ℕ × ℕ)) → List Scope → List (ℕ × ℕ)
+opens_of always [] = always
+opens_of always (scope ∷ rest) = (scope.offset, scope.size) ∷ opens_of always rest
 
 -- Where the loops around begin.
 abbrev pub heads_of : List Frame → List ℕ
@@ -154,8 +155,8 @@ heads_of (block_end ∷ frames) = heads_of frames
 heads_of (frees _ ∷ frames) = heads_of frames
 heads_of (rounds _ head ∷ frames) = head ∷ heads_of frames
 
-abbrev pub around : List Frame → Around
-around frames = (opens_of (scopes frames), heads_of frames)
+abbrev pub around_in : (always : List (ℕ × ℕ)) → List Frame → Around
+around_in always frames = (opens_of always (scopes frames), heads_of frames)
 
 mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     -- Where the function's frame is.
@@ -163,7 +164,10 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     -- The checker's answer for a body whose code is at this place, inside of these statements.
     (check : Around → Body → (place : ℕ) → Left)
     -- That a loop can begin at this place of the code.
-    (IsHead : ℕ → Type 0) where
+    (IsHead : ℕ → Type 0) (always : List (ℕ × ℕ)) where
+  abbrev around : List Frame → Around
+  around = around_in always
+
   abbrev pub freeing : Scope → Computation → Computation
   freeing scope next = node (
       op (inl (on_memory (free_stack (pointer_into scope.id (base + scope.offset)) scope.size)))
@@ -451,6 +455,64 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
               | some from ↦ elim (meets ones others) [
                 | none ↦ refused
                 | some both ↦ goes_on (check (around frames) rest) from both
+              ]
+            ])
+              ≡ leads end exits
+            → Shown
+        by_end none _ never = absurd (not_refused end exits never)
+        by_end (some from) is_from more = by_exits from (meets ones others) is_from refl more
+
+    -- Where two ways lead together, each leads on its own.
+    pub merged_so :
+        (frames : List Frame) (first second : Left) (end : Option ℕ) (exits : List (Option ℕ))
+        → merge first second ≡ leads end exits
+        → Ends frames end
+        → Exits frames exits
+        → (one other : Option ℕ) × (ones others : List (Option ℕ)) × (first ≡ leads one ones)
+          × (second ≡ leads other others)
+          × Ends frames one
+          × Exits frames ones
+          × Ends frames other
+          × Exits frames others
+    merged_so _ refused _ end exits never _ _ = absurd (not_refused end exits never)
+    merged_so _ (leads _ _) refused end exits never _ _ = absurd (not_refused end exits never)
+    merged_so frames (leads one ones) (leads other others) end exits same all_ends all_exits =
+        by_end (meet one other) refl same
+      where
+        Shown : Type 0
+        Shown =
+            (a b : Option ℕ) × (as_one bs : List (Option ℕ)) × (leads one ones ≡ leads a as_one)
+            × (leads other others ≡ leads b bs)
+            × Ends frames a
+            × Exits frames as_one
+            × Ends frames b
+            × Exits frames bs
+
+        by_exits : (from : Option ℕ) (found : Option (List (Option ℕ)))
+            → meet one other ≡ some from
+            → meets ones others ≡ found
+            → (elim found [ none ↦ refused | some both ↦ leads from both ]) ≡ leads end exits
+            → Shown
+        by_exits _ none _ _ never = absurd (not_refused end exits never)
+        by_exits from (some both) is_from is_both last =
+            let (same_end, same_exits) = same_parts from end both exits last in
+            let ends_so : Ends frames from = subst⁻¹ (Ends frames) same_end all_ends in
+            let exits_so : Exits frames both = subst⁻¹ (Exits frames) same_exits all_exits in
+            (one, other, ones, others, refl, refl,
+              λ place found. ends_so place ((found_here one other from place is_from).0 found),
+              λ depth place found.
+                exits_so depth place ((found_there ones others both depth place is_both).0 found),
+              λ place found. ends_so place ((found_here one other from place is_from).1 found),
+              λ depth place found.
+                exits_so depth place ((found_there ones others both depth place is_both).1 found))
+
+        by_end : (found : Option (Option ℕ))
+            → meet one other ≡ found
+            → (elim found [
+              | none ↦ refused
+              | some from ↦ elim (meets ones others) [
+                | none ↦ refused
+                | some both ↦ leads from both
               ]
             ])
               ≡ leads end exits

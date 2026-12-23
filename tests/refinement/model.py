@@ -152,6 +152,14 @@ MUTANTS = [
      "returned_to (caller ∷ rest) result it =\n    record { now = given_back caller result; callers = cond (eqb (length rest) 0) rest (it.now ∷ rest) }"),
     ("a caller goes on with its callee's frame", "returned_to (caller ∷ rest) result _ = record { now = given_back caller result; callers = rest }",
      "returned_to (caller ∷ rest) result it =\n    record { now = record (given_back caller result) { frame = it.now.frame }; callers = rest }"),
+    ("a choice of 1 is upside down", "cond (eqb (get pred test cpu.registers.now) 1) 1 (get b32", "cond (eqb (get pred test cpu.registers.now) 0) 1 (get b32"),
+    ("a choice of 1 gives 2", "cond (eqb (get pred test cpu.registers.now) 1) 1 (get b32", "cond (eqb (get pred test cpu.registers.now) 1) 2 (get b32"),
+    ("`setp.eq.b32` is upside down", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 0 1"),
+    ("`setp.eq.b32` compares half of the bits", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (eqb (get b32 left cpu.registers.now % 2 ^ 16) (number_of n % 2 ^ 16)) 1 0"),
+    ("`setp.eq.b32` is any number that isn't less", "cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0", "cond (leb (number_of n) (get b32 left cpu.registers.now)) 1 0"),
+    ("a guard that has to hold is upside down", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 0)"),
+    ("a guard that has to hold reads another predicate", "effect (bra_if test n) cpu =\n      cond (eqb (get pred test cpu.registers.now) 1)", "effect (bra_if test n) cpu =\n      cond (eqb (get pred (suc test) cpu.registers.now) 1)"),
+    ("a jump with such a guard may have two labels to go to", "IsSafe _ f (bra_if _ n) _ = times_label n f.body ≡ 1", "IsSafe _ f (bra_if _ n) _ = 0 < times_label n f.body"),
     ("a trap goes on", "IsSafe _ _ trap _ = ⊥", "IsSafe _ _ trap _ = Unit"),
 ]
 
@@ -279,6 +287,8 @@ def edges(rng, key):
         return [a, b, c, top - 1 - c if turn % 2 == 0 else an_integer(rng, "u64")]
     if name == "mad_lo_u32":
         return [an_integer(rng, rng.choice(["u32", "i32"])) for _ in range(3)]
+    if name == "selp_1":
+        return [an_integer(rng, rng.choice(["u32", "i32"])), None]
     if name in ("binary mul_hi_u64", "mad_lo_u64_of", "selp_b64"):
         values = [an_integer(rng, rng.choice(["u64", "i64"])) for _ in range(3)]
         return values[:2] if "mul_hi" in name else [*values[:2], None] if name == "selp_b64" else values
@@ -341,7 +351,7 @@ def a_nan(rng):
 FLOATING = ("binary_f64", "sqrt_f64", "fma_f64")
 CALCULATIONS = FLOATING + ("saturate_f64",)
 # What computes from registers, which is where an edge matters.
-COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_b64", "add_u128", "mad_lo_u32", "mad_lo_u64_of")]
+COMPUTING = [key for key in INSTRUCTIONS if key.split()[0] in FLOATING + ("saturate_f64", "binary", "convert", "integer_to_f64", "selp_0", "selp_1", "selp_b64", "add_u128", "mad_lo_u32", "mad_lo_u64_of")]
 SIZES = {item: bits_of(item) // 8 for item in ITEMS}
 ITEM_OF = {width: item for item, width in WHOLE.items()}
 PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
@@ -398,7 +408,9 @@ class Function:
                 self.branch(may, callees)
             elif pick < 0.40 and self.frame:
                 self.frame_address()
-            elif pick < 0.44:
+            elif pick < 0.42:
+                self.same_bits()
+            elif pick < 0.46:
                 self.at_edge(rng.choice([key for key in COMPUTING if key.startswith(FLOATING)]))
             elif pick < 0.75:
                 self.at_edge(self.rarest(COMPUTING))
@@ -411,6 +423,15 @@ class Function:
         first = self.target("d")
         self.put(f"address_of_frame {first}")
         self.put(f"local_to_generic {self.target('d', True)} {first}")
+
+    def same_bits(self):
+        """`setp.eq.b32` with a constant: one that the register has, one that differs in one bit, or any."""
+        rng = self.rng
+        value = an_integer(rng, rng.choice(["u32", "i32"]))
+        other = rng.choice([value, value ^ 1 << rng.randrange(32), value ^ 1 << rng.randrange(16, 32), an_integer(rng, "u32")])
+        register = self.target("r")
+        self.terms.append(f"mov_constant b32 {register} (digits {value})")
+        self.put(f"setp_eq_b32 {self.target('b')} {register} (digits {other})")
 
     def branch(self, may, callees):
         """An `if` with both arms, one of them perhaps empty, or two jumps that go back and forth. Only what both ways have written may be read after that."""
@@ -446,7 +467,7 @@ class Function:
             if not self.written["b"]:
                 self.add("binary (compare is_eq u64) # # #")
             # Either outcome, and then what the last comparison gave.
-            self.put(f"bra_unless {rng.choice(sorted(self.written['b']))} {first}")
+            self.put(f"{rng.choice(['bra_if', 'bra_unless'])} {rng.choice(sorted(self.written['b']))} {first}")
             before = held()
             arm(rng.randrange(4))
             self.put(f"bra {last}")
@@ -700,6 +721,9 @@ class Sample:
                     is_nan = "f64" in ran[-1] and any(kind_of(self.before[f"%fd{n}"]) == "NaN" for n in operands)
                     holds = regs[f"%p{self.last[1][0]}"]
                     self.kinds.append((ran[-1].split(" #")[0].split(" ", 1)[1], ("holds" if holds else "fails") + (" for a NaN" if is_nan else "")))
+                elif ran[-1].startswith("setp_eq_b32"):
+                    value, other = self.before[f"%r{self.last[1][1]}"], self.last[1][2]
+                    self.kinds.append(("setp_eq_b32", "holds" if value == other else "fails above bit 16" if value % 2**16 == other % 2**16 else "fails"))
                 elif ran[-1].startswith("add_u128"):
                     a, b, c, d = (self.before[f"%rd{n}"] for n in self.last[1][2:])
                     self.kinds.append(("add_u128", "a carry" if a + b >> 64 else "just no carry" if a + b == (1 << 64) - 1 else "no carry"))
@@ -914,7 +938,7 @@ globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{n
             kinds.setdefault(operation, {}).setdefault(kind, 0)
             kinds[operation][kind] += 1
     # What each has to have given. A root is never subnormal, no float is `gt` a NaN, and only a comparison for NaNs holds for one.
-    wanted = {"bra": ["forward", "back"], "bra_unless": ["forward", "goes on"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
+    wanted = {"bra": ["forward", "back"], "bra_if": ["forward", "goes on"], "bra_unless": ["forward", "goes on"], "setp_eq_b32": ["holds", "fails", "fails above bit 16"], "add_u128": ["a carry", "just no carry", "no carry", "over the first source of `addc`", "over the second source of `addc`"]}
     for key in COMPUTING:
         name = key.split(" #")[0]
         if name.startswith(FLOATING):

@@ -19,7 +19,7 @@ from RattleLanguage.Target use max_type_size, x86_64
 from RattleLanguage.Types use
     Concrete, Declarations, GenericArgs, instance_of, same_type, variants_of
 use RattleLanguage.Value
-from RattleLanguage.Value use Value, Values, aggregate
+from RattleLanguage.Value use Value, Values, aggregate, from_values, next_value
 from RattlePtx.Abi use fields_of, only_variant
 use RattlePtx.Checker
 use RattlePtx.Code
@@ -269,3 +269,329 @@ mod _ (types : TypeId → Option TypeDefinition) where
             struct_bytes type shape (pair_up field_at offsets layouts) nans own values new
               (ap (λ it. get_elem? it 0) (sym variants_are) ∙ is_first) untagged from_shape;
       }
+
+  -- ## Enums
+
+  variant_there :
+      (offsets : List (List ℕ)) (found : List (List Layout)) (variant : ℕ) (places : List Field)
+      → get_elem? (pair_up (pair_up field_at) offsets found) variant ≡ some places
+      → (own : List ℕ) × (layouts : List Layout) × (get_elem? found variant ≡ some layouts)
+        × (places ≡ pair_up field_at own layouts)
+  variant_there [] _ _ places never = absurd (none-ne-some places never)
+  variant_there (_ ∷ _) [] _ places never = absurd (none-ne-some places never)
+  variant_there (own ∷ _) (layouts ∷ _) zero places same =
+      (own, layouts, refl, sym (some-injective _ places same))
+  variant_there (_ ∷ offsets) (_ ∷ found) (suc variant) places same =
+      variant_there offsets found variant places same
+
+  types_there :
+      {A B : Type 0} (f : A → Option B) (all : List (List A)) (found : List (List B)) (variant : ℕ)
+      (own : List A) (others : List B)
+      → traverse (traverse f) all ≡ some found
+      → get_elem? all variant ≡ some own
+      → get_elem? found variant ≡ some others
+      → traverse f own ≡ some others
+  types_there _ [] _ _ own _ _ never _ = absurd (none-ne-some own never)
+  types_there {B = B} f (first ∷ rest) found variant own others same is_own is_other =
+      let (here, is_here, one) =
+        bind_found (traverse f first)
+          (λ b. bind (traverse (traverse f) rest) λ more. some (b ∷ more)) same in
+      let (more, are_more, two) =
+        bind_found (traverse (traverse f) rest) (λ more. some (here ∷ more)) one in
+      by_index variant is_own
+        (ap (λ it. get_elem? it variant) (some-injective (here ∷ more) found two) ∙ is_other)
+        is_here λ n. types_there f rest more n own others are_more
+    where
+      by_index : (index : ℕ) {here : List B} {more : List (List B)}
+          → get_elem? (first ∷ rest) index ≡ some own
+          → get_elem? (here ∷ more) index ≡ some others
+          → traverse f first ≡ some here
+          → ((n : ℕ)
+              → get_elem? rest n ≡ some own
+              → get_elem? more n ≡ some others
+              → traverse f own ≡ some others)
+          → traverse f own ≡ some others
+      by_index zero {here} is_first is_found is_here _ =
+          ap (traverse f) (sym (some-injective first own is_first))
+          ∙ is_here
+          ∙ ap some (some-injective here others is_found)
+      by_index (suc n) is_first is_found _ later = later n is_first is_found
+
+  -- One variant of an enum, as `IsStruct` has a struct's only one. `shape` says which numbers are its tags.
+  pub record IsVariant (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+      (variant : ℕ) (fields : List (ℕ × Concrete)) : Type 0 where
+    pub shape : Shape
+    pub is_shape : shape_of alone (instance_of id arguments) ≡ some shape
+    pub same_size : layout.size ≡ shape.size
+    pub offsets : List ℕ
+    pub types_in : List Concrete
+    pub layouts : List Layout
+    pub have_layouts : traverse (λ own. layout_within alone limit own) types_in ≡ some layouts
+    pub are_fields :
+        fields ≡ pair_up
+          (λ (it : Field) own. (it.offset, own))
+          (pair_up field_at offsets layouts)
+          types_in
+    pub is_variant : get_elem? shape.variants variant ≡ some (pair_up field_at offsets layouts)
+    pub decodes : (part : Bytes) (value : Value)
+        → layout.decode part ≡ some value
+        → (aggregate_layout x86_64 (instance_of id arguments) shape).decode part ≡ some value
+    pub encodes : (nans : ℕ) (value : Value) (new : Bytes)
+        → layout.encode nans value ≡ some new
+        → (aggregate_layout x86_64 (instance_of id arguments) shape).encode nans value ≡ some new
+
+  pub is_variant :
+      (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout) (variant : ℕ)
+      (fields : List (ℕ × Concrete))
+      → limit ≤ depth
+      → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
+      → Checker.variant_fields types (instance_of id arguments) variant ≡ some fields
+      → IsVariant id arguments limit layout variant fields
+  is_variant id arguments limit layout variant fields less is_layout are_fields =
+      let type = instance_of id arguments in
+      let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
+      let (definition, is_definition, one) = bind_found (types id) _ is_layout in
+      let (inner, is_inner, is_outer) =
+        bind_found
+          (bind (composite_layout alone layouts_at type)
+            λ plain. some (restricted x86_64 definition.repr.valid plain))
+          _ one in
+      let (plain, is_plain, is_restricted) =
+        bind_found (composite_layout alone layouts_at type) _ is_inner in
+      let (shape, small_shape, is_aggregate) =
+        bind_found (bind (shape_by alone layouts_at type) (if_small alone)) _ is_plain in
+      let (whole, is_whole, is_small) =
+        bind_found (shape_by alone layouts_at type) (if_small alone) small_shape in
+      let same_shape : whole ≡ shape =
+        (only_if_found (leb whole.size (max_type_size x86_64)) whole is_small).1 in
+      let is_shape : shape_by alone layouts_at type ≡ some shape = is_whole ∙ ap some same_shape in
+      let (again, _, two) = bind_found (types id) _ is_shape in
+      let (variants, are_variants, three) = bind_found (variants_of alone type) _ two in
+      let (found, are_found, four) = bind_found (traverse (traverse layouts_at) variants) _ three in
+      let (places, are_places, five) =
+        bind_found (bind (shape_of alone type) λ it. get_elem? it.variants variant) _ are_fields in
+      let (types_in, are_types, six) =
+        bind_found (bind (variants_of alone type) λ it. get_elem? it variant) _ five in
+      let is_whole_shape : shape_of alone type ≡ some shape =
+        shapes_within types alone (λ _ _ same. same) omega limit less type shape is_shape in
+      let own_places : get_elem? shape.variants variant ≡ some places =
+        rw is_whole_shape at are_places in
+      let own_types : get_elem? variants variant ≡ some types_in = rw are_variants at are_types in
+      let arrangement = arrangement_of x86_64 again.repr (map (map extent_of) found) in
+      let is_arranged : shape_from arrangement found ≡ shape =
+        (only_if_found
+          (tags_differ (shape_from arrangement found).tags
+            && is_supported x86_64 again.repr variants (shape_from arrangement found))
+          (shape_from arrangement found) four).1 in
+      let (offsets, layouts, are_layouts, places_are) =
+        variant_there arrangement.offsets found variant places
+          (ap (λ (it : Shape). get_elem? it.variants variant) is_arranged ∙ own_places) in
+      record {
+        shape = shape;
+        is_shape = is_whole_shape;
+        same_size =
+            sym (ap (λ (it : Layout). it.size) (some-injective _ layout is_outer))
+            ∙ sym (ap (λ (it : Layout). it.size) (some-injective _ inner is_restricted))
+            ∙ sizes definition.repr.valid plain
+            ∙ sym (ap (λ (it : Layout). it.size) (some-injective _ plain is_aggregate));
+        offsets = offsets;
+        types_in = types_in;
+        layouts = layouts;
+        have_layouts =
+            types_there layouts_at variants found variant types_in layouts are_found own_types
+              are_layouts;
+        are_fields =
+            some-injective _ _ (sym six)
+            ∙ ap (λ it. pair_up (λ (it' : Field) own. (it'.offset, own)) it types_in) places_are;
+        is_variant = own_places ∙ ap some places_are;
+        decodes = λ part value same.
+            let from_inner : inner.decode part ≡ some value =
+              subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ layout is_outer) same in
+            let from_plain : plain.decode part ≡ some value =
+              without_range_too definition.repr.valid plain part value (
+                subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                  (some-injective _ inner is_restricted) from_inner) in
+            subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+              (some-injective _ plain is_aggregate) from_plain;
+        encodes = λ nans value new is_new.
+            let from_inner : inner.encode nans value ≡ some new =
+              subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                (some-injective _ layout is_outer) is_new in
+            let from_plain : plain.encode nans value ≡ some new =
+              without_range definition.repr.valid plain nans value new (
+                subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+                  (some-injective _ inner is_restricted) from_inner) in
+            subst⁻¹ (λ (it : Layout). it.encode nans value ≡ some new)
+              (some-injective _ plain is_aggregate) from_plain;
+      }
+    where
+      sizes : (valid : Option (ℕ × ℕ)) (plain : Layout)
+          → (restricted x86_64 valid plain).size ≡ plain.size
+      sizes none _ = refl
+      sizes (some _) _ = refl
+
+  -- What is so for an enum, whichever variant it is.
+  pub record IsEnum (id : TypeId) (arguments : GenericArgs) (layout : Layout) : Type 0 where
+    pub shape : Shape
+    pub is_shape : shape_of alone (instance_of id arguments) ≡ some shape
+    pub same_size : layout.size ≡ shape.size
+    pub decodes : (part : Bytes) (value : Value)
+        → layout.decode part ≡ some value
+        → (aggregate_layout x86_64 (instance_of id arguments) shape).decode part ≡ some value
+
+  pub is_enum : (id : TypeId) (arguments : GenericArgs) (limit : ℕ) (layout : Layout)
+      → limit ≤ depth
+      → layout_within alone (suc limit) (instance_of id arguments) ≡ some layout
+      → IsEnum id arguments layout
+  is_enum id arguments limit layout less is_layout =
+      let type = instance_of id arguments in
+      let layouts_at : Concrete → Option Layout = λ own. layout_within alone limit own in
+      let (definition, is_definition, one) = bind_found (types id) _ is_layout in
+      let (inner, is_inner, is_outer) =
+        bind_found
+          (bind (composite_layout alone layouts_at type)
+            λ plain. some (restricted x86_64 definition.repr.valid plain))
+          _ one in
+      let (plain, is_plain, is_restricted) =
+        bind_found (composite_layout alone layouts_at type) _ is_inner in
+      let (shape, small_shape, is_aggregate) =
+        bind_found (bind (shape_by alone layouts_at type) (if_small alone)) _ is_plain in
+      let (whole, is_whole, is_small) =
+        bind_found (shape_by alone layouts_at type) (if_small alone) small_shape in
+      let same_shape : whole ≡ shape =
+        (only_if_found (leb whole.size (max_type_size x86_64)) whole is_small).1 in
+      let is_shape : shape_by alone layouts_at type ≡ some shape = is_whole ∙ ap some same_shape in
+      record {
+        shape = shape;
+        is_shape =
+            shapes_within types alone (λ _ _ same. same) omega limit less type shape is_shape;
+        same_size =
+            sym (ap (λ (it : Layout). it.size) (some-injective _ layout is_outer))
+            ∙ sym (ap (λ (it : Layout). it.size) (some-injective _ inner is_restricted))
+            ∙ sizes definition.repr.valid plain
+            ∙ sym (ap (λ (it : Layout). it.size) (some-injective _ plain is_aggregate));
+        decodes = λ part value same.
+            let from_inner : inner.decode part ≡ some value =
+              subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                (some-injective _ layout is_outer) same in
+            let from_plain : plain.decode part ≡ some value =
+              without_range_too definition.repr.valid plain part value (
+                subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+                  (some-injective _ inner is_restricted) from_inner) in
+            subst⁻¹ (λ (it : Layout). it.decode part ≡ some value)
+              (some-injective _ plain is_aggregate) from_plain;
+      }
+    where
+      sizes : (valid : Option (ℕ × ℕ)) (plain : Layout)
+          → (restricted x86_64 valid plain).size ≡ plain.size
+      sizes none _ = refl
+      sizes (some _) _ = refl
+
+  -- A field of a value that was read, by its number: it was read from its own place, by its type's layout.
+  pub field_there :
+      (limit : ℕ) (offsets : List ℕ) (types_in : List Concrete) (layouts : List Layout) (index : ℕ)
+      (part : Bytes) (values : Values) (value : Value) (more : ℕ) (own : Concrete)
+      → traverse (λ it. layout_within alone limit it) types_in ≡ some layouts
+      → decode_fields (pair_up field_at offsets layouts) part ≡ some values
+      → get_elem? (from_values values) index ≡ some value
+      → get_elem? {A = ℕ × Concrete}
+          (pair_up
+            (λ (it : Field) other. (it.offset, other))
+            (pair_up field_at offsets layouts)
+            types_in)
+          index
+        ≡ some (more, own)
+      → (layout : Layout) × (layout_within alone limit own ≡ some layout)
+        × (layout.decode (from_offset more part) ≡ some value)
+  field_there limit (offset ∷ offsets) (type ∷ types_in) layouts index part values value more own
+        have_layouts are_values is_value is_field =
+      let (layout, is_layout, one) = bind_found (layout_within alone limit type) _ have_layouts in
+      let (others, are_others, are_layouts) =
+        bind_found (traverse (λ it. layout_within alone limit it) types_in)
+          (λ rest. some (layout ∷ rest)) one in
+      by_layouts layout others is_layout
+        (sym (some-injective (layout ∷ others) layouts are_layouts))
+        λ rest are_rest n in_values in_fields.
+          field_there limit offsets types_in others n part rest value more own are_others are_rest
+            in_values in_fields
+    where
+      Found : Type 0
+      Found =
+          (found : Layout) × (layout_within alone limit own ≡ some found)
+          × (found.decode (from_offset more part) ≡ some value)
+
+      by_layouts : (layout : Layout) (others : List Layout)
+          → layout_within alone limit type ≡ some layout
+          → layouts ≡ layout ∷ others
+          → ((rest : Values)
+              → decode_fields (pair_up field_at offsets others) part ≡ some rest
+              → (n : ℕ) → get_elem? (from_values rest) n ≡ some value
+              → get_elem? {A = ℕ × Concrete}
+                  (pair_up
+                    (λ (it : Field) other. (it.offset, other))
+                    (pair_up field_at offsets others)
+                    types_in)
+                  n
+                ≡ some (more, own)
+              → Found)
+          → Found
+      by_layouts layout others is_layout same later =
+          let values_here =
+            subst (λ it. decode_fields (pair_up field_at (offset ∷ offsets) it) part ≡ some values)
+              same are_values in
+          let field_here =
+            subst
+              (λ it.
+                get_elem? {A = ℕ × Concrete}
+                  (pair_up (λ (it' : Field) other. (it'.offset, other))
+                    (pair_up field_at (offset ∷ offsets) it) (type ∷ types_in))
+                  index
+                ≡ some (more, own))
+              same is_field in
+          let (first, is_first, two) =
+            bind_found (layout.decode (from_offset offset part)) _ values_here in
+          let (rest, are_rest, three) =
+            bind_found (decode_fields (pair_up field_at offsets others) part)
+              (λ rest. some (next_value first rest)) two in
+          by_index first rest index is_first
+            (subst (λ it. get_elem? (from_values it) index ≡ some value)
+              (sym (some-injective (next_value first rest) values three)) is_value)
+            field_here λ n. later rest are_rest n
+        where
+          Listed : ℕ → Type 0
+          Listed n =
+              get_elem? {A = ℕ × Concrete}
+                ((offset, type)
+                  ∷ pair_up (λ (it : Field) other. (it.offset, other))
+                      (pair_up field_at offsets others) types_in)
+                n
+              ≡ some (more, own)
+
+          by_index : (first : Value) (rest : Values) (n : ℕ)
+              → layout.decode (from_offset offset part) ≡ some first
+              → get_elem? (first ∷ from_values rest) n ≡ some value
+              → Listed n
+              → ((m : ℕ)
+                  → get_elem? (from_values rest) m ≡ some value
+                  → get_elem? {A = ℕ × Concrete}
+                      (pair_up
+                        (λ (it : Field) other. (it.offset, other))
+                        (pair_up field_at offsets others)
+                        types_in)
+                      m
+                    ≡ some (more, own)
+                  → Found)
+              → Found
+          by_index first _ zero is_first is_value is_field _ =
+              let same = some-injective (offset, type) (more, own) is_field in
+              (layout,
+                subst (λ (it : ℕ × Concrete). layout_within alone limit it.1 ≡ some layout) same
+                  is_layout,
+                subst (λ (it : ℕ × Concrete). layout.decode (from_offset it.0 part) ≡ some value)
+                  same (is_first ∙ is_value))
+          by_index _ _ (suc n) _ is_value is_field go_on = go_on n is_value is_field
+  field_there _ [] _ _ _ _ _ _ more own _ _ _ never = absurd (none-ne-some (more, own) never)
+  field_there _ (_ ∷ _) [] [] _ _ _ _ more own _ _ _ never = absurd (none-ne-some (more, own) never)
+  field_there _ (_ ∷ _) [] (_ ∷ _) _ _ _ _ more own _ _ _ never =
+      absurd (none-ne-some (more, own) never)

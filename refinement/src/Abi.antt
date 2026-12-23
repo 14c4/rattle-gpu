@@ -3,15 +3,17 @@
 -- Trusted, with `Machine`, for the first call, which the `.entry` makes. Of the calls between functions, the
 -- proof shows both that the caller keeps to this and that the callee may rely on it.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Processor use Encoding, Setting
 from RattleIeee.Float use binary64
 from RattleIntegers.Integer use floor_div, modulo, pos, ℤ
+from RattleLanguage.Bytes use Bytes, from_offset
 from RattleLanguage.Floats use forget_nan
-from RattleLanguage.Layout use shape_of
-from RattleLanguage.Layout.Shapes use Field
-from RattleLanguage.Options use bind, only_if, pair_up, traverse
-from RattleLanguage.Syntax use IntTy, Ty, u128, u32, u64, u8
+from RattleLanguage.Layout use layout_of, shape_of
+from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Layout.Shapes use Field, tag_of_variant
+from RattleLanguage.Options use bind, is_some, only_if, pair_up, traverse
+from RattleLanguage.Syntax use IntTy, Ty, u128, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
     Concrete, Declarations, concrete_type, instantiate, scalar, variants_of
@@ -23,7 +25,7 @@ from RattlePtx.Syntax use
     Item, Kind, Spot, Width, b16, b32, b64, block, f64, field, integer, pred, real, register_for,
     whole, word
 from native.Bool use eqb, leb
-from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -156,6 +158,47 @@ fields_of declarations type =
       bind (bind (variants_of declarations type) only_variant)
         λ types. some (pair_up (λ (it : Field) own. (it.offset, own)) places types)
 
+-- ## Enums
+
+-- An enum crosses as the bytes that it has in memory, whatever its variant: in numbers without a sign, one after
+-- another, each as large as the enum's alignment, and of 64 bits at most.
+abbrev pub piece_of : (align : ℕ) → Item
+piece_of align =
+    cond (eqb align 1) (integer u8)
+      (cond (eqb align 2) (integer u16) (cond (eqb align 4) (integer u32) (integer u64)))
+
+-- The bytes of a number, the lowest first. What MIR never wrote, as between two fields or behind a smaller variant,
+-- can be anything: upstream's `Encodes` takes every number for it.
+abbrev pub HoldsBytes : Encoding → (count : ℕ) → Bytes → (number : ℕ) → Type 0
+HoldsBytes _ zero _ number = number ≡ 0
+HoldsBytes encoding (suc count) bytes number =
+    encoding (bytes 0) (number % 256)
+    × HoldsBytes encoding count (from_offset 1 bytes) (number / 256)
+
+abbrev pub LieInPieces :
+    Encoding → (piece : Item) (count : ℕ) → Bytes → Cells → (offset : ℕ) → Type 0
+LieInPieces _ _ zero _ _ _ = Unit
+LieInPieces encoding piece (suc count) bytes cells offset =
+    ((number : ℕ) × (cells offset ≡ some (piece, number))
+      × HoldsBytes encoding (bytes_in piece) bytes number)
+    × LieInPieces encoding piece count (from_offset (bytes_in piece) bytes) cells
+        (offset + bytes_in piece)
+
+-- The bytes are those that MIR would store. A NaN without bits has some, and `nans` says which.
+abbrev pub LiesInBytes : Encoding → Declarations → Concrete → Value → Cells → Type 0
+LiesInBytes encoding declarations type value cells =
+    (layout : Layout) × (layout_of declarations type ≡ some layout)
+    × ((nans : ℕ) × (bytes : Bytes) × (layout.encode nans value ≡ some bytes)
+        × LieInPieces encoding (piece_of layout.align)
+            (layout.size / bytes_in (piece_of layout.align)) bytes cells 0)
+
+-- Those with several variants, or none, and one whose only variant has a tag in memory.
+abbrev pub crosses_in_bytes : Declarations → Concrete → Bool
+crosses_in_bytes declarations type = elim (shape_of declarations type) [
+  | some shape ↦ not (is_some (only_variant shape.variants)) || is_some (tag_of_variant shape 0)
+  | none ↦ false
+]
+
 mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
   -- A struct's scalars are where they would be in memory. A `u128` by itself crosses in the same way.
   abbrev mutual
@@ -184,7 +227,11 @@ mod _ (encoding : Encoding) (declarations : Declarations) (cells : Cells) where
         × Holds encoding item found value cells 0
     | none ↦ ⊥
   ]
-  Represents (block _ _) type value = Lies type value 0
+  -- A struct with an enum in it has no `fields_of` that fit, so there `Lies` is impossible, as it was.
+  Represents (block _ _) type value = elim (crosses_in_bytes declarations type) [
+    | true ↦ LiesInBytes encoding declarations type value cells
+    | false ↦ Lies type value 0
+  ]
 
 abbrev pub AreRepresented :
     Encoding → Declarations → List Kind → List Concrete → List Value → (cells : ℕ → Cells) → Type 0

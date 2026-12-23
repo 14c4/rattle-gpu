@@ -4,12 +4,14 @@
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Processor use Encoding
+from RattleFunction.Proofs.Blocks use by_test
 from RattleIeee.Float use binary64
 from RattleIntegers.Integer use modulo
 from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Floats use forget_nan
 from RattleLanguage.Layout use shape_of
-from RattleLanguage.Options use all, bind, only_if
+from RattleLanguage.Layout.Shapes use Shape, tag_of_variant
+from RattleLanguage.Options use all, bind, is_some, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Proofs.Value use eqb_IntTy_refl, from_bits-to_bits
 use RattleLanguage.Syntax
@@ -19,14 +21,13 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, scalar, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use
-    Provenance, Value, Values, aggregate, bool, byte, from_bits, int, next_value, no_values, ptr,
-    to_values
+    Provenance, Value, Values, aggregate, bool, byte, from_bits, int, next_value, no_values, ptr
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
-    AllLie, AreRepresented, Cells, Holds, HoldsHalves, IsScalar, Lies, Represents, Scalar, a_bool,
-    a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in, bytes_in, fields_of,
-    high_half, is_halved, item_in, item_of, low_half, offset_of, only_variant, scalar_of, stored,
-    unsigned
+    AllLie, AreRepresented, Cells, Holds, HoldsHalves, IsScalar, Lies, LiesInBytes, Represents,
+    Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in, bytes_in,
+    crosses_in_bytes, fields_of, high_half, is_halved, item_in, item_of, low_half, offset_of,
+    only_variant, scalar_of, stored, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Expression, Home, Leaf, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
@@ -49,7 +50,7 @@ from RattlePtx.Types use Below, binds, itself, shapes_so, variants_so
 from native.Bits use two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, leb
 from native.Nat use mod-eq_of_lt, mod-lt
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -60,7 +61,7 @@ stored_here : (item : Item) (offset number : ℕ) (cells : Cells)
     → stored item offset number cells offset ≡ some (unsigned item, number)
 stored_here item offset number cells = let same : eqb offset offset ≡ true = grind in rw same refl
 
-has_bytes : (item : Item) → 0 < bytes_in item
+pub has_bytes : (item : Item) → 0 < bytes_in item
 has_bytes (integer u8) = omega
 has_bytes (integer u16) = omega
 has_bytes (integer u32) = omega
@@ -259,6 +260,104 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
   unpacks a_maybe_nan value n small is_value =
       is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
 
+  -- The checker knows which types cross as the bytes that they have in memory.
+  in_bytes_too : (type : Concrete) (answer : Bool)
+      → is_some (shape_of (declaring types) type) ≡ true
+      → crosses_in_bytes (declaring types) type ≡ answer
+      → crosses_in_bytes here type ≡ answer
+  in_bytes_too type answer = by_shape (shape_of (declaring types) type) refl
+    where
+      own_test : Option Shape → Bool
+      own_test found = elim found [
+        | some shape ↦
+            not (is_some (only_variant shape.variants)) || is_some (tag_of_variant shape 0)
+        | none ↦ false
+      ]
+
+      by_shape : (found : Option Shape)
+          → shape_of (declaring types) type ≡ found
+          → is_some found ≡ true
+          → own_test found ≡ answer
+          → own_test (shape_of here type) ≡ answer
+      by_shape none _ never _ = absurd (false≢true never)
+      by_shape (some shape) same _ tested =
+          ap own_test (shapes_so types given knows_types is_deeper type shape same) ∙ tested
+
+  halved_is_plain : (type : Concrete) → is_halved type ≡ true → crosses_in_bytes here type ≡ false
+  halved_is_plain (scalar _) _ = refl
+  halved_is_plain _ never = absurd (false≢true never)
+
+  plainly : (type : Concrete)
+      → Checker.crosses_by_scalars types type ≡ true
+      → crosses_in_bytes here type ≡ false
+  plainly type tested = by_test (is_halved type) (halved_is_plain type) λ no.
+      let (has_shape, not_bytes) =
+        both (is_some (shape_of (declaring types) type))
+          (not (crosses_in_bytes (declaring types) type)) (rw no at tested) in
+      in_bytes_too type false has_shape (grind only not_bytes)
+
+  by_scalars : (cells : Cells) (align size : ℕ) (type : Concrete) (value : Value)
+      → Checker.crosses_by_scalars types type ≡ true
+      → Represents encode here cells (block align size) type value
+      → Lies encode here cells type value 0
+  by_scalars cells align size type value tested =
+      subst
+        (λ answer. elim answer [
+          | true ↦ LiesInBytes encode here type value cells
+          | false ↦ Lies encode here cells type value 0
+        ])
+        (plainly type tested)
+
+  has_shape_in_bytes : (type : Concrete)
+      → crosses_in_bytes (declaring types) type ≡ true
+      → is_some (shape_of (declaring types) type) ≡ true
+  has_shape_in_bytes type = by_shape (shape_of (declaring types) type)
+    where
+      by_shape : (found : Option Shape)
+          → (elim found [
+            | some shape ↦
+                not (is_some (only_variant shape.variants)) || is_some (tag_of_variant shape 0)
+            | none ↦ false
+          ])
+            ≡ true
+          → is_some found ≡ true
+      by_shape none never = absurd (false≢true never)
+      by_shape (some _) _ = refl
+
+  abbrev AsBlock : Cells → Concrete → Value → Bool → Type 0
+  AsBlock cells type value answer = elim answer [
+    | true ↦ LiesInBytes encode here type value cells
+    | false ↦ Lies encode here cells type value 0
+  ]
+
+  pub to_bytes : (cells : Cells) (align size : ℕ) (type : Concrete) (value : Value)
+      → crosses_in_bytes (declaring types) type ≡ true
+      → LiesInBytes encode here type value cells
+      → Represents encode here cells (block align size) type value
+  to_bytes cells align size type value tested =
+      subst⁻¹ (AsBlock cells type value)
+        (in_bytes_too type true (has_shape_in_bytes type tested) tested)
+
+  pub from_bytes : (cells : Cells) (align size : ℕ) (type : Concrete) (value : Value)
+      → crosses_in_bytes (declaring types) type ≡ true
+      → Represents encode here cells (block align size) type value
+      → LiesInBytes encode here type value cells
+  from_bytes cells align size type value tested =
+      subst (AsBlock cells type value)
+        (in_bytes_too type true (has_shape_in_bytes type tested) tested)
+
+  to_scalars : (cells : Cells) (align size : ℕ) (type : Concrete) (value : Value)
+      → Checker.crosses_by_scalars types type ≡ true
+      → Lies encode here cells type value 0
+      → Represents encode here cells (block align size) type value
+  to_scalars cells align size type value tested =
+      subst⁻¹
+        (λ answer. elim answer [
+          | true ↦ LiesInBytes encode here type value cells
+          | false ↦ Lies encode here cells type value 0
+        ])
+        (plainly type tested)
+
   mod _ (globals : Globals) (code : Function) (bytes : ℕ → ℕ) (window : Window) where
     abbrev number_of : Expression → ℕ
     number_of = Code.evaluate globals code bytes window
@@ -290,7 +389,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
     parted (_ ∷ others) rest cells (here_it, there) =
         let (one, two) = parted others rest cells there in ((here_it, one), two)
 
-    abbrev AllFit : Kind → List Leaf → Type 0
+    abbrev pub AllFit : Kind → List Leaf → Type 0
     AllFit _ [] = Unit
     AllFit kind ((item, spot, _) ∷ rest) = (has_place kind item spot ≡ true) × AllFit kind rest
 
@@ -415,6 +514,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → AreTotal tree
           → Lies encode here cells type value at × AllFit kind leaves
       lies_so _ _ _ unknown _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
+      lies_so _ _ _ (Checker.kept _) _ leaves _ never _ _ _ = absurd (none-ne-some leaves never)
       lies_so kind type at (single (own, it)) value leaves cells same held stands total =
           (leaf_lies kind type at own it value leaves cells same held stands total,
             leaf_fits kind type at own it leaves same)
@@ -500,6 +600,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           → leaves_of types kind type at tree ≡ some leaves
           → AllFit kind leaves
       all_fit_so _ _ _ unknown leaves never = absurd (none-ne-some leaves never)
+      all_fit_so _ _ _ (Checker.kept _) leaves never = absurd (none-ne-some leaves never)
       all_fit_so kind type at (single (own, it)) leaves same =
           leaf_fits kind type at own it leaves same
       all_fit_so kind type at (Checker.halves (one, low) (other, high)) leaves same =
@@ -658,12 +759,16 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                       (number_of it) (Code.plain_is_exact globals code bytes window it plain)
                       stands)))))
     sent_so (word _) _ unknown _ leaves never _ _ = absurd (none-ne-some leaves never)
+    sent_so (word _) _ (Checker.kept _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (struct _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (word _) _ (Checker.halves _ _) _ leaves never _ _ = absurd (none-ne-some leaves never)
     sent_so (block align size) type tree value leaves same stands total =
         let (found, is_found, tested) =
           bind_found (leaves_of types (block align size) type 0 tree) _ same in
-        let (apart, is_leaves) = only_if_found (all_apart found) found tested in
+        let (tests, is_leaves) =
+          only_if_found (all_apart found && Checker.crosses_by_scalars types type) found tested in
+        let (apart, scalars) =
+          both (all_apart found) (Checker.crosses_by_scalars types type) tests in
         let lies : (cells : Cells)
             → AreHeld found cells
             → Lies encode here cells type value 0 × AllFit (block align size) found =
@@ -673,7 +778,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (all_fit_so (block align size) type 0 tree found is_found),
           subst (λ all_leaves. all_apart all_leaves ≡ true) is_leaves apart,
           λ cells held.
-            (lies cells (subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held)).0)
+            to_scalars cells align size type value scalars
+              (lies cells (subst⁻¹ (λ all_leaves. AreHeld all_leaves cells) is_leaves held)).0)
 
     pub after_both : (first rest : List Step) (passing : Passing)
         → after_steps (first ++ rest) passing ≡ after_steps rest (after_steps first passing)
@@ -699,43 +805,35 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           (passes_on item (offset_of spot) (kept item it) (argument n) passing) differs
         ∙ rw differs refl
 
+    -- What a list of numbers has to be, so that the ABI takes it for a value.
+    abbrev pub IsGood : Kind → Concrete → Value → List Leaf → Type 0
+    IsGood kind type value leaves =
+        AllFit kind leaves
+        × (all_apart leaves ≡ true)
+        × ((cells : Cells) → AreHeld leaves cells → Represents encode here cells kind type value)
+
+    abbrev pub AllGood : List Kind → List Concrete → List Value → List (List Leaf) → Type 0
+    AllGood [] [] [] [] = Unit
+    AllGood (kind ∷ kinds) (type ∷ others) (value ∷ values) (leaves ∷ rest) =
+        IsGood kind type value leaves × AllGood kinds others values rest
+    AllGood _ _ _ _ = ⊥
+
     -- The steps for the arguments from this one on.
     pub arguments_so :
-        (index : ℕ) (kinds : List Kind) (others : List Concrete) (trees : Trees Sized)
-        (values : List Value) (steps : List Step) (passing : Passing)
-        → argument_steps types index kinds others trees ≡ some steps
-        → AllStandFor trees (to_values values)
-        → AllTotal trees
-        → let after = after_steps steps passing in
+        (index : ℕ) (kinds : List Kind) (others : List Concrete) (values : List Value)
+        (given_leaves : List (List Leaf)) (passing : Passing)
+        → AllGood kinds others values given_leaves
+        → let steps = argument_steps index kinds given_leaves in
+          let after = after_steps steps passing in
           AreReady steps passing
           × HaveKinds kinds (λ n. after.arguments (index + n))
           × AreRepresented encode here kinds others values
               (λ n. (after.arguments (index + n)).cells)
           × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m)
-    arguments_so index [] [] no_trees [] steps passing same _ _ =
-        subst
-          (λ all_steps.
-            AreReady all_steps passing
-            × Unit
-            × Unit
-            × ((m : ℕ)
-                → m < index
-                → (after_steps all_steps passing).arguments m ≡ passing.arguments m))
-          (some-injective [] steps same) (tt, tt, tt, λ _ _. refl)
-    arguments_so _ [] [] no_trees (_ ∷ _) _ _ _ never _ = absurd never
-    arguments_so _ (_ ∷ _) (_ ∷ _) (next_tree _ _) [] _ _ _ never _ = absurd never
-    arguments_so _ [] [] (next_tree _ _) _ steps _ never _ _ = absurd (none-ne-some steps never)
-    arguments_so _ [] (_ ∷ _) _ _ steps _ never _ _ = absurd (none-ne-some steps never)
-    arguments_so _ (_ ∷ _) [] _ _ steps _ never _ _ = absurd (none-ne-some steps never)
-    arguments_so _ (_ ∷ _) (_ ∷ _) no_trees _ steps _ never _ _ = absurd (none-ne-some steps never)
-    arguments_so index (kind ∷ kinds) (type ∷ others) (next_tree tree trees) (value ∷ values) steps
-          passing same (stands, stand) (total, all_total) =
-        let (leaves, are_leaves, then) = bind_found (sent_as types kind type tree) _ same in
-        let (more, is_more, joined) =
-          bind_found (argument_steps types (suc index) kinds others trees)
-            (λ rest. some (declares index kind ∷ stores_in (argument index) leaves ++ rest)) then in
-        let (fit, apart, represents) =
-          sent_so kind type tree value leaves are_leaves stands total in
+    arguments_so index [] [] [] [] passing _ = (tt, tt, tt, λ _ _. refl)
+    arguments_so index (kind ∷ kinds) (type ∷ others) (value ∷ values) (leaves ∷ rest) passing
+          ((fit, apart, represents), good) =
+        let more = argument_steps (suc index) kinds rest in
         let here_index : eqb index index ≡ true = grind in
         let one : Passing = record passing {
           arguments = set passing.arguments index (declared kind);
@@ -746,7 +844,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         let (ready, held, is_kind) =
           stores_so (argument index) leaves one kind (rw here_index refl) fit apart in
         let (ready_more, kinds_more, represented_more, earlier) =
-          arguments_so (suc index) kinds others trees values more two is_more stand all_total in
+          arguments_so (suc index) kinds others values rest two good in
         let same_last : after_steps (own ++ more) one ≡ last = after_both own more one in
         let at_index : last.arguments index ≡ two.arguments index = earlier index omega in
         let at_start : last.arguments (index + 0) ≡ two.arguments index =
@@ -754,55 +852,51 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         let shifted : (λ n. last.arguments (suc index + n))
             ≡ (λ n. last.arguments (index + suc n)) =
           λ j n. last.arguments (moves n j) in
-        subst
-          (λ all_steps.
-            let after = after_steps all_steps passing in
-            AreReady all_steps passing
+        subst⁻¹
+          (λ (after : Passing).
+            AreReady (declares index kind ∷ own ++ more) passing
             × HaveKinds (kind ∷ kinds) (λ n. after.arguments (index + n))
             × AreRepresented encode here (kind ∷ kinds) (type ∷ others) (value ∷ values)
                 (λ n. (after.arguments (index + n)).cells)
             × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m))
-          (some-injective (declares index kind ∷ own ++ more) steps joined)
-          (subst⁻¹
-            (λ (after : Passing).
-              AreReady (declares index kind ∷ own ++ more) passing
-              × HaveKinds (kind ∷ kinds) (λ n. after.arguments (index + n))
-              × AreRepresented encode here (kind ∷ kinds) (type ∷ others) (value ∷ values)
-                  (λ n. (after.arguments (index + n)).cells)
-              × ((m : ℕ) → m < index → after.arguments m ≡ passing.arguments m))
-            same_last ((tt, ready_both own more one ready ready_more),
-              (ap (λ (it : Param). it.kind) at_start ∙ is_kind,
-                subst (HaveKinds kinds) shifted kinds_more),
-              (subst⁻¹ (λ (it : Param). Represents encode here it.cells kind type value) at_start
-                  (represents (two.arguments index).cells held),
-                subst
-                  (λ (all : ℕ → Param).
-                    AreRepresented encode here kinds others values λ n. (all n).cells)
-                  shifted represented_more),
-              λ m below.
-                let differs : eqb m index ≡ false = grind only below in
-                earlier m (omega below)
-                ∙ stores_elsewhere index m leaves one differs
-                ∙ rw differs refl))
+          same_last ((tt, ready_both own more one ready ready_more),
+            (ap (λ (it : Param). it.kind) at_start ∙ is_kind,
+              subst (HaveKinds kinds) shifted kinds_more),
+            (subst⁻¹ (λ (it : Param). Represents encode here it.cells kind type value) at_start
+                (represents (two.arguments index).cells held),
+              subst
+                (λ (all : ℕ → Param).
+                  AreRepresented encode here kinds others values λ n. (all n).cells)
+                shifted represented_more),
+            λ m below.
+              let differs : eqb m index ≡ false = grind only below in
+              earlier m (omega below)
+              ∙ stores_elsewhere index m leaves one differs
+              ∙ rw differs refl)
       where
         moves : (n : ℕ) → suc index + n ≡ index + suc n
         moves n = omega
+    arguments_so _ [] [] [] (_ ∷ _) _ never = absurd never
+    arguments_so _ [] [] (_ ∷ _) _ _ never = absurd never
+    arguments_so _ [] (_ ∷ _) _ _ _ never = absurd never
+    arguments_so _ (_ ∷ _) [] _ _ _ never = absurd never
+    arguments_so _ (_ ∷ _) (_ ∷ _) [] _ _ never = absurd never
+    arguments_so _ (_ ∷ _) (_ ∷ _) (_ ∷ _) [] _ never = absurd never
 
     -- All of them.
     pub all_arguments_so :
-        (kinds : List Kind) (others : List Concrete) (trees : Trees Sized) (values : List Value)
-        (steps : List Step) (passing : Passing)
-        → argument_steps types 0 kinds others trees ≡ some steps
-        → AllStandFor trees (to_values values)
-        → AllTotal trees
-        → let after = after_steps steps passing in
+        (kinds : List Kind) (others : List Concrete) (values : List Value)
+        (given_leaves : List (List Leaf)) (passing : Passing)
+        → AllGood kinds others values given_leaves
+        → let steps = argument_steps 0 kinds given_leaves in
+          let after = after_steps steps passing in
           AreReady steps passing
           × HaveKinds kinds after.arguments
           × AreRepresented encode here kinds others values λ n. (after.arguments n).cells
-    all_arguments_so kinds others trees values steps passing same stand total =
-        let after = after_steps steps passing in
+    all_arguments_so kinds others values given_leaves passing good =
+        let after = after_steps (argument_steps 0 kinds given_leaves) passing in
         let (ready, have_kinds, represented, _) =
-          arguments_so 0 kinds others trees values steps passing same stand total in
+          arguments_so 0 kinds others values given_leaves passing good in
         let from_zero : (λ n. after.arguments (0 + n)) ≡ after.arguments =
           λ j n. after.arguments (is_same n j) in
         (ready, subst (HaveKinds kinds) from_zero have_kinds,
@@ -974,6 +1068,7 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             → Arrives tree value
         arrives _ _ unknown tree value same _ =
             subst (λ it. Arrives it value) (some-injective unknown tree same) (tt, tt)
+        arrives _ _ (Checker.kept _) tree _ never _ = absurd (none-ne-some tree never)
         arrives type at (single (own, _)) tree value same lies =
             let (it, is_it, is_tree) =
               bind_found (received_from from kind type at own) (λ it. some (single it)) same in
@@ -1041,6 +1136,12 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         all_arrive (_ ∷ _) _ (next_tree _ _) _ no_values _ never = absurd never
         all_arrive [] _ (next_tree _ _) trees _ never _ = absurd (none-ne-some trees never)
         all_arrive (_ ∷ _) _ no_trees trees _ never _ = absurd (none-ne-some trees never)
+
+    cond_found : {A : Type 0} (test : Bool) (it : Option A) {found : A}
+        → cond test it none ≡ some found
+        → (test ≡ true) × (it ≡ some found)
+    cond_found true _ same = (refl, same)
+    cond_found false _ {found} never = absurd (none-ne-some found never)
 
     -- What the ABI promises is what the registers get.
     pub received_so :
@@ -1113,7 +1214,30 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             StandsFor it value × Meaning.AreAllowed Public globals code bytes window readable it)
           (some-injective unknown tree same) (tt, tt)
     received_so _ _ (word _) _ (struct _ _) tree _ _ never _ = absurd (none-ne-some tree never)
+    received_so _ _ (word _) _ (Checker.kept _) tree _ _ never _ = absurd (none-ne-some tree never)
     received_so _ _ (word _) _ (Checker.halves _ _) tree _ _ never _ =
         absurd (none-ne-some tree never)
-    received_so readable from (block align size) type place tree value is_kind same lies =
-        arrives readable from (block align size) is_kind type 0 place tree value same lies
+    received_so readable from (block align size) type unknown tree value _ same _ =
+        subst
+          (λ it.
+            StandsFor it value × Meaning.AreAllowed Public globals code bytes window readable it)
+          (some-injective unknown tree same) (tt, tt)
+    received_so readable from (block align size) type (single home) tree value is_kind same lies =
+        let (scalars, found) = cond_found (Checker.crosses_by_scalars types type) _ same in
+        arrives readable from (block align size) is_kind type 0 (single home) tree value found
+          (by_scalars (cells_in from window) align size type value scalars lies)
+    received_so readable from (block align size) type (Checker.halves low high) tree value is_kind
+          same lies =
+        let (scalars, found) = cond_found (Checker.crosses_by_scalars types type) _ same in
+        arrives readable from (block align size) is_kind type 0 (Checker.halves low high) tree value
+          found (by_scalars (cells_in from window) align size type value scalars lies)
+    received_so readable from (block align size) type (struct variant homes) tree value is_kind same
+          lies =
+        let (scalars, found) = cond_found (Checker.crosses_by_scalars types type) _ same in
+        arrives readable from (block align size) is_kind type 0 (struct variant homes) tree value
+          found (by_scalars (cells_in from window) align size type value scalars lies)
+    received_so readable from (block align size) type (Checker.kept home) tree value is_kind same
+          lies =
+        let (scalars, found) = cond_found (Checker.crosses_by_scalars types type) _ same in
+        arrives readable from (block align size) is_kind type 0 (Checker.kept home) tree value found
+          (by_scalars (cells_in from window) align size type value scalars lies)

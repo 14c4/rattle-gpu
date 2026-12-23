@@ -18,7 +18,7 @@ from RattlePtx.Machine use
     passes_nothing, same_item, same_name, times_label
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
-    binary_constant, binary_f64, block, bra, bra_unless, call, div, f64, fma_f64, integer, ld,
+    binary_constant, binary_f64, block, bra, bra_if, bra_unless, call, div, f64, fma_f64, integer, ld,
     ld_param, number_of, pred, read_thread, real, rem, ret, saturate_f64, second_of, sqrt_f64, st,
     st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
@@ -98,6 +98,7 @@ is_safe _ _ (binary_constant o _ left n) cpu =
 is_safe _ _ ret cpu = leb 1 (length cpu.registers.callers)
 is_safe _ _ trap _ = false
 is_safe _ f (bra n) _ = eqb (times_label n f.body) 1
+is_safe _ f (bra_if _ n) _ = eqb (times_label n f.body) 1
 is_safe _ f (bra_unless _ n) _ = eqb (times_label n f.body) 1
 is_safe _ _ _ _ = true
 
@@ -297,6 +298,7 @@ safe_if _ _ ret cpu holds = has_caller cpu.registers.callers holds
     has_caller [] never = absurd (false≢true never)
 safe_if _ _ trap _ holds = false≢true holds
 safe_if _ _ (bra _) _ holds = grind only holds
+safe_if _ _ (bra_if _ _) _ holds = grind only holds
 safe_if _ _ (bra_unless _ _) _ holds = grind only holds
 safe_if _ _ _ _ _ = tt
 
@@ -326,6 +328,7 @@ only_if_safe _ _ (binary_constant o _ left n) cpu holds =
 only_if_safe _ _ ret cpu (one, rest, same) = rw same (grind only)
 only_if_safe _ _ trap _ never = absurd never
 only_if_safe _ _ (bra _) _ holds = grind only holds
+only_if_safe _ _ (bra_if _ _) _ holds = grind only holds
 only_if_safe _ _ (bra_unless _ _) _ holds = grind only holds
 only_if_safe _ _ _ _ _ = refl
 

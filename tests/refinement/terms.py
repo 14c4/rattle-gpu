@@ -118,6 +118,10 @@ INSTRUCTIONS.update({
     "binary_constant (arithmetic sub u32) # # (decimal #)": ("sub.u32 %r{0}, %r{1}, {2};", "R r c32"),
     "binary_constant (logical bits_and b32) # # (decimal #)": ("and.b32 %r{0}, %r{1}, {2};", "R r c32"),
     "selp_b64 # # # #": ("selp.b64 %rd{0}, %rd{1}, %rd{2}, %p{3};", "D d d b"),
+    "binary_constant (compare is_eq u32) # # (digits #)": ("setp.eq.u32 %p{0}, %r{1}, 0x{2:08x};", "B r c32"),
+    "binary_constant (compare is_eq u64) # # (digits #)": ("setp.eq.u64 %p{0}, %rd{1}, 0x{2:016x};", "B d c64"),
+    "setp_eq_b32 # # (digits #)": ("setp.eq.b32 %p{0}, %r{1}, 0x{2:08x};", "B r c32"),
+    "selp_1 # # #": ("selp.b32 %r{0}, 1, %r{1}, %p{2};", "R r b"),
     "selp_1_0 # #": ("selp.b32 %r{0}, 1, 0, %p{1};", "R b"),
     "begin_call": ("{{", ""),
     "end_call": ("}}", ""),
@@ -133,6 +137,7 @@ INSTRUCTIONS.update({
     "trap": ("trap;", ""),
     "label #": ("$L{0}:", "l"),
     "bra #": ("bra $L{0};", "l"),
+    "bra_if # #": ("@%p{0} bra $L{1};", "b l"),
     "bra_unless # #": ("@!%p{0} bra $L{1};", "b l"),
 })
 

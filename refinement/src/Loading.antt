@@ -216,6 +216,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
       type_loads _ _ Checker.unknown tree value _ _ _ _ _ same _ _ =
           subst (λ it. StandsFor it value × AreAllowed it)
             (some-injective Checker.unknown tree same) (tt, tt)
+      type_loads _ _ (Checker.kept _) tree _ _ _ _ _ _ never _ _ = absurd (none-ne-some tree never)
       type_loads type at (single (own, _)) tree value limit layout part _ is_layout same agrees
             is_value =
           leaf_loads type at own tree value limit layout part same is_layout agrees is_value

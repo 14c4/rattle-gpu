@@ -36,15 +36,15 @@ from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
     address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
-    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_unless, call, compare,
-    compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64, f64,
-    field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt,
-    is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u32,
-    mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64,
-    mul_lo, nan_f64, neu_f64, number_of, parameter, pred, read_thread, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0,
-    selp_1_0, selp_b64, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
-    width_of, word
+    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if, bra_unless, call,
+    compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64, end_call, eq_f64,
+    f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge,
+    is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64,
+    mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64,
+    mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter, pred, read_thread, real,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of,
+    selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64,
+    sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -424,12 +424,19 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
       record cpu {
         registers.now = put b64 high (get b64 c after + get b64 d after + sum / 2 ^ 64) after;
       }
+  -- setp.eq.b32: whether all bits are the same
+  effect (setp_eq_b32 to left n) cpu =
+      into pred to (cond (eqb (get b32 left cpu.registers.now) (number_of n)) 1 0) cpu
   -- selp.b32, of 1 and 0
   effect (selp_1_0 to test) cpu = into b32 to (get pred test cpu.registers.now) cpu
   -- selp.b32, selp.b64, of 0 and a register
   effect (selp_0 w to other test) cpu =
       into w to (cond (eqb (get pred test cpu.registers.now) 1) 0 (get w other cpu.registers.now))
         cpu
+  -- selp.b32, of 1 and a register
+  effect (selp_1 to other test) cpu =
+      into b32 to
+        (cond (eqb (get pred test cpu.registers.now) 1) 1 (get b32 other cpu.registers.now)) cpu
   -- selp.b64, of two registers
   effect (selp_b64 to one other test) cpu =
       into b64 to
@@ -463,7 +470,10 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   effect (label _) cpu = cpu
   -- bra
   effect (bra n) cpu = jumped (target_in file cpu.registers.now.own n) cpu
-  -- bra, with a guard: it goes on after it if the predicate holds
+  -- bra, with a guard: it jumps if the predicate holds, or the other way around
+  effect (bra_if test n) cpu =
+      cond (eqb (get pred test cpu.registers.now) 1)
+        (jumped (target_in file cpu.registers.now.own n) cpu) cpu
   effect (bra_unless test n) cpu =
       cond (eqb (get pred test cpu.registers.now) 1) cpu
         (jumped (target_in file cpu.registers.now.own n) cpu)
@@ -576,9 +586,13 @@ is_declared f (add_u128 low high a b c d) =
     && has_register f b64 b
     && has_register f b64 c
     && has_register f b64 d
+is_declared f (setp_eq_b32 to left n) =
+    has_register f pred to && has_register f b32 left && ltb (number_of n) (2 ^ 32)
 is_declared f (selp_1_0 to test) = has_register f b32 to && has_register f pred test
 is_declared f (selp_0 w to other test) =
     is_number w && has_register f w to && has_register f w other && has_register f pred test
+is_declared f (selp_1 to other test) =
+    has_register f b32 to && has_register f b32 other && has_register f pred test
 is_declared f (selp_b64 to one other test) =
     has_register f b64 to
     && has_register f b64 one
@@ -586,6 +600,7 @@ is_declared f (selp_b64 to one other test) =
     && has_register f pred test
 is_declared f (st_param item from _ _) =
     is_number (register_for item) && has_register f (register_for item) from
+is_declared f (bra_if test _) = has_register f pred test
 is_declared f (bra_unless test _) = has_register f pred test
 is_declared _ _ = true
 
@@ -664,6 +679,7 @@ IsSafe _ _ ret cpu =
     (caller : Window) × (rest : List Window) × (cpu.registers.callers ≡ caller ∷ rest)
 IsSafe _ _ trap _ = ⊥
 IsSafe _ f (bra n) _ = times_label n f.body ≡ 1
+IsSafe _ f (bra_if _ n) _ = times_label n f.body ≡ 1
 IsSafe _ f (bra_unless _ n) _ = times_label n f.body ≡ 1
 IsSafe _ _ _ _ = Unit
 

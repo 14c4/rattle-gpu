@@ -6,19 +6,20 @@ from RattleFunction.Proofs.Blocks use by_test
 use RattleIeee.Bits
 from RattleIeee.Bits use nan_bits
 from RattleIeee.Float use binary64, canonical_nan
-from RattleLanguage.Bytes use Bytes, digits, in_range, range
+from RattleLanguage.Bytes use Bytes, digits, in_range, number_bytes, overwrite, range
 from RattleLanguage.Floats use is_pattern, some_nan
 from RattleLanguage.Layout use Layout, layout_of, layout_within, scalar_layout
 from RattleLanguage.Layout.Scalars use
     bool_layout, float_layout, int_layout, maybe_nan_layout, pointer_layout
-from RattleLanguage.Layout.Shapes use Field, encode_fields
-from RattleLanguage.Options use all, is_some, only_if, pair_up, traverse
+from RattleLanguage.Layout.Shapes use Field, encode_fields, tag_of_variant, with_tag
+from RattleLanguage.Options use all, only_if, pair_up, traverse
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use
     Ty, TypeDefinition, TypeId, i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Declarations, array_of, instance_of, maybe_uninit_of, same_type, scalar, simd_of
+    Concrete, Declarations, GenericArgs, array_of, instance_of, maybe_uninit_of, same_type, scalar,
+    simd_of
 use RattleLanguage.Value
 from RattleLanguage.Value use
     Provenance, Value, Values, aggregate, byte, has_nan, have_nan, next_value, no_provenance,
@@ -42,6 +43,7 @@ from RattlePtx.Structs use field_at, head_is, is_struct, tail_is
 from RattlePtx.Syntax use Function, block, field
 from native.Bits use two-pow-pos
 from native.Bool use eqb, leb
+from native.List use get_elem?
 from native.Nat use
     add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, dvd-add, dvd_of_mod-eq-zero, dvd_trans,
     mod-eq-zero_of_dvd, mod-eq_of_lt, mod-lt, mod-mod, pow-add, pow-suc, pow-succ'
@@ -499,6 +501,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
         → leaves_of types (block align size) type at tree ≡ some leaves
         → Inside align size leaves
     leaves_inside _ _ _ _ Checker.unknown leaves never = absurd (none-ne-some leaves never)
+    leaves_inside _ _ _ _ (Checker.kept _) leaves never = absurd (none-ne-some leaves never)
     leaves_inside align size type at (Checker.single (own, it)) leaves same =
         leaf_inside align size type at own it leaves same
     leaves_inside align size type at (Checker.halves (one, low) (other, high)) leaves same =
@@ -517,7 +520,7 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
         let (fields, _, found) = bind_found (fields_of (declaring types) type) _ first in
         all_inside align size fields at trees leaves found
 
-    all_inside :
+    pub all_inside :
         (align size : ℕ) (fields : List (ℕ × Concrete)) (at : ℕ) (trees : Trees Sized)
         (leaves : List Leaf)
         → all_leaves_of types (block align size) fields at trees ≡ some leaves
@@ -780,6 +783,8 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
           → Encodes (λ _. Unit) memory (new i) (final (place + at + i))
       type_encodes _ _ Checker.unknown _ leaves _ _ _ _ _ _ never _ _ _ _ _ _ =
           absurd (none-ne-some leaves never)
+      type_encodes _ _ (Checker.kept _) _ leaves _ _ _ _ _ _ never _ _ _ _ _ _ =
+          absurd (none-ne-some leaves never)
       type_encodes type at (Checker.single (own, it)) value leaves limit layout nans new _ is_layout
             same _ written stands total good is_new =
           leaf_encodes type at own it value leaves limit layout nans new same written is_layout
@@ -971,3 +976,88 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
             (leaves_inside layout.align layout.size type 0 tree leaves are_leaves) is_place small
             apart)
           stands total (λ a_nan. good a_nan ∙ grind_qf) is_new (at - place) (grind only inside))
+
+  -- ### Enums
+
+  -- The number for an enum's variant, written after its fields.
+  pub tag_encodes : (n size at place : ℕ) (plain : Bytes) (before : ℕ → ℕ)
+      → ((i : ℕ) → Encodes (λ _. Unit) memory (plain i) (before (place + i)))
+      → (i : ℕ)
+      → Encodes
+          (λ _. Unit)
+          memory
+          (overwrite (range at size) (number_bytes x86_64.endianness size n no_provenance) plain i)
+          (with_number size (place + at) n before (place + i))
+  tag_encodes n size at place plain before fields i =
+      by_test (in_range (range at size) i)
+        (λ inside.
+          let there : in_range (range (place + at) size) (place + i) ≡ true =
+            grind_qf only inside in
+          let same : place + i - (place + at) ≡ i - at = grind_qf only inside in
+          rw (inside, there)
+            (subst⁻¹
+              (λ own. Encodes (λ _. Unit) memory own (n / 256 ^ (place + i - (place + at)) % 256))
+              (digit_so (i - at) n no_provenance) (ap (λ k. n / 256 ^ k % 256) same, tt)))
+        λ outside.
+          let elsewhere : in_range (range (place + at) size) (place + i) ≡ false =
+            grind_qf only outside in
+          rw (outside, elsewhere) (fields i)
+
+  -- What the code has written for one variant's fields, before its tag.
+  pub variant_encodes :
+      (id : TypeId) (arguments : GenericArgs) (layout : Layout) (variant : ℕ)
+      (fields : List (ℕ × Concrete)) (trees : Trees Sized) (own : Concrete) (values : Values)
+      (leaves : List Leaf) (address : Expression) (offset place nans : ℕ) (new : Bytes)
+      (made : RattlePtx.Structs.IsVariant types id arguments depth layout variant fields)
+      → ((at : ℕ) → bytes at < 256)
+      → all_leaves_of types (block layout.align layout.size) fields 0 trees ≡ some leaves
+      → all_apart leaves ≡ true
+      → Checker.have_no_tags types fields trees ≡ true
+      → AllStandFor trees values
+      → AllTotal trees
+      → place ≡ (number_of address + offset) % 2 ^ 64
+      → place + layout.size < 2 ^ 64
+      → (have_nan values ≡ true
+          → nans ≡ number_at layout.size (filled (puts_at address offset leaves) bytes) place)
+      → layout.encode nans (aggregate own variant values) ≡ some new
+      → (plain : Bytes) × (with_tag x86_64
+            (instance_of id arguments)
+            made.shape variant plain
+            (tag_of_variant made.shape variant)
+          ≡ some new)
+        × ((i : ℕ)
+            → Encodes
+                (λ _. Unit)
+                memory
+                (plain i)
+                (filled (puts_at address offset leaves) bytes (place + i)))
+  variant_encodes id arguments layout variant fields trees own values leaves address offset place
+        nans new made has_bytes are_leaves apart no_tags stand total is_place small good is_new =
+      let type = instance_of id arguments in
+      let final = filled (puts_at address offset leaves) bytes in
+      let from_shape = made.encodes nans (aggregate own variant values) new is_new in
+      by_test (same_type own type)
+        (λ here.
+          let (places, are_places, one) =
+            bind_found (get_elem? made.shape.variants variant) _ (rw here at from_shape) in
+          let (plain, is_plain, tagged) = bind_found (encode_fields nans places values) _ one in
+          let same_places = some-injective _ places (sym made.is_variant ∙ are_places) in
+          (plain, tagged,
+            λ i.
+              subst (λ at. Encodes (λ _. Unit) memory (plain i) (final (at + i)))
+                (native.Nat.add-zero place)
+                (fields_encode layout.align layout.size place final
+                  (are_bytes (puts_at address offset leaves) bytes has_bytes) made.offsets
+                  made.types_in made.layouts 0 trees values leaves depth nans plain omega
+                  made.have_layouts
+                  (subst
+                    (λ it.
+                      all_leaves_of types (block layout.align layout.size) it 0 trees ≡ some leaves)
+                    made.are_fields are_leaves)
+                  (subst (λ it. Checker.have_no_tags types it trees ≡ true) made.are_fields no_tags)
+                  (are_written leaves layout.align layout.size address offset place bytes
+                    (all_inside layout.align layout.size fields 0 trees leaves are_leaves) is_place
+                    small apart)
+                  stand total (λ a_nan. good a_nan ∙ grind_qf)
+                  (ap (λ it. encode_fields nans it values) same_places ∙ is_plain) i)))
+        λ other. absurd (none-ne-some new (rw other at from_shape))

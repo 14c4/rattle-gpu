@@ -1,0 +1,303 @@
+-- An enum crosses a call as its bytes, in numbers one after another. Here, its bytes in the frame give the numbers,
+-- and the numbers give the bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Encoding
+from RattleFunction.Proofs.Blocks use by_test
+from RattleLanguage.Bytes use Bytes, from_offset
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Options use all, only_if
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use TypeDefinition, TypeId, u16, u32, u64, u8
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Value
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use
+    Cells, HoldsBytes, LieInPieces, bits, bits_in, bytes_in, crosses_in_bytes, piece_of, unsigned
+use RattlePtx.Checker
+from RattlePtx.Checker use Leaf
+from RattlePtx.Code use both
+use RattlePtx.Crossing
+from RattlePtx.Machine use Globals, Window, extended, get, has_place, number_at
+from RattlePtx.Statement use declaring, depth
+from RattlePtx.Storing use number_below, number_within
+from RattlePtx.Syntax use Function, Item, Kind, b64, block, integer, register_for, word
+from RattlePtx.Types use layouts_so
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.Nat use div-div-eq-div-mul, pow-succ'
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub IsPiece : Item → Type 0
+IsPiece item =
+    (unsigned item ≡ item)
+    × (2 ^ bits_in item ≡ 256 ^ bytes_in item)
+    × ((n : ℕ)
+        → n < 2 ^ bits_in item
+        → extended item n % 2 ^ bits (register_for item) % 2 ^ bits_in item ≡ n)
+
+piece_8 : IsPiece (integer u8)
+piece_8 = (refl, refl, λ n small. grind_qf only small)
+
+piece_16 : IsPiece (integer u16)
+piece_16 = (refl, refl, λ n small. grind_qf only small)
+
+piece_32 : IsPiece (integer u32)
+piece_32 = (refl, refl, λ n small. grind_qf only small)
+
+piece_64 : IsPiece (integer u64)
+piece_64 = (refl, refl, λ n small. grind_qf only small)
+
+pub is_piece : (align : ℕ) → IsPiece (piece_of align)
+is_piece align =
+    by_test (eqb align 1) (λ one. subst⁻¹ IsPiece (rw one refl) piece_8)
+      λ not_1.
+        by_test (eqb align 2) (λ two. subst⁻¹ IsPiece (rw (not_1, two) refl) piece_16)
+          λ not_2.
+            by_test (eqb align 4) (λ four. subst⁻¹ IsPiece (rw (not_1, not_2, four) refl) piece_32)
+              λ not_4. subst⁻¹ IsPiece (rw (not_1, not_2, not_4) refl) piece_64
+
+mod _ (memory : Memory) where
+  -- The number that a load gives has the bytes that were there.
+  pub holds_number : (count : ℕ) (own : Bytes) (bytes : ℕ → ℕ) (place : ℕ)
+      → ((at : ℕ) → bytes at < 256)
+      → ((i : ℕ) → i < count → Encodes (λ _. Unit) memory (own i) (bytes (place + i)))
+      → HoldsBytes (Encodes (λ _. Unit) memory) count own (number_at count bytes place)
+  holds_number zero _ _ _ _ _ = refl
+  holds_number (suc count) own bytes place small there =
+      let rest = number_at count bytes (place + 1) in
+      let low : (bytes place + 256 * rest) % 256 ≡ bytes (place + 0) =
+        grind_qf only (small place) ∙ ap bytes {x = place} {y = place + 0} omega in
+      let high : (bytes place + 256 * rest) / 256 ≡ rest = grind_qf only (small place) in
+      (subst⁻¹ (Encodes (λ _. Unit) memory (own 0)) low (there 0 omega),
+        subst⁻¹ (HoldsBytes (Encodes (λ _. Unit) memory) count (from_offset 1 own)) high (
+          holds_number count (from_offset 1 own) bytes (place + 1) small λ i less.
+            subst (λ at. Encodes (λ _. Unit) memory (own (1 + i)) (bytes at)) omega
+              (there (1 + i) (omega less))))
+
+-- And the other way around: what is so for the bytes of a number.
+pub holds_digits : (encoding : Encoding) (count : ℕ) (own : Bytes) (n : ℕ)
+    → HoldsBytes encoding count own n
+    → (i : ℕ) → i < count
+    → encoding (own i) (n / 256 ^ i % 256)
+holds_digits _ zero _ _ _ _ never = absurd (grind only never)
+holds_digits encoding (suc count) own n (first, _) zero _ =
+    subst (encoding (own 0)) (ap (λ m. m % 256) omega) first
+holds_digits encoding (suc count) own n (_, rest) (suc i) less =
+    let same : 1 + i ≡ suc i = omega in
+    subst (λ k. encoding (own k) (n / 256 ^ suc i % 256)) same
+      (subst (λ m. encoding (own (1 + i)) (m % 256))
+        (div-div-eq-div-mul n 256 (256 ^ i) ∙ ap (λ m. n / m) (sym (pow-succ' 256 i)))
+        (holds_digits encoding count (from_offset 1 own) (n / 256) rest i (omega less)))
+
+pub holds_small : (encoding : Encoding) (count : ℕ) (own : Bytes) (n : ℕ)
+    → HoldsBytes encoding count own n
+    → n < 256 ^ count
+holds_small _ zero _ n is_0 = omega is_0
+holds_small encoding (suc count) own n (_, rest) =
+    subst⁻¹ (λ limit. n < limit) (pow-succ' 256 count)
+      (omega (holds_small encoding count (from_offset 1 own) (n / 256) rest))
+
+pub piece_there :
+    (encoding : Encoding) (item : Item) (count : ℕ) (own : Bytes) (cells : Cells) (at k : ℕ)
+    → LieInPieces encoding item count own cells at
+    → k < count
+    → (n : ℕ) × (cells (at + k * bytes_in item) ≡ some (item, n))
+      × HoldsBytes encoding (bytes_in item) (from_offset (k * bytes_in item) own) n
+piece_there _ _ zero _ _ _ _ _ never = absurd (grind only never)
+piece_there encoding item (suc count) own cells at zero ((n, is_there, holds), _) _ = (n,
+    ap cells omega ∙ is_there,
+    subst (λ (it : Bytes). HoldsBytes encoding (bytes_in item) it n) (λ j i. own (zeros i j)) holds)
+  where
+    zeros : (i : ℕ) → i ≡ 0 * bytes_in item + i
+    zeros i = omega
+piece_there encoding item (suc count) own cells at (suc k) (_, rest) less =
+    let size = bytes_in item in
+    let (n, is_there, holds) =
+      piece_there encoding item count (from_offset size own) cells (at + size) k rest
+        (omega less) in
+    let more : suc k * size ≡ size + k * size = grind in
+    let spot : at + suc k * size ≡ at + size + k * size = omega more in
+    (n, ap cells spot ∙ is_there,
+      subst (λ (it : Bytes). HoldsBytes encoding size it n) (λ j i. own (next i more j)) holds)
+  where
+    next : (i : ℕ)
+        → suc k * bytes_in item ≡ bytes_in item + k * bytes_in item
+        → bytes_in item + (k * bytes_in item + i) ≡ suc k * bytes_in item + i
+    next i more = omega more
+
+-- A load of such a number leaves all of it in the register.
+pub whole_piece : (align n : ℕ)
+    → n < 256 ^ bytes_in (piece_of align)
+    → extended (piece_of align) n % 2 ^ bits (register_for (piece_of align)) ≡ n
+whole_piece align n =
+    by_test (eqb align 1) (λ one. subst⁻¹ Whole {y = integer u8} (rw one refl) whole_8)
+      λ not_1.
+        by_test (eqb align 2)
+          (λ two. subst⁻¹ Whole {y = integer u16} (rw (not_1, two) refl) whole_16)
+          λ not_2.
+            by_test (eqb align 4)
+              (λ four. subst⁻¹ Whole {y = integer u32} (rw (not_1, not_2, four) refl) whole_32)
+              λ not_4. subst⁻¹ Whole {y = integer u64} (rw (not_1, not_2, not_4) refl) whole_64
+  where
+    Whole : Item → Type 0
+    Whole item = n < 256 ^ bytes_in item → extended item n % 2 ^ bits (register_for item) ≡ n
+
+    whole_8 : Whole (integer u8)
+    whole_8 small = grind_qf only small
+
+    whole_16 : Whole (integer u16)
+    whole_16 small = grind_qf only small
+
+    whole_32 : Whole (integer u32)
+    whole_32 small = grind_qf only small
+
+    whole_64 : Whole (integer u64)
+    whole_64 small = grind_qf only small
+
+mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
+    (knows_types : (id : TypeId) (definition : TypeDefinition)
+      → types id ≡ some definition
+      → given.types id ≡ some definition)
+    (is_deeper : depth ≤ given.limits.max_type_depth) (memory : Memory) (globals : Globals)
+    (code : Function) (bytes : ℕ → ℕ) (window : Window) (small : (at : ℕ) → bytes at < 256) where
+  abbrev AreHeld : List Leaf → Cells → Type 0
+  AreHeld = Crossing.AreHeld types given knows_types is_deeper memory globals code bytes window
+
+  -- The numbers that the code loads from the frame are the bytes of the enum there.
+  pieces_so :
+      (item : Item) (piece : IsPiece item) (count frame offset at place : ℕ) (own : Bytes)
+      (cells : Cells)
+      → place ≡ get b64 frame window + offset
+      → place + at + count * bytes_in item < 2 ^ 64
+      → ((i : ℕ)
+          → i < count * bytes_in item
+          → Encodes (λ _. Unit) memory (own i) (bytes (place + at + i)))
+      → AreHeld (Checker.pieces_from item count frame offset at) cells
+      → LieInPieces (Encodes (λ _. Unit) memory) item count own cells at
+  pieces_so _ _ zero _ _ _ _ _ _ _ _ _ _ = tt
+  pieces_so item piece (suc count) frame offset at place own cells is_place low there
+        (first, rest) =
+      let (same_item, same_power, plain) = piece in
+      let size = bytes_in item in
+      let more : suc count * size ≡ size + count * size = grind in
+      let from : (get b64 frame window + (offset + at)) % 2 ^ 64 ≡ place + at =
+        omega (is_place, low, more) in
+      let number = number_at size bytes (place + at) in
+      let below : number < 2 ^ bits_in item =
+        subst⁻¹ (λ limit. number < limit) same_power (number_below size bytes (place + at) small) in
+      let is_number : extended item
+              (number_at size bytes ((get b64 frame window + (offset + at)) % 2 ^ 64))
+            % 2 ^ bits (register_for item)
+            % 2 ^ bits_in item
+          ≡ number =
+        ap
+          (λ m.
+            extended item (number_at size bytes m)
+            % 2 ^ bits (register_for item)
+            % 2 ^ bits_in item)
+          from
+        ∙ plain number below in
+      ((number, first ∙ ap₂ (λ i n. some (i, n)) same_item is_number,
+          holds_number memory size own bytes (place + at) small
+            λ i less. there i (omega (less, more))),
+        pieces_so item piece count frame offset (at + size) place (from_offset size own) cells
+          is_place (omega (low, more))
+          (λ i less.
+            subst (λ spot. Encodes (λ _. Unit) memory (own (size + i)) (bytes spot)) omega
+              (there (size + i) (omega (less, more))))
+          rest)
+
+  abbrev IsGood : Kind → Concrete → Value → List Leaf → Type 0
+  IsGood = Crossing.IsGood types given knows_types is_deeper memory globals code bytes window
+
+  fits_too : (kind : Kind) (leaves : List Leaf)
+      → all (Checker.leaf_fits kind) leaves ≡ true
+      → Crossing.AllFit types given knows_types is_deeper memory globals code bytes window kind
+          leaves
+  fits_too _ [] _ = tt
+  fits_too kind ((item, spot, _) ∷ rest) same =
+      let (first, others) =
+        both (has_place kind item spot) (all (Checker.leaf_fits kind) rest) same in
+      (first, fits_too kind rest others)
+
+  -- What the checker has the code pass for an enum in the frame is what the ABI asks for.
+  pub enum_is_sent :
+      (frame offset : ℕ) (kind : Kind) (type : Concrete) (value : Value) (layout : Layout)
+      (leaves : List Leaf) (place nans : ℕ) (own : Bytes)
+      → Checker.sent_from types frame offset kind type ≡ some leaves
+      → layout_of (declaring types) type ≡ some layout
+      → layout.encode nans value ≡ some own
+      → place ≡ get b64 frame window + offset
+      → (0 < layout.size → place + layout.size < 2 ^ 64)
+      → ((i : ℕ) → i < layout.size → Encodes (λ _. Unit) memory (own i) (bytes (place + i)))
+      → IsGood kind type value leaves
+  enum_is_sent frame offset (block align size) type value layout leaves place nans own same
+        is_layout is_own is_place if_low there =
+      let (found, is_found, tested) = bind_found (layout_of (declaring types) type) _ same in
+      let same_layout : found ≡ layout = some-injective found layout (sym is_found ∙ is_layout) in
+      let at_layout =
+        subst
+          (λ (it : Layout).
+            let item = piece_of it.align in
+            let count = it.size / bytes_in item in
+            let pieces = Checker.pieces_from item count frame offset 0 in
+            only_if
+              (crosses_in_bytes (declaring types) type
+                && (ltb 0 it.size
+                    && eqb (count * bytes_in item) it.size
+                    && (all (Checker.leaf_fits (block align size)) pieces
+                        && Checker.all_apart pieces)))
+              pieces
+            ≡ some leaves)
+          same_layout tested in
+      let item = piece_of layout.align in
+      let count = layout.size / bytes_in item in
+      let pieces = Checker.pieces_from item count frame offset 0 in
+      let (tests, is_leaves) = only_if_found _ pieces at_layout in
+      let (in_bytes, others) = both (crosses_in_bytes (declaring types) type) _ tests in
+      let (sizes, places) =
+        both (ltb 0 layout.size && eqb (count * bytes_in item) layout.size) _ others in
+      let (positive, is_whole) =
+        both (ltb 0 layout.size) (eqb (count * bytes_in item) layout.size) sizes in
+      let low = if_low (grind only positive) in
+      let (fit, apart) =
+        both (all (Checker.leaf_fits (block align size)) pieces) (Checker.all_apart pieces)
+          places in
+      let whole : count * bytes_in item ≡ layout.size =
+        (eqb-eq-true_iff (count * bytes_in item) layout.size).0 is_whole in
+      subst (IsGood (block align size) type value) is_leaves
+        (fits_too (block align size) pieces fit, apart,
+          λ cells held_there.
+            Crossing.to_bytes types given knows_types is_deeper memory cells align size type value
+              in_bytes (layout, layouts_so types given knows_types is_deeper type layout is_layout,
+                (nans, own, is_own,
+                pieces_so item (is_piece layout.align) count frame offset 0 place own cells is_place
+                  (omega (low, whole))
+                  (λ i less.
+                    subst (λ spot. Encodes (λ _. Unit) memory (own i) (bytes spot)) omega
+                      (there i (subst (λ m. i < m) whole less)))
+                  held_there)))
+  enum_is_sent _ _ (word _) _ _ _ leaves _ _ _ never _ _ _ _ _ = absurd (none-ne-some leaves never)
+
+pub number_at_same : (size : ℕ) (bytes others : ℕ → ℕ) (address : ℕ)
+    → ((i : ℕ) → i < size → bytes (address + i) ≡ others (address + i))
+    → number_at size bytes address ≡ number_at size others address
+number_at_same zero _ _ _ _ = refl
+number_at_same (suc size) bytes others address same =
+    let next : (i : ℕ) → i < size → bytes (address + 1 + i) ≡ others (address + 1 + i) =
+      λ i less. subst (λ at. bytes at ≡ others at) omega (same (1 + i) (omega less)) in
+    let first : bytes address ≡ others address =
+      subst (λ at. bytes at ≡ others at) omega (same 0 omega) in
+    ap₂ (λ a b. a + 256 * b) first (number_at_same size bytes others (address + 1) next)
+
+pub number_digit : (size : ℕ) (bytes : ℕ → ℕ) (address i : ℕ)
+    → ((at : ℕ) → bytes at < 256)
+    → i < size
+    → number_at size bytes address / 256 ^ i % 256 ≡ bytes (address + i)
+number_digit size bytes address i small less =
+    number_within size i 1 bytes address small (omega less) ∙ omega

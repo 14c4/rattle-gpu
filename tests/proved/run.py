@@ -68,6 +68,7 @@ SMALL = {
     "loops": {"divisor": ("u64", "u64", ["0x9e3779b97f4a7c40_u64"]), "halved": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
               "called": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
+    "enums": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("asked", "enclosed", "picked")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -87,7 +88,8 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "max": "core::num::floats::impl-f64::max", "min": "core::num::floats::impl-f64::min",
           "turns_of": "core::num::elementary::quarter_turns::turns_of",
           "reduce": "core::num::elementary::quarter_turns::reduce",
-          "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine"}
+          "split_further": "core::num::elementary::trig::split_further", "sine": "core::num::elementary::trig::sine",
+          "chord": "plain_gpu::ray::impl-Ray::chord", "hit": "plain_gpu::ray::impl-Ray::hit"}
 
 
 def dump_program(kernels):
@@ -191,7 +193,7 @@ def main():
             "numbers": [f"numbers={root}/kernels/numbers"], "conversions": [f"conversions={root}/kernels/conversions"],
             "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"],
             "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"],
-            "loops": [f"loops={root}/kernels/loops"]}
+            "loops": [f"loops={root}/kernels/loops"], "enums": [f"enums={root}/kernels/enums"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")

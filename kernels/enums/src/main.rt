@@ -1,0 +1,95 @@
+//! Small map kernels with enums, for the proofs that rattle-ptx writes (refinement/). Their contracts say nothing of the results.
+
+/// Its tag is a number of its own, before the fields. One variant has no field, and the other has bytes that belong to none.
+#[derive(Clone, Copy)]
+pub enum Found {
+    Nothing,
+    Some { real: f64, half: i16, wide: u64 },
+}
+
+/// A tag of 16 bits, and a field in both variants.
+#[derive(Clone, Copy)]
+pub enum Small {
+    Near(i16),
+    Far(u16, i16),
+}
+
+/// One in four is `Nothing`. The float may be any, a NaN too.
+#[total]
+pub fn found(bits: u64) -> Found {
+    if bits % 4 == 0 {
+        return Found::Nothing;
+    }
+    let real = if bits % 4 == 1 { f64::from_bits(bits | 0x7ff0_0000_0000_0000) } else { f64::from_bits(bits) };
+    Found::Some { real, half: ((bits / 7 % 65536) as i32 - 32768) as i16, wide: bits }
+}
+
+/// Takes one by itself.
+#[total]
+pub fn read(it: Found) -> u64 {
+    match it {
+        Found::Nothing => 11,
+        Found::Some { real, half, wide } => real.to_bits().wrapping_mul(3) ^ (half as i32 + 32768) as u64 ^ wide,
+    }
+}
+
+/// Makes one, gives it back and passes it on.
+#[total]
+pub fn asked(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let one = found(bits);
+    let other = found(bits / 2);
+    read(one) ^ read(other).wrapping_mul(5)
+}
+
+/// Asks one in memory.
+#[total]
+pub fn weighed(it: &Small) -> u64 {
+    match it {
+        Small::Near(by) => (*by as i32 + 32768) as u64,
+        Small::Far(one, other) => *one as u64 * 65537 + (*other as i32 + 32768) as u64,
+    }
+}
+
+#[total]
+pub fn small(bits: u64) -> Small {
+    let half = ((bits % 65536) as i32 - 32768) as i16;
+    if bits % 3 == 0 { Small::Near(half) } else { Small::Far((bits / 65536 % 65536) as u16, half) }
+}
+
+/// Two of them in memory at once, each copied there from where it was made.
+#[total]
+pub fn enclosed(context: &u64, index: u32) -> u64 {
+    let bits = (*context).wrapping_mul(index as u64);
+    let one = small(bits);
+    let first = weighed(&one);
+    let other = small(first ^ bits / 5);
+    first ^ weighed(&other).wrapping_mul(7) ^ weighed(&one).wrapping_mul(9)
+}
+
+/// A reference or none, whose tag is in the reference: only `None` has a number for it.
+#[total]
+pub fn first<'a>(one: &'a u64, other: &'a u64, by: u32) -> Option<&'a u64> {
+    if by % 3 == 0 {
+        None
+    } else if by % 3 == 1 {
+        Some(one)
+    } else {
+        Some(other)
+    }
+}
+
+#[total]
+pub fn picked(context: &u64, index: u32) -> u64 {
+    let own = (*context).wrapping_mul(index as u64);
+    let found = first(context, &own, index);
+    let value = match found {
+        Some(it) => *it,
+        None => 1,
+    };
+    value.wrapping_mul(3) ^ index as u64
+}
+
+fn main() -> u8 {
+    0
+}
