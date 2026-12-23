@@ -2025,3 +2025,26 @@ ALL 99 PASS
 - These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E57. `sample`: an array's length from its type (M8, step 3b, the seventh part)
+
+**86 of the pixel kernel's 88 functions have a proof now, from 85, and forty-four small kernels, from forty-three.** New are `sample`, which follows one path of light for a pixel, and `sliced` of `kernels/arrays`. AnTT accepts them, each with all that it calls, with no axioms, and nobody wrote anything for one by hand. `sample` has 77 functions, and AnTT checks its proof in 3 s.
+rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted.
+
+**The rule.** An array that is passed as a slice becomes its address and its length. MIR takes the length from the array's type (`const_value`), and the code has it as a constant. The checker finds the number among the function's generic arguments, as MIR does.
+
+**`radiance` is broken on purpose now, too,** which E55 left out.
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `radiance` | 1,416 | 375 | 72 | 12 | 543 | 3,290 | 10 |
+| `sample` | 1,716 | 166 | 24 | 0 | 582 | 2,705 | 4 |
+| `sliced` | 3,815 | 151 | 12 | 32 | 1,301 | 2,364 | 30 |
+
+Of `radiance` and `sample` 1,500 of the changes to one instruction or register are tried in each function that is broken, picked by chance, and of the functions that they call only those are broken that are in no other proof. Their tables are changed only in `mark` and `word`, which have the same two.
+
+**Two gaps in the test itself.** `tests/refinement/run.py` tried changes to one instruction or register only up to a function's first `ret`. So where a function returns early, what comes after that was never changed in this way, though changes by name were tried there. And it broke nothing in a proof whose main function calls itself. Both are fixed. The first made more changes for thirteen older proofs: `graded`, `kept`, `copied`, `ignored`, `rounds`, `asked`, `folded`, `layered`, `traded`, `reduce`, `chord`, `next` and `sunlight`. **Each new change that alters a result is refused,** so nothing was wrong, but the numbers in E41 to E55 for these are for fewer changes than they seem to be.
+
+**For a run on a GPU.** `sliced` in `golden/proved` hasn't run on one yet. That makes 100 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

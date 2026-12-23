@@ -184,9 +184,9 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
-    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn")] + [
+    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn", "sliced")] + [
     (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight")]
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight", "radiance", "sample")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
@@ -194,14 +194,25 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
                "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",),
                "dice_shifted": ("dice__shifted_",), "loaded": ("enums__again_",), "moved": ("enums__moved_",), "joined": ("enums__joined_",),
-               "first_hit": ("Tracer__first_hit_",), "sunlight": ("Tracer__sunlight_",)}
+               "first_hit": ("Tracer__first_hit_",), "sunlight": ("Tracer__sunlight_",),
+               "radiance": ("Tracer__radiance_",), "sample": ("Tracer__sample_", "RangeFrom_usize__index_"), "sliced": ("arrays__sliced_", "arrays__all_of_")}
+
+# What is wrong with a frame, a store, a load or the zero is tried in every function of a proof, but for these two only in functions that no other proof has.
+FRAMES_OF = {"radiance": r"Tracer__radiance_\d+$|RangeFrom_usize__index_\d+$|trig__split_\d+$", "sample": r"Tracer__sample_\d+$"}
 
 # Functions with so many instructions and registers that only this many changes are tried of those that `changes` has, by chance. All the others are tried in full.
-CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500, "joined": 1500, "first_hit": 1500}
+CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500, "joined": 1500, "first_hit": 1500, "radiance": 1500, "sample": 1500}
+
+# How many changed versions of MIR one declaration has, if a function is so large that 600 are too many.
+MIR_AT_ONCE = {"radiance": 150, "sample": 150}
+
+# Proofs whose tables are changed in smaller ones: `mark` and `word` have the same two. In a file as large as these AnTT refuses the changed ones, but doesn't
+# say any more which part of the theorem is wrong.
+TABLES_ELSEWHERE = {"radiance", "sample"}
 
 # Proofs whose broken versions take AnTT several gigabytes, so only one of them is checked at a time. `sunlight` has 32 functions, and each broken version has the
 # text of all.
-HEAVY = {*CHANGES_TRIED, "sunlight"}
+HEAVY = {*CHANGES_TRIED, "sunlight", "chord", "filled", "sliced"}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -245,6 +256,10 @@ SAME_MEANING = {
     ("joined", 0, 211, 255),
     # A cast, a product and a loop's counter, as above.
     *(("joined", 0, at, 1) for at in (819, 772, 761, 277)),
+    # The same, and the subtractions that find an element from a slice's end. The code computes both in 64 bits, whether MIR lets them wrap or not.
+    ("sliced", 3, 36, 1),
+    *(("sliced", k, at, 255) for k, at in ((0, 320), (3, 157))),
+    *(("sliced", 3, at, 1) for at in (85, 75)),
     # A block of memory for a value of another type, too small for what is stored there next. MIR is undefined then.
     *(("first_hit", 8, 436, more) for more in (1, 255)),
     ("joined", 0, 780, 255),
@@ -257,6 +272,8 @@ SAME_MEANING = {
     *(("first_hit", 8, at, 255) for at in (538, 365, 275, 137)),
     *(("first_hit", 8, at, 1) for at in (318, 158, 64)),
     *(("joined", 0, at, 255) for at in (316, 290)),
+    *(("sliced", k, at, 255) for k, at in ((0, 398), (0, 368), (3, 247), (3, 205))),
+    *(("sliced", k, at, more) for k, at, more in ((0, 238, 1), (0, 238, 3), (0, 236, 1), (3, 13, 1), (3, 13, 3), (3, 11, 1))),
     ("dice_shifted", 0, 16, 1),
     ("dice_shifted", 0, 16, 3),
     ("dice_shifted", 0, 14, 1),
@@ -264,7 +281,8 @@ SAME_MEANING = {
 # And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
 # MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger or no type at all.
 REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255), ("drawn", 0, 342, 1), ("drawn", 0, 342, 255), ("filled", 0, 629, 255), ("filled", 0, 620, 255),
-                  ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255), ("joined", 0, 953, 3),
+                  ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255), ("joined", 0, 953, 3), ("radiance", 9, 1038, 1),
+                  *(("sliced", 0, 513, more) for more in (1, 3, 255)),
                   *(("first_hit", 8, 530, more) for more in (1, 3, 255))}
 
 
@@ -289,13 +307,16 @@ class Function:
         self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
         self.frame = int(re.search(r"^    frame = (\d+);", text, re.M)[1])
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
+        self.has_halves = "halves (" in text
         self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"\((an_integer \w+|a_\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
         return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms, self.frame)
 
     def end(self):
-        return self.terms.index("ret")
+        """The last `ret` that anything leads to. rattle-ptx ends each function with a `trap` and a `ret` more."""
+        assert self.terms[-3:] == ["ret", "trap", "ret"], self.name
+        return len(self.terms) - 3
 
 
 class Table:
@@ -339,9 +360,9 @@ class Proof:
         with open(f"{proved}/{name}.antt") as file:
             self.text = file.read()
         self.functions = functions_in(self.text)
-        # The one that no other calls, which leads to all of them. Two instances of a generic function make two of these, and
+        # The one that no other calls, which leads to all of them. It may call itself. Two instances of a generic function make two of these, and
         # then there is only the proof to check, since the simulator runs one.
-        called = {called for function in self.functions for called in re.findall(r'^call "(\w+)"', "\n".join(function.terms), re.M)}
+        called = {called for function in self.functions for called in re.findall(r'^call "(\w+)"', "\n".join(function.terms), re.M) if called != function.name}
         roots = [function for function in self.functions if function.name not in called]
         self.first = roots[0] if len(roots) == 1 else None
         # The file's tables, for the simulator.
@@ -453,7 +474,7 @@ WRITES = {"B": "b", "S": "s", "R": "r", "D": "d", "W": "w"}
 
 
 def changes(proof, function):
-    """The function's instructions with one thing changed, up to its `ret`."""
+    """The function's instructions with one thing changed, up to its last `ret`."""
     written = {kind: set() for kind in "bsrdw"}
     for at, term in enumerate(function.terms[:function.end()]):
         name, values = split(term)
@@ -754,14 +775,19 @@ def renumbered(function):
     return None
 
 
-def results(proof, inputs, changed=None, terms=None):
-    """What the simulator gives for each input to the function that calls the others, or why it stops, with one function changed."""
+# How many instructions a function may take in the simulator, if it is more than this.
+STEPS, MORE_STEPS = 5000, {"radiance": 30000, "sample": 50000}
+
+
+def results(proof, inputs, changed=None, terms=None, right=None):
+    """What the simulator gives for each input to the function that calls the others, or why it stops, with one function changed. If `right` is there,
+    only up to the first that differs from it."""
     machine = ptxsim.Machine({function.name: parse_function(function.text(terms if function is changed else None))
                               for function in proof.functions}, proof.statics)
     given = []
     for memory, arguments in inputs:
         machine.memory = ptxsim.Memory()
-        machine.steps, machine.limit = 0, 5000  # a changed jump may go round without end
+        machine.steps, machine.limit = 0, MORE_STEPS.get(proof.name, STEPS)  # a changed jump may go round without end
         machine.place_tables()
         machine.memory.write(memory_of(proof), memory)
         try:
@@ -772,6 +798,8 @@ def results(proof, inputs, changed=None, terms=None):
         except KeyError as key:  # a register or an argument that nobody has written, or a frame that isn't there
             assert re.match(r"%|[apr]\d*$|\$L|__frame$", key.args[0]), key
             given.append(None)
+        if right and given[-1] != right[len(given) - 1]:
+            break
     return given
 
 
@@ -839,7 +867,9 @@ def random_arguments(proof, rng):
         return [AT.to_bytes(8, "little") + rows.to_bytes(8, "little"), rng.getrandbits(32).to_bytes(4, "little"), rng.randrange(289).to_bytes(4, "little")]
     if proof.name == "sunlight":  # a hit, and a place of the sun
         return [AT.to_bytes(8, "little"), b"".join(some_float(rng) for _ in range(3)), b"".join(some_float(rng) for _ in range(7))]
-    if proof.name not in ("chord", "hit", "first_hit"):
+    if proof.name == "sample":  # any pixel, and the throw's dice
+        return [AT.to_bytes(8, "little"), rng.randrange(64).to_bytes(4, "little"), rng.randrange(48).to_bytes(4, "little"), (AT + DICE).to_bytes(8, "little")]
+    if proof.name not in ("chord", "hit", "first_hit", "radiance"):
         return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
     # A 16-bit number stands for itself divided by 2 ** 15.
     center, reach = [rng.randrange(-20000, 20000) for _ in range(3)], rng.randrange(1, 10000)
@@ -853,25 +883,37 @@ def random_arguments(proof, rng):
 
     if proof.name == "chord":
         return [ray, small(center), reach.to_bytes(4, "little")]
-    if proof.name == "first_hit":  # what is in the scene stands around the middle, so many rays go there
+    if proof.name in ("first_hit", "radiance"):  # what is in the scene stands around the middle, so many rays go there
         ray = b"".join(ptxsim.bits64(value).to_bytes(8, "little") for value in (0.0, 0.0, -2.0, rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), 1.0))
-        return [AT.to_bytes(8, "little"), ray]
+        if proof.name == "first_hit":
+            return [AT.to_bytes(8, "little"), ray]
+        # The sun's direction, how many bounces are left, up to two, and three dice for each.
+        bounces = rng.choice([0, 1, 2, 2])
+        return [AT.to_bytes(8, "little"), b"".join(some_float(rng) for _ in range(3)), bounces.to_bytes(8, "little"),
+                (AT + DICE).to_bytes(8, "little") + (3 * bounces + rng.randrange(3)).to_bytes(8, "little"), ray]
     # A ball with its size, or a block from its low corner to its high one. Before them is which of the two it is, and after a ball what may be anything.
     if rng.random() < 0.5:
         return [ray, bytes(2) + small([*center, reach]) + rng.randbytes(4)]
     return [ray, b"\1\0" + small([value - reach for value in center]) + small([value + reach for value in center])]
 
 
+# Where the dice are in such a memory, after room for three things.
+DICE = 96 + 3 * 22 + 6
+
+
 def random_scene(rng):
-    """Up to three things, balls and blocks around the middle, some one behind the other. First comes the list of them, as its place and its length, and at 32
-    the color of the sun."""
+    """Up to three things, balls and blocks around the middle, some one behind the other. First comes the list of them, as its place and its length, at 32
+    the color of the sun, and at 40 the camera, which looks at the middle. Last come sixteen dice."""
     things = b""
-    count = rng.randrange(4)
+    count = rng.choice([0, 1, 2, 2, 3, 3])
     for _ in range(count):
         center, reach = [rng.randrange(-6000, 6000) for _ in range(2)] + [rng.randrange(-20000, 20000)], rng.randrange(4000, 12000)
         numbers = [0, *center, reach, 0, 0] if rng.random() < 0.5 else [1, *(value - reach for value in center), *(value + reach for value in center)]
         things += b"".join(value.to_bytes(2, "little", signed=True) for value in numbers) + rng.randbytes(7) + bytes(1)
-    return b"".join(n.to_bytes(8, "little") for n in (AT + 96, count, count)) + rng.randbytes(72) + things
+    # The eye, and from there the picture's top left corner and its edges.
+    camera = b"".join(value.to_bytes(2, "little", signed=True) for value in (0, 0, -32768, -8000, 6000, 32767, 16000, 0, 0, 0, -12000, 0))
+    scene = b"".join(n.to_bytes(8, "little") for n in (AT + 96, count, count)) + rng.randbytes(16) + camera + (64).to_bytes(2, "little") + (48).to_bytes(2, "little") + rng.randbytes(28)
+    return (scene + things).ljust(DICE, b"\0") + rng.randbytes(32)
 
 
 def random_memory(proof, rng):
@@ -880,7 +922,7 @@ def random_memory(proof, rng):
         return b"".join(some_float(rng) for _ in range(8))
     if proof.name in ("rounded", "clamped", "ordered"):
         return rng.randbytes(8) + any_float(rng) + rng.randbytes(48)
-    if proof.name in ("first_hit", "sunlight"):
+    if proof.name in ("first_hit", "sunlight", "radiance", "sample"):
         return random_scene(rng)
     if proof.name == "next":  # where the slice is, how many elements it has, and how many of them were there already
         count = rng.randrange(4)
@@ -901,6 +943,20 @@ def decoder_names():
 def to_break(proof):
     """The functions that are broken in every way."""
     return [function for function in proof.functions if re.search("|".join(rf"{name}\d+$" for name in BROKEN_ONLY.get(proof.name, ())), function.name)]
+
+
+def only_counting(text):
+    """For each part of the changed MIR in such a file, a file that only counts those that leave the code right."""
+    start = text[:text.index("-- The function that is changed, and all of them.")] + text[text.index("-- MIR with one byte changed:"):text.index("\nbodies_0 : ")]
+    bodies = re.findall(r"^bodies_\d+ : .*?\n  \]\n", text, re.M | re.S)
+    counts = re.findall(r"^fine_\d+ : .*?\nfine_\d+ = .*?\n", text, re.M | re.S)
+    assert len(bodies) == len(counts) > 0
+    return [f"{start}\n{listed}\n{count}" for listed, count in zip(bodies, counts)]
+
+
+def with_frames_broken(proof):
+    """The functions in which something is wrong with a frame, a store, a load or the zero."""
+    return [function for function in proof.functions if re.search(FRAMES_OF.get(proof.name, ""), function.name)]
 
 
 def claims(proof, rng):
@@ -925,9 +981,9 @@ def claims(proof, rng):
     for function in broken:
         tried = list(changes(proof, function))
         if proof.name in CHANGES_TRIED:
-            tried = random.Random(7).sample(tried, CHANGES_TRIED[proof.name])
+            tried = random.Random(7).sample(tried, min(CHANGES_TRIED[proof.name], len(tried)))
         for what, terms in tried:
-            if results(proof, inputs, function, terms) == right:
+            if results(proof, inputs, function, terms, right) == right:
                 same += 1
             else:
                 wrong.append(f"-- in {function.name}, {one_line(what)}\n    (\"{function.name}\", {with_code(function, terms)})")
@@ -952,7 +1008,7 @@ def claims(proof, rng):
         for terms in filter(None, (renumbered(function), respelled(function))):
             assert terms != function.terms and results(proof, inputs, function, terms) == right
             moved.append(with_code(function, terms))
-    for function in proof.functions:
+    for function in with_frames_broken(proof):
         for what, terms in broken_zeros(function):
             assert terms != function.terms
             branched += 1
@@ -984,7 +1040,8 @@ def claims(proof, rng):
     syntax = "from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8\n" + re.search(r"from RattlePtx.Syntax use\n.*?(?=\n\S)", proof.text, re.S)[0]
 
     # In parts, since AnTT has a limit for each declaration.
-    parts = [bodies[at:at + 600] for at in range(0, len(bodies), 600)]
+    size = MIR_AT_ONCE.get(proof.name, 600)
+    parts = [bodies[at:at + size] for at in range(0, len(bodies), size)]
 
     def mir_part(number, some):
         listed = ",\n    ".join(f"({k}, [ {', '.join(map(str, changed))} ], {known})" for k, _, changed, known in some)
@@ -998,6 +1055,7 @@ refuses_mir_{number} : map (λ change. accepts_those (has_id (id_of change)) (wi
 {decoder_names().replace("unfolding bodies ", f"unfolding bodies_{number} ")}
 refuses_mir_{number} = refl
 
+-- How many of them leave the code right.
 fine_{number} : ℕ
 {decoder_names().replace("unfolding bodies ", f"unfolding bodies_{number} ")}
 fine_{number} = count (map is_fine bodies_{number})
@@ -1055,7 +1113,8 @@ abbrev is_fine : Change → Bool
 is_fine (_, _, some known) = known
 is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
 
-{"".join(mir_part(number, part) for number, part in enumerate(parts))}""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
+{"".join(mir_part(number, part) for number, part in enumerate(parts))}
+""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
 def check(proof, out, cache):
@@ -1086,7 +1145,7 @@ def check(proof, out, cache):
         say(f"no theorem with {name} changed", code == 1 and "TypeMismatch: in `theorem`" in report, report)
 
     refused, taken = 0, 0
-    for number, (what, (ptx, types, text), part) in enumerate(changed_tables(proof)):
+    for number, (what, (ptx, types, text), part) in enumerate([] if proof.name in TABLES_ELSEWHERE else changed_tables(proof)):
         place = proof.lay_out(f"{out}/{proof.name}_table_{number}", ptx, None, types, text)
         code, report = antt(f"{place}/src", cache)
         if part == "the code":
@@ -1111,10 +1170,17 @@ def check(proof, out, cache):
     shutil.copy(f"{here}/Alike.antt", f"{folder}/refused/src")
     project(f"{folder}/refused", "Refused", {**MOUNTS, "RattlePtxFiles": f"{folder}/files", "Proof": folder})
     code, report = antt(f"{folder}/refused/src", cache)
-    found = [subprocess.run(["antt", "nf", f"{folder}/refused/src/Lib.antt", f"fine_{number}"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache))
-             for number in range(len(re.findall(r"^fine_\d+ : ", text, re.M)))]
-    counted = all(each.stdout.strip().isdigit() for each in found)
-    fine = sum(int(each.stdout) for each in found) if counted else 0
+    fine, counted = 0, True
+    for number, counting in enumerate(only_counting(text)):
+        # In a file of its own, since AnTT reads all of a file for each answer.
+        os.makedirs(f"{folder}/fine_{number}/src")
+        with open(f"{folder}/fine_{number}/src/Lib.antt", "w") as file:
+            file.write(counting)
+        shutil.copy(f"{here}/Alike.antt", f"{folder}/fine_{number}/src")
+        project(f"{folder}/fine_{number}", "Refused", {**MOUNTS, "RattlePtxFiles": f"{folder}/files", "Proof": folder})
+        found = subprocess.run(["antt", "nf", f"{folder}/fine_{number}/src/Lib.antt", f"fine_{number}"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache)).stdout.strip()
+        counted = counted and found.isdigit()
+        fine += int(found) if found.isdigit() else 0
     say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
         "Accepted: other registers for what is in between, and constants written the other way"
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
@@ -1125,13 +1191,14 @@ def check(proof, out, cache):
         + (f". {checked} have something wrong with a check whether a pointer leads to the stack" if checked else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
-        and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
-        and (carries > 3) == any("add_u128 " in line for function in proof.functions for line in function.terms)
+        # Each kind of mistake is there if a function that is broken has a place for it.
+        and (halved > 3) == any(function.has_halves for function in to_break(proof))
+        and (carries > 3) == any("add_u128 " in line for function in to_break(proof) for line in function.terms)
         and (framed > 20 or not any(function.frame for function in proof.functions))
         and (branched > 2) == (any(line.startswith("bra_unless ") for function in to_break(proof) for line in function.terms)
-                               or any(line.startswith("read_thread ") for function in proof.functions for line in function.terms))
+                               or any(line.startswith("read_thread ") for function in with_frames_broken(proof) for line in function.terms))
         and (checked > 5) == any(line.startswith("check_local ") for function in to_break(proof) for line in function.terms)
-        and (asked > 5 or not any(line.startswith("bra_if ") for function in proof.functions for line in function.terms)), report)
+        and (asked > 5 or not any(line.startswith("bra_if ") for function in to_break(proof) for line in function.terms)), report)
     return said, bad
 
 

@@ -35,7 +35,7 @@ use RattleLanguage.Target
 from RattleLanguage.Target use x86_64
 use RattleLanguage.Types
 from RattleLanguage.Types use
-    Concrete, Declarations, Environment, array_of, scalar, simd_of, variants_of
+    Concrete, Declarations, Environment, array_of, as_const, lookup, scalar, simd_of, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use
     Pointer, Provenance, Value, Values, aggregate, bool, fits, float, from_bits, from_values,
@@ -3609,6 +3609,18 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
             (rw (is_type, layouts_so types given knows_types is_deeper own layout is_layout) refl)
             refl (pos layout.size, refl, grind_qf only less, sym (mod-eq_of_lt less)) tt)
 
+    lengths : (readable : ℕ → Bool) (index : ℕ) (goal : Goal)
+        → Checker.length_goal types environment places index ≡ some goal
+        → Does readable (Syntax.const_value index) goal
+    lengths readable index goal same =
+        let (n, is_n, one) = bind_found (bind (lookup environment index) as_const) _ same in
+        let (small, is_goal) =
+          only_if_found (ltb n (2 ^ 64)) (gives (single (an_integer u64, number n))) one in
+        let less : n < 2 ^ 64 = grind only small in
+        subst (Does readable (Syntax.const_value index)) is_goal (
+          gives_so readable (Syntax.const_value index) (an_integer u64) (number n) (int u64 (pos n))
+            (rw is_n refl) refl (pos n, refl, grind_qf only less, sym (mod-eq_of_lt less)) tt)
+
     as_types :
         (readable : ℕ → Bool) (made : Ty → Ty → Operand → Rvalue) (from to : Ty) (source : Operand)
         (goal : Goal) {one other : Ty}
@@ -3870,6 +3882,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
           subst (Does readable (Syntax.static_pointer id))
             (some-injective (finds id name) goal is_goal) (refl, is_name))
     goal_so readable (Syntax.size_of type) goal same = (λ _. refl, sizes readable type goal same)
+    goal_so readable (Syntax.const_value index) goal same =
+        (λ _. refl, lengths readable index goal same)
     goal_so readable (Syntax.intrinsic Syntax.addr [ source ]) goal same =
         let (it, is_read, is_goal) =
           bind_found (Checker.read_scalar types environment places a_pointer source)

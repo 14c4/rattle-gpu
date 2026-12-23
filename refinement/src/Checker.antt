@@ -18,12 +18,12 @@ from RattleLanguage.Options use all, any, bind, is_some, only_if, pair_up, trave
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use
     Arms, BinaryOp, Body, FunctionId, GenericArg, IntTy, Local, Operand, Place, Rvalue, StaticId,
-    Ty, TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i128, i16, i32,
-    i64, i8, int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
+    TermIndex, Ty, TypeDefinition, TypeId, UnaryOp, assign, constant, copy, deref, field_of, i128,
+    i16, i32, i64, i8, int, local_types, return, seq, strict, u128, u16, u32, u64, u8, wrapping
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use
-    Concrete, Environment, array_of, compare_numbers, concrete_type, instance_of, instantiate,
-    lookup, same_type, scalar, variants_of
+    Concrete, Environment, array_of, as_const, compare_numbers, concrete_type, instance_of,
+    instantiate, lookup, same_type, scalar, variants_of
 use RattleLanguage.Value
 from RattleLanguage.Value use eqb_IntTy, is_signed
 from RattlePtx.Abi use
@@ -635,6 +635,12 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
       layout ← layout_of (declaring types) own
       only_if (ltb layout.size (2 ^ 64)) (gives (single (an_integer u64, number layout.size)))
 
+    -- A number that is a generic argument, as an array's length may be.
+    abbrev pub length_goal : TermIndex → Option Goal
+    length_goal index = do
+      n ← bind (lookup environment index) as_const
+      only_if (ltb n (2 ^ 64)) (gives (single (an_integer u64, number n)))
+
     -- From a `u64` to a `u128`, whose high half is then 0.
     abbrev pub widened : Operand → Option Goal
     widened source =
@@ -733,6 +739,7 @@ mod _ (types : TypeId → Option TypeDefinition) (environment : Environment) whe
     goal_of tables (Syntax.static_pointer id) =
         bind (name_of tables id) λ name. some (finds id name)
     goal_of _ (Syntax.size_of type) = size_goal type
+    goal_of _ (Syntax.const_value index) = length_goal index
     goal_of _ (Syntax.intrinsic name sources) = intrinsic_of name sources
     goal_of _ _ = none
 

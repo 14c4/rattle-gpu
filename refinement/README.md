@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for forty-three small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames`, `kernels/loops`, `kernels/enums`, `kernels/arrays` and `kernels/recursion`), and for 85 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46, E48 to E51 and E53 to E55, has the results.
+there are proofs for forty-four small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames`, `kernels/loops`, `kernels/enums`, `kernels/arrays` and `kernels/recursion`), and for 86 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46, E48 to E51, E53 to E55 and E57, has the results.
 
 ## What a proof says
 
@@ -142,14 +142,14 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 - functions with no result, and calls of them;
 - enums in the function's frame: making one, also of others there, asking for its variant, there or in memory, taking a field, passing it on, giving it back, storing it, loading a whole one, and moving it to another local; and `switch` on an unsigned integer of 32 bits at most;
 - arrays of numbers in the function's frame: one value in every element, a load of a whole one, a move, storing it, passing it on, and giving it back;
-- elements of a slice;
+- elements of a slice, and an array as a slice, whose length comes from the array's type;
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
 - on `u128` moves, calls, fields of structs in registers, constants, casts from `u64` and to it, `+` and `*`, wrapping or not, and shifts by less than 128; and on `i128` the shift to the right, and the casts from `u128` and to `i64`.
 
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant or of a `u128`, `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, some enums (see above), an array as a parameter or a call's answer in the frame, one that becomes a slice, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant or of a `u128`, `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, some enums (see above), an array as a parameter or a call's answer in the frame, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -211,7 +211,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of whether the stack is large enough (see "Recursion"). A call whose frame finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
 - Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
-- Nothing of any other function. rattle-ptx is still trusted for those, the other 3 of the pixel kernel among them.
+- Nothing of any other function. rattle-ptx is still trusted for those, the other 2 of the pixel kernel among them.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
