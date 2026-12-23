@@ -1862,7 +1862,7 @@ For `dice::shifted` and the two kernels every such store is to the frame of a ca
 
 Of `dice_shifted` only its own function is broken, and not the ones that it calls. It has more than 300 instructions, so of the changes to one instruction or register only 1,500 are tried, picked by chance. Those by name, and those of MIR, are all tried.
 
-**Left out:** an array in the frame that a function gets as a parameter or as a call's answer, which `sample` needs; one that becomes a slice; one of anything but scalars; and the store of a constant.
+**Left out:** an array in the frame that a function gets as a parameter, or as a call's answer, which `pixel` needs, since it calls `shifted`; one that becomes a slice; one of anything but scalars; and the store of a constant.
 
 **For a run on a GPU.** `filled` and `drawn` in `golden/proved` haven't run on one yet, nor have the eight of E48 to E50. That makes 93 tests. No other PTX in `golden/` has changed.
 
