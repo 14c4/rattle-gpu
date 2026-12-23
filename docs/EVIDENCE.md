@@ -1867,3 +1867,38 @@ Of `dice_shifted` only its own function is broken, and not the ones that it call
 **For a run on a GPU.** `filled` and `drawn` in `golden/proved` haven't run on one yet, nor have the eight of E48 to E50. That makes 93 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E52. The thirteenth run on a GPU: all 93 tests pass, with loops, enums and arrays
+
+`scripts/gpu_test.sh` at commit `9212708`, on the machine of E16. The project's owner ran it. All 93 tests passed: the 83 of E47, and the ten that E48 to E51 added. No other PTX in `golden/` has changed since E47. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T06:47Z
+commit  9212708
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  asked, proved                PASS  0.000 s
+  called, proved               PASS  0.000 s
+  divisor, proved              PASS  0.000 s
+  drawn, proved                PASS  0.000 s
+  enclosed, proved             PASS  0.000 s
+  filled, proved               PASS  0.000 s
+  halved, proved               PASS  0.000 s
+  picked, proved               PASS  0.000 s
+  rounds, proved               PASS  0.000 s
+  stored, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.287 s
+  ray tracer 320x240           PASS  13.757 s
+  ray tracer 64x48, managed    PASS  2.260 s
+
+ALL 93 PASS
+```
+
+- **All 37 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- `called` and `filled` have a loop with a call, and so the zero made from `%tid.x` (C31). `asked`, `enclosed` and `picked` have an enum and a `switch` (C32).
+- `filled` has a check for the stack (C33). It would have trapped if the check had said no, so it said yes each time.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
