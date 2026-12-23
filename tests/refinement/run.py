@@ -210,6 +210,8 @@ SAME_MEANING = {
     ("split_at", 1, 11, 255),
     # The type of what a pointer leads to, where only its address is taken again.
     ("called", 0, 150, 255),
+    ("filled", 0, 74, 3),
+    *(("filled", 0, 73, more) for more in (1, 3, 255)),
     # The cast that keeps the low bits, from `u32` to `u64`, where it keeps them all.
     ("called", 1, 127, 1),
     # Casts that keep the low bits, where they keep them all, and sums and a product that may wrap, where none does.
@@ -222,14 +224,16 @@ SAME_MEANING = {
     ("hit", 11, 90, 1),
     ("hit", 11, 41, 255),
     # `usize` for `u64`, which are one type here.
-    ("filled", 0, 600, 3),
+    *(("filled", 0, at, 3) for at in (600, 201, 6)),
     # The array's 0 written in another way, as in `into_iter`.
     ("dice_shifted", 0, 415, 1),
     ("dice_shifted", 0, 264, 1),
     # A loop's counter that may wrap, and doesn't.
     ("dice_shifted", 0, 147, 255),
+    *(("filled", 0, at, 255) for at in (418, 98)),
     # A block's last exit left out, or an exit to an outer block, where nothing stands between the two ends.
-    *(("filled", 0, at, 255) for at in (496, 466)),
+    *(("filled", 0, at, 255) for at in (496, 466, 176, 146)),
+    *(("filled", 0, at, more) for at, more in ((336, 1), (336, 3), (334, 1), (16, 1), (16, 3), (14, 1))),
     *(("dice_shifted", 0, at, 255) for at in (225, 195)),
     ("dice_shifted", 0, 16, 1),
     ("dice_shifted", 0, 16, 3),
