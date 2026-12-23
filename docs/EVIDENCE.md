@@ -1797,3 +1797,39 @@ So the two registers that keep the zero, one of 32 bits and one of 64, are 0 for
 **For a run on a GPU.** `called` in `golden/proved` hasn't run on one yet, nor have the four of E48. That makes 88 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E50. Proofs with enums and `switch` (M8, step 3a, the last part)
+
+**80 of the pixel kernel's 88 functions have a proof now, from 76, and thirty-five small kernels, from thirty-two.** New are `chord`, `hit_block`, `hit_ball` and `hit`, which make an `Option` in the frame, give it back, take one, and ask which variant it is, and the three of `kernels/enums`. AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. `golden/pixel.ptx` and `Statement.antt` are as they were.
+
+**How enums are in the PTX.** rattle-ptx keeps none in registers. Each has a place in the function's frame, and crosses a call as the bytes that it has there: numbers without a sign, one after another, each as large as the enum's alignment. MIR has an enum as a value like any other.
+
+**The proof.**
+
+- **A local in the frame.** For each, a proof keeps that the bytes at its place are some that MIR would store for its value. A byte that MIR never wrote, as behind a smaller variant, can be anything. These places overlap no other and no block that is open, so MIR has nothing there, and the code may write and read them at any time.
+- **Making one** stores the fields of a variant and then its tag, if it has one. `variant_encodes` and `tag_encodes` in `src/Storing.antt` show that these are the enum's bytes.
+- **Copies** go number by number, through a register each: from a `.param` variable to the frame, from there into a block, and from the frame to a `.param` variable. `src/Copies.antt` has one lemma for the first two, and `src/Pieces.antt` what the numbers have to do with the bytes.
+- **Which variant** it is, the code finds by comparing the tag with the number of each variant that has one. `src/Variants.antt` shows that this gives what MIR reads.
+- **A `switch`** compares with one key after another and jumps to the arm's body. What follows is checked once, as after an `if`. Where MIR has `unreachable`, as after the last variant, the checker wants a `trap`. MIR is undefined there, so the theorem would hold for any code, and would say nothing.
+
+**New in the trusted files.** The text of `Abi.antt` for enums, and three instructions from the PTX ISA 9.5: `selp.b32` of 1 and a register, `setp.eq.b32` of a register and a constant, and `@%p bra` (CLAIMS.md, C32). What has to be read grew from 1,860 lines to 1,937.
+
+**The model against the simulator.** They agree on 400 random programs, which now have jumps with either guard, and comparisons of bits where all are equal, where one differs, and where one of the upper half does. All 113 broken models are found out, eight of them new: a choice of 1 that is upside down or gives 2, a comparison of bits that is upside down, looks at half of them, or takes a larger number for equal, and a guard that is upside down, reads another predicate, or may have two labels to go to.
+
+**Broken on purpose,** with changes to a tag, a question for a variant, a `switch` and a copy too: another variant's number or key, one left out, an arm that is reached from another key, a jump to the next arm, and a copy that stores before it loads.
+
+| Proof | Changed instructions refused | of these, with an enum or a `switch` by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `asked` | 1,629 | 66 | 348 | 2,086 | 8 |
+| `enclosed` | 2,547 | 54 | 496 | 2,265 | 21 |
+| `picked` | 901 | 23 | 174 | 1,129 | 8 |
+
+These found one rule that was too generous. The checker took any code where MIR has `unreachable`, so a function whose last `return` was changed into that still had a theorem, which said nothing. It now wants the `trap`.
+
+In the pixel kernel, `chord` (608 changed instructions and 1,793 bytes of MIR refused) and `hit` (2,420 and 373) are broken too, by themselves and not with what they call. 3 changed bytes are accepted, as they should be: they ask for a field of the other variant at the same place, where MIR is undefined, or change nothing.
+
+**Left out:** an enum with more than two variants that have a number, since `selp.b32` is in the model only for 0 and 1; an enum in a struct that crosses a call; one that is loaded from memory as a whole, or moved from one local to another; and one with a `maybe_nan` in it, whose NaN has no bits yet when the code writes it. None of the four functions has one.
+
+**For a run on a GPU.** `asked`, `enclosed` and `picked` in `golden/proved` haven't run on one yet, nor have the five of E48 and E49. That makes 91 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

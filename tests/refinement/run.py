@@ -191,7 +191,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
 # passed once (docs/EVIDENCE.md, E45), and so did all of `called` (E49).
 BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce_"), "kept": ("frames__turned_",), "nested": ("frames__nested_",),
-               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",)}
+               "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",)}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -208,17 +208,19 @@ SAME_MEANING = {
     ("called", 0, 150, 255),
     # The cast that keeps the low bits, from `u32` to `u64`, where it keeps them all.
     ("called", 1, 127, 1),
-    # A block for a `u128` where a `u64` goes.
-    ("picked", 0, 207, 1),
     # Casts that keep the low bits, where they keep them all, and sums and a product that may wrap, where none does.
     *(("asked", 3, at, 1) for at in (65, 54, 36)),
     *(("enclosed", 3, at, 1) for at in (181, 170, 152, 93, 82, 56, 45, 27, 16)),
     # The first field of the other variant, which has the same address.
     ("enclosed", 3, 193, 1),
     ("enclosed", 3, 120, 255),
-    # A block that is too small for what is stored there, which MIR leaves undefined.
-    ("enclosed", 0, 293, 255),
+    # The first field that the other variant would have, which has the same place. MIR leaves it undefined.
+    ("hit", 11, 90, 1),
+    ("hit", 11, 41, 255),
 }
+# And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
+# MIR. Here it is a `u128` where there is room for a `u64`, and an `f32` in place of an enum.
+REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255)}
 
 
 def width_of(scalar):
@@ -756,6 +758,28 @@ def random_argument(proof, kind, rng):
     return b"".join(rng.choice([0, rng.getrandbits(3), rng.getrandbits(64)]).to_bytes(8, "little") for _ in range(2))
 
 
+def random_arguments(proof, rng):
+    """All of them. For a ray and what it may meet, half of the rays go toward it."""
+    if proof.name not in ("chord", "hit"):
+        return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
+    # A 16-bit number stands for itself divided by 2 ** 15.
+    center, reach = [rng.randrange(-20000, 20000) for _ in range(3)], rng.randrange(1, 10000)
+    start = [value / 32768 + rng.uniform(-2, 2) for value in center]
+    way = [value / 32768 - from_there + rng.uniform(-0.1, 0.1) for value, from_there in zip(center, start)] if rng.random() < 0.6 else [rng.uniform(-1, 1) for _ in range(3)]
+    length = sum(value * value for value in way) ** 0.5
+    ray = b"".join(ptxsim.bits64(value).to_bytes(8, "little") for value in start + [value / length for value in way])
+
+    def small(values):
+        return b"".join(value.to_bytes(2, "little", signed=True) for value in values)
+
+    if proof.name == "chord":
+        return [ray, small(center), reach.to_bytes(4, "little")]
+    # A ball with its size, or a block from its low corner to its high one. Before them is which of the two it is, and after a ball what may be anything.
+    if rng.random() < 0.5:
+        return [ray, bytes(2) + small([*center, reach]) + rng.randbytes(4)]
+    return [ray, b"\1\0" + small([value - reach for value in center]) + small([value + reach for value in center])]
+
+
 def random_memory(proof, rng):
     """What a pointer leads to: floats, an integer and a float, or any bytes, by what the kernel's context is."""
     if proof.name in ("blend", "slope"):
@@ -775,11 +799,16 @@ def decoder_names():
     return "unfolding bodies Bodies.body_of Constants.constants_of " + " ".join(names)
 
 
+def to_break(proof):
+    """The functions that are broken in every way."""
+    return [function for function in proof.functions if re.search("|".join(rf"{name}\d+$" for name in BROKEN_ONLY.get(proof.name, ())), function.name)]
+
+
 def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    inputs = [(random_memory(proof, rng), [random_argument(proof, kind, rng) for kind in proof.first.parameters]) for _ in range(12)]
+    inputs = [(random_memory(proof, rng), random_arguments(proof, rng)) for _ in range(12)]
     inputs += [(memory, [AT.to_bytes(8, "little"), index.to_bytes(4, "little")]) for memory, (index,) in CHOSEN.get(proof.name, [])]
     right = results(proof, inputs)
     assert None not in right
@@ -793,7 +822,7 @@ def claims(proof, rng):
         return f"[ {', '.join(listed)} ]"
 
     same, wrong, moved, halved, branched, carries, framed, asked = 0, [], [], 0, 0, 0, 0, 0
-    broken = [function for function in proof.functions if re.search("|".join(rf"{name}\d+$" for name in BROKEN_ONLY.get(proof.name, ())), function.name)]
+    broken = to_break(proof)
     for function in broken:
         for what, terms in changes(proof, function):
             if results(proof, inputs, function, terms) == right:
@@ -841,7 +870,8 @@ def claims(proof, rng):
         for at in range(len(body) - size - 5, len(body)):
             for more in (1, 3, 255):
                 changed = body[:at] + bytes([(body[at] + more) % 256]) + body[at + 1:]
-                bodies.append((k, id, changed, (proof.name, k, len(body) - at, more) in SAME_MEANING))
+                this = proof.name, k, len(body) - at, more
+                bodies.append((k, id, changed, "some true" if this in SAME_MEANING else "some false" if this in REFUSED_ANYWAY else "none"))
     unfolding = proof.text[proof.text.index("unfolding "):proof.text.index("\ntheorem = ")]
     uses = "\n".join(line for line in proof.text.splitlines() if line.startswith("use Rattle.mir."))
     # The names that the changed instructions may have, some of which the proof doesn't need.
@@ -851,7 +881,7 @@ def claims(proof, rng):
     parts = [bodies[at:at + 600] for at in range(0, len(bodies), 600)]
 
     def mir_part(number, some):
-        listed = ",\n    ".join(f"({k}, [ {', '.join(map(str, changed))} ], {'true' if fine else 'false'})" for k, _, changed, fine in some)
+        listed = ",\n    ".join(f"({k}, [ {', '.join(map(str, changed))} ], {known})" for k, _, changed, known in some)
         return f"""
 bodies_{number} : List Change
 bodies_{number} = [
@@ -881,8 +911,9 @@ from RattlePtx.Proved use Claim, accepts_claims
 from Refused.Alike use accepts_those, are_alike, bytes_at, count, has_id, has_name, nth, replaced
 {syntax}
 use RattlePtxFiles as Given
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, false, true
 from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 {whole}
 -- The function that is changed, and all of them.
@@ -903,9 +934,9 @@ accepts_renumbered : map (accepts_claims Given.functions Given.types tables) ren
 {unfolding.replace('unfolding ', 'unfolding renumbered ', 1)}
 accepts_renumbered = refl
 
--- MIR with one byte changed: which function, the changed one, and whether it means the same.
+-- MIR with one byte changed: which function, the changed one, and whether the code is right for it, where Alike.antt can't say.
 abbrev Change : Type 0
-Change = ℕ × List ℕ × Bool
+Change = ℕ × List ℕ × Option Bool
 
 abbrev with_change : Change → List (ℕ × List ℕ)
 with_change (k, bytes, _) = replaced k bytes [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]
@@ -915,7 +946,8 @@ id_of (k, _, _) = nth [ {', '.join(str(id) for id, _ in proof.mir)} ] k
 
 -- Whether the code is right for it all the same.
 abbrev is_fine : Change → Bool
-is_fine (k, bytes, same) = same || are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
+is_fine (_, _, some known) = known
+is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k in range(len(proof.mir)))} ]) bytes
 
 {"".join(mir_part(number, part) for number, part in enumerate(parts))}""", len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked
 
@@ -989,7 +1021,8 @@ def check(proof, out, cache):
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())
         and (carries > 3) == any("add_u128 " in line for function in proof.functions for line in function.terms)
         and (framed > 20 or not any(function.frame for function in proof.functions))
-        and (branched > 2) == any(line.startswith(("bra_unless ", "read_thread ")) for function in proof.functions for line in function.terms)
+        and (branched > 2) == (any(line.startswith("bra_unless ") for function in to_break(proof) for line in function.terms)
+                               or any(line.startswith("read_thread ") for function in proof.functions for line in function.terms))
         and (asked > 5 or not any(line.startswith("bra_if ") for function in proof.functions for line in function.terms)), report)
     return said, bad
 
