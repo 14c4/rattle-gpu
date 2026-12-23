@@ -1749,3 +1749,29 @@ ALL 83 PASS
 HMM and other GPUs are still open.
 
 Rerun, on a machine with an NVIDIA GPU: `scripts/gpu_test.sh`
+
+## E48. Proofs with loops (M8, step 3b, the first part)
+
+**Thirty-one small kernels have a proof now, from twenty-seven.** New are the four of `kernels/loops`: `divisor`, `halved`, `rounds` and `stored`. They have loops in loops, ways out of two at once, to the next round and by a `return`, and a struct in memory around a loop, which each round reads and writes.
+AnTT accepts them, with no axioms, and nobody wrote anything for one by hand. rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted. It is still 76 of the pixel kernel's 88 functions, since each loop there has a call in it.
+
+**The rule.** A loop begins at a label, and the checker takes its body once, from there. Each end of the body, and each exit to the loop, has to lead back to that label. An exit further out goes on after the `block` that it leaves. Nothing has to be found out about the loop by hand: a local of MIR has the same registers all the time, so what holds at the
+label is only that these have the locals' values, and that the frame is as it was.
+
+**The proof.** Upstream's `Simulation` lets a proof stop at a loop's head, if both sides have moved since it last stopped. MIR takes a silent step before each new round, and the code goes past the label. What comes after the round is written down as data (`rounds` in `src/Joins.antt`, `AtHead` in `src/Sound.antt`), as it is for a call. So the theorem also holds for a loop that never ends: then neither side
+does. It says nothing of whether one ends. Rattle's proof of the kernel can.
+
+**Broken on purpose,** with two kinds of changes more: a jump back that is left out, and one that goes back to one instruction later.
+
+| Proof | Changed instructions refused | of these, with a branch or a jump back by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|
+| `divisor` | 185 | 6 | 42 | 305 | 1 |
+| `halved` | 287 | 6 | 40 | 389 | 1 |
+| `rounds` | 1,417 | 32 | 315 | 1,408 | 2 |
+| `stored` | 1,244 | 14 | 231 | 1,338 | 3 |
+
+**Left out:** a loop with a call. rattle-ptx adds a zero to each integer that such a loop assigns, made from the thread's number (E27), and the model has neither `%tid.x` nor `mad.lo.u32`.
+
+**For a run on a GPU.** `divisor`, `halved`, `rounds` and `stored` in `golden/proved` haven't run on one yet. That makes 87 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`

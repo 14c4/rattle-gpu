@@ -1292,24 +1292,61 @@ enclose rest (leads end (own ∷ exits)) = elim (meet end own) [
   | some either ↦ goes_on rest either exits
 ]
 
+abbrev pub is_label : Option Instruction → Bool
+is_label (some (label _)) = true
+is_label _ = false
+
+abbrev pub is_among : ℕ → List ℕ → Bool
+is_among _ [] = false
+is_among n (first ∷ rest) = eqb n first || is_among n rest
+
+-- What the checker keeps of the statements around a body: the parts of the frame that open blocks have, and where the loops begin, both from
+-- the inside out.
+abbrev pub Around : Type 0
+Around = List (ℕ × ℕ) × List ℕ
+
+abbrev pub leads_to : (head : ℕ) → Option ℕ → Bool
+leads_to _ none = true
+leads_to head (some place) = eqb place head
+
+-- A loop's body goes back to its head, at its end and by an exit to the loop itself. Only an exit further out leaves it, so nothing comes after
+-- a loop but by a `block` around it.
+abbrev pub loops : (head : ℕ) → Left → Left
+loops _ refused = refused
+loops head (leads end []) = cond (leads_to head end) (leads none []) refused
+loops head (leads end (own ∷ exits)) =
+    cond (leads_to head end && leads_to head own) (leads none exits) refused
+
 mod _ (body : List Instruction) where
   -- Where a jump to this label goes.
   abbrev pub target : ℕ → Option ℕ
   target n = bind (only_if (eqb (times_label n body) 1) tt) λ _. find_label n body
 
-  -- Past labels and jumps, but not without end.
-  abbrev pub settled : (steps place : ℕ) → ℕ
-  settled zero place = place
-  settled (suc steps) place = elim (get_elem? body place) [
-    | some (label _) ↦ settled steps (suc place)
-    | some (bra n) ↦ elim (target n) [ some at ↦ settled steps at | none ↦ place ]
-    | _ ↦ place
-  ]
+  mod _ (heads : List ℕ) where
+    -- Past labels and jumps, but not without end, and not past the head of a loop that is under way.
+    abbrev pub settled : (steps place : ℕ) → ℕ
+    settled zero place = place
+    settled (suc steps) place = cond (is_among place heads) place (elim (get_elem? body place) [
+      | some (label _) ↦ settled steps (suc place)
+      | some (bra n) ↦ elim (target n) [ some at ↦ settled steps at | none ↦ place ]
+      | _ ↦ place
+    ])
 
-  -- The place of these instructions, which are the last ones of the function.
-  abbrev pub place_of_rest : List Instruction → Option ℕ
-  place_of_rest [] = none
-  place_of_rest (first ∷ rest) = some (settled 16 (length body - length (first ∷ rest)))
+    -- The place of these instructions, which are the last ones of the function.
+    abbrev pub place_of_rest : List Instruction → Option ℕ
+    place_of_rest [] = none
+    place_of_rest (first ∷ rest) = some (settled 16 (length body - length (first ∷ rest)))
+
+  -- A loop begins at a label. The code stands before it, or has just gone past it.
+  abbrev pub head_at : (place : ℕ) → Option ℕ
+  head_at zero = only_if (is_label (get_elem? body zero)) zero
+  head_at (suc before) =
+      cond (is_label (get_elem? body (suc before))) (some (suc before))
+        (only_if (is_label (get_elem? body before)) before)
+
+  abbrev pub head_of : List Instruction → Option ℕ
+  head_of [] = none
+  head_of (first ∷ rest) = head_at (length body - length (first ∷ rest))
 
 -- Which predicate the next branch tests.
 abbrev pub next_test : List Instruction → Option ℕ
@@ -1319,15 +1356,17 @@ next_test (_ ∷ rest) = next_test rest
 
 -- The code branches on this predicate. `next` gets what follows and what comes after the label.
 abbrev pub splits :
-    Function → (test : ℕ) (next : (one other : List Instruction) → Left) → List Instruction → Left
-splits code test next (bra_unless p n ∷ rest) =
+    Function
+    → (heads : List ℕ) (test : ℕ) (next : (one other : List Instruction) → Left) → List Instruction
+    → Left
+splits code heads test next (bra_unless p n ∷ rest) =
     cond (eqb p test && is_declared code (bra_unless p n))
       (elim (target code.body n) [
-        | some place ↦ next rest (drop (settled code.body 16 place) code.body)
+        | some place ↦ next rest (drop (settled code.body heads 16 place) code.body)
         | none ↦ refused
       ])
       refused
-splits _ _ _ _ = refused
+splits _ _ _ _ _ = refused
 
 abbrev pub compare_parts : Discrete (FunctionId × List Concrete)
 compare_parts = hlevel compare_numbers
@@ -1395,10 +1434,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     -- A `bool` holds if its register isn't 0.
     abbrev pub branches :
         Environment
-        → Operand
+        → (heads : List ℕ) → Operand
         → (next : (one other : List Instruction) → Left) → List Instruction
         → Left
-    branches environment source next instructions =
+    branches environment heads source next instructions =
         elim (read_scalar types environment places a_bool source) [
           | none ↦ refused
           | some it ↦ elim (next_test instructions) [
@@ -1406,7 +1445,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             | some test ↦
                 reaches refused part.code places (length places)
                   [ ((pred, test), computed (compare is_ne u32) it (number 0)) ]
-                  (splits part.code test next) [] instructions
+                  (splits part.code heads test next) [] instructions
           ]
         ]
 
@@ -1469,24 +1508,25 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       some (offset, layout.size, targets)
 
     -- Says where the code goes on after this body.
-    abbrev pub runs : Environment → (opens : List (ℕ × ℕ)) → Body → List Instruction → Left
-    runs _ _ Syntax.skip instructions = elim (place_of_rest part.code.body instructions) [
-      | none ↦ refused
-      | some place ↦ leads (some place) []
-    ]
-    runs environment opens (seq (assign to value) rest) instructions =
+    abbrev pub runs : Environment → (around : Around) → Body → List Instruction → Left
+    runs _ around Syntax.skip instructions =
+        elim (place_of_rest part.code.body around.1 instructions) [
+          | none ↦ refused
+          | some place ↦ leads (some place) []
+        ]
+    runs environment around (seq (assign to value) rest) instructions =
         cond (is_made_for (get_elem? (local_types part.mir) to) value)
           (elim (goal_for environment to value) [
             | none ↦ refused
             | some goal ↦ elim (targets_of (place_of types environment places to) (tree_of goal)) [
               | none ↦ refused
               | some targets ↦
-                  reaches refused part.code places to targets (runs environment opens rest) []
+                  reaches refused part.code places to targets (runs environment around rest) []
                     instructions
             ]
           ])
           refused
-    runs environment opens (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
+    runs environment around (seq (Syntax.call to (Syntax.function id arguments) sources) rest)
           instructions =
         elim (plan_of environment to id arguments sources) [
           | none ↦ refused
@@ -1494,43 +1534,50 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               sends refused part.code places plan.steps
                 (calls refused (file_of parts) plan.own plan.count plan.answers (
                   reaches refused part.code places to plan.targets
-                    (ends_call refused (runs environment opens rest)) []))
+                    (ends_call refused (runs environment around rest)) []))
                 [] instructions
         ]
-    runs environment opens (seq (return source) _) instructions =
+    runs environment around (seq (return source) _) instructions =
         elim (result_steps environment source) [
           | none ↦ refused
           | some steps ↦
               sends refused part.code places steps
                 (λ rest. cond (returns rest) (leads none []) refused) [] instructions
         ]
-    runs _ _ (seq (Syntax.exit depth) _) instructions =
-        elim (place_of_rest part.code.body instructions) [
+    runs _ around (seq (Syntax.exit depth) _) instructions =
+        elim (place_of_rest part.code.body around.1 instructions) [
           | none ↦ refused
           | some place ↦ leads none (exits_at depth place)
         ]
-    runs environment opens (seq (Syntax.cond source on_true on_false) rest) instructions =
-        branches environment source
+    runs environment around (seq (Syntax.cond source on_true on_false) rest) instructions =
+        branches environment around.1 source
           (λ one other.
-            join (λ place. runs environment opens rest (drop place part.code.body))
-              (runs environment opens on_true one) (runs environment opens on_false other))
+            join (λ place. runs environment around rest (drop place part.code.body))
+              (runs environment around on_true one) (runs environment around on_false other))
           instructions
-    runs environment opens (seq (Syntax.block body) rest) instructions =
-        enclose (λ place. runs environment opens rest (drop place part.code.body))
-          (runs environment opens body instructions)
-    runs environment opens (seq (Syntax.store place source) rest) instructions =
+    runs environment around (seq (Syntax.block body) rest) instructions =
+        enclose (λ place. runs environment around rest (drop place part.code.body))
+          (runs environment around body instructions)
+    runs environment around (seq (Syntax.store place source) rest) instructions =
         elim (puts_of environment place source) [
           | none ↦ refused
           | some puts ↦
-              writes_memory refused part.code puts (runs environment opens rest) instructions
+              writes_memory refused part.code puts (runs environment around rest) instructions
         ]
-    runs environment opens (seq (Syntax.with_storage to type body) rest) instructions =
-        elim (opening environment opens to type instructions) [
+    runs environment around (seq (Syntax.with_storage to type body) rest) instructions =
+        elim (opening environment around.0 to type instructions) [
           | none ↦ refused
           | some (offset, size, targets) ↦
-              continues (λ place. runs environment opens rest (drop place part.code.body))
+              continues (λ place. runs environment around rest (drop place part.code.body))
                 (reaches refused part.code places to targets
-                  (runs environment ((offset, size) ∷ opens) body) [] instructions)
+                  (runs environment ((offset, size) ∷ around.0, around.1) body) [] instructions)
+        ]
+    runs environment around (seq (Syntax.loop body) _) instructions =
+        elim (head_of part.code.body instructions) [
+          | none ↦ refused
+          | some head ↦
+              loops head
+                (runs environment (around.0, head ∷ around.1) body (drop (suc head) part.code.body))
         ]
     runs _ _ _ _ = refused
 
@@ -1572,7 +1619,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         && are_homes types environment (local_types part.mir) places
         && begins_frame
             (enters 0 part.code.parameters parameters
-              λ instructions. always_returns (runs environment [] part.mir.body instructions))
+              λ instructions. always_returns (runs environment ([], []) part.mir.body instructions))
             part.code.body
 
     abbrev pub accepts : Bool

@@ -166,8 +166,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       × (Checker.begins_frame types tables parts part places
             (Checker.enters types tables parts part places 0 part.code.parameters parameters
               λ instructions. Checker.always_returns (
-                Checker.runs types tables parts part places environment [] part.mir.body
-                  instructions))
+                Checker.runs types tables parts part places environment
+                  ([], [])
+                  part.mir.body instructions))
             part.code.body
           ≡ true)
   tests =
@@ -370,6 +371,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             Sound.Resumes types tables parts setting contains index part is_part places environment
               site start starts_here is_entry caller windows has_caller result_found.0 is_result
               result_found.1 in
+          let AtHead =
+            Sound.AtHead types tables parts setting contains index part is_part places environment
+              site start starts_here is_entry caller windows has_caller result_found.0 is_result
+              result_found.1 in
           let Goes =
             Sound.Goes types tables parts setting contains index part is_part places environment
               site start starts_here is_entry caller windows has_caller result_found.0 is_result
@@ -380,9 +385,9 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   (λ next.
                     IsExit (ptx globals (file_of parts)) setting site start next
                     ⊎ (BothMoved (ptx globals (file_of parts)) setting now next
-                        × (((start ≡ next) ⊎ Resumes next)
+                        × (((start ≡ next) ⊎ Resumes next ⊎ AtHead next)
                             ⊎ CallsThen (ptx globals (file_of parts)) setting
-                                (λ it. (start ≡ it) ⊎ Resumes it) next)))
+                                (λ it. (start ≡ it) ⊎ Resumes it ⊎ AtHead it) next)))
                   now =
             λ now goes.
               reaches_then now.steps now.instructions
@@ -390,10 +395,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   | inl exits ↦ arrives (inl exits)
                   | inr enters ↦
                       reaches_then 0 0
-                        (λ after _ _ (more, more_too, (callee_site, enters_it, resumes)). arrives (
+                        (λ after _ _ (more, more_too, where_to). arrives (
                           inr ((more, more_too),
-                            inr
-                              (callee_site, enters_it, λ later exits. inr (resumes later exits)))))
+                            elim where_to [
+                              | inl (callee_site, enters_it, resumes) ↦ inr (callee_site, enters_it,
+                                  λ later exits. inr (inl (resumes later exits)))
+                              | inr at_head ↦ inl (inr (inr at_head))
+                            ])))
                         (enters now.steps now.instructions a b) omega omega
                 ])
                 goes omega omega in
@@ -411,7 +419,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                     result_found.1 (get_elem? site.arguments))
                   (Checker.enters types tables parts part places 0 part.code.parameters parameters
                     λ instructions. Checker.always_returns (
-                      Checker.runs types tables parts part places environment [] part.mir.body
+                      Checker.runs types tables parts part places environment ([], []) part.mir.body
                         instructions))
                   part.code.body
                   (record {
@@ -447,11 +455,15 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         same_parameters from_zero)
                       (λ _ _ never _. absurd omega) framed stands) in
           record {
-            Invariant = λ now. (start ≡ now) ⊎ Resumes now;
+            Invariant = λ now. (start ≡ now) ⊎ Resumes now ⊎ AtHead now;
             at_start = inl refl;
             is_kept = λ now holds. goes_on now (elim holds [
               | inl same ↦ subst Goes same from_start
-              | inr resumes ↦
+              | inr (inr at_head) ↦
+                  Sound.next_round_so types tables parts setting contains index part is_part places
+                    environment site start starts_here is_entry caller windows has_caller
+                    result_found.0 is_result result_found.1 now at_head
+              | inr (inl resumes) ↦
                   Sound.resumes_so types tables parts setting contains index part is_part places
                     environment site start starts_here is_entry caller windows has_caller
                     result_found.0 is_result result_found.1 now resumes

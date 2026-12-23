@@ -27,10 +27,10 @@ from RattlePtx.Checker use
     calculated, calls, carried, certainty, choice, chosen, clamped, compare_expressions,
     compare_kinds, compare_outgoing, compare_spots, computed, conversion, converted, declares,
     declares_answer, ends_call, every_bit, exactly, floating, framed, fused, generic, generic_local,
-    global, has, held, holds, is_certain, is_exact, is_for, is_free, is_narrow, is_plain,
-    is_reached, is_step, is_total, is_within, leads, loaded, number, place_of_rest, reaches,
-    received, refused, returns, root, same_by, same_register, saturated, sends, settled, splits,
-    stores, target, unknown, unless_nan, writes, writes_memory, writes_two
+    global, has, head_at, head_of, held, holds, is_certain, is_exact, is_for, is_free, is_label,
+    is_narrow, is_plain, is_reached, is_step, is_total, is_within, leads, loaded, number,
+    place_of_rest, reaches, received, refused, returns, root, same_by, same_register, saturated,
+    sends, settled, splits, stores, target, unknown, unless_nan, writes, writes_memory, writes_two
 from RattlePtx.Floats use
     SameNumber, clamped_fits, integer_of_float, same_fma, same_result, same_root
 from RattlePtx.Integers use widens_16
@@ -1846,17 +1846,19 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
     is_there_already place now same i = record now { pc = sym same i }
 
     -- The code goes past labels and jumps to where the checker says.
-    settles : (steps place : ℕ) (now : Window) (instructions : ℕ)
+    settles : (heads : List ℕ) (steps place : ℕ) (now : Window) (instructions : ℕ)
         → identity now ≡ (own, frame)
         → now.pc ≡ place
-        → ((count : ℕ) → Goes (at (moved_to (settled code.body steps place) now) count))
+        → ((count : ℕ) → Goes (at (moved_to (settled code.body heads steps place) now) count))
         → Goes (at now instructions)
-    settles zero place now instructions _ same go_on =
+    settles _ zero place now instructions _ same go_on =
         subst (λ (it : Window). Goes (at it instructions)) (is_there_already place now same)
           (go_on instructions)
-    settles (suc steps) place now instructions same_own same go_on =
-        by_first (λ there later count. settles steps there later count) (get_elem? code.body place)
-          refl go_on
+    settles heads (suc steps) place now instructions same_own same go_on =
+        by_test (Checker.is_among place heads) (λ is_head. stays λ count. rw is_head at go_on count)
+          λ is_none.
+            by_first (λ there later count. settles heads steps there later count)
+              (get_elem? code.body place) refl λ count. rw is_none at go_on count
       where
         stays : ((count : ℕ) → Goes (at (moved_to place now) count)) → Goes (at now instructions)
         stays rest =
@@ -1868,7 +1870,7 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
             (there : ℕ) (later : Window) (count : ℕ)
             → identity later ≡ (own, frame)
             → later.pc ≡ there
-            → ((last : ℕ) → Goes (at (moved_to (settled code.body steps there) later) last))
+            → ((last : ℕ) → Goes (at (moved_to (settled code.body heads steps there) later) last))
             → Goes (at later count)
 
         by_first :
@@ -1879,9 +1881,9 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
                     at
                       (moved_to
                         (elim first [
-                          | some (label _) ↦ settled code.body steps (suc place)
+                          | some (label _) ↦ settled code.body heads steps (suc place)
                           | some (bra n) ↦ elim (target code.body n) [
-                            | some there ↦ settled code.body steps there
+                            | some there ↦ settled code.body heads steps there
                             | none ↦ place
                           ]
                           | _ ↦ place
@@ -1901,7 +1903,7 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
                         at
                           (moved_to
                             (elim found [
-                              | some there ↦ settled code.body steps there
+                              | some there ↦ settled code.body heads steps there
                               | none ↦ place
                             ])
                             now)
@@ -1923,26 +1925,75 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
     get_moved f64 _ _ _ = refl
 
     -- The code is at the end of a body.
-    pub arrives_so : (rest : List Instruction) (place : ℕ) (now : Window) (instructions : ℕ)
-        → place_of_rest code.body rest ≡ some place
+    pub arrives_so :
+        (heads : List ℕ) (rest : List Instruction) (place : ℕ) (now : Window) (instructions : ℕ)
+        → place_of_rest code.body heads rest ≡ some place
         → identity now ≡ (own, frame)
         → drop now.pc code.body ≡ rest
         → ((count : ℕ) → Goes (at (moved_to place now) count))
         → Goes (at now instructions)
-    arrives_so [] place _ _ never _ _ _ = absurd (none-ne-some place never)
-    arrives_so (first ∷ rest) place now instructions same same_own is_next go_on =
+    arrives_so _ [] place _ _ never _ _ _ = absurd (none-ne-some place never)
+    arrives_so heads (first ∷ rest) place now instructions same same_own is_next go_on =
         let start_place = length code.body - length (first ∷ rest) in
-        settles 16 start_place now instructions same_own
+        settles heads 16 start_place now instructions same_own
           (begins_at code.body now.pc first rest is_next)
           λ count.
             subst⁻¹ (λ it. Goes (at (moved_to it now) count))
-              (some-injective (settled code.body 16 start_place) place same) (go_on count)
+              (some-injective (settled code.body heads 16 start_place) place same) (go_on count)
+
+    -- The head that the checker found is a label, and the code is there or just after it.
+    pub head_is : (place head : ℕ)
+        → head_at code.body place ≡ some head
+        → (is_label (get_elem? code.body head) ≡ true) × ((place ≡ head) ⊎ (place ≡ suc head))
+    head_is zero head same =
+        let (is_one, at_zero) = only_if_found (is_label (get_elem? code.body zero)) zero same in
+        (subst (λ it. is_label (get_elem? code.body it) ≡ true) at_zero is_one, inl at_zero)
+    head_is (suc before) head same =
+        by_test (is_label (get_elem? code.body (suc before)))
+          (λ is_one.
+            let here : suc before ≡ head = some-injective (suc before) head (rw is_one at same) in
+            (subst (λ it. is_label (get_elem? code.body it) ≡ true) here is_one, inl here))
+          λ is_none.
+            let (is_one, at_it) =
+              only_if_found (is_label (get_elem? code.body before)) before (rw is_none at same) in
+            (subst (λ it. is_label (get_elem? code.body it) ≡ true) at_it is_one,
+              inr (ap suc at_it))
+
+    pub label_there :
+        (found : Option Instruction) → is_label found ≡ true → (n : ℕ) × (found ≡ some (label n))
+    label_there (some (label n)) _ = (n, refl)
+    label_there none never = absurd (false≢true never)
+    label_there (some _) never = absurd (false≢true never)
+
+    -- The code goes past the label at a loop's head, unless it already has.
+    pub begins_loop : (rest : List Instruction) (head : ℕ) (now : Window) (instructions : ℕ)
+        → head_of code.body rest ≡ some head
+        → identity now ≡ (own, frame)
+        → drop now.pc code.body ≡ rest
+        → ((count : ℕ) → Goes (at (moved_to (suc head) now) count))
+        → Goes (at now instructions)
+    begins_loop [] head _ _ never _ _ _ = absurd (none-ne-some head never)
+    begins_loop (first ∷ rest) head now instructions same same_own is_next go_on =
+        let place = length code.body - length (first ∷ rest) in
+        let here : now.pc ≡ place = begins_at code.body now.pc first rest is_next in
+        let (is_one, where_it_is) = head_is place head same in
+        elim where_it_is [
+          | inl at_head ↦
+              let (n, is_it) = label_there (get_elem? code.body head) is_one in
+              passes_label n now instructions same_own
+                (ap (get_elem? code.body) (here ∙ at_head) ∙ is_it)
+                (subst⁻¹ (λ (it : Window). Goes (at it (suc instructions)))
+                  (λ i. record now { pc = suc ((here ∙ at_head) i) }) (go_on (suc instructions)))
+          | inr past_it ↦
+              subst (λ (it : Window). Goes (at it instructions))
+                (is_there_already (suc head) now (here ∙ past_it)) (go_on instructions)
+        ]
 
     -- The code branches, by a predicate that the checker knows.
     pub splits_so :
-        (test : ℕ) (next : (one other : List Instruction) → Left) (end : Option ℕ)
+        (heads : List ℕ) (test : ℕ) (next : (one other : List Instruction) → Left) (end : Option ℕ)
         (exits : List (Option ℕ)) (rest : List Instruction) (now : Window) (instructions : ℕ)
-        → splits code test next rest ≡ leads end exits
+        → splits code heads test next rest ≡ leads end exits
         → identity now ≡ (own, frame)
         → drop now.pc code.body ≡ rest
         → ((one other : List Instruction) (later : Window) (count : ℕ)
@@ -1953,8 +2004,8 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
               ⊎ ((get pred test now ≡ 0) × (drop later.pc code.body ≡ other))
             → Goes (at later count))
         → Goes (at now instructions)
-    splits_so test next end exits (bra_unless p n ∷ rest) now instructions passes same_own is_here
-          go_on =
+    splits_so heads test next end exits (bra_unless p n ∷ rest) now instructions passes same_own
+          is_here go_on =
         let (tested, more) =
           through refused (leads end exits) (not_refused end exits)
             (eqb p test && is_declared code (bra_unless p n)) _ passes in
@@ -1964,7 +2015,7 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
         by_target : (found : Option ℕ)
             → target code.body n ≡ found
             → (elim found [
-              | some place ↦ next rest (drop (settled code.body 16 place) code.body)
+              | some place ↦ next rest (drop (settled code.body heads 16 place) code.body)
               | none ↦ refused
             ])
               ≡ leads end exits
@@ -1990,22 +2041,22 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
                 (ap (λ it. eqb it 1) (get_at pred p (suc now.pc) now.passing now))
                 (by_test (eqb (get pred p now) 1)
                   (λ holds_it. rw holds_it (
-                    go_on rest (drop (settled code.body 16 place) code.body) (moved now)
+                    go_on rest (drop (settled code.body heads 16 place) code.body) (moved now)
                       (suc instructions) more same_own
                       (λ width m. get_at width m (suc now.pc) now.passing now)
                       (inl
                         (ap (λ it. get pred it now) (sym same_test) ∙ grind only holds_it, after))))
                   λ fails_it.
                     rw (fails_it, there)
-                      (settles 16 place (moved_to place now) (suc instructions) same_own refl
+                      (settles heads 16 place (moved_to place now) (suc instructions) same_own refl
                         λ count.
-                          let last = settled code.body 16 place in
+                          let last = settled code.body heads 16 place in
                           go_on rest (drop last code.body) (moved_to last now) count more same_own
                             (λ width m. get_moved width m last now)
                             (inr
                               (ap (λ it. get pred it now) (sym same_test) ∙ grind_qf only fails_it,
                                 refl))))
-    splits_so _ _ end exits _ _ _ never _ _ _ = absurd (not_refused end exits never)
+    splits_so _ _ _ end exits _ _ _ never _ _ _ = absurd (not_refused end exits never)
 
     -- ## Stores
 

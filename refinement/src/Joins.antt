@@ -6,27 +6,29 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from RattleDenotation.Context use Context
-from RattleDenotation.Denotation use Flow, after_block, and_then, exiting, normally, run_body
+from RattleDenotation.Denotation use
+    Flow, after_block, after_iteration, and_then, exiting, normally, run_body
 from RattleDenotation.Expressions use Locals
-from RattleDenotation.Operations use on_memory
-from RattleFunction.Proofs.Blocks use by_test
+from RattleDenotation.Operations use Call, Op, on_memory
 from RattleLanguage.MemoryOp use free_stack
-from RattleLanguage.Options use bind, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use Body, Ty
-from RattleLanguage.Value use BlockId, Value
+from RattleLanguage.Value use BlockId
 from RattleMachine.Thread use Computation
 from RattleMemory.Memory use pointer_into
 from RattlePtx.Checker use
-    Left, continues, enclose, exits_at, goes_on, join, leads, meet, meets, refused
-from RattlePtx.Code use not_refused
-from RattleTrees.Node use op
-from RattleTrees.Proofs.Tree use pure-bind
-from RattleTrees.Tree use node, ◌>>=◌
+    Around, Left, continues, enclose, exits_at, goes_on, join, leads, leads_to, loops, meet, meets,
+    refused
+from RattlePtx.Code use both, not_refused, through
+from RattleTrees.Node use op, ◌⊕◌
+use RattleTrees.Proofs.Tree as Rounds
+from RattleTrees.Proofs.Tree use bind_assoc, iterate_unfold, pure-bind
+from RattleTrees.Tree use Tree, iterate, node, pure, step, ◌>>=◌
 from native.Bool use eqb, eqb-eq-true_iff
 from native.List use get_elem?
+from std.Bool use true, ◌&&◌
 from std.List use List, [], ◌∷◌
-from std.Logic use inl
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
@@ -130,6 +132,7 @@ pub data Frame : Type 0 where
   follows : Body → Frame
   block_end : Frame
   frees : Scope → Frame  -- the end of a `with_storage`
+  rounds : (body : Body) (head : ℕ) → Frame  -- the end of a loop's body, and the place where it begins
 
 -- The blocks that are open, the last one first.
 abbrev pub scopes : List Frame → List Scope
@@ -137,20 +140,42 @@ scopes [] = []
 scopes (follows _ ∷ frames) = scopes frames
 scopes (block_end ∷ frames) = scopes frames
 scopes (frees scope ∷ frames) = scope ∷ scopes frames
+scopes (rounds _ _ ∷ frames) = scopes frames
 
 abbrev pub opens_of : List Scope → List (ℕ × ℕ)
 opens_of [] = []
 opens_of (scope ∷ rest) = (scope.offset, scope.size) ∷ opens_of rest
 
+-- Where the loops around begin.
+abbrev pub heads_of : List Frame → List ℕ
+heads_of [] = []
+heads_of (follows _ ∷ frames) = heads_of frames
+heads_of (block_end ∷ frames) = heads_of frames
+heads_of (frees _ ∷ frames) = heads_of frames
+heads_of (rounds _ head ∷ frames) = head ∷ heads_of frames
+
+abbrev pub around : List Frame → Around
+around frames = (opens_of (scopes frames), heads_of frames)
+
 mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     -- Where the function's frame is.
     (base : ℕ)
-    -- The checker's answer for a body whose code is at this place, with these parts of the frame in use.
-    (check : (opens : List (ℕ × ℕ)) → Body → (place : ℕ) → Left) where
+    -- The checker's answer for a body whose code is at this place, inside of these statements.
+    (check : Around → Body → (place : ℕ) → Left)
+    -- That a loop can begin at this place of the code.
+    (IsHead : ℕ → Type 0) where
   abbrev pub freeing : Scope → Computation → Computation
   freeing scope next = node (
       op (inl (on_memory (free_stack (pointer_into scope.id (base + scope.offset)) scope.size)))
         λ _. next)
+
+  abbrev pub one_round : Body → Locals → Tree (Op ⊕ Call) (Locals ⊎ Flow)
+  one_round body locals = run_body context types body locals >>= λ flow. pure (after_iteration flow)
+
+  -- MIR takes a silent step before each round but the first.
+  abbrev pub next_round : Body → Locals ⊎ Flow → Tree (Op ⊕ Call) Flow
+  next_round body (inl locals) = step (iterate (one_round body) locals)
+  next_round _ (inr flow) = pure flow
 
   abbrev pub unwind : List Frame → Flow → Computation
   unwind [] flow = finish flow
@@ -158,6 +183,39 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
       and_then (run_body context types rest) flow >>= unwind frames
   unwind (block_end ∷ frames) flow = unwind frames (after_block flow)
   unwind (frees scope ∷ frames) flow = freeing scope (unwind frames flow)
+  unwind (rounds body _ ∷ frames) flow = next_round body (after_iteration flow) >>= unwind frames
+
+  -- A loop is its first round, and then what comes after one.
+  pub loop_so : (body : Body) (locals : Locals) (head : ℕ) (frames : List Frame)
+      → (iterate (one_round body) locals >>= unwind frames)
+        ≡ (run_body context types body locals >>= unwind (rounds body head ∷ frames))
+  loop_so body locals head frames =
+      ap (λ tree. tree >>= unwind frames) (iterate_unfold (one_round body) locals)
+      ∙ bind_assoc (one_round body locals) (Rounds.again (one_round body)) (unwind frames)
+      ∙ bind_assoc (run_body context types body locals) (λ flow. pure (after_iteration flow))
+          (λ it. Rounds.again (one_round body) it >>= unwind frames)
+      ∙ λ i. run_body context types body locals >>= λ flow.
+          (pure-bind (after_iteration flow)
+                (λ it. Rounds.again (one_round body) it >>= unwind frames)
+              ∙ same_next (after_iteration flow))
+            i
+    where
+      same_next : (it : Locals ⊎ Flow)
+          → (Rounds.again (one_round body) it >>= unwind frames)
+            ≡ (next_round body it >>= unwind frames)
+      same_next (inl _) = refl
+      same_next (inr _) = refl
+
+  -- The checker took the loop's body at its head, and from there it leads back to it, or out of the loop to where that goes on.
+  abbrev pub RightRound :
+      (Leaves : (depth place : ℕ) → Type 0) → Body → (head : ℕ) → Around → Type 0
+  RightRound Leaves body head inside =
+      IsHead head
+      × (end : Option ℕ) × (exits : List (Option ℕ)) × (check inside body (suc head)
+          ≡ leads end exits)
+      × ((next : ℕ) → end ≡ some next → next ≡ head)
+      × ((next : ℕ) → get_elem? exits 0 ≡ some (some next) → next ≡ head)
+      × ((depth next : ℕ) → get_elem? exits (suc depth) ≡ some (some next) → Leaves depth next)
 
   -- The checker took each rest at the place where the code goes on with it. At the end of the whole function there is nothing to ask, since
   -- MIR is undefined if it gets there without a return.
@@ -165,7 +223,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     pub RightEnd : List Frame → (place : ℕ) → Type 0
     RightEnd [] _ = Unit
     RightEnd (follows rest ∷ frames) place =
-        (end : Option ℕ) × (exits : List (Option ℕ)) × (check (opens_of (scopes frames)) rest place
+        (end : Option ℕ) × (exits : List (Option ℕ)) × (check (around frames) rest place
           ≡ leads end exits)
         × ((next : ℕ) → end ≡ some next → RightEnd frames next)
         × ((depth next : ℕ)
@@ -173,6 +231,9 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             → RightExit frames depth next)
     RightEnd (block_end ∷ frames) place = RightEnd frames place
     RightEnd (frees _ ∷ frames) place = RightEnd frames place
+    RightEnd (rounds body head ∷ frames) place =
+        (place ≡ head)
+        × RightRound (RightExit frames) body head (around (rounds body head ∷ frames))
 
     pub RightExit : List Frame → (depth place : ℕ) → Type 0
     RightExit [] _ _ = Unit
@@ -180,6 +241,14 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     RightExit (block_end ∷ frames) zero place = RightEnd frames place
     RightExit (block_end ∷ frames) (suc depth) place = RightExit frames depth place
     RightExit (frees _ ∷ frames) depth place = RightExit frames depth place
+    RightExit (rounds body head ∷ frames) zero place =
+        (place ≡ head)
+        × RightRound (RightExit frames) body head (around (rounds body head ∷ frames))
+    RightExit (rounds _ _ ∷ frames) (suc depth) place = RightExit frames depth place
+
+  abbrev pub Round : Body → (head : ℕ) → List Frame → Type 0
+  Round body head frames =
+      RightRound (RightExit frames) body head (around (rounds body head ∷ frames))
 
   -- `Holds_for` is what is to be shown: that the code at a place does what is left of MIR, with these locals.
   mod _ (Holds_for : List Scope → Computation → (place : ℕ) → Locals → Type 0) where
@@ -206,7 +275,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
     abbrev pub Good : Body → Type 0
     Good body =
         (frames : List Frame) (place : ℕ) (end : Option ℕ) (exits : List (Option ℕ))
-        → check (opens_of (scopes frames)) body place ≡ leads end exits
+        → check (around frames) body place ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (locals : Locals)
@@ -219,6 +288,34 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (scope : Scope) (rest : List Scope) (tree : Computation) (place : ℕ) (locals : Locals)
         → Holds_for rest tree place locals
         → Holds_for (scope ∷ rest) (freeing scope tree) place locals
+
+    -- From the head of a loop, before the silent step, the next round is right.
+    abbrev pub RoundsSo : Type 0
+    RoundsSo =
+        (body : Body) (head : ℕ) (frames : List Frame)
+        → Round body head frames
+        → (locals : Locals)
+        → Holds_for (scopes frames) (next_round body (inl locals) >>= unwind frames) head locals
+
+    pub round_end :
+        RoundsSo
+        → (body : Body) (head : ℕ) (frames : List Frame) → Round body head frames
+        → End (rounds body head ∷ frames) head
+    round_end rounds_so body head frames right = ((refl, right), rounds_so body head frames right)
+
+    pub round_exit :
+        RoundsSo
+        → (body : Body) (head : ℕ) (frames : List Frame) → Round body head frames
+        → Exit (rounds body head ∷ frames) 0 head
+    round_exit rounds_so body head frames right = ((refl, right), rounds_so body head frames right)
+
+    pub leaves_round : (body : Body) (head : ℕ) (frames : List Frame) (depth place : ℕ)
+        → Exit frames depth place
+        → Exit (rounds body head ∷ frames) (suc depth) place
+    leaves_round body head frames depth place (right, holds) = (right,
+        λ locals.
+          subst⁻¹ (λ tree. Holds_for (scopes frames) tree place locals)
+            (pure-bind (exiting depth locals) (unwind frames)) (holds locals))
 
     freed_end :
         FreesSo
@@ -252,7 +349,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (from : Option ℕ) (own : List (Option ℕ))
         (end : Option ℕ) (exits : List (Option ℕ))
         → Good rest
-        → goes_on (check (opens_of (scopes frames)) rest) from own ≡ leads end exits
+        → goes_on (check (around frames) rest) from own ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → Ends (follows rest ∷ frames) from × Exits (follows rest ∷ frames) own
@@ -262,10 +359,10 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             all_exits depth place
               (ap (λ it. get_elem? it depth) (sym (same_parts none end own exits same).1) ∙ found)))
     before_rest rest frames (some from) own end exits good same all_ends all_exits =
-        by_rest (check (opens_of (scopes frames)) rest from) refl same
+        by_rest (check (around frames) rest from) refl same
       where
         by_rest : (found : Left)
-            → check (opens_of (scopes frames)) rest from ≡ found
+            → check (around frames) rest from ≡ found
             → (elim found [
               | refused ↦ refused
               | leads own_end more ↦ elim (meets own more) [
@@ -302,7 +399,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (first second : Left) (end : Option ℕ)
         (exits : List (Option ℕ))
         → Good rest
-        → join (check (opens_of (scopes frames)) rest) first second ≡ leads end exits
+        → join (check (around frames) rest) first second ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (one other : Option ℕ) × (ones others : List (Option ℕ)) × (first ≡ leads one ones)
@@ -331,7 +428,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             → meets ones others ≡ found
             → (elim found [
               | none ↦ refused
-              | some both ↦ goes_on (check (opens_of (scopes frames)) rest) from both
+              | some both ↦ goes_on (check (around frames) rest) from both
             ])
               ≡ leads end exits
             → Shown
@@ -353,7 +450,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
               | none ↦ refused
               | some from ↦ elim (meets ones others) [
                 | none ↦ refused
-                | some both ↦ goes_on (check (opens_of (scopes frames)) rest) from both
+                | some both ↦ goes_on (check (around frames) rest) from both
               ]
             ])
               ≡ leads end exits
@@ -366,7 +463,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (rest : Body) (frames : List Frame) (inner : Left) (end : Option ℕ)
         (exits : List (Option ℕ))
         → Good rest
-        → enclose (check (opens_of (scopes frames)) rest) inner ≡ leads end exits
+        → enclose (check (around frames) rest) inner ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (one : Option ℕ) × (ones : List (Option ℕ)) × (inner ≡ leads one ones)
@@ -383,7 +480,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             → meet one own ≡ found
             → (elim found [
               | none ↦ refused
-              | some either ↦ goes_on (check (opens_of (scopes frames)) rest) either others
+              | some either ↦ goes_on (check (around frames) rest) either others
             ])
               ≡ leads end exits
             → (a : Option ℕ) × (all_own : List (Option ℕ)) × (leads one (own ∷ others)
@@ -412,7 +509,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         (free_so : FreesSo) (scope : Scope) (rest : Body) (frames : List Frame) (inner : Left)
         (end : Option ℕ) (exits : List (Option ℕ))
         → Good rest
-        → continues (check (opens_of (scopes frames)) rest) inner ≡ leads end exits
+        → continues (check (around frames) rest) inner ≡ leads end exits
         → Ends frames end
         → Exits frames exits
         → (one : Option ℕ) × (ones : List (Option ℕ)) × (inner ≡ leads one ones)
@@ -436,7 +533,7 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
           → Holds_for [] (finish (normally locals)) place locals)
         (no_exit : (depth place : ℕ) (locals : Locals)
           → Holds_for [] (finish (exiting depth locals)) place locals)
-        (free_so : FreesSo) where
+        (free_so : FreesSo) (rounds_so : RoundsSo) where
       mutual
         pub end_holds : (frames : List Frame) (place : ℕ) → RightEnd frames place → End frames place
         end_holds [] place right = (right, no_end place)
@@ -450,6 +547,9 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
         end_holds (block_end ∷ frames) place right = end_holds frames place right
         end_holds (frees scope ∷ frames) place right =
             freed_end free_so scope frames place (end_holds frames place right)
+        end_holds (rounds body head ∷ frames) place (is_head, right) =
+            subst⁻¹ (End (rounds body head ∷ frames)) is_head
+              (round_end rounds_so body head frames right)
 
         pub exit_holds : (frames : List Frame) (depth place : ℕ)
             → RightExit frames depth place
@@ -462,3 +562,95 @@ mod _ (context : Context) (types : List Ty) (finish : Flow → Computation)
             exit_holds frames depth place right
         exit_holds (frees scope ∷ frames) depth place right =
             freed_exit free_so scope frames depth place (exit_holds frames depth place right)
+        exit_holds (rounds body head ∷ frames) zero place (is_head, right) =
+            subst⁻¹ (Exit (rounds body head ∷ frames) 0) is_head
+              (round_exit rounds_so body head frames right)
+        exit_holds (rounds body head ∷ frames) (suc depth) place right =
+            leaves_round body head frames depth place (exit_holds frames depth place right)
+
+    -- A loop's body leads back to the head, and what leaves it goes on after the loop.
+    pub looped_so :
+        (rounds_so : RoundsSo) (body rest : Body) (frames : List Frame) (head : ℕ) (end : Option ℕ)
+        (exits : List (Option ℕ))
+        → IsHead head
+        → loops head (check (around (rounds body head ∷ follows rest ∷ frames)) body (suc head))
+          ≡ leads end exits
+        → Exits frames exits
+        → (one : Option ℕ) × (ones : List (Option ℕ)) × (check
+              (around (rounds body head ∷ follows rest ∷ frames))
+              body
+              (suc head)
+            ≡ leads one ones)
+          × Ends (rounds body head ∷ follows rest ∷ frames) one
+          × Exits (rounds body head ∷ follows rest ∷ frames) ones
+          × Round body head (follows rest ∷ frames)
+    looped_so rounds_so body rest frames head end exits is_head passes all_exits =
+        by_answer (check (around (rounds body head ∷ follows rest ∷ frames)) body (suc head)) refl
+          passes
+      where
+        inner : List Frame
+        inner = rounds body head ∷ follows rest ∷ frames
+
+        Shown : Type 0
+        Shown =
+            (one : Option ℕ) × (ones : List (Option ℕ)) × (check (around inner) body (suc head)
+              ≡ leads one ones)
+            × Ends inner one
+            × Exits inner ones
+            × Round body head (follows rest ∷ frames)
+
+        is_there : (from : Option ℕ) (place : ℕ)
+            → leads_to head from ≡ true
+            → from ≡ some place
+            → place ≡ head
+        is_there none place _ never = absurd (none-ne-some place never)
+        is_there (some own) place same is_place =
+            sym (some-injective own place is_place) ∙ (eqb-eq-true_iff own head).0 same
+
+        all_right : (one : Option ℕ) (ones : List (Option ℕ))
+            → check (around inner) body (suc head) ≡ leads one ones
+            → ((next : ℕ) → one ≡ some next → next ≡ head)
+            → ((next : ℕ) → get_elem? ones 0 ≡ some (some next) → next ≡ head)
+            → ((depth next : ℕ)
+                → get_elem? ones (suc depth) ≡ some (some next)
+                → Exit frames depth next)
+            → Shown
+        all_right one ones is_checked at_end at_exit leaves =
+            let right : Round body head (follows rest ∷ frames) = (is_head, one, ones, is_checked,
+              at_end, at_exit, λ depth next found. (leaves depth next found).0) in
+            (one, ones, is_checked,
+              λ place found.
+                subst⁻¹ (End inner) (at_end place found)
+                  (round_end rounds_so body head (follows rest ∷ frames) right),
+              by_depth right, right)
+          where
+            by_depth : Round body head (follows rest ∷ frames) → Exits inner ones
+            by_depth right zero place found =
+                subst⁻¹ (Exit inner 0) (at_exit place found)
+                  (round_exit rounds_so body head (follows rest ∷ frames) right)
+            by_depth _ (suc depth) place found =
+                leaves_round body head (follows rest ∷ frames) depth place
+                  (past_rest rest frames depth place (leaves depth place found))
+
+        by_answer : (found : Left)
+            → check (around inner) body (suc head) ≡ found
+            → loops head found ≡ leads end exits
+            → Shown
+        by_answer refused _ never = absurd (not_refused end exits never)
+        by_answer (leads one []) is_found same =
+            let (tested, _) =
+              through refused (leads end exits) (not_refused end exits) (leads_to head one) _
+                same in
+            all_right one [] is_found (λ next found. is_there one next tested found)
+              (λ next never. absurd (none-ne-some (some next) never))
+              λ _ next never. absurd (none-ne-some (some next) never)
+        by_answer (leads one (own ∷ others)) is_found same =
+            let (tested, more) =
+              through refused (leads end exits) (not_refused end exits)
+                (leads_to head one && leads_to head own) _ same in
+            let (at_end, at_own) = both (leads_to head one) _ tested in
+            let (_, same_exits) = same_parts none end others exits more in
+            all_right one (own ∷ others) is_found (λ next found. is_there one next at_end found)
+              (λ next found. is_there own next at_own (some-injective own (some next) found))
+              λ depth next found.
+                all_exits depth next (ap (λ it. get_elem? it depth) (sym same_exits) ∙ found)

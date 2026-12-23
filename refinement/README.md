@@ -2,9 +2,9 @@
 
 A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
 that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for twenty-seven small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches` and `kernels/frames`), and for 76 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39 and E41 to E46, has the results.
+there are proofs for thirty-one small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
+`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames` and `kernels/loops`), and for 76 of the 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
+EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46 and E48, has the results.
 
 ## What a proof says
 
@@ -93,6 +93,7 @@ A reference to a struct puts it in memory. MIR makes a block for it (`with_stora
   a variant, as many enums have.
 - **The proof** keeps, for every point of a function, which blocks are open and that they are where the checker has them, through calls, `if`s, exits and returns (`src/Room.antt`, `Joins.antt`). A block is freed however its body is left, as in MIR. A store in MIR is one step, and `src/Storing.antt` shows that the code's stores leave the same bytes.
 - **A load of a whole struct** is one step in MIR, and one load for each number in the code. The checker takes it if each number comes from its field's place and goes to its field's register. `src/Loading.antt` shows that the registers then have MIR's value.
+- **A loop's body** is checked once, from the label where it begins. Every way that goes round again has to lead back there. `src/Joins.antt` has what that means, and `AtHead` in `src/Sound.antt` is what a proof keeps between two rounds. The theorem doesn't say that a loop ends: if MIR's doesn't, neither does the code's.
 - **Through another pointer** a store has no proof yet, though the theorem would allow it. rattle-ptx asks first whether such a pointer leads to the stack (`isspacep.local`, and a `trap` if not), and the model doesn't have that.
 
 ## Tables
@@ -111,7 +112,7 @@ MIR has a static for a table of constants, and finds its address with `static_po
 
 ## What it covers
 
-Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `u128`, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls, `if`s, blocks and
+Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `u128`, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls, `if`s, blocks, loops with no call in them and
 `return`s: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field or an array's element, the addresses of those, constant tables, and
 
 - on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
@@ -127,7 +128,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
  A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: loops, `switch`, a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant, of a `u128` or of an enum, elements of a slice (`further`), `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, enums, a load of an array, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: loops with calls, `switch`, a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant, of a `u128` or of an enum, elements of a slice (`further`), `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, enums, a load of an array, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,

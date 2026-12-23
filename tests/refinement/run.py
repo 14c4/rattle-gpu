@@ -183,6 +183,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "conversions/conversions", name) for name in ("rounded", "clamped", "ordered")] + [
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
+    (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
@@ -504,6 +505,13 @@ def broken_branches(function):
             yield f"the guard of `{written_as(term)}` reads another predicate", with_term(at, [f"bra_unless {(test + 1) % function.counts[0]} {other}"])
         comparison = next(place for place in range(at, -1, -1) if re.match(rf"binary_constant \(compare is_ne u32\) {test} ", function.terms[place]))
         yield f"the test of `{written_as(term)}` turned round", with_term(comparison, [function.terms[comparison].replace("is_ne", "is_eq")])
+    terms = function.terms
+    for at, term in enumerate(terms):
+        head = terms.index(f"label {split(term)[1][0]}") if term.startswith("bra ") else at
+        if head < at:
+            yield f"`{written_as(term)}`, which goes back, left out", terms[:at] + terms[at + 1:]
+            if not terms[head + 1].startswith("label ") and not terms[head - 1].startswith("label "):
+                yield f"`{written_as(term)}` goes back to one instruction later", terms[:head] + [terms[head + 1], terms[head]] + terms[head + 2:]
 
 
 def broken_carries(function):
@@ -886,7 +894,7 @@ def check(proof, out, cache):
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
         + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
-        + (f". {branched} have a branch without its label, with two, or with a wrong test" if branched else ""),
+        + (f". {branched} have a branch without its label, with two, or with a wrong test, or a loop that doesn't go back to its head" if branched else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
         accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
         and (halved > 3) == any("halves (" in line for line in proof.text.splitlines())

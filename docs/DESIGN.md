@@ -214,7 +214,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of twenty-seven small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of thirty-one small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -236,6 +236,7 @@ behind it:
 - **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
   return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
   check needs only the types of its callees' parameters.
+- **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
 - **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says: its own blocks and those of its callers are as they were, and where its pointers lead there may be other numbers.
 - **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
   has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs

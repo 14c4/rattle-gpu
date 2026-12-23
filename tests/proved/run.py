@@ -65,6 +65,8 @@ SMALL = {
                  "limited": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "frames": {"kept": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "nested": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
                "copied": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "ignored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
+    "loops": {"divisor": ("u64", "u64", ["0x9e3779b97f4a7c40_u64"]), "halved": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]),
+              "rounds": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]), "stored": ("u64", "u64", ["0x9e3779b97f4a7c15_u64"])},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
 }
@@ -187,7 +189,8 @@ def main():
             "calls": [f"calls={root}/kernels/calls"], "floats": [f"floats={root}/kernels/floats"],
             "numbers": [f"numbers={root}/kernels/numbers"], "conversions": [f"conversions={root}/kernels/conversions"],
             "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"],
-            "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"]}
+            "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"],
+            "loops": [f"loops={root}/kernels/loops"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
