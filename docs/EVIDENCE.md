@@ -2398,8 +2398,8 @@ and simulated. The status has to be the one that upstream's BUILD file expects, 
 `tests/upstream/results.tsv` has a line for each program, with every cause for which it is refused. A second run gave the same file. These results
 are with the simpler `.entry` of E61. With the one before it, each program had the same outcome, one instruction later.
 
-One of the passes takes a run of its own: `programs/orders/scalars` goes through 19,900 pairs of arrays, in 1,134,361,478 instructions
-and 27 minutes. The script stops at 2 million by default, so `results.tsv` and the script's own table have it as "not finished".
+One of the passes takes a run of its own: `programs/orders/scalars` goes through 19,900 pairs of arrays, in 1,134,361,477 instructions
+and 26 minutes. The script stops at 2 million by default, so `results.tsv` and the script's own table have it as "not finished".
 `python3.13 tests/upstream/run.py out/scalars --only orders/scalars --steps 3000000000` runs it to its end.
 
 **What a pass is worth.** These programs take no input, so each is one comparison of one byte, for one index. Most check themselves
