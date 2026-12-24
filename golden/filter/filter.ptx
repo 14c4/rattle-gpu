@@ -5244,26 +5244,21 @@ $L2:
     ret;
 }
 
-.visible .entry filter(
-    .param .u64 p_context,
-    .param .u64 p_out,
-    .param .u32 p_n)
+// For the index of each thread that is below p2: the result for the context at p0 goes into the array at p1.
+.visible .entry filter(.param .b64 p0, .param .b64 p1, .param .b32 p2)
 {
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<6>;
     .reg .pred %p<2>;
-    .reg .b32 %r<8>;
-    .reg .b64 %rd<8>;
-    .reg .f32 %f<2>;
-    .reg .f64 %fd<2>;
-    ld.param.u64 %rd1, [p_context];
-    ld.param.u64 %rd2, [p_out];
-    ld.param.u32 %r1, [p_n];
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b32 %r1, [p2];
     mov.u32 %r2, %ctaid.x;
     mov.u32 %r3, %ntid.x;
     mov.u32 %r4, %tid.x;
     mad.lo.u32 %r5, %r2, %r3, %r4;
     setp.ge.u32 %p1, %r5, %r1;
-    @%p1 bra $DONE;
-    cvta.to.global.u64 %rd2, %rd2;
+    @%p1 bra $L0;
     cvt.u64.u32 %rd3, %r5;
     mad.lo.u64 %rd4, %rd3, 3, %rd2;
     {
@@ -5271,15 +5266,15 @@ $L2:
     st.param.b64 [a0], %rd1;
     .param .b32 a1;
     st.param.b32 [a1], %r5;
-    .param .align 1 .b8 ret[3];
-    call (ret), f_filter__filter_0, (a0, a1);
-    ld.param.u8 %r6, [ret+0];
-    st.global.u8 [%rd4+0], %r6;
-    ld.param.u8 %r6, [ret+1];
-    st.global.u8 [%rd4+1], %r6;
-    ld.param.u8 %r6, [ret+2];
-    st.global.u8 [%rd4+2], %r6;
+    .param .align 1 .b8 r[3];
+    call (r), f_filter__filter_0, (a0, a1);
+    ld.param.u8 %r6, [r];
+    st.u8 [%rd4], %r6;
+    ld.param.u8 %r6, [r+1];
+    st.u8 [%rd4+1], %r6;
+    ld.param.u8 %r6, [r+2];
+    st.u8 [%rd4+2], %r6;
     }
-$DONE:
+$L0:
     ret;
 }

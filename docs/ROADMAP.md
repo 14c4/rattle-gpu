@@ -39,7 +39,13 @@ not a sequence.
 
 After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are on the proof track. The order:
 
-1. **M8, step 4: the `.entry` around the function.**
+1. **M8, step 4: the `.entry` around the function.** It is one template for all kernels, so the proof is about the template:
+   - simplify its PTX (done, E61);
+   - give the model the two reads of the thread's block, the `.entry`'s text and its `ret`, and compare that with the
+     simulator;
+   - state what the entry does, before any proof;
+   - prove it for `double`, then for every scalar result, then for structs;
+   - have rattle-ptx write the entry's part of each proof, and break it on purpose.
 2. M4: the recorded pass rate. It depends on none of the others.
 3. M5. It needs only M2, so the switch to the demo track is possible at any point.
 4. M6. It needs M5, whose axioms it replaces.

@@ -21,6 +21,7 @@ CLAIMS.md.
 - [E17](#e17-writes-to-the-context-pointers-in-dumps-and-a-second-review). Writes to the context, pointers in dumps, and a second review
 - [E25](#e25-scratch-slots-are-freed-at-the-end-of-each-statement-m3-first-step). Scratch slots are freed at the end of each statement (M3, first step)
 - [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
+- [E61](#e61-a-simpler-entry-m8-step-4-the-first-part). A simpler entry (M8, step 4, the first part)
 
 **The simulator, and tests without a GPU**
 
@@ -2220,3 +2221,25 @@ all 88 functions of the pixel kernel and of the 45 small kernels with them. The 
 AnTT also proves that the checker's answer in the last row is `false`. This is one case of what `tests/refinement/run.py` does for each kernel, with AnTT's own words. [WALKTHROUGH.md](WALKTHROUGH.md) quotes them.
 
 Rerun, after `scripts/check.sh`: `python3.13 tools/demo.py --proof`
+
+## E61. A simpler entry (M8, step 4, the first part)
+
+The `.entry` around each kernel has no proof yet. Before it gets one, its PTX is simpler, in rattle-ptx and in all 98 files of `golden/`. The functions are as they were.
+
+- **It stores by a generic address,** as the functions do: `st.u8 [%rd4]` in place of `cvta.to.global.u64` and `st.global.u8`. The model of PTX has `st` already. For the old code it would have needed one more assumption, of how
+  the addresses of the two spaces go together.
+- **It is written as the functions are:** `p0`, `$L0`, `[r]`, the registers in the same order, and only those that it uses. So `refinement/src/Text.antt` can print it with few additions. Of its instructions the model lacks two, the reads of
+  `%ctaid.x` and `%ntid.x`.
+
+| Test, on the new files | Result |
+|---|---|
+| ptxas 12.9, for sm_75 and sm_89, all 98 | accepted, with no warnings. The registers and stack that it reports for the pixel kernel and its functions are the same |
+| The simulator, on up to 65 indices each of the 94 small kernels | the CPU's bytes |
+| The same, with an index that isn't below `n` | ends after 10 instructions, and stores nothing |
+| The simulator, on pixels 0 and 2285 of the ray tracer, and 64 of the filter | the CPU's bytes |
+| `index_out_of_bounds` and `write_cell` | trap at 3 and at 8 of their 8 indices, as before |
+| `tools/uniform.py`, on 96 files | no loop with a call has a uniform counter |
+
+**No GPU has run it yet.** The run of E59 was with the old entry.
+
+Rerun: `scripts/check.sh`, which also has rattle-ptx write the files again and compares them. Then `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
