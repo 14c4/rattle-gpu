@@ -21,7 +21,7 @@ full statement is the one that counts.
 | C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
-| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines, and in CI on every push | E8 |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI on every push | E8, E63 |
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
 | [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 49 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
@@ -112,7 +112,7 @@ Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, 
 
 The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel.
 
-**Status:** shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with rattleup's unofficial build of the compiler. That the file holds the verdict's MIR is trusted, as upstream says.
+**Status:** shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with an unofficial build of the compiler, whose SHA-256 is the one that five people report from their own bootstraps (E63). That the file holds the verdict's MIR is trusted, as upstream says.
 
 Evidence: E19, `scripts/check.sh`.
 
@@ -146,7 +146,7 @@ It agrees with the simulator (C21). The five with tables and `drawn` also rest o
 
 On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65), and not each instruction.
 
-That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function is C34. AnTT is rattleup's unofficial build.
+That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function is C34. AnTT was rattleup's unofficial build up to E60, and is built from upstream's source since (E63).
 
 Evidence: E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh`.
 

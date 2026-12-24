@@ -19,7 +19,7 @@ at commit `3237c1496`, under its `rattle/` folder unless they say otherwise.
        ensures  { result ∈ spec.pixel ε self.scene.now lines.throws at }
    ```
    It allocates nothing, spawns nothing and makes no system call. `render` loops over `at`.
-4. **Backends can live outside the compiler.** [rattle-wasm](https://github.com/mikamika06/rattle-wasm) reads the
+4. **Backends can live outside the compiler.** rattle-wasm (`mikamika06/rattle-wasm`, gone from GitHub since) reads the
    MIR that `rattle mir` writes, using the compiler's own `mir` and `layout` crates. rattle-ptx follows it.
 5. **Rattle programs can call the CUDA driver.** `compiler/backend/abi/ffi/README.md`: the foreign image may be
    dynamically linked, so `libcuda.so` works; an import's contract becomes a printed axiom.
