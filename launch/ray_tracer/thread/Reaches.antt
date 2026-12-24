@@ -21,7 +21,9 @@ from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, scalar
 from RattleLanguage.Value use BlockId, Pointer, Value, aggregate, fits, int, ptr, to_values
 from RattleMachine.Statics use Placement, position_of
-from RattleMachine.Thread use Caller, new_thread
+from RattleMachine.Machine use Steps, halted, returned, running
+from RattleMachine.Thread use Caller, at_node, new_thread
+from RattleMachine.World use World
 from RattleFunction.Operations use resumed
 from RattleMemory.Memory use Memory, perform_memory, pointer_into
 from RattleMemory.Result use done
@@ -205,6 +207,14 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
     abbrev pub waiting : List Caller
     waiting = [ after_call six, after_call three, pure ]
 
+    -- **The program says yes** when the kernel gives the color that it asks about.
+    pub says_yes : (world : World) → world.sleepers ≡ [] → world.trace ≡ []
+        → Steps P (running [ at_node (ret (a_color wanted)) waiting ] world) (halted (returned (int u8 (pos 1))) [])
+    says_yes _ awake quiet =
+        Reaching.gives_back P awake (compares wanted red green blue true true true grind grind grind) (
+          Reaching.gives_back P awake (gives_on 1 omega) (
+            Reaching.gives_back P awake (root-node (ret (int u8 (pos 1)))) (Reaching.is_over P awake quiet)))
+
     pub reaches : (first : Memory) → perform_memory x86_64 (find_static 203) tt first ≡ done (scene, first)
         → Reaching.Reaches P first (resumed (enter P kernels) waiting) (new_thread (main_call 204))
     reaches first finds =
@@ -252,3 +262,9 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
             subst (λ last. Reaching.Reaches any_program first last (new_thread (main_call 204))) same (
               reaches at wanted is_main is_ask has_color few red green blue scene_pointer above below first
                 (finds_static any_program placement first holds.loads 203 position is_at)))
+
+    pub kernel_says_yes : (world : World) → world.sleepers ≡ [] → world.trace ≡ []
+        → Steps any_program (running [ at_node (ret (a_color wanted)) calls_kernel.callers ] world) (halted (returned (int u8 (pos 1))) [])
+    unfolding calls_kernel
+    kernel_says_yes =
+        says_yes at wanted is_main is_ask has_color few red green blue scene_pointer (omega its_place.0) (omega its_place.1)

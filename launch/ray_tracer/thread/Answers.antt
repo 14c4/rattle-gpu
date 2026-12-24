@@ -1,0 +1,103 @@
+-- **What a thread of the ray tracer's kernel stores is right:** the claim of `Stores`, proved. `Answered` of launch/thread has it for any kernel. Here is what that asks of
+-- this one: the proof that rattle-ptx wrote, that its entry has nothing after its `ret`, and that the linked program, asked about the stored color, gets to the kernel's
+-- call and says yes afterwards.
+
+mod Answers where
+from LaunchThread.Answered use stores_right
+from LaunchThread.Resting use ends_at_ret
+from LaunchThread.Statement use Launch
+from LaunchThread.Starting use IsLaunched
+from LaunchThread.Stored use AreBytes, Asks, HasProof, asks, yes
+from PixelThread.Bits use ColorBits, SceneBits
+from PixelThread.Colors use is_color
+from PixelThread.Linked use IsLinked, has_called, one_call, pixel, pixel_is_kernel, says_yes
+from PixelThread.Reaches use a_color
+from PixelThread.Stores use StoresAColor, color_at, colors, statics
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from Proof use entry_names, entry_theorem
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use SystemCall
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Syntax use Function, FunctionId, Impl, ImplId, Static, StaticId, ThreadLocal, TraitId, TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Byte, Value, byte, no_provenance
+from RattleMachine.Machine use Steps, halted, running
+from RattleMachine.Statics use Placement
+from RattleMachine.Thread use at_node
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use Globals, Registers
+from RattlePtx.Syntax use Function as Code
+from RattlePtx.Thread use index_of
+from RattleTrees.Node use ret, ◌⊕◌
+from RattleTrees.Tree use Tree
+from native.Nat use mod-lt
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Option use Option
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The proof that rattle-ptx wrote has what `Stored` asks of one.
+has_proof : HasProof pixel
+has_proof setting globals contains launch site is_site is_layout aligned ends start starts =
+    entry_theorem.has_entry.runs setting globals contains launch site pixel.layout is_site is_layout aligned ends start starts
+
+ends : ends_at_ret pixel.entry.body ≡ true
+ends = subst⁻¹ (λ (it : Code). ends_at_ret it.body ≡ true) entry_names.is_entry refl
+
+-- A byte in memory is the number that MIR's byte has.
+is_number : (memory : Memory) (found : Byte) (n actual : ℕ) → found ≡ byte n no_provenance → Encodes (λ _. Unit {0}) memory found actual → actual ≡ n
+is_number memory found n actual same has = (subst (λ it. Encodes (λ _. Unit {0}) memory it actual) same has).0
+
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) where
+  -- The program that asks about the color at an address in memory
+  asks_so : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
+      → ((wanted : ColorBits)
+        → IsLinked types impls any_trait thread_locals (functions (index_of globals) wanted)
+            (statics types impls any_trait thread_locals functions others system_calls foreign s) system_calls foreign s (index_of globals) wanted)
+      → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → ((answer : ColorBits) → IsLaunched pixel
+          (asks (colors types impls any_trait thread_locals functions others system_calls foreign s) (index_of globals) answer) placement globals it first start)
+      → Asks pixel (colors types impls any_trait thread_locals functions others system_calls foreign s) placement globals first bytes at
+  asks_so placement globals it first start linked bytes are_bytes at launched =
+      let wanted = color_at bytes at in
+      let index = index_of globals in
+      let its = statics types impls any_trait thread_locals functions others system_calls foreign s in
+      let few : index < 2 ^ 32 = mod-lt _ omega in
+      let is_linked = linked wanted in
+      record {
+        position = 2;
+        one_call = one_call types impls any_trait thread_locals (functions index wanted) its system_calls foreign s index wanted is_linked;
+        called =
+            has_called types impls any_trait thread_locals (functions index wanted) its system_calls foreign s index wanted is_linked few (are_bytes at)
+              (are_bytes (at + 1)) (are_bytes (at + 2)) placement globals it first start refl (launched wanted);
+        says_yes = λ result nans encoded memory is_encoded has world awake quiet.
+            let found = is_color nans result encoded is_encoded in
+            let (is_red, is_green, is_blue) = found.are_bytes in
+            let red : bytes at ≡ found.parts.red =
+              ap bytes omega ∙ is_number memory (encoded 0) found.parts.red (bytes (at + 0)) is_red (has 0 omega) in
+            let green : bytes (at + 1) ≡ found.parts.green = is_number memory (encoded 1) found.parts.green (bytes (at + 1)) is_green (has 1 omega) in
+            let blue : bytes (at + 2) ≡ found.parts.blue = is_number memory (encoded 2) found.parts.blue (bytes (at + 2)) is_blue (has 2 omega) in
+            let is_wanted : result ≡ a_color wanted =
+              found.is_it ∙ λ i. a_color (record { red = sym red i; green = sym green i; blue = sym blue i }) in
+            subst⁻¹
+              (λ value. Steps (asks (colors types impls any_trait thread_locals functions others system_calls foreign s) index wanted)
+                  (running [ at_node (ret value)
+                    (has_called types impls any_trait thread_locals (functions index wanted) its system_calls foreign s index wanted is_linked few (are_bytes at)
+                      (are_bytes (at + 1)) (are_bytes (at + 2)) placement globals it first start refl (launched wanted)).callers ] world)
+                  (halted yes []))
+              is_wanted
+              (says_yes types impls any_trait thread_locals (functions index wanted) its system_calls foreign s index wanted is_linked few (are_bytes at)
+                (are_bytes (at + 1)) (are_bytes (at + 2)) placement globals it first start refl (launched wanted) world awake quiet);
+      }
+
+  pub stores_a_color {ℓ} : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
+      (Allowed : ColorBits → Type ℓ)
+      → StoresAColor types impls any_trait thread_locals functions others system_calls foreign s placement globals it first start ended Allowed
+  stores_a_color placement globals it first start ended Allowed linked =
+      stores_right pixel (colors types impls any_trait thread_locals functions others system_calls foreign s) placement globals it first start ended Allowed
+        has_proof pixel_is_kernel ends (asks_so placement globals it first start linked)

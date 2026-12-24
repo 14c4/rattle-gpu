@@ -1,15 +1,14 @@
--- What a thread of the ray tracer's kernel leaves in its element of the array: the claim, with no proof yet. `Stored` of launch/thread says what each part means.
+-- What a thread of the ray tracer's kernel leaves in its element of the array: the claim. `Answers` proves it. `Stored` of launch/thread says what each part means.
 --
 -- **Trusted:** `colors`, which says how a color is read from the array, and what `Stored` and `Starting` list. `IsLinked` isn't. The linker's program has to be shown to meet it.
 
 mod Stores where
 from LaunchThread.Statement use Launch
-from LaunchThread.Stored use HasProof, IsRight, Question
+from LaunchThread.Stored use IsRight, Question
 from PixelThread.Bits use ColorBits, SceneBits, noise_static, scene_static, things_static
 from PixelThread.Linked use IsLinked, pixel
 from Prim.Native.Nat use ℕ, ◌+◌
 from Prim.Native.String use String
-from Proof use entry_theorem
 from RattleDenotation.Operations use Call, Op
 from RattleDenotation.Platform use SystemCall
 from RattleFunction.Processor use Cpu
@@ -65,8 +64,3 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
       ((wanted : ColorBits)
         → IsLinked types impls any_trait thread_locals (functions (index_of globals) wanted) statics system_calls foreign s (index_of globals) wanted)
       → IsRight pixel colors placement globals it first start ended Allowed
-
--- The proof that rattle-ptx wrote has what `Stored` asks of one.
-pixel_has_proof : HasProof pixel
-pixel_has_proof setting globals contains launch site is_site is_layout aligned ends start starts =
-    entry_theorem.has_entry.runs setting globals contains launch site pixel.layout is_site is_layout aligned ends start starts

@@ -15,10 +15,10 @@ from RattleLanguage.MemoryOp use find_static
 from RattleLanguage.Options use any
 from RattleLanguage.Syntax use FunctionId, StaticId
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Value use BlockId, Pointer
+from RattleLanguage.Value use BlockId, Pointer, Value
 from RattleMachine.History use empty_history
 use RattleMachine.Machine as Machine
-from RattleMachine.Machine use Step, Steps, first_step, no_steps, running
+from RattleMachine.Machine use Step, Steps, first_step, halted, no_steps, returned, running
 from RattleMachine.Statics use Placement
 use RattleMachine.Thread as Threads
 from RattleMachine.Thread use Caller, Computation, Thread, at_node, new_thread
@@ -26,12 +26,12 @@ from RattleMachine.World use Sleeper, World, perform_plain
 from RattleMemory.Memory use Memory, perform_memory
 from RattleMemory.Result use done
 from RattlePtx.Machine use Globals
-from RattleTrees.Node use op
+from RattleTrees.Node use op, ret
 from RattleTrees.Tree use root
 from native.Bool use eqb
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, subst⁻¹, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
 
 mod _ (program : Program) (memory : Memory) where
   pub data Reaches (last : Thread) : Thread → Type 0 where
@@ -123,3 +123,22 @@ has_called k program main placement position index first callers target reaches 
       no_events = ran.no_events;
       sees_all = ran.sees_all;
     }
+
+-- ## After the kernel's return
+
+mod _ (program : Program) where
+  -- A value goes to who waits for it, and the thread is there, in other words.
+  pub gives_back : {value : Value} {caller : Caller} {callers : List Caller} {world : World} {last : Machine.State} {there : Node'}
+      → world.sleepers ≡ []
+      → root (caller value) ≡ there
+      → Steps program (running [ at_node there callers ] world) last
+      → Steps program (running [ at_node (ret value) (caller ∷ callers) ] world) last
+  gives_back {value} {caller} {callers} {world} {last} awake same rest =
+      first_step (goes program [] awake (Machine.moves (Threads.returns value caller callers)))
+        (subst⁻¹ (λ it. Steps program (running [ at_node it callers ] world) last) same rest)
+
+  pub is_over : {value : Value} {world : World} → world.sleepers ≡ [] → world.trace ≡ []
+      → Steps program (running [ at_node (ret value) [] ] world) (halted (returned value) [])
+  is_over {value} {world} awake quiet =
+      subst (λ trace. Steps program (running [ at_node (ret value) [] ] world) (halted (returned value) trace)) quiet
+        (first_step (goes program [] awake (Machine.halts _ _ refl)) (no_steps _))
