@@ -28,11 +28,16 @@ proofs above are most of Level 2, but the levels build on each other and the lau
 
 ## How it works
 
-```
- kernel (.rt) ── Rattle proves it ──► MIR ── rattle-ptx ──┬──► kernel.ptx ──► NVIDIA's driver ──► GPU
-                                       │                  └──► proof.antt
-                                       │                           │
-                                       └───────────────────────────┴──► AnTT: does the PTX do what the MIR says?
+```mermaid
+flowchart LR
+    kernel["Kernel in Rattle"] -->|Rattle proves it| mir["MIR"]
+    mir --> compiler["rattle-ptx"]
+    compiler --> ptx["kernel.ptx"]
+    compiler --> proof["proof.antt"]
+    ptx --> driver["NVIDIA's driver"] --> gpu["GPU"]
+    mir --> antt{{"AnTT checks that<br>the PTX does what<br>the MIR says"}}
+    ptx --> antt
+    proof --> antt
 ```
 
 A kernel is a function `fn(context: &C, index: u32) -> T`. A launch runs it once for each index, and no two threads
