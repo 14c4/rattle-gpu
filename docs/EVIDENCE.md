@@ -88,6 +88,7 @@ CLAIMS.md.
 - [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
 - [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
 - [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
+- [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 
 ## E1. The pixel kernel's MIR
 
@@ -2346,3 +2347,30 @@ ALL 101 PASS
 - **The index is right in each thread here,** in blocks of 128, since each result is in its place. This is a test of launches of up to 76,800 results. It doesn't show that a launch gives each index one thread in general (M6).
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E66. The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
+
+**Each thread that starts at the `.entry` of the pixel kernel does what `refinement/src/Thread.antt` says,** as in E64. The kernel gives a struct of three bytes, a color, and the entry moves it to the array one number at a time. The theorem now holds for any struct whose numbers are integers without a
+sign, `bool`s and pointers, padding and structs in it included.
+
+**How.** The template of E64 also takes a list of pieces, each a size and a place. The proof goes along that list by induction, and then uses what the functions' proof already has about stored structs (`src/Storing.antt`): the numbers from the call's answer, each stored in its place, are the bytes
+that MIR stores. AnTT tests that the pieces are all of the struct's numbers, each once and in its place (`has_pieces`). `Thread.antt` is as it was.
+
+**The functions' theorem says one thing more:** a result has its function's type (`HasType` in `src/Machine.antt`). MIR tests that before it returns, so nothing more is assumed.
+
+**The checker runs once.** Its answer, `accepted`, is a lemma of its own in each proof, and the theorems about the functions and about the entry share it.
+
+| Test | Result |
+|---|---|
+| The whole theorem, from an empty cache | 1,831 declarations, no axioms and no holes, in 9 s |
+| The proof that rattle-ptx writes for `pixel_kernel`, in CI at `4a20681` | accepted, with its `entry_theorem`: `golden/pixel.ptx`, all 88 functions and the entry |
+| The pixel kernel's entry with one of 8 mistakes: the six of E64, a number left out, a number stored twice | AnTT refuses each. Here it only compares the entry's text, since the whole proof takes minutes |
+| The 45 small kernels, whose proofs have the new form | accepted, and refused with 6 wrong entries each |
+| `src/EntryExample.antt`: the entry for a struct with padding and a struct in it, run by AnTT | the bytes of its five numbers are right. The two bytes of padding that it looks at and the one before the element are as they were |
+| Pieces that don't fit the struct: one left out, one twice, another size, and a struct with an `f64`, an `i32`, or an enum | the test says no to each |
+
+**Not covered:** a struct with a float or a signed number, an enum, an array, an `f32` and a number of 8 or 16 bits. No kernel with a proof gives one. For a struct with an `f64` the entry's PTX would have to change, since the model of the ABI doesn't let a float be read as an integer.
+
+**The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
+
+Rerun: `scripts/check.sh`

@@ -16,8 +16,8 @@ The project's progress is measured on this ladder, not by features.
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
 **Current level: 0.** Levels build on each other, and Level 1's launch lemma isn't there yet. The work so far went to Level 2
-first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). The
-`.entry` around them has none, and neither has the launch.
+first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
+has the `.entry` around each of them (C34). The launch has none.
 
 ## Milestones
 
@@ -33,20 +33,14 @@ not a sequence.
 | M5. The proven GPU ray tracer | open |
 | M6. Level 1 | open, needs M5 |
 | M7. Fast | open, needs M5's host program to be timed in |
-| M8. Level 2: translation validation | **all functions done, the `.entry` is next** |
+| M8. Level 2: translation validation | **the proofs are done, functions and `.entry`**. The model still has to be compared with a GPU |
 
 ### What comes next
 
 After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are on the proof track. The order:
 
-1. **M8, step 4: the `.entry` around the function.** It is one template for all kernels, so the proof is about the template:
-   - simplify its PTX (done, E61);
-   - give the model the two reads of the thread's block and the `.entry`'s text, and compare it with the simulator
-     (done, E62);
-   - state what the entry does (done, `refinement/src/Thread.antt`);
-   - prove it for kernels that give one number, `double` and the other small ones (done, E64), then for structs, as the
-     ray tracer's color;
-   - have rattle-ptx write the entry's part of each proof, and break it on purpose (done for those, E64).
+1. M8, what is left: random programs on a GPU, compared with the model of PTX. So far the model is compared with the
+   simulator (C21).
 2. M4: the recorded pass rate. It depends on none of the others.
 3. M5. It needs only M2, so the switch to the demo track is possible at any point.
 4. M6. It needs M5, whose axioms it replaces.
@@ -66,7 +60,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 | 2 | Branches, `\|` on `bool`, 128-bit arithmetic | E41 to E43 | 67 |
 | 3a | Frames, stores, whole structs, functions with no result, enums, `switch` | E44 to E46, E50 | 80 |
 | 3b | Loops, recursion, whole arrays | E48, E49, E51, E53 to E55, E57, E58 | **88** |
-| 4 | The `.entry` | | |
+| 4 | The `.entry`: a simpler one, its model and statement, then the proof, for numbers and for structs | E61, E62, E64, E66 | **88**, and the `.entry` |
 
 ### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
@@ -111,14 +105,14 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (all functions done, the `.entry` is open)
+### M8. Level 2: translation validation (the proofs are done, the comparison with a GPU is open)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for every function of the pixel kernel and for 45 small kernels.
-  [refinement/README.md](../refinement/README.md) says what the proofs cover. What is missing is the `.entry` around the
-  function (step 4).
+- So far: rattle-ptx writes the proof for the pixel kernel and for 45 small kernels, with their `.entry`.
+  [refinement/README.md](../refinement/README.md) says what the proofs cover. What is missing is the comparison with a
+  GPU on random programs.
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 

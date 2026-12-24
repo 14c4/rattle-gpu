@@ -43,9 +43,9 @@ assumption about ptxas, the driver and the GPU.
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
-| [C24](#c24-the-pixel-kernel) | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** The `.entry` and the launch aren't covered | **proven**, under the assumptions below | E30 to E58, `scripts/check.sh` |
+| [C24](#c24-the-pixel-kernel) | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** The `.entry` is C34, and the launch isn't covered | **proven**, under the assumptions below | E30 to E58, `scripts/check.sh` |
 | [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory for which the MIR is defined | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
-| [C34](#c34-the-entry) | **Each thread that starts at the `.entry` of those forty-five kernels computes the result for its index**, stores it in its own element of the array and changes nothing else, or ends if there is none to compute | **proven** for one thread, under the assumptions below | E64, `scripts/check.sh` |
+| [C34](#c34-the-entry) | **Each thread that starts at the `.entry` of the pixel kernel or of those forty-five computes the result for its index**, stores it in its own element of the array and changes nothing else, or ends if there is none to compute | **proven** for one thread, under the assumptions below | E64, E66, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
 | [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E62, `scripts/check.sh` |
@@ -128,7 +128,7 @@ Among them are `Vec3`'s `dot`, `add`, `sub`, `mul`, `div`, `unit` and `mirrored`
 
 **Status:** **proven**, as C20. The text is that of `golden/pixel.ptx`, and the MIR that of the ray tracer's verdict (C10).
 
-**Not covered:** the `.entry`, which picks the index, passes the scene and stores the color, and the launch around it. And no single theorem joins this to Rattle's proof of the contract (C10), which is about the same MIR.
+**Not covered:** the launch. The `.entry`, which picks the index, passes the scene and stores the color, is C34. And no single theorem joins this to Rattle's proof of the contract (C10), which is about the same MIR.
 
 `pixel_kernel` leads to all the others, so it rests on all of this: that the tables are where the proof has them, with their bytes (C27, nineteen functions), 128-bit arithmetic (C29, ten), frames and stores, and that every call finds room on the stack, with what ptxas adds (C30), the number of the thread (C31, seven), the instructions that enums need (C32, ten functions), and that each check for the stack passes (C33, eight). For the four that lead to `radiance`, itself among them, the stack matters more (C30). A NaN may be another than the CPU's.
 
@@ -152,11 +152,11 @@ Evidence: E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, 
 
 ### C34. The entry
 
-**Each thread that starts at the `.entry` of one of the forty-five kernels of C20 does its part of the launch.** Its index is `%ctaid.x * %ntid.x + %tid.x` in 32 bits. If that isn't below the launch's count, the thread ends and has changed nothing. Else it calls the kernel with the context and the index, which goes as C20 says. When the kernel has returned, the thread writes the bytes that MIR would store for the result to its own element of the array, and nothing anywhere else, and ends.
+**Each thread that starts at the `.entry` of the pixel kernel (C24) or of one of the forty-five kernels of C20 does its part of the launch.** Its index is `%ctaid.x * %ntid.x + %tid.x` in 32 bits. If that isn't below the launch's count, the thread ends and has changed nothing. Else it calls the kernel with the context and the index, which goes as C24 or C20 says. When the kernel has returned, the thread writes the bytes that MIR would store for the result to its own element of the array, and nothing anywhere else, and ends.
 
 `refinement/src/Thread.antt` is the exact statement. rattle-ptx wrote each proof, and doesn't have to be trusted for it.
 
-**Status:** **proven** in AnTT with no axioms, on what C20 rests on. It also assumes:
+**Status:** **proven** in AnTT with no axioms, on what C24 and C20 rest on. It also assumes:
 
 - **of the driver,** what `Starts` lists: the thread begins at the entry's first instruction with the launch's parameters and nothing on its stack, and finds memory as MIR has it;
 - **of the launch,** that the array is aligned for a result and ends below 2⁶⁴;
@@ -164,9 +164,11 @@ Evidence: E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, 
 
 **Not covered:** that each index has one thread, and that threads don't disturb each other. Both are about the launch (M6).
 
-On hardware the entries have been tested in launches of up to 1,024 results for these kernels (C9).
+rattle-ptx writes the proof for a kernel that gives an integer of 32 or 64 bits, an `f64`, or a struct of integers without a sign, `bool`s and pointers. Other kernels have no proof of their entry.
 
-Evidence: E61, E62, E64, E65, `scripts/check.sh`.
+On hardware the entries have been tested in launches of 1,024 results for the small kernels and of up to 76,800 for the ray tracer (C9).
+
+Evidence: E61, E62, E64, E65, E66, `scripts/check.sh`.
 
 ### C22. What the checker accepts
 
