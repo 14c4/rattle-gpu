@@ -55,12 +55,27 @@ mod _ (host : Host) (known : KnownHost host) (below : List StagedCrate) where
       crates = staged s at color small ∷ below
 
       -- What the linker checks of this list. Each is `refl`, on the side that stands here.
+      abbrev pub CodeIs : Type 0
+      CodeIs = HaveTheCode host known crates (the_main s at color) the_code
+
+      abbrev pub MainIs : Type (𝓁 + 3)
+      MainIs = HasMain host known crates (the_main s at color) 0
+
+      abbrev pub ImportsAre : Type (𝓁 + 3)
+      ImportsAre = AreExportedBy host known below (imports s at color)
+
+      abbrev pub AllApart : Type 0
+      AllApart = IdsAreApart crates
+
+      abbrev pub RulesAre : Type (𝓁 + 1)
+      RulesAre = RulesAgree host known crates (the_main s at color)
+
       pub record Links : Type (𝓁 + 3) where
-        pub code_is : HaveTheCode host known crates (the_main s at color) the_code
-        pub main_is : HasMain host known crates (the_main s at color) 0
-        pub imports : AreExportedBy host known below (imports s at color)
-        pub apart : IdsAreApart crates
-        pub rules : RulesAgree host known crates (the_main s at color)
+        pub code_is : CodeIs
+        pub main_is : MainIs
+        pub imports : ImportsAre
+        pub apart : AllApart
+        pub rules : RulesAre
 
       -- The right side of each, for antt-core, which has no elaborator to find it.
       abbrev Values : Type 0
@@ -87,19 +102,25 @@ mod _ (host : Host) (known : KnownHost host) (below : List StagedCrate) where
           marks_claimed host known.valid (all_contents (all_linked crates)) (the_main s at color)
             known.loading
 
+    abbrev pub Loads : Type 0
+    Loads = LoadsWithInputs known.loading.launcher.loader the_program
+
+    -- What the runs of the loaded program show: one that gives 1, that the contract allows the color. None does anything undefined.
+    abbrev pub Shows : known.loading.launcher.Input → Type 1
+    Shows input =
+        let loaded = with_statics (known.loading.launcher.loader.statics input) the_program in
+        ((trace : List Event)
+          → MayEnd loaded (main_call 204) (returned (Value.int u8 (pos 1))) trace
+          → ∥ record { red = color.red; green = color.green; blue = color.blue }
+              ∈ pixel ε (its_scene s at color) lines.throws at ∥₁)
+        × ((trace : List Event) → MayEnd loaded (main_call 204) faulted trace → ⊥)
+
+    abbrev pub Starts : known.loading.launcher.Input → Type 0
+    Starts = StartsWith known.loading.launcher.loader the_program 204
+
     -- Everything that the theorem says of one scene, one index and one color.
     abbrev pub IsRight : Type 1
-    IsRight =
-        AreSmall s at color
-        → LoadsWithInputs known.loading.launcher.loader the_program
-        → (input : known.loading.launcher.Input)
-        → StartsWith known.loading.launcher.loader the_program 204 input
-        → let loaded = with_statics (known.loading.launcher.loader.statics input) the_program in
-          ((trace : List Event)
-            → MayEnd loaded (main_call 204) (returned (Value.int u8 (pos 1))) trace
-            → ∥ record { red = color.red; green = color.green; blue = color.blue }
-                ∈ pixel ε (its_scene s at color) lines.throws at ∥₁)
-          × ((trace : List Event) → MayEnd loaded (main_call 204) faulted trace → ⊥)
+    IsRight = AreSmall s at color → Loads → (input : known.loading.launcher.Input) → Starts input → Shows input
 
   pub closing : AllImportsFound host known below
       → ((s : SceneBits) (at : ℕ) (color : ColorBits) (small : AreSmall s at color) → Links s at color small)

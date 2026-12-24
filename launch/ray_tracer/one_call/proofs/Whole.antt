@@ -82,14 +82,14 @@ pub record Lists : Type 0 where
 abbrev pub scene_constant : Lists → Parts → Constant
 scene_constant l k =
     aggregate_constant (Ty.generic 0) 0 (
-      next_constant (vec_constant (Ty.generic 1) (Ty.generic 2) (Ty.generic 3) l.things l.thing_count) (
+      next_constant (vec_constant (Ty.generic 6) (Ty.generic 7) (Ty.generic 2) l.things l.thing_count) (
         next_constant k.sun (
           next_constant k.sky (
             next_constant k.camera (
               next_constant k.width (
                 next_constant k.height (
                   next_constant
-                    (vec_constant (Ty.generic 4) (Ty.generic 5) (Ty.generic 3) l.noise l.noise_count)
+                    (vec_constant (Ty.generic 8) (Ty.generic 9) (Ty.generic 2) l.noise l.noise_count)
                     no_constants)))))))
 
 -- What a contract sees of it.
@@ -215,14 +215,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlic
         λ alloc fine. reads_share (aggregate_constant (Ty.generic 0) 0 no_constants) alloc F1 F2
           (reads_global E vec.allocator) refl fine
       let things_shares : CanShare G (vec_of thing.name) things x.0 =
-        vec_field G E vec thing.name things l.things things_at (Ty.generic 1) (Ty.generic 2)
-          (Ty.generic 3) x.0 vec.allocator global_shares things_there sizes.0 (first_lends thing.name things things_at F2)
-          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 1) (Ty.generic 2) (Ty.generic 3) l.things n) x.0) counts.0 d.1.1)
+        vec_field G E vec thing.name things l.things things_at (Ty.generic 6) (Ty.generic 7)
+          (Ty.generic 2) x.0 vec.allocator global_shares things_there sizes.0 (first_lends thing.name things things_at F2)
+          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 6) (Ty.generic 7) (Ty.generic 2) l.things n) x.0) counts.0 d.1.1)
       let noise_shares : CanShare G (vec_of dice_name) noise x.1.1.1.1.1.1.0 =
-        vec_field G E vec dice_name noise l.noise noise_at (Ty.generic 4) (Ty.generic 5)
-          (Ty.generic 3) x.1.1.1.1.1.1.0 vec.allocator global_shares noise_there sizes.1
+        vec_field G E vec dice_name noise l.noise noise_at (Ty.generic 8) (Ty.generic 9)
+          (Ty.generic 2) x.1.1.1.1.1.1.0 vec.allocator global_shares noise_there sizes.1
           (second_lends dice_name noise noise_at F1)
-          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 4) (Ty.generic 5) (Ty.generic 3) l.noise n) x.1.1.1.1.1.1.0) counts.1 d.1.2.2.2.2.2.2.1)
+          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 8) (Ty.generic 9) (Ty.generic 2) l.noise n) x.1.1.1.1.1.1.0) counts.1 d.1.2.2.2.2.2.2.1)
       let each : AllShare G scene_fields (right_of (scene_model things noise k)) (field_values types x) =
         (things_shares,
           (reads_share k.sun x.1.0 F1 F2 (reads_sun E is) fit.sun d.1.2.1,

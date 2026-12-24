@@ -96,7 +96,7 @@ CLAIMS.md.
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 - [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
 - [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
-- [E69](#e69-the-ray-tracers-program-without-a-heap-its-statics-are-the-scenes-and-the-kernels-tables-m6-step-1-in-part). The ray tracer's program without a heap: its statics are the scene's and the kernel's tables (M6, step 1, in part)
+- [E69](#e69-the-runs-of-the-ray-tracers-program-one-that-gives-1-shows-a-color-that-the-contract-allows-m6-step-1). The runs of the ray tracer's program: one that gives 1 shows a color that the contract allows (M6, step 1)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2442,46 +2442,71 @@ proof in the compiler's step, from the contract of `ask` and what each crate say
 | The program linked with those crates, given to `antt-core` | **refused, once**, before the new term. The script gave `antt-core` the wrong version of a library module, which the verdict's files don't fit. The fix hasn't been run |
 
 **What this doesn't show.**
-- No theorem about a run of this program. The link and loading are open, and `launch/README.md` says what was tried and what is left.
-- A theorem about runs of this program, as it is, wouldn't be about a real launch. It is linked with the default heap, whose 13 statics no GPU has, and C34 asks that they are in memory. E69 tests a way out.
+- No theorem about a run of this program. The link and loading are open here, and E69 has them. It also found that this scene couldn't load, since its static listed two types too early.
+- A theorem about runs of this program, as it is, wouldn't be about a real launch. It is linked with the default heap, whose 13 statics no GPU has, and C34 asks that they are in memory. E69 has a program without it.
 - No test that has to fail has been run on it. E67 has those for `double`.
 - Nothing about PTX, a thread or a launch, as in E67.
 
 Rerun: `python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer`, after `scripts/check.sh`. 15 seconds. It covers the table's first four rows. The next two were run by hand, in a copy of upstream
 
-## E69. The ray tracer's program without a heap: its statics are the scene's and the kernel's tables (M6, step 1, in part)
+## E69. The runs of the ray tracer's program: one that gives 1 shows a color that the contract allows (M6, step 1)
 
-**The program that calls the kernel can be linked with no static that a GPU doesn't have.** Its statics are the three of the scene and the kernel's two tables. `antt-core` accepts the crates and that each finds all it imports. There is still no theorem about the program's runs.
+**For the ray tracer there is now what E67 has for `double`: a theorem about the runs of a program that calls the kernel.** For every scene, index and color that fit, the program starts, a run that gives 1 shows that the color is one that `pixel_kernel`'s contract allows, and no run does anything
+undefined. `antt-core` checks it with the compiler's proofs of the kernel and of the library, so none of those is a premise. It rests on no axioms. It is about MIR, and says nothing of PTX, a thread or a launch.
 
-**A refusing allocator wasn't enough.** `launch/ray_tracer/statics.py` gets a verdict for each of three programs, with no axioms, and lists the statics in the MIR that it covers. The scene's three aren't among them, since they come with the proof of `one_call`.
+`Final.alone`, which `launch/ray_tracer/unfinished/trim.py` writes, is this statement (`one_call/proofs/Loads.antt`):
 
-| Program | Statics | Thread locals |
+```
+IsRightAlone below = (s : SceneBits) (at : ℕ) (color : ColorBits)
+    → AreSmall s at color
+    → SceneFits s
+    → Starts gpu known_gpu below s at color tt × Shows gpu known_gpu below s at color tt
+```
+
+`AreSmall` asks for fewer than 2^31 things and as many throws of noise, 16 numbers in each, an index within the picture, and a color of three bytes. `SceneFits` asks that each number of the scene has no more bits than its type. `Example.antt`'s scene meets both, and `Final.example` is the theorem for it.
+
+**Its statics are the scene's three and the kernel's two tables,** and nothing else, so step 2 has a true starting point. This took other bodies for four methods, as a refusing allocator wasn't enough:
+
+| Program (`launch/ray_tracer/statics.py`, from the verdicts' MIR) | Statics besides the scene's | Thread locals |
 |---|---|---|
-| one that owns a scene, with the default heap | 16: the kernel's 2 tables, `LEDGER`, the default allocator's own, and 12 of `heap` | 3 |
+| one that owns a scene, with the default heap | 16: the kernel's 2 tables, `alloc`'s `LEDGER`, the default allocator's own, and 12 of `heap` | 3 |
 | the same with an allocator that has no state and refuses each request | 4: the 2 tables, `LEDGER`, the allocator's own | none |
 | `one_call`, which is only lent a scene, with that allocator, and a verdict that takes only what it reaches (`--sliced`) | the same 4 | none |
 
-`LEDGER` is `alloc`'s: one byte, 0, that MIR may write. `Scene` has a `Vec<Thing>`, which is a `Vec<Thing, Global>`, so the verdict links the four methods of `impl Allocator for Global`, and each starts with `&LEDGER`. The kernel calls none of them.
+`LEDGER` is one byte, 0, that MIR may write. `Scene` has a `Vec<Thing>`, which is a `Vec<Thing, Global>`, so the verdict links the four methods of `impl Allocator for Global`, and each starts with `&LEDGER`. The kernel calls none of them. The linker takes a function by its id and its contract, so
+`one_call/proofs/Replacing.antt` gives those four bodies that refuse or do nothing, and proves `alloc`'s own contracts of them. `trim.py` takes the verdict's crates without `alloc`'s eight functions that allocate, `LEDGER` and `global`, and has upstream's own checks of each crate made again. Upstream isn't
+changed, and the kernel's functions are the compiler's.
 
-**Other bodies for those four.** The linker takes a function by its id and its contract. `one_call/proofs/Replacing.antt` has bodies that refuse, or do nothing, and proves the contracts that `alloc` gives the four. The compiler's step accepts it. `unfinished/trim.py` then takes the crates of the
-verdict without `alloc`'s eight functions that allocate, `LEDGER` and `global`, and has upstream's own checks of each crate made again. Upstream isn't changed, and the kernel's functions are the compiler's.
+**The scene of E68 never loaded.** Its static listed each `Vec` before the types that it names, and upstream's semantics gives a term that names a later one no value. So a theorem with loading as its premise would have said nothing, and E68 had no way to notice. The one-scene computation did. The list
+is in order now, and the wrong order is one of the changed versions below.
 
 | Given to `antt-core` | Result |
 |---|---|
-| the logic, and the 3,775 modules of the library and the program that the term reaches | accepted. This was the step that failed in E68: `closure.py` now leaves out the `typing` caches |
-| the trimmed `alloc`, `optics`, `plain_gpu` and `ask`, each a proved crate | accepted |
-| `Final.statics`: the linked code of these, the crate of the four, `core` and the program for the scene of `Example.antt` has five statics, by their ids | accepted, on no axioms |
-| `Final.found`: each of these crates finds all that it imports, on a host without system calls whose loader adds nothing | accepted, on no axioms |
-| the same with `LEDGER` left in | refused, at `Final.statics` |
-| the same without the crate of the four | refused, at `Final.finds_alloc` |
+| the logic, and the 3,776 modules that the term reaches | accepted. This was what failed in E68: `closure.py` now leaves out the `typing` caches |
+| the trimmed `alloc`, `optics`, `plain_gpu` and `ask`, each a proved crate, and `Final.found`: each finds all that it imports, on a host without system calls whose loader adds nothing | accepted |
+| `Final.statics`: the ids of the statics in the linked code, for the scene of `Example.antt` | accepted: the five |
+| the linker's five checks of the new crate, for any scene, and `closing` with them (`Final.right`) | accepted |
+| loading, for the scene of `Example.antt` (`Final.example_loads`), and what `Loads.antt` leaves to compute for any scene that fits (`Final.linked`) | accepted |
+| `Final.alone` and `Final.example` | accepted, on no axioms |
+| the same with `LEDGER` left in, or without the crate of the four | refused, at `Final.statics` and at `Final.finds_alloc` |
+
+| Changed in `one_call/proofs`, for the compiler's step (`launch/ray_tracer/check.py`) | Refused at |
+|---|---|
+| the header has another count of things | `Lending.antt`, for the count |
+| the scene has the two lists exchanged | `Lending.antt`, for the lists |
+| the claim is about another pixel | `Launch.antt`, for `main`'s contract |
+| `main` says yes without asking | `Launch.antt`, for that statement of `main` |
+| a `Vec` is listed before the type of its things | `Loads.antt`, for the scene's static |
+| an axiom | `Launch.antt`, for the axiom |
 
 **What this doesn't show.**
-- Nothing about a run. `closing` isn't applied to these crates, loading is open, and `Final.found` is only one of its premises.
-- `Final.statics` is for one scene. The scene's statics are three for any scene, by the definition of `the_statics`, but the term says it for this one.
-- That the memory of a real launch holds these five. That stays assumed.
-- `list.rs`, which reads the verdicts' MIR, isn't proved. `trim.py` needn't be trusted, since `antt-core` checks what it writes.
+- That a run ever gives 1. None was computed, and the theorem says what follows if one does. That a thread's result is such a run is step 2.
+- That a real launch's memory holds these five statics. That stays assumed.
+- `list.rs`, which reads the verdicts' MIR for the first table, isn't proved. `trim.py` needn't be trusted, since `antt-core` checks what it writes, but what `Final.alone` says has to be read.
+- `antt-core` ran with its new kernel and AnTT's native numbers and strings, as in E68. AnTT's proved kernel wasn't tried.
 
-Rerun: `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, after `scripts/check.sh`. Half a minute. The part with `antt-core` was run by hand, with the commands of `launch/ray_tracer/unfinished/README.md`
+Rerun: `python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer` and `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, after `scripts/check.sh`. Half a minute each. The part with `antt-core` was run by hand, with the commands of
+`launch/ray_tracer/unfinished/README.md`: 17 minutes to prove the library, and then 1
 
 ## E70. `render_gpu`, proved from two axioms (M5)
 

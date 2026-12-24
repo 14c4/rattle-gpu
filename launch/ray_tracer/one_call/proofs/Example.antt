@@ -2,7 +2,7 @@
 
 mod Example {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.one_call.crate.proofs.Closing {𝓁} use the_program
+from Rattle.one_call.crate.proofs.Closing {𝓁} use Loads, the_program
 from Rattle.one_call.crate.proofs.Launch {𝓁} use AreSmall
 from Rattle.one_call.crate.proofs.Numbers {𝓁} use ColorBits, PointBits, SceneBits, ball, block
 from RattleContracts.Proofs.Program {𝓁} use both_true
@@ -10,7 +10,7 @@ from RattleDescriptions.Use {𝓁} use Host
 from RattleGenerated.Prelude use ThisTarget
 from RattleLanguage.Syntax use Static
 from RattleMachine.Statics use Placement
-from RattleStatements.Linking.Launching {𝓁} use LoadsWithInputs, load_before
+from RattleStatements.Linking.Launching {𝓁} use load_before
 from RattleStatements.Linking.Loading {𝓁} use HaveOwnIds
 from RattleStatements.Linking.Programs {𝓁} use KnownHost
 from RattleStatements.Linking.Staged {𝓁} use StagedCrate
@@ -22,7 +22,7 @@ from std.Path use refl, ◌≡◌
 abbrev at_point : (x y z : ℕ) → PointBits
 at_point x y z = record { x = x; y = y; z = z }
 
-abbrev gray : ColorBits
+abbrev pub gray : ColorBits
 gray = record { red = 128; green = 128; blue = 128 }
 
 abbrev pub a_scene : SceneBits
@@ -69,12 +69,13 @@ have_own_ids (s ∷ others) e =
 
 -- What is left to compute, for antt-core.
 pub loads_if : (host : Host) (known : KnownHost host) (below : List StagedCrate)
-    → let P = the_program host known below a_scene 3 gray in
+    (s : SceneBits) (at : ℕ) (color : ColorBits)
+    → let P = the_program host known below s at color in
       own_ids P.statics ≡ true
       → known.loading.fits P ≡ true
       → ((more : List Static) (placement : Placement P.declarations.target)
         → load_before P more placement ≡ true)
-      → LoadsWithInputs known.loading.launcher.loader P
-loads_if host known below ids fits loads =
-    let P = the_program host known below a_scene 3 gray in
+      → Loads host known below s at color
+loads_if host known below s at color ids fits loads =
+    let P = the_program host known below s at color in
     known.loading.loads P (have_own_ids P.statics ids) fits loads

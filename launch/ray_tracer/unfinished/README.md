@@ -1,13 +1,12 @@
-# The last step, as far as it got
+# The link
 
-`antt-core` accepts the program's crates without a heap, and that each finds what it imports. It hasn't checked a theorem about the program's runs. [launch/README.md](../../README.md#what-is-left) has the plan.
+`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). It is run by hand, since the library has to be proved from source for it.
 
 | File | What it is |
 |---|---|
 | `bazel/*/BUILD.bazel` | the rules for five crates, for a `gpu/` folder in a copy of upstream. All but the program are `sliced`, so a verdict takes only what is reached |
-| `trim.py`, `printed.py` | write `trimmed.core.antt`: the crates without what allocates, and two checks about them |
+| `trim.py`, `printed.py` | write `trimmed.core.antt`: the crates without what allocates, the checks about them, and the theorem |
 | `closure.py` | collects the checked files that this term reaches |
-| `final.py` | **not accepted, and out of date.** It writes the closing theorem for the verdict's own crates, with the names that they had before `trim.py`. The next step is to write it for the trimmed ones |
 
 They need `scripts/setup.sh`, cargo, 25 GB of disk and 15 GB of memory. **Run nothing else beside step 1:** next to `scripts/check.sh` it ran out of memory, and both lost a process.
 
@@ -49,13 +48,13 @@ cd "$W/source/antt" && cargo build --release --locked --package antt-core
 
 ## 3. The check (1 minute)
 
-It checks the logic, the 3,775 modules that the term reaches, and the term. For `Final.statics` and `Final.found` it has to say `axioms: none`, and it ends with `passed`.
+It checks the logic, the 3,776 modules that the term reaches, and the term. For the three that `--show` names it has to say `axioms: none`, and it ends with `passed`.
 
 ```bash
 cd "$W" && source ~/rattle-gpu-env/env.sh
 B=$W/source/rattle/bazel-bin
 options=(-j 4 --step-limit 400000000000 --memory-limit 10GiB --arena-nodes 2000000000 --allow-native-ext nat,char,string
-  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.found)
+  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example)
 python3 "$REPO/launch/ray_tracer/unfinished/trim.py" "$B/gpu/one_call/one_call.verdict.cache" > trimmed.core.antt
 python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need trimmed.core.antt
 source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/checked_linux_logic" need trimmed.core.antt | grep -E 'rests on|^passed'

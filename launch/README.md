@@ -46,7 +46,7 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 
 ## The ray tracer
 
-`ray_tracer/` does the same for `pixel_kernel`, up to the link. The context is a scene with any number of things and any noise.
+`ray_tracer/` does the same for `pixel_kernel`. The context is a scene with any number of things and any noise.
 
 | Part | What it has |
 |---|---|
@@ -59,24 +59,25 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 | `one_call/proofs/Numbers.antt`, `Lending.antt` | a scene as numbers, the three statics that hold it, and what a thread gets from them |
 | `one_call/proofs/Launch.antt` | the MIR of `main`, its proof, and `caller_is_proved`: the crate is proved, for any scene, index and color |
 | `one_call/proofs/Closing.antt` | `closing`: if the linker's checks and loading hold, a run that gives 1 shows a color that the contract allows, and no run does anything undefined |
+| `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
-| `unfinished/` | the scripts, Bazel rules and commands for the link. `antt-core` accepts the crates without a heap, and not yet a theorem about runs |
+| `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
 
 ```bash
 source ~/rattle-gpu-env/env.sh
 python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer
 ```
 
-It takes 15 seconds and ends with `ALL PASS`. So does `statics.py`, with the same first argument and a folder of its own, in half a minute.
+It takes 20 seconds and ends with `ALL PASS`. It also checks that six changed versions are refused. `statics.py`, with the same first argument and a folder of its own, takes half a minute.
 
 ## What is left
 
-M6 is in step 1. The program's crates have only statics that a GPU has (E69), and the closing theorem isn't applied to them yet. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+Step 1 is done (E69), and step 2 is next. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
-### Three findings
+### Four findings
 
 1. **Why the last link step failed.** `unfinished/closure.py` also collected the library's `typing` caches, which hold other versions of modules that the verdict has. Without them `antt-core` accepts all the modules that the term reaches (E69).
 2. **The heap's statics aren't on a GPU.** `Starts.in_sync` in `refinement/src/Thread.antt` asks that the GPU's memory agree with all of the MIR program's memory. The linked program has 16 statics besides the scene's: the kernel's 2 tables, 1 of `alloc`'s, and 13 that come with the default heap.
@@ -90,16 +91,13 @@ M6 is in step 1. The program's crates have only statics that a GPU has (E69), an
    and `antt-core` accepts what is left. Upstream isn't changed, and nor are the kernel's 88 functions.
 3. **Linux's loader adds three statics to each run,** for the program's arguments and environment (upstream's `logic/linux/inputs/src/Inputs.antt`). Without the heap no crate needs Linux, so the crates are linked on the host that `double` has, whose loader adds nothing.
 
+4. **The scene has to load.** A static's list of types may name only earlier ones. The scene's named later ones, so the program never started, and nothing noticed until loading was computed. A theorem that assumes loading, or a start, needs an example for which that is proved.
+
 ### The steps
 
 The risky parts come first. At each **stop**, report before going on.
 
-1. **Finish the link.**
-   - Done: the crates without a heap, with the kernel's two tables and the scene's three as their only statics (E69).
-   - Write `final.py` for the trimmed crates and the GPU's host, and have `antt-core` check it. Still to be accepted there: `Links`, the five checks about the new crate, for any scene.
-   - Loading is a premise of `closing`. Run the three computations that `loads_if` in `Example.antt` leaves for one scene. Then prove that a scene of any size loads, if it fits. A list of unknown length doesn't compute, so that needs a lemma.
-   - Changed versions that have to be refused: another count, the two lists exchanged, another pixel, a `main` that doesn't ask, an axiom. The ray tracer has no such tests yet.
-   - **Stop.** If heap statics remain, the launch has no true starting point.
+1. **Finish the link.** Done (E69): `Final.alone`, for every scene that fits, with the kernel's tables and the scene's three as the only statics.
 2. **From a thread to a run, on `double` first.** This is the biggest risk. The lemma: if a PTX thread that `RunsThread` covers ends, some run of the MIR program ends with the value that it stored.
    - By induction on upstream's `Reaches` (`compiler/backend/refinement/function/src/Simulation.antt`). Our own proofs use only `by_instruction`, `by_step`, `by_memory`, `assumes` and `faults`. The other cases have to be ruled out, or answered with "no other thread changed anything". `never_faults` rules out `faults`.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
@@ -112,7 +110,7 @@ The risky parts come first. At each **stop**, report before going on.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E69 is free for step 1, and E73 to E79 for the others.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E73 to E79 are free for the steps that are left.
 
 ### What stays assumed
 
@@ -128,12 +126,9 @@ Of the driver and the GPU, even when M6 is done:
 - `gpu/test.py` compares the scene's layout in `launcher/pixel_launch.c` with Rattle's own bytes. That backs the assumption about the scene in memory, as a test.
 - E81 compares the model of PTX with a GPU, on 314 random programs.
 
-### What was tried for the link
+### The link
 
 The commands are in [`ray_tracer/unfinished/`](ray_tracer/unfinished/README.md).
 
 - **The proofs in the installed toolchain can't be used for it.** Its library files hold statements without their proofs, which upstream's `antt-core` doesn't read. `antt check` reads such files only from its own build of AnTT.
-- **So the library was proved again from source,** in a copy of upstream. That took 12 minutes on 4 cores, and all of it passed.
-- **`antt-core` accepted all of these together:** the logic, the seven library crates, `optics`, `lemmas`, `plain_gpu`, and the verdict of `pixel_program`. That took 9.5 minutes.
-- **The program linked with those crates was tried once, and refused,** for the reason above.
-- `reads_array` of upstream's checker does what `Arrays.antt` does, but takes facts that only a generated proof has. A `Vec` can't go through its `ReadsAs`, which also asks that the value can be owned.
+- **So the library is proved again from source,** in a copy of upstream. That takes 17 minutes with one job, and then the link 1 minute.

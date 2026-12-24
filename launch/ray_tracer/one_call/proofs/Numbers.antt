@@ -55,23 +55,23 @@ pub record SceneBits : Type 0 where
   pub height : ℕ
   pub noise : List (List ℕ)
 
-abbrev all_of : {A : Type 0} → (A → Constant) → List A → Constants
+abbrev pub all_of : {A : Type 0} → (A → Constant) → List A → Constants
 all_of _ [] = no_constants
 all_of f (one ∷ rest) = next_constant (f one) (all_of f rest)
 
 -- `at` is where a static lists the type.
-abbrev point_constant : (at : ℕ) → PointBits → Constant
+abbrev pub point_constant : (at : ℕ) → PointBits → Constant
 point_constant at p =
     aggregate_constant (Ty.generic at) 0
       (all_of (scalar_constant (Ty.int i16)) [ p.x, p.y, p.z ])
 
-abbrev color_constant : (at : ℕ) → ColorBits → Constant
+abbrev pub color_constant : (at : ℕ) → ColorBits → Constant
 color_constant at c =
     aggregate_constant (Ty.generic at) 0
       (all_of (scalar_constant (Ty.int u8)) [ c.red, c.green, c.blue ])
 
 -- In the static of things: 0 Thing, 1 Shape, 2 Point, 3 Color, 4 the array.
-abbrev shape_constant : ShapeBits → Constant
+abbrev pub shape_constant : ShapeBits → Constant
 shape_constant (ball center radius) =
     aggregate_constant (Ty.generic 1) 0 (
       next_constant (point_constant 2 center)
@@ -80,7 +80,7 @@ shape_constant (block low high) =
     aggregate_constant (Ty.generic 1) 1
       (next_constant (point_constant 2 low) (next_constant (point_constant 2 high) no_constants))
 
-abbrev thing_constant : ThingBits → Constant
+abbrev pub thing_constant : ThingBits → Constant
 thing_constant it =
     aggregate_constant (Ty.generic 0) 0 (
       next_constant (shape_constant it.shape) (
@@ -92,24 +92,24 @@ abbrev pub things_constant : List ThingBits → Constant
 things_constant all = aggregate_constant (Ty.generic 4) 0 (all_of thing_constant all)
 
 -- In the static of noise: 0 u16, 1 the sixteen dice of a throw, 2 all of them.
-abbrev dice_constant : List ℕ → Constant
+abbrev pub dice_constant : List ℕ → Constant
 dice_constant all = aggregate_constant (Ty.generic 1) 0 (all_of (scalar_constant (Ty.int u16)) all)
 
 abbrev pub noise_constant : List (List ℕ) → Constant
 noise_constant all = aggregate_constant (Ty.generic 2) 0 (all_of dice_constant all)
 
--- In the static of the scene: 0 to 5 as in `scene_constant`, then 6 Sun, 7 Color, 8 Camera, 9 Point.
+-- `scene_terms` has the numbers.
 abbrev pub parts_of : SceneBits → Parts
 parts_of s = record {
   sun =
-      aggregate_constant (Ty.generic 6) 0 (
-        next_constant (point_constant 9 s.sun_center) (
+      aggregate_constant (Ty.generic 10) 0 (
+        next_constant (point_constant 13 s.sun_center) (
           next_constant (scalar_constant (Ty.int i16) s.sun_radius)
-            (next_constant (color_constant 7 s.sun_color) no_constants)));
-  sky = color_constant 7 s.sky;
+            (next_constant (color_constant 11 s.sun_color) no_constants)));
+  sky = color_constant 11 s.sky;
   camera =
-      aggregate_constant (Ty.generic 8) 0
-        (all_of (point_constant 9) [ s.eye, s.corner, s.right, s.down ]);
+      aggregate_constant (Ty.generic 12) 0
+        (all_of (point_constant 13) [ s.eye, s.corner, s.right, s.down ]);
   width = scalar_constant (Ty.int u16) s.width;
   height = scalar_constant (Ty.int u16) s.height;
 }
@@ -207,24 +207,24 @@ noise_static all = record {
   writable = false;
 }
 
--- In the static of the scene: 0 Scene, 1 and 2 a `Vec` of things and its header, 3 Global, 4 and 5 the same for the noise, 6 Sun, 7 Color, 8 Camera, 9 Point, 10 Thing,
--- 11 u16, 12 sixteen of them, and 13 the allocator's impl.
+-- In the static of the scene. A term may name only those before it, or it has no value: 0 Scene, 1 Thing, 2 Global, 3 the allocator's impl, 4 u16,
+-- 5 sixteen of them, 6 and 7 a `Vec` of things and its header, 8 and 9 the same for the noise, 10 Sun, 11 Color, 12 Camera, 13 Point.
 abbrev scene_terms : List Term
 scene_terms = [
   named_term 910893307245268141 [],
-  named_term alloc_types.vec-Vec-head.id [ 10, 3, 13 ],
-  named_term alloc_types.vec-Header-head.id [ 10 ],
+  named_term 7144981579464547345 [],
   named_term 17794180179280298603 [],
-  named_term alloc_types.vec-Vec-head.id [ 12, 3, 13 ],
-  named_term alloc_types.vec-Header-head.id [ 12 ],
+  impl_term 1494803350192591208 [],
+  type_term (Ty.int u16),
+  type_term (Ty.array (Ty.generic 4) 16),
+  named_term alloc_types.vec-Vec-head.id [ 1, 2, 3 ],
+  named_term alloc_types.vec-Header-head.id [ 1 ],
+  named_term alloc_types.vec-Vec-head.id [ 5, 2, 3 ],
+  named_term alloc_types.vec-Header-head.id [ 5 ],
   named_term 6654135008823099067 [],
   named_term 14024677664106194320 [],
   named_term 12556134195359427864 [],
   named_term 16407168405699525347 [],
-  named_term 7144981579464547345 [],
-  type_term (Ty.int u16),
-  type_term (Ty.array (Ty.generic 11) 16),
-  impl_term 1494803350192591208 [],
 ]
 
 abbrev pub scene_static : SceneBits → Static

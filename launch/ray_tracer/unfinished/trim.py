@@ -108,4 +108,62 @@ out += f'''
 
 "Final.found" = {found}
 '''
+
+# ---- The closing theorem, for any scene, index and color. Each check has a side of Closing.antt, which antt-core compares with the other.
+C, L, V = f'{P}Closing.', f'{P}Launch.', f'{P}Numbers.'
+below = f'"RattleGenerated.Logic.nil" {{4}} ({CRATE})'
+for n, _ in reversed(crates[1:]): below = f'"RattleGenerated.Logic.cons" {{4}} ({CRATE}) "Final.{n}" ({below})'
+given = f'({T}) {gpu} {known} "Final.below"'
+scene = f'(s : {V}SceneBits" {{1}} ({T})) → (at : "Prim.Native.Nat.ℕ") → (color : {V}ColorBits" {{1}} ({T}))'
+small = f'(small : {L}AreSmall" {{1}} ({T}) s at color)'
+links = {"code_is": ("CodeIs", "code_side"), "main_is": ("MainIs", "main_side"), "imports": ("ImportsAre", "imports_side"),
+         "apart": ("AllApart", None), "rules": ("RulesAre", "rules_side")}
+out += f'''
+"Final.below" : "std.List.Defs.List" {{4}} ({CRATE})
+
+"Final.below" = {below}
+
+"Final.below_found" : "RattleStatements.Linking.Staged.AllImportsFound" {{1}} {gpu} {NONE} {known} "Final.below"
+
+"Final.below_found" = "Final.found".1
+'''
+for name in ("imports", "main_is", "apart", "rules", "code_is"):
+    claim, side = links[name]
+    term = f'{C}{side}" {{0}} {given} s at color small' if side else '"std.Bool.true"'
+    out += f'''
+"Final.{name}" : {scene} → {small} → {C}{claim}" {{0}} {given} s at color small
+
+"Final.{name}" = λ s at color small. ⟨i⟩ {term}
+'''
+fields_of = "; ".join(f'{name} = "Final.{name}" s at color small' for name in links)
+out += f'''
+"Final.right" : {scene} → {C}IsRight" {{0}} {given} s at color
+
+"Final.right" = {C}closing" {{0}} {given} "Final.below_found" (λ s at color small. record {{{fields_of}}})
+'''
+
+# ---- Loading, for the scene of Example.antt: the three computations that `loads_if` leaves.
+X = f'{P}Example.'
+example = f'({X}a_scene" {{0}} ({T})) (\\nat 3) ({X}gray" {{0}} ({T}))'
+out += f'''
+"Final.example_loads" : {C}Loads" {{0}} {given} {example}
+
+"Final.example_loads" = {X}loads_if" {{0}} {given} {example} (⟨i⟩ "std.Bool.true") (⟨i⟩ "std.Bool.true") (λ more placement. ⟨i⟩ "std.Bool.true")
+'''
+# ---- Loading, for any scene that fits: what Loads.antt leaves to compute. Then all of it, and for the scene of Example.antt with nothing assumed.
+D = f'{P}Loads.'
+true = '⟨i⟩ "std.Bool.true"'
+out += f'''
+"Final.linked" : {scene} → {D}Linked" {{1}} ({T}) "Final.below" s at color
+
+"Final.linked" = λ s at color. record {{fields = ⟨i⟩ {D}right_fields" {{0}} ({T}); thing = {true}; scene = {true}; ids = {true}; few = {true}; small = {true}; values = λ more placement. {true}}}
+
+"Final.alone" : {D}IsRightAlone" {{1}} ({T}) "Final.below"
+
+"Final.alone" = {D}alone" {{0}} ({T}) "Final.below" "Final.right" "Final.linked"
+
+"Final.example" : {{0 : {C}Starts" {{0}} {given} {example} (record {{}}); 1 : {C}Shows" {{0}} {given} {example} (record {{}})}}
+
+"Final.example" = "Final.alone" {example} ({X}is_small" {{0}} ({T})) ({D}example_fits" {{0}} ({T}))
+'''
 sys.stdout.write(out)
