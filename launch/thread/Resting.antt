@@ -1,0 +1,231 @@
+-- After its end a thread changes nothing: the last window left is always the entry's, and the entry has nothing after its `ret`. This is for any kernel.
+--
+-- `RunsTo` lets a run go on after the last `ret`, since the model of PTX has a step there. So this has to be shown.
+
+mod Resting where
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Ending use is_idle
+from LaunchThread.Following use OneGoes, RunsIn, goes, is_there
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Options use bind
+from RattlePtx.Entry use entry_at
+from RattlePtx.Machine use File, Globals, Registers, Unknown, Window, called, execute, fetched, find_function, get, into, jumped, put, returned_to, target_in
+from RattlePtx.Statement use Part
+from RattlePtx.Syntax use
+    Function, Instruction, Width, b16, b32, b64, f64, pred, add_u128, address_of_frame, address_of_global, begin_call, binary, binary_constant,
+    binary_f64, bra, bra_if, bra_unless, call, check_local, convert, declare_answer, declare_argument, end_call,
+    fma_f64, global_to_generic, integer_to_f64, label, ld, ld_param, local_to_generic, mad_lo_u32, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, read_block, read_block_size, read_thread, register_for, register_of, result_of, ret,
+    saturate_f64, saturated_to, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, sqrt_f64, st, st_param, sub_from_u32, trap
+from RattlePtx.Thread use with_entry
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which function the last window runs
+
+abbrev pub bottom : (own : ℕ) → List Window → ℕ
+bottom own [] = own
+bottom _ (caller ∷ rest) = bottom caller.own rest
+
+abbrev pub bottom_of : Cpu Registers → ℕ
+bottom_of cpu = bottom cpu.registers.now.own cpu.registers.callers
+
+put_keeps : (w : Width) (to value : ℕ) (window : Window) → (put w to value window).own ≡ window.own
+put_keeps pred _ _ _ = refl
+put_keeps b16 _ _ _ = refl
+put_keeps b32 _ _ _ = refl
+put_keeps b64 _ _ _ = refl
+put_keeps f64 _ _ _ = refl
+
+into_keeps : (w : Width) (to value : ℕ) (cpu : Cpu Registers) → bottom_of (into w to value cpu) ≡ bottom_of cpu
+into_keeps w to value cpu = ap (λ own. bottom own cpu.registers.callers) (put_keeps w to value cpu.registers.now)
+
+jump_keeps : (to : Option ℕ) (cpu : Cpu Registers) → bottom_of (jumped to cpu) ≡ bottom_of cpu
+jump_keeps (some _) _ = refl
+jump_keeps none _ = refl
+
+abbrev one_on : Cpu Registers → Cpu Registers
+one_on cpu = record cpu { registers.now.pc = suc cpu.registers.now.pc }
+
+pub keeps_bottom : (globals : Globals) (file : File) (unknown : Unknown) (instruction : Instruction) (cpu : Cpu Registers)
+    → bottom_of (execute globals file unknown instruction cpu) ≡ bottom_of cpu
+keeps_bottom _ _ _ (ld_param item _ _ _) cpu = into_keeps (register_for item) _ _ (one_on cpu)
+keeps_bottom _ _ _ (ld item _ _ _) cpu = into_keeps (register_for item) _ _ (one_on cpu)
+keeps_bottom _ _ _ (address_of_frame _) _ = refl
+keeps_bottom _ _ _ (local_to_generic _ _) _ = refl
+keeps_bottom _ _ _ (mov w _ _) cpu = into_keeps w _ _ (one_on cpu)
+keeps_bottom _ _ _ (mov_constant w _ _) cpu = into_keeps w _ _ (one_on cpu)
+keeps_bottom _ _ _ (binary o _ _ _) cpu = into_keeps (result_of o) _ _ (one_on cpu)
+keeps_bottom _ _ _ (binary_constant o _ _ _) cpu = into_keeps (result_of o) _ _ (one_on cpu)
+keeps_bottom _ _ _ (convert type _ _ _) cpu = into_keeps (register_of type) _ _ (one_on cpu)
+keeps_bottom _ _ _ (binary_f64 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (sqrt_f64 _ _) _ = refl
+keeps_bottom _ _ _ (fma_f64 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (mov_b64_f64 _ _) _ = refl
+keeps_bottom _ _ _ (mov_f64_b64 _ _) _ = refl
+keeps_bottom _ _ _ (integer_to_f64 _ _ _) _ = refl
+keeps_bottom _ _ _ (saturate_f64 type _ _) cpu = into_keeps (saturated_to type) _ _ (one_on cpu)
+keeps_bottom _ _ _ (address_of_global _ _) _ = refl
+keeps_bottom _ _ _ (global_to_generic _ _) _ = refl
+keeps_bottom _ _ _ (mad_lo_u64 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (mad_lo_u64_of _ _ _ _) _ = refl
+keeps_bottom _ _ _ (mad_lo_u32 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (read_thread _) _ = refl
+keeps_bottom _ _ _ (read_block _) _ = refl
+keeps_bottom _ _ _ (read_block_size _) _ = refl
+keeps_bottom _ _ _ (sub_from_u32 _ _ _) _ = refl
+keeps_bottom _ _ _ (add_u128 _ _ _ _ _ _) _ = refl
+keeps_bottom _ _ _ (setp_eq_b32 _ _ _) _ = refl
+keeps_bottom _ _ _ (selp_1_0 _ _) _ = refl
+keeps_bottom _ _ _ (selp_0 w _ _ _) cpu = into_keeps w _ _ (one_on cpu)
+keeps_bottom _ _ _ (selp_1 _ _ _) _ = refl
+keeps_bottom _ _ _ (selp_b64 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (st_param _ _ _ _) _ = refl
+keeps_bottom _ _ _ begin_call _ = refl
+keeps_bottom _ _ _ end_call _ = refl
+keeps_bottom _ _ _ (declare_argument _ _) _ = refl
+keeps_bottom _ _ _ (declare_answer _) _ = refl
+keeps_bottom _ _ _ trap _ = refl
+keeps_bottom _ _ _ (check_local _ _) _ = refl
+keeps_bottom _ _ _ (label _) _ = refl
+keeps_bottom _ _ _ (st _ _ _ _) _ = refl
+keeps_bottom _ file _ (bra n) cpu = jump_keeps (target_in file cpu.registers.now.own n) (one_on cpu)
+keeps_bottom _ file _ (bra_if test n) cpu = by_test (eqb (get pred test cpu.registers.now) 1)
+  where
+    by_test : (b : Bool) → bottom_of (cond b (jumped (target_in file cpu.registers.now.own n) (one_on cpu)) (one_on cpu)) ≡ bottom_of cpu
+    by_test true = jump_keeps (target_in file cpu.registers.now.own n) (one_on cpu)
+    by_test false = refl
+keeps_bottom _ file _ (bra_unless test n) cpu = by_test (eqb (get pred test cpu.registers.now) 1)
+  where
+    by_test : (b : Bool) → bottom_of (cond b (one_on cpu) (jumped (target_in file cpu.registers.now.own n) (one_on cpu))) ≡ bottom_of cpu
+    by_test true = refl
+    by_test false = jump_keeps (target_in file cpu.registers.now.own n) (one_on cpu)
+keeps_bottom globals file unknown (call name count answers) cpu = by_name (find_function name file) refl
+  where
+    by_name : (found : Option ℕ) → find_function name file ≡ found → bottom_of (execute globals file unknown (call name count answers) cpu) ≡ bottom_of cpu
+    by_name (some own) same = ap (λ it. bottom_of (record cpu { registers = called it unknown (record cpu.registers { now.pc = suc cpu.registers.now.pc }) })) same
+    by_name none same = ap (λ it. bottom_of (record cpu { registers = called it unknown (record cpu.registers { now.pc = suc cpu.registers.now.pc }) })) same
+keeps_bottom globals file unknown ret cpu = by_callers cpu.registers.callers refl
+  where
+    after : List Window → Cpu Registers
+    after callers = record cpu {
+      registers = returned_to callers cpu.registers.now.passing.result (record cpu.registers { now.pc = suc cpu.registers.now.pc });
+    }
+
+    by_callers : (callers : List Window) → cpu.registers.callers ≡ callers → bottom_of (execute globals file unknown ret cpu) ≡ bottom_of cpu
+    by_callers [] same = ap (λ callers. bottom_of (after callers)) same
+    by_callers (caller ∷ rest) same =
+        ap (λ callers. bottom_of (after callers)) same ∙ sym (ap (bottom cpu.registers.now.own) same)
+
+pub same_bottom : (globals : Globals) (file : File) {Live : Cpu Registers → Type 0} {count : ℕ} {first last : Cpu Registers}
+    → RunsIn globals file Live count first last → bottom_of last ≡ bottom_of first
+same_bottom _ _ is_there = refl
+same_bottom globals file {first} (goes _ (instruction, _, unknown, went, _) rest) =
+    same_bottom globals file rest ∙ sym (ap bottom_of went) ∙ keeps_bottom globals file unknown instruction first
+
+-- ## Nothing after the end
+
+abbrev pub is_ret : Instruction → Bool
+is_ret ret = true
+is_ret _ = false
+
+abbrev pub all_idle : List Instruction → Bool
+all_idle [] = true
+all_idle (instruction ∷ rest) = is_idle (some instruction) && all_idle rest
+
+-- After the first `ret` come no others than `ret` and `trap`.
+abbrev pub ends_at_ret : List Instruction → Bool
+ends_at_ret [] = true
+ends_at_ret (instruction ∷ rest) = cond (is_ret instruction) (all_idle rest) (ends_at_ret rest)
+
+idle_later : (body : List Instruction) → all_idle body ≡ true → (at : ℕ) → is_idle (get_elem? body at) ≡ true
+idle_later [] _ _ = refl
+idle_later (instruction ∷ _) all zero = left_of {a = is_idle (some instruction)} all
+idle_later (instruction ∷ rest) all (suc at) = idle_later rest (right_of (is_idle (some instruction)) all) at
+
+idle_from : (body : List Instruction) → ends_at_ret body ≡ true
+    → (pc : ℕ) → get_elem? body pc ≡ some ret → (at : ℕ) → pc ≤ at → is_idle (get_elem? body at) ≡ true
+idle_from [] _ _ _ _ _ = refl
+idle_from (first ∷ rest) ends zero found at _ = by_place at
+  where
+    it_is : first ≡ ret
+    it_is = some-injective first ret found
+
+    after_it : all_idle rest ≡ true
+    after_it = subst (λ (b : Bool). cond b (all_idle rest) (ends_at_ret rest) ≡ true) (ap is_ret it_is) ends
+
+    by_place : (at : ℕ) → is_idle (get_elem? (first ∷ rest) at) ≡ true
+    by_place zero = subst (λ it. is_idle (some it) ≡ true) (sym it_is) refl
+    by_place (suc more) = idle_later rest after_it more
+idle_from (_ ∷ _) _ (suc _) _ zero never = absurd omega
+idle_from (first ∷ rest) ends (suc pc) found (suc at) later =
+    by_first (is_ret first) ends (idle_later rest) λ still. idle_from rest still pc found at omega
+  where
+    by_first : (b : Bool) → cond b (all_idle rest) (ends_at_ret rest) ≡ true
+        → (all_idle rest ≡ true → (at : ℕ) → is_idle (get_elem? rest at) ≡ true)
+        → (ends_at_ret rest ≡ true → is_idle (get_elem? rest at) ≡ true)
+        → is_idle (get_elem? rest at) ≡ true
+    by_first true all idle _ = idle all at
+    by_first false ends _ more = more ends
+
+mod _ (globals : Globals) (parts : List Part) (entry : Function) (ends : ends_at_ret entry.body ≡ true) where
+  -- The entry has ended at this place or before, and nobody waits.
+  record IsOver (cpu : Cpu Registers) : Type 0 where
+    nobody : cpu.registers.callers ≡ []
+    in_entry : cpu.registers.now.own ≡ length parts
+    is_done : (at : ℕ) → cpu.registers.now.pc ≤ at → is_idle (get_elem? entry.body at) ≡ true
+
+  fetches : (cpu : Cpu Registers) → cpu.registers.now.own ≡ length parts
+      → fetched (with_entry parts entry) cpu.registers.now ≡ get_elem? entry.body cpu.registers.now.pc
+  fetches cpu in_entry =
+      ap (λ found. bind found λ f. get_elem? f.body cpu.registers.now.pc)
+        (ap (get_elem? (with_entry parts entry)) in_entry ∙ entry_at parts entry)
+
+  idles : {before after : Cpu Registers} → IsOver before → OneGoes globals (with_entry parts entry) before after
+      → (after.bytes ≡ before.bytes) × IsOver after
+  idles {before} {after} over (instruction, is_next, unknown, went, _) =
+      by_instruction instruction
+        (subst (λ it. is_idle it ≡ true) (sym (fetches before over.in_entry) ∙ is_next) (over.is_done before.registers.now.pc omega)) went
+    where
+      after_it : Cpu Registers
+      after_it = one_on before
+
+      enough : after_it ≡ after → (after.bytes ≡ before.bytes) × IsOver after
+      enough same =
+          subst (λ (it : Cpu Registers). (it.bytes ≡ before.bytes) × IsOver it) same
+            (refl, record { nobody = over.nobody; in_entry = over.in_entry; is_done = λ at later. over.is_done at omega })
+
+      by_instruction : (instruction : Instruction) → is_idle (some instruction) ≡ true
+          → execute globals (with_entry parts entry) unknown instruction before ≡ after
+          → (after.bytes ≡ before.bytes) × IsOver after
+      by_instruction ret _ went =
+          enough
+            (sym (ap (λ it. record after_it { registers = returned_to it before.registers.now.passing.result after_it.registers }) over.nobody)
+              ∙ went)
+      by_instruction trap _ went = enough went
+      by_instruction _ never _ = absurd (false≢true never)
+
+  rests_over : {Live : Cpu Registers → Type 0} {count : ℕ} {first last : Cpu Registers}
+      → IsOver first → RunsIn globals (with_entry parts entry) Live count first last → last.bytes ≡ first.bytes
+  rests_over _ is_there = refl
+  rests_over over (goes _ one rest) = let (same, still) = idles over one in rests_over still rest ∙ same
+
+  -- **Once a thread has ended, memory stays as it is.** `first` is any moment before, such as its start, when only the entry was there.
+  pub rests : {Live : Cpu Registers → Type 0} {count : ℕ} {there last : Cpu Registers}
+      → bottom_of there ≡ length parts
+      → there.registers.callers ≡ []
+      → fetched (with_entry parts entry) there.registers.now ≡ some ret
+      → RunsIn globals (with_entry parts entry) Live count there last
+      → last.bytes ≡ there.bytes
+  rests {there} at_bottom nobody at_ret runs =
+      let in_entry : there.registers.now.own ≡ length parts = sym (ap (bottom there.registers.now.own) nobody) ∙ at_bottom in
+      rests_over (record {
+        nobody = nobody;
+        in_entry = in_entry;
+        is_done = idle_from entry.body ends there.registers.now.pc (sym (fetches there in_entry) ∙ at_ret);
+      }) runs

@@ -1,9 +1,10 @@
--- What a thread of any kernel leaves in its element of the array: the claims, with no proof yet.
+-- What a thread of any kernel leaves in its element of the array: the claims. `Answered` proves them.
 --
 -- **Trusted, down to `IsRight`,** with `IsLaunched` of `Starting` and what these name of refinement/: the model of PTX (`execute`, `GoesOn`) and `index_of`. The thread
 -- runs by itself here, as in `Statement`, which says the same of `double`. Below that is what a proof for one kernel has to bring, and none of it has to be trusted.
 
 mod Stored where
+from LaunchThread.Resting use ends_at_ret
 from LaunchThread.Starting use HasCalled, IsKernel, IsLaunched, Kernel, OneCall
 from LaunchThread.Statement use Launch
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
@@ -35,6 +36,7 @@ from RattlePtx.Thread use IsSite, RunsThread, Starts, index_of, with_entry
 from RattleTrees.Node use ◌⊕◌
 use RattleTrees.Node
 from RattleTrees.Tree use Tree
+from std.Bool use true
 from std.List use List, [], ◌∷◌
 from std.Option use Option, some
 from std.Path use ◌≡◌
@@ -153,9 +155,9 @@ pub record Asks (k : Kernel) (q : Question) (placement : Placement q.declaration
 
 mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
     (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) where
-  -- **What is to be proved, for any kernel**
+  -- **What `Answered` proves, for any kernel.** Its entry has nothing after its `ret`, since the model of PTX has a step there too.
   abbrev pub StoresRight : Type (ℓ ⊔ 1)
-  StoresRight = HasProof k → IsKernel k
+  StoresRight = HasProof k → IsKernel k → ends_at_ret k.entry.body ≡ true
       → ((bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
           → ((answer : q.Answer) → IsLaunched k (asks q (index_of globals) answer) placement globals it first start)
           → Asks k q placement globals first bytes at)
