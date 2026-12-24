@@ -134,6 +134,6 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (memory : Memory)
       on_stack = on_stack;
       in_memory = λ quiet address its.
           in_memory address (subst (λ it. any (has_byte address) it ≡ true) quiet.1 its);
-      by_writing = λ {o} _ answer _ quiet. never_writes o answer quiet;
+      by_writing = λ {o} _ answer _ _ quiet new same address _. never_writes o answer quiet new same address;
       has_no_image = has_no_image;
     }

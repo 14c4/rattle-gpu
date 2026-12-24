@@ -1,0 +1,151 @@
+-- `Calling` tried on a small kernel: `outer` of refinement/src/Example.antt. It keeps its index in a block on its stack, stores to that, and calls `line`,
+-- which has a block of its own. So for a while there are two, one of the caller's and one of the callee's.
+--
+-- Here is a thread at its start that meets all that `Calling` assumes, and its MIR as far as the store in `line`, with the blocks where the PTX has them. What the
+-- first claim says of that moment is then shown by itself, with no use of the claim.
+
+mod CallingExample where
+from LaunchThread.Calling use
+    AsksForNothing, IsKept, IsQuietProgram, IsReady, KeepsMemory, MayTouch, StaysInside, StaysPlain, holds_at_start, is_quiet, shared_block
+from LaunchThread.Following use HasBytes, Keeps, Stays
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
+from RattleDenotation.Operations use Call, Op, call, on_memory
+from RattleFunction.Agreement use IsWellFormed, block_is, has_byte, is_real, is_visible, shadow
+from RattleFunction.Operations use IsLocal, at_builtin, perform_local, resumed
+from RattleFunction.Processor use Setting, program_in
+from RattleInstances.Program use enter
+use RattleInstances.Thread as Instances
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use in_range, number_bytes, overwrite, range
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, allocate_stack
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use Function, u32, u64
+use RattleLanguage.Syntax as Mir
+from RattleLanguage.Target use little_endian
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use BlockId, int, no_provenance, ptr, byte, uninit
+from RattleMachine.Thread use Caller, Computation, Thread
+from RattleMemory.Memory use Block, Memory, MemoryChoice, has_address, holds_static, new_block, pointer_into, stack, static
+from RattleMemory.Result use done
+use RattlePtx.Example as Example
+from RattlePtx.Machine use File, Globals
+from RattlePtx.Statement use Part, file_of
+from RattleTrees.Proofs.Tree use node-bind, node-root, pure-bind, root-node
+from RattleTrees.Tree use pure
+from native.Bool use eqb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ## The start
+
+-- The scene is a static too, with the number 101.
+abbrev setting : Setting
+setting = record Example.setting { image.static_address = λ id. cond (eqb id 9) 16384 8192 }
+
+abbrev constant : (id start size : ℕ) → Block
+constant id start size =
+    record (new_block (static id) (range start size) λ address. byte (Example.byte_at address) no_provenance) { writable = false }
+
+-- The slope and the start at 8192, and the table at 16384
+abbrev first : Memory
+first = [ constant 101 8192 8, constant 9 16384 16 ]
+
+abbrev start : Thread
+start = resumed (enter (program_in setting) (call Example.site.callee Example.site.arguments Example.site.result_type)) [ pure ]
+
+-- ## Its MIR, as far as the store in `line`
+
+-- MIR gets from here to where memory is `last`.
+data GetsTo (last : Memory) : Thread → Memory → Type 0 where
+  is_there : {thread : Thread} → GetsTo last thread last
+  moves : {before after : Thread} {memory : Memory}
+      → Instances.ThreadStep (program_in setting) before after → GetsTo last after memory → GetsTo last before memory
+  performs : {o : MemoryOp} {next : MemoryAnswer o → Computation} {callers : List Caller} {memory after : Memory} {answer : MemoryAnswer o}
+      (choice : MemoryChoice o)
+      → IsLocal setting memory o choice
+      → perform_local memory o choice 0 ≡ done (answer, after)
+      → GetsTo last (resumed (next answer) callers) after
+      → GetsTo last (at_builtin (on_memory o) next callers) memory
+
+-- `outer` keeps 21, and `line` keeps 42.
+abbrev kept_there : (address size number : ℕ) → Block
+kept_there address size number =
+    new_block stack (range address size) (overwrite (range address size) (number_bytes little_endian size number no_provenance) λ _. uninit)
+
+abbrev empty_at : (address size : ℕ) → Block
+empty_at address size = new_block stack (range address size) λ _. uninit
+
+-- Two blocks more, both alive
+abbrev both : Memory
+both = first ++ [ kept_there 67588 4 21, kept_there 67608 8 42 ]
+
+-- The block that a pointer is to is one that the thread can see.
+is_seen : (memory : Memory) (own : BlockId) → block_is (is_visible setting) memory own ≡ true
+    → (id : BlockId) → some own ≡ some id → block_is (is_visible setting) memory id ≡ true
+is_seen memory own is id same = subst (λ it. block_is (is_visible setting) memory it ≡ true) (some-injective own id same) is
+
+-- Each line is one step of MIR: a call reserves its frame and room for its constants, and then there are the allocations, the stores, and `line`'s load of
+-- the slope.
+gets_there : GetsTo both start first
+gets_there =
+    simp (node-bind, pure-bind, root-node, node-root) (
+    moves (Instances.reserves _ _ _) (simp (node-bind, pure-bind, root-node, node-root) (
+    performs 67588 refl refl (simp (node-bind, pure-bind, root-node, node-root) (
+    performs tt (is_seen (first ++ [ empty_at 67588 4 ]) 2 refl) refl (simp (node-bind, pure-bind, root-node, node-root) (
+    moves (Instances.calls _ _ _) (simp (node-bind, pure-bind, root-node, node-root) (
+    moves (Instances.reserves _ _ _) (simp (node-bind, pure-bind, root-node, node-root) (
+    moves (Instances.reserves _ _ _) (simp (node-bind, pure-bind, root-node, node-root) (
+    performs tt (is_seen (first ++ [ kept_there 67588 4 21 ]) 0 refl) refl (simp (node-bind, pure-bind, root-node, node-root) (
+    performs 67608 refl refl (simp (node-bind, pure-bind, root-node, node-root) (
+    performs tt (is_seen (first ++ [ kept_there 67588 4 21, empty_at 67608 8 ]) 3 refl) refl (simp (node-bind, pure-bind, root-node, node-root) is_there))))))))))))))))))
+
+-- MIR may also put the first one in the stack's shadow, where a thread has no memory.
+abbrev in_shadow : ℕ
+in_shadow = 2 ^ 63 + 2 ^ 15 * 67584
+
+gets_to_the_shadow : GetsTo (first ++ [ kept_there in_shadow 4 21 ]) start first
+gets_to_the_shadow =
+    simp (node-bind, pure-bind, root-node, node-root) (
+    moves (Instances.reserves _ _ _) (simp (node-bind, pure-bind, root-node, node-root) (
+    performs in_shadow refl refl (simp (node-bind, pure-bind, root-node, node-root) (
+    performs tt (is_seen (first ++ [ empty_at in_shadow 4 ]) 2 refl) refl (simp (node-bind, pure-bind, root-node, node-root) is_there))))))
+
+-- ## It meets what is assumed
+
+-- `line`
+abbrev the_other : Part
+the_other = get_or Example.parts 1 (record { id = 8; generic_args = []; mir = Example.outer_mir; code = Example.outer_code })
+
+is_a_quiet_program : IsQuietProgram setting
+is_a_quiet_program = record {
+  are_all_quiet = λ id f same. by_id (eqb id 8) f same;
+  has_no_foreign_code = λ _ _ _. refl;
+}
+  where
+    by_id : (is_outer : Bool) (f : Function) → some (cond is_outer Example.outer_mir the_other.mir) ≡ some f
+        → is_quiet f.body ≡ true
+    by_id true f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+
+starts_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting first bytes
+starts_well _ all = record {
+  has_bytes = all;
+  has_image = λ _ n never. absurd (none-ne-some n never);
+  is_mapped = λ address there. grind only there;
+  image_is_apart = λ address never. absurd (grind only never);
+  cache_is_apart = λ address never. absurd (grind only never);
+  has_statics = elim [
+    | zero ↦ λ block item same is_static. ?a
+    | suc zero ↦ λ block item same is_static. ?b
+    | suc (suc _) ↦ λ block _ never _. absurd (none-ne-some block never)
+  ];
+  are_disjoint = ?d;
+  owns_stack = elim [
+    | zero ↦ λ block address same there on_stack. ?o
+    | suc zero ↦ λ block address same there on_stack. ?p
+    | suc (suc _) ↦ λ block _ never _ _. absurd (none-ne-some block never)
+  ];
+}

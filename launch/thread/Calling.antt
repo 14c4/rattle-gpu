@@ -1,0 +1,165 @@
+-- `Keeps` and `Stays` of `Following`, for a thread that calls functions, stores, and has blocks on its stack: the claims, with no long proof yet.
+--
+-- None of this is trusted. `Keeps` and `Stays` are what `Following` asks for, and if a claim here were wrong, it would have no proof.
+--
+-- MIR's memory may change here, as it couldn't in `Quiet`. What stays the same is said of memory alone. No code is followed, so it makes no difference
+-- which functions a thread calls, or how often a loop goes round. Of the program only one thing is asked, which its text shows (`is_quiet`).
+
+mod Calling where
+from LaunchThread.Following use HasBytes, Keeps, Stays
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Operations use Invocation, atomic, fence, on_memory, on_world, plain
+from RattleFunction.Agreement use IsWellFormed, has_byte, is_own
+from RattleFunction.Operations use at_builtin, resumed
+from RattleFunction.Processor use Setting, program_in
+use RattleInstances.Thread as Instances
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, find_exposed
+from RattleLanguage.Options use any, bind, only_if
+from RattleLanguage.Syntax use
+    Arms, Body, Function, FunctionId, Intrinsic, Rvalue, Statement, StaticId, arm, assign, block, intrinsic, loop, otherwise, skip, switch,
+    with_storage, with_witness, ◌⨾◌
+use RattleLanguage.Syntax as Mir
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use BlockId, Value
+from RattleMachine.Thread use Caller, Computation, Thread, new_thread
+from RattleMemory.Memory use Block, Memory, is_stack
+from RattlePtx.Machine use File, Globals
+from RattleTrees.Node use fault
+from RattleTrees.Tree use node
+from native.List use get_elem?
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ## What a thread may ask for
+
+-- Neither an atomic access, nor a fence, nor a pointer to an exposed block. These are the requests whose answer depends on other threads.
+abbrev pub IsPlainAt : Thread → Type 0
+IsPlainAt (at_builtin (on_world (atomic _ _ _ _)) _ _) = ⊥
+IsPlainAt (at_builtin (on_world fence) _ _) = ⊥
+IsPlainAt (at_builtin (on_world (plain (find_exposed _))) _ _) = ⊥
+IsPlainAt _ = Unit
+
+mod _ (setting : Setting) where
+  -- Where MIR may get to from here, through any choice, call and return, and whatever memory answers.
+  pub data Leads : (first last : Thread) → Type 0 where
+    is_there : {thread : Thread} → Leads thread thread
+    moves : {first next last : Thread} → Instances.ThreadStep (program_in setting) first next → Leads next last → Leads first last
+    answers : {o : MemoryOp} {next : MemoryAnswer o → Computation} {callers : List Caller} {last : Thread} (answer : MemoryAnswer o)
+        → Leads (resumed (next answer) callers) last
+        → Leads (at_builtin (on_memory o) next callers) last
+
+  abbrev pub StaysPlain : Thread → Type 0
+  StaysPlain thread = (later : Thread) → Leads thread later → IsPlainAt later
+
+  leads_on : {first next last : Thread} → Leads first next → Leads next last → Leads first last
+  leads_on is_there rest = rest
+  leads_on (moves one more) rest = moves one (leads_on more rest)
+  leads_on (answers answer more) rest = answers answer (leads_on more rest)
+
+  -- So it is enough to have it of a thread's first moment.
+  pub plain_from_there : {first next : Thread} → StaysPlain first → Leads first next → StaysPlain next
+  plain_from_there stays lead later more = stays later (leads_on lead more)
+
+  -- ## Memory as the thread goes on
+
+  -- A block that isn't on this thread's stack, but for whether it was exposed. That is a mark that a cast to an integer leaves, and nothing here asks for it.
+  abbrev pub shared_block : Memory → BlockId → Option Block
+  shared_block memory id = bind (get_elem? memory id) λ block. only_if (not (is_own setting block)) (record block { exposed = false })
+
+  -- What holds of the thread and of memory at each moment, if memory was `first` at the start:
+  -- - memory is as upstream wants it (`IsWellFormed`)
+  -- - what isn't on this thread's stack is as it was, block for block and byte for byte. Every other block is one of this thread's own, dead or alive
+  -- - the thread will only ask for what is plain.
+  pub record IsKept (first : Memory) (thread : Thread) (memory : Memory) : Type 0 where
+    pub is_well_formed : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting memory bytes
+    pub same_shared : (id : BlockId) → shared_block memory id ≡ shared_block first id
+    pub is_plain : StaysPlain thread
+
+  -- ## What is assumed
+
+  -- When the thread starts, memory is well-formed, and all that isn't on its stack is only read. The scene and the tables are such statics.
+  pub record IsReady (first : Memory) (thread : Thread) : Type 0 where
+    pub starts_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting first bytes
+    pub is_constant : (id : BlockId) (block : Block) → shared_block first id ≡ some block
+        → (block.writable ≡ false) × (is_stack block.kind ≡ false)
+    pub starts_plain : StaysPlain thread
+    pub has_no_thread_locals : (id : StaticId) (size align : ℕ) → setting.image.thread_local_offset id size align ≡ none
+
+  -- The thread may read and write its stack, and read what MIR has at the start. A real address of the stack is meant, and not its shadow.
+  pub record MayTouch (first : Memory) (may_read may_write : (address : ℕ) → Bool) : Type 0 where
+    pub its_stack : (address : ℕ) → in_range setting.stack address ≡ true
+        → (may_read address ≡ true) × (may_write address ≡ true)
+    pub what_is_there : (address : ℕ) → any (has_byte address) first ≡ true → may_read address ≡ true
+    pub has_no_image : (address : ℕ) → setting.image.bytes address ≡ none
+
+  -- ## The two claims about memory
+
+  mod _ (globals : Globals) (file : File) (first : Memory) (start : Thread) where
+    -- **Calls, stores and stack blocks leave memory as it should be.**
+    abbrev pub KeepsMemory : Type 0
+    KeepsMemory = IsReady first start → Keeps globals file setting (IsKept first)
+
+    -- **The thread reads and writes only its places.** It stores to nothing but its own stack.
+    abbrev pub StaysInside : Type 0
+    StaysInside = (may_read may_write : (address : ℕ) → Bool)
+        → IsReady first start
+        → MayTouch first may_read may_write
+        → Stays globals file setting (IsKept first) may_read may_write
+
+  -- At the start it holds, by what is assumed.
+  pub holds_at_start : (first : Memory) (thread : Thread) → IsReady first thread → IsKept first thread first
+  holds_at_start first thread ready = record {
+    is_well_formed = ready.starts_well;
+    same_shared = λ _. refl;
+    is_plain = ready.starts_plain;
+  }
+
+-- ## What a program's text shows
+
+-- These are all that ask for an atomic access, a fence or an exposed pointer.
+abbrev pub is_quiet_intrinsic : Intrinsic → Bool
+is_quiet_intrinsic (Mir.atomic_load _ _) = false
+is_quiet_intrinsic (Mir.atomic_store _ _) = false
+is_quiet_intrinsic (Mir.swap _ _) = false
+is_quiet_intrinsic (Mir.compare_exchange _ _) = false
+is_quiet_intrinsic (Mir.fetch _ _ _) = false
+is_quiet_intrinsic Mir.fence = false
+is_quiet_intrinsic Mir.with_exposed_provenance = false
+is_quiet_intrinsic _ = true
+
+abbrev pub is_quiet_rvalue : Rvalue → Bool
+is_quiet_rvalue (intrinsic own _) = is_quiet_intrinsic own
+is_quiet_rvalue _ = true
+
+abbrev mutual
+  pub is_quiet_statement : Statement → Bool
+  is_quiet_statement (assign _ rvalue) = is_quiet_rvalue rvalue
+  is_quiet_statement (with_storage _ _ body) = is_quiet body
+  is_quiet_statement (with_witness _ _ _ _ body) = is_quiet body
+  is_quiet_statement (Statement.cond _ on_true on_false) = is_quiet on_true && is_quiet on_false
+  is_quiet_statement (switch _ arms) = are_quiet arms
+  is_quiet_statement (block body) = is_quiet body
+  is_quiet_statement (loop body) = is_quiet body
+  is_quiet_statement _ = true
+
+  pub is_quiet : Body → Bool
+  is_quiet skip = true
+  is_quiet (statement ⨾ rest) = is_quiet_statement statement && is_quiet rest
+
+  pub are_quiet : Arms → Bool
+  are_quiet (arm _ body rest) = is_quiet body && are_quiet rest
+  are_quiet (otherwise body) = is_quiet body
+
+pub record IsQuietProgram (setting : Setting) : Type 0 where
+  pub are_all_quiet : (id : FunctionId) (f : Function) → setting.program.functions id ≡ some f → is_quiet f.body ≡ true
+  pub has_no_foreign_code : (id : FunctionId) (arguments : List Value) (result : Concrete)
+      → setting.program.foreign id arguments result ≡ node fault
+
+-- **The third claim.** If no function of the program has one of those intrinsics, no thread of it ever asks for what isn't plain.
+abbrev pub AsksForNothing : Setting → Type 0
+AsksForNothing setting =
+    IsQuietProgram setting
+    → (invocation : Invocation) → StaysPlain setting (new_thread invocation)

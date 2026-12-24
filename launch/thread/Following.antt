@@ -5,7 +5,7 @@
 -- `Stays` where the thread may read and write. A run needn't be whole: where it stops, the next instruction is defined, and keeps to those places.
 
 mod Following where
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Operations use Builtin, call, on_memory, plain
 use RattleDenotation.Program as Mir
 from RattleFunction.Agreement use IsWellFormed, has_byte
@@ -191,7 +191,8 @@ mod _ (globals : Globals) (file : File) where
       pub has_no_atomics : {thread : Thread} {memory : Memory} {access : RattleFunction.Processor.Access}
           → Inv thread memory → IsAtomic setting memory thread access → ⊥
 
-    -- The thread reads only here, and writes only there. That is asked of the stack, of MIR's memory, and of what MIR writes.
+    -- The thread reads only here, and writes only there. That is asked of the stack, of MIR's memory, and of what MIR writes. MIR may put a block in the
+    -- stack's shadow, from 2 ^ 63 up, for a proof that keeps it in registers. The code can't write there, so nothing is asked of such addresses.
     pub record Stays (Inv : Thread → Memory → Type 0) (may_read may_write : (address : ℕ) → Bool) : Type 0 where
       pub on_stack : (address : ℕ) → in_range setting.stack address ≡ true
           → (may_read address ≡ true) × (may_write address ≡ true)
@@ -199,10 +200,11 @@ mod _ (globals : Globals) (file : File) where
           → Inv thread memory → (address : ℕ) → any (has_byte address) memory ≡ true → may_read address ≡ true
       pub by_writing : {o : MemoryOp} {next : MemoryAnswer o → Computation} {callers : List Caller} {memory after : Memory}
           (choice : MemoryChoice o) (answer : MemoryAnswer o)
+          → IsLocal setting memory o choice
           → perform_local memory o choice 0 ≡ done (answer, after)
           → Inv (at_builtin (on_memory o) next callers) memory
           → (new : History.Access) → plain_access o answer ≡ some new
-          → (address : ℕ) → new.writes && in_range new.location.addresses address ≡ true
+          → (address : ℕ) → address < 2 ^ 47 → new.writes && in_range new.location.addresses address ≡ true
           → may_write address ≡ true
       pub has_no_image : (address : ℕ) → setting.image.bytes address ≡ none
 
@@ -385,6 +387,7 @@ mod _ (globals : Globals) (file : File) (Live : Cpu Registers → Type 0) (setti
     pub inv : Inv now.thread now.memory
     pub has_bytes : HasBytes now.cpu.bytes
     pub wrote_inside : (address : ℕ)
+        → address < 2 ^ 47
         → wrote now.touched address ≡ true
         → may_write address ≡ true
 
@@ -527,7 +530,17 @@ mod _ (globals : Globals) (file : File) (Live : Cpu Registers → Type 0) (setti
       → Wider (is_writable setting now.memory now.touched) may_write
   writes_inside now world matches address =
       either (λ private. (stays.on_stack address (left_of private)).1)
-        λ again. matches.wrote_inside address (right_of (any (has_byte address) now.memory) again)
+        λ again. matches.wrote_inside address (is_low (left_of again)) (right_of (any (has_byte address) now.memory) again)
+    where
+      -- MIR's memory has no real address above that.
+      is_low : any (has_byte address) now.memory ≡ true → address < 2 ^ 47
+      is_low there =
+          let mapped = (keeps.is_valid matches.inv matches.has_bytes).is_mapped address (in_one (in_one there)) in
+          omega mapped.1
+        where
+          in_one : {a b : Bool} → a ≡ true → a || b ≡ true
+          in_one {a = true} _ = refl
+          in_one {a = false} never = absurd (false≢true never)
 
   pub follow : {Goal : Now globals file setting → Type 0} {now : Now globals file setting}
       → Reaches (ptx globals file) setting Goal now
@@ -656,10 +669,10 @@ mod _ (globals : Globals) (file : File) (Live : Cpu Registers → Type 0) (setti
           at_it = subst (λ it. Inv it now.memory) is_at matches.inv
 
           after_writing : (new : Option History.Access) → plain_access o answer ≡ new
-              → (address : ℕ) → wrote (touched_after new now.touched) address ≡ true → may_write address ≡ true
-          after_writing none _ address its = matches.wrote_inside address its
-          after_writing (some new) same address its =
-              either (stays.by_writing choice answer found at_it new same address) (matches.wrote_inside address) its
+              → (address : ℕ) → address < 2 ^ 47 → wrote (touched_after new now.touched) address ≡ true → may_write address ≡ true
+          after_writing none _ address low its = matches.wrote_inside address low its
+          after_writing (some new) same address low its =
+              either (stays.by_writing choice answer is_local found at_it new same address low) (matches.wrote_inside address low) its
   follow (by_finding finds _ _) _ _ _ matches = absurd (keeps.finds_nothing matches.inv finds)
   follow (by_atomic is_atomic _ _ _) _ _ _ matches = absurd (keeps.has_no_atomics matches.inv is_atomic)
   follow (by_routine _ is_routine is_call _) _ _ _ _ =
