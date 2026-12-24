@@ -75,4 +75,4 @@ python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need Program Rattle
 source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/checked_linux_logic" need final.core.antt
 ```
 
-To try next: in `closure.py`, leave `typing` out for the seven library crates.
+To try next: in `closure.py`, leave `typing` out for the seven library crates. Before that, `alloc`'s `LEDGER` has to go: see finding 2 in [launch/README.md](../../README.md#what-is-left).

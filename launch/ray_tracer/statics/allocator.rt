@@ -1,0 +1,26 @@
+use core::alloc::{AllocError, Allocator};
+
+/// It has no memory and no state, and refuses each request.
+#[derive(Clone, Copy)]
+struct Refuses;
+
+unsafe impl Allocator for Refuses {
+    ghost heap = { λ _. specs.no_heap };
+    ghost Extra = { specs.Extra };
+
+    #[total]
+    fn allocate(&self, _size: usize, _align: usize) -> Result<*mut u8, AllocError> {
+        Err(AllocError)
+    }
+
+    #[total]
+    unsafe fn deallocate(&self, _block: *mut u8, _size: usize, _align: usize) {}
+
+    #[total]
+    fn allocate_zeroed(&self, _size: usize, _align: usize) -> Result<*mut u8, AllocError> {
+        Err(AllocError)
+    }
+}
+
+#[global_allocator]
+static HEAP: Refuses = Refuses;

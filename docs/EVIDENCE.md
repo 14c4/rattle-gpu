@@ -96,6 +96,7 @@ CLAIMS.md.
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 - [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
 - [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
+- [E69](#e69-a-program-with-no-heap-still-has-a-static-that-no-gpu-has-m6-step-1-stopped). A program with no heap still has a static that no GPU has (M6, step 1, stopped)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2442,11 +2443,36 @@ proof in the compiler's step, from the contract of `ask` and what each crate say
 
 **What this doesn't show.**
 - No theorem about a run of this program. The link and loading are open, and `launch/README.md` says what was tried and what is left.
-- A theorem about runs of this program, as it is, wouldn't be about a real launch. It is linked with the default heap, whose 13 statics no GPU has, and C34 asks that they are in memory. `launch/README.md` has a way out, not tested.
+- A theorem about runs of this program, as it is, wouldn't be about a real launch. It is linked with the default heap, whose 13 statics no GPU has, and C34 asks that they are in memory. E69 tests a way out.
 - No test that has to fail has been run on it. E67 has those for `double`.
 - Nothing about PTX, a thread or a launch, as in E67.
 
 Rerun: `python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer`, after `scripts/check.sh`. 15 seconds. It covers the table's first four rows. The next two were run by hand, in a copy of upstream
+
+## E69. A program with no heap still has a static that no GPU has (M6, step 1, stopped)
+
+**An allocator that refuses each request takes the heap out of the program that calls the kernel, but not `alloc`'s own static, `LEDGER`.** So a theorem about that program would still say nothing of a real launch, and M6's step 1 stopped here, as `launch/README.md` planned for this case.
+
+`launch/ray_tracer/statics.py` proves three programs, gets a verdict for each, with no axioms, and lists the statics in the MIR that the verdict covers. The scene's three aren't among them: they come with the proof of `one_call`, not with its source.
+
+| Program | Statics | Thread locals |
+|---|---|---|
+| `one_call` as it is, with the default heap | 16: the kernel's 2 tables, `LEDGER`, the default allocator's own, and 12 of `heap` | 3 |
+| the same with the refusing allocator | 4: the 2 tables, `LEDGER`, the allocator's own | none |
+| one that is only lent a scene, with that allocator, and a verdict that takes only what it reaches of the crates below (`--sliced`) | the same 4 | none |
+
+The allocator's own static has no bytes, so nothing is asked of the GPU's memory for it. `LEDGER` is one byte, 0, and MIR may write it.
+
+**Why it stays.** `Scene` has a `Vec<Thing>`, which is a `Vec<Thing, Global>`, and that type names `impl Allocator for Global`. The verdict links the impl's four methods, and each starts with `&LEDGER` (upstream's `library/alloc/src/alloc.rt`). The kernel calls none of them: of `alloc`, its 88
+functions have only `Vec`'s `deref` and `into_iter`.
+
+**What this doesn't show.**
+- The rest of step 1 wasn't started: `closure.py` isn't fixed, `antt-core` hasn't checked the last term, no scene is shown to load, and no changed version was refused.
+- The two programs with the allocator don't have the proofs of `one_call/proofs/`, so `caller_is_proved` hasn't been checked with it.
+- That one of the ways past `LEDGER` in `launch/README.md` works.
+- `statics/list.rs`, which reads the verdict's MIR, isn't proved.
+
+Rerun: `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, after `scripts/check.sh`. Half a minute
 
 ## E70. `render_gpu`, proved from two axioms (M5)
 

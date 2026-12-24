@@ -59,6 +59,7 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 | `one_call/proofs/Closing.antt` | `closing`: if the linker's checks and loading hold, a run that gives 1 shows a color that the contract allows, and no run does anything undefined |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
+| `statics/`, `statics.py` | the program with an allocator that refuses each request, and the statics that its verdict still has |
 | `unfinished/` | the last step's scripts, Bazel rules and commands. AnTT hasn't accepted what they lead to |
 
 ```bash
@@ -66,20 +67,35 @@ source ~/rattle-gpu-env/env.sh
 python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer
 ```
 
-It takes 15 seconds and ends with `ALL PASS`.
+It takes 15 seconds and ends with `ALL PASS`. So does `statics.py`, with the same first argument and a folder of its own, in half a minute.
 
 ## What is left
 
-M6 is paused here. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+M6 stopped in step 1, at its stop point: one static remains that no GPU has (finding 2). The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
-### Two findings
+### Three findings
 
 1. **Why the last link step failed.** `unfinished/closure.py` also collected the library's `typing` caches, which the run that passed didn't have. `Rattle-os-crate-link`, from the verdict's cache, imports `Rattle-os-crate-slice`. That module is in both caches with
    different contents, and `closure.py` took the library's. `antt-core` then refused `Rattle-os-crate-link.has_ids` with a `TypeMismatch`, before it came to the new term. So the attempt says nothing about that term. The files show the mix. The fix, to leave those caches out, hasn't been run.
 2. **The heap's statics aren't on a GPU.** `Starts.in_sync` in `refinement/src/Thread.antt` asks that the GPU's memory agree with all of the MIR program's memory. The linked program has 16 statics besides the scene's: the kernel's 2 tables, 1 of `alloc`'s, and 13 that come with the default heap.
-   No launch puts those 13 there, so a theorem about this program would say nothing about a real launch. **A way out, not tested:** Rattle allows `#[global_allocator]` (upstream's `tests/programs/chosen` has one). With an allocator that has no state and always refuses, the heap crate
-   shouldn't be linked at all.
+   No launch puts those 13 there, so a theorem about this program would say nothing about a real launch.
+   **A refusing `#[global_allocator]` isn't enough (E69).** The `heap` crate goes, with its 12 statics and all thread locals. Besides the two tables, two statics remain:
+   - `alloc::alloc::LEDGER`, one writable byte that is 0. No GPU has it.
+   - The allocator's own static. It has no bytes, so `in_sync` asks nothing about it.
+
+   No program that calls this kernel gets rid of `LEDGER` by its own code. The scene has a `Vec<Thing>`, whose type names `impl Allocator for Global`. The verdict links that impl's four methods, though none is among the kernel's 88 functions, and each of them starts with `&LEDGER`.
+   `statics/lent.rt` never owns a scene, and its verdict takes only what it reaches of each crate. It has the same two.
+3. **Linux's loader adds three statics to each run,** for the program's arguments and environment (upstream's `logic/linux/inputs/src/Inputs.antt`). `final.py` uses that loader. `double` has a host of its own without them, `known_gpu`, which proves three facts about its target. With the refusing
+   allocator, the crates' link modules name no facts but those three, so that host should do here too. That is from a search of their text. Nobody has linked them with it.
+
+### Ways past `LEDGER`
+
+None is tested. They are for the project's owner to choose from.
+
+- **Other bodies for those four methods, by hand in AnTT.** The linker takes a function by its id and its contract. An `allocate` that gives an error keeps that contract, and doesn't need `LEDGER`. Upstream's file for `alloc` has a proof for each item, so a smaller crate could be put together from
+  the two methods of `Vec` that the kernel calls, the types, and these four. Upstream stays as it is, and so do the kernel's 88 functions. The allocator's static would go too.
+- **A launch that has the byte.** The launcher would put a 0 where the model has `LEDGER`. It's one more assumption about the launch. Step 3 also gets harder: it uses that all of MIR's shared memory is read-only, and `LEDGER` is writable.
 
 ### The steps
 
@@ -87,7 +103,7 @@ The risky parts come first. At each **stop**, report before going on.
 
 1. **Finish the link.**
    - Fix `closure.py` as above, and have `antt-core` check what `final.py` writes. Still to be accepted there: `Links`, the five checks about the new crate, for any scene.
-   - Give `one_call/src/main.rt` the refusing allocator, and list the statics that remain. They have to be the kernel's tables and the scene's three.
+   - The refusing allocator is tested (finding 2). `LEDGER` has to go before the rest is worth doing. The statics have to be the kernel's tables and the scene's three.
    - Loading is a premise of `closing`. Run the three computations that `loads_if` in `Example.antt` leaves for one scene. Then prove that a scene of any size loads, if it fits. A list of unknown length doesn't compute, so that needs a lemma.
    - Changed versions that have to be refused: another count, the two lists exchanged, another pixel, a `main` that doesn't ask, an axiom. The ray tracer has no such tests yet.
    - **Stop.** If heap statics remain, the launch has no true starting point.

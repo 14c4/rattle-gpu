@@ -76,7 +76,7 @@ assumption about ptxas, the driver and the GPU.
 | [P5](#p5-the-launcher) | The launcher gives the kernel the scene that `render_gpu` got, and reports each failure of the driver | tested without a GPU | E71, `gpu/test.py` |
 | P6 | On an NVIDIA GPU, `render_gpu` gives the CPU's picture, byte for byte: `stairs` at 64×48 and 320×240 | shown on one GPU, an RTX 4080 SUPER under WSL2. This is a test: no proof says that the bytes are equal | E72, `gpu/gpu_test.sh` |
 | P7 | If a run of `double`'s MIR gives `v` for a context and an index, `v` meets the contract that Rattle proves of it. The premise is the goal that the compiler proves. Nothing here is about PTX or a launch | **proven** for `double` | E67, `launch/check.py` |
-| P8 | A program that calls `pixel_kernel` on a scene in read-only memory, of any size below 2^31, is a proved crate: its `main` gives 1 only for a color that the kernel's contract allows. It isn't linked with the crates below it, so this says nothing of its runs yet | **proven** as a crate. The link and loading are **open** | E68, `launch/ray_tracer/check.py` |
+| P8 | A program that calls `pixel_kernel` on a scene in read-only memory, of any size below 2^31, is a proved crate: its `main` gives 1 only for a color that the kernel's contract allows. It isn't linked with the crates below it, so this says nothing of its runs yet. Linked, it would have a static that no GPU has, `alloc`'s `LEDGER`, even with an allocator that refuses each request | **proven** as a crate. The link and loading are **open** | E68, `launch/ray_tracer/check.py`; E69, `launch/ray_tracer/statics.py` |
 
 ## Facts about the target
 

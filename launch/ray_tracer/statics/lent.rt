@@ -1,0 +1,12 @@
+//! A program that calls `ask` on a scene that it is lent. It owns no scene, so it never drops one, and has no use for a heap.
+
+use optics::Scene;
+
+fn main() -> u8 { 0 }
+
+#[never_panics]
+fn asks(scene: &Scene) -> u8
+    requires { 3 < scene.now.width * scene.now.height }
+{
+    ask::ask(scene, 3, 0, 0, 0)
+}
