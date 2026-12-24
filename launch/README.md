@@ -76,7 +76,7 @@ in whatever order its threads went, each element holds that, and nothing else in
 python3 launch/thread/check.py out/refinement out/launch_thread
 ```
 
-It takes 20 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
+It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
 
 ## The ray tracer
 
