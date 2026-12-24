@@ -39,6 +39,8 @@ CLAIMS.md.
 **Proved MIR, and the launch**
 
 - [E4](#e4-the-launch-axiom-in-a-proved-build). The launch axiom in a proved build
+- [E70](#e70-render_gpu-proved-from-two-axioms-m5). `render_gpu`, proved from two axioms (M5)
+- [E71](#e71-the-launcher-of-render_gpu-without-a-gpu-m5). The launcher of `render_gpu`, without a GPU (M5)
 - [E19](#e19-ptx-from-proved-mir). PTX from proved MIR
 
 **Runs on a GPU**
@@ -59,6 +61,7 @@ CLAIMS.md.
 - [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
+- [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 
 **Proofs from MIR to PTX**
 
@@ -2376,6 +2379,97 @@ that MIR stores. AnTT tests that the pieces are all of the struct's numbers, eac
 **The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
 
 Rerun: `scripts/check.sh`
+
+## E70. `render_gpu`, proved from two axioms (M5)
+
+`gpu/` is a Rattle crate with `launch_pixels`, an `extern "C"` import, and `render_gpu`, whose `ensures` is that of upstream's `plain::render`:
+`result ∈ picture (1 ÷ 1_000_000_000) lines scene.now`. `gpu/program` renders one of upstream's scenes with it.
+
+**The scene** goes as `repr(C)` structs: a slice for the things, one for the noise and a struct for the rest. `scene_of` in `gpu/specs/Lib.antt` says which
+`Scene` they stand for, and `render_gpu` is proved to pass those of its own scene.
+
+**The launch's contract** states `pixel_kernel`'s for every index. It asks for room for each pixel, and that the threads, in whole blocks of 128, are
+fewer than 2³². `render_gpu` proves both for every scene: the largest picture, 65,535 × 65,535, takes 4,294,836,352 threads, which is 130,944 below.
+
+**A second axiom was needed.** An import can't have a level parameter, so its contract has to be a `Type 0`, and Rattle refuses one that states the `Type 1` of
+`pixel` ("this is in a universe above the logic's level"). `Holds P` in `gpu/specs/Lib.antt` is the `Type 0` that AnTT's `resize` gives for ∥ P ∥₁, and `resize` rests on excluded middle.
+Another way would be a change to upstream that lets an import name its level.
+
+| Step | Result |
+|---|---|
+| `optics`, `lemmas`, `scenes`, `plain_gpu`, `gpu` and the program | a verdict, whose axioms are `gpu::launch_pixels` and `Prim.Axiom.lem` and no others (`gpu/axioms.txt`), in 80 s on 4 cores |
+| `one_by_one`: a loop that calls `pixel_kernel` for each index, with the launch's `ensures` | proved. So that `ensures` asks for no more than the kernel's contract gives, one call after another. That a GPU's launch does what the loop does stays assumed (M6) |
+
+**Broken on purpose.** `gpu/test.py` checks that each has no proof, and that the error is about the claim named here:
+
+| Change | What fails |
+|---|---|
+| the eye's place passed as the corner's | that the numbers stand for the scene |
+| the launch promises pixel `at + 1` for index `at` | that pixel `i` is allowed for `i` |
+| `render_gpu` doesn't look at the launch's status | `status ≡ 0`, an open goal |
+| the launch asks for fewer than 2³¹ threads | the launch's `requires no_wrap`, an open goal |
+
+A first version of the third failed only because the proof named a step that was gone. `render_gpu` now states `status ≡ 0` where it needs it, so the
+claim itself is what fails.
+
+**What this doesn't show:** that the launch keeps its contract, which E71 tests and M6 is about, nor that the picture equals the CPU's.
+
+Rerun: `python3.13 gpu/test.py` (about two minutes; it isn't part of `scripts/check.sh`)
+
+## E71. The launcher of `render_gpu`, without a GPU (M5)
+
+`launcher/pixel_launch.c` rebuilds the scene in managed memory, loads `golden/pixel.ptx` and launches it. `gpu/tests/fake_cuda.c` takes the place of
+the driver, runs nothing, and saves all of the memory that the launch could see. `gpu/tests/harness.rs` prints Rattle's own bytes of the same scene and where each
+field is.
+
+| Test | Result |
+|---|---|
+| a scene with two balls and a block, no two fields of a struct equal | each of its 64 fields has Rattle's bytes |
+| the kernel's PTX in the simulator, on the memory from the launcher | the CPU's 6 pixels. It reads all 64 fields, and 17 bytes between them (tags and padding), which are Rattle's too |
+| two neighboring fields changed over in the launcher's `Scene` or `Thing`, for each of the 20 pairs | the comparison fails for each |
+| `right` and `down` of `Camera` changed over in `optics`, so that Rattle's layout is another | the comparison fails |
+| each of the 12 functions of the driver that the launcher calls fails | the program ends with an error and writes no picture |
+| a driver that can't be opened, no PTX file, a PTX file with one instruction changed | the same. The last is refused for its SHA-256 |
+| a picture with no pixels | no launch, and no error |
+| a scene with no things | the simulator gives the CPU's pixels |
+| `gpu/gpu_test.sh`, on a driver that gives the CPU's pixels, and with one bit wrong | passes, and fails |
+
+**What this doesn't show:** anything about a GPU or NVIDIA's driver. The offsets are tested for these scenes, not proved.
+
+Rerun: `python3.13 gpu/test.py`
+
+## E72. `render_gpu` on a GPU (M5)
+
+`gpu/gpu_test.sh` at commit `2144379`, on the machine of E16. The project's owner proved and built the program there with `gpu/test.py`, and ran it. Its report:
+
+```
+render_gpu on a GPU
+date    2026-12-24T06:42Z
+commit  2144379
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47
+ptx     d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38  golden/pixel.ptx
+
+== stairs 64x48
+pixel_launch: 3072 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+== stairs 320x240
+pixel_launch: 76800 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+ALL PASS
+```
+
+So the program whose verdict has the two axioms of E70 rendered on a GPU, from the scene that the launcher rebuilt.
+
+**What this doesn't show:** that the launch keeps its contract for other scenes and sizes, or on other GPUs. It is one scene at two sizes.
+
+**A wrong test.** On that machine 31 of the 32 tests of `gpu/test.py` passed. The other, "no driver", gave the loader an empty folder to search, and it went on to the
+system's own folders and found NVIDIA's driver there. So the launch rightly worked, and the test was wrong. It now puts a file that is no library first, which ends the search. With the
+fake driver behind it on the path, the old way rendered and the new one gives the error. The launcher hasn't changed.
+
+Rerun: `python3.13 gpu/test.py`, then `gpu/gpu_test.sh`, on a machine with an NVIDIA GPU
 
 ## E90. Upstream's programs: the pass rate (M4)
 
