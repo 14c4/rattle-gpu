@@ -4,6 +4,86 @@ The experiments behind [CLAIMS.md](CLAIMS.md). Each one says what was run, what 
 Commands run from the repository's root after `scripts/setup.sh`. Tools: Rattle at upstream `3237c1496`
 (rattleup's build), ptxas 12.9.86, nvdisasm 13.5.76, Python 3.13.
 
+The entries are in the order in which they were made. The counts in an entry are those of its day. For today's, see
+CLAIMS.md.
+
+## Index
+
+**The kernel, the backend and its reviews**
+
+- [E1](#e1-the-pixel-kernels-mir). The pixel kernel's MIR
+- [E2](#e2-ptx-abi-constraints-from-ptxas). PTX ABI constraints (from ptxas)
+- [E3](#e3-unfused-ieee-arithmetic-in-machine-code). Unfused IEEE arithmetic in machine code
+- [E5](#e5-rattle-ptx-on-the-pixel-kernel). rattle-ptx on the pixel kernel
+- [E9](#e9-wrapping-shifts). Wrapping shifts
+- [E11](#e11-an-audit-of-what-rattle-ptx-ignored). An audit of what rattle-ptx ignored
+- [E15](#e15-an-independent-review-of-rattle-ptx). An independent review of rattle-ptx
+- [E17](#e17-writes-to-the-context-pointers-in-dumps-and-a-second-review). Writes to the context, pointers in dumps, and a second review
+- [E25](#e25-scratch-slots-are-freed-at-the-end-of-each-statement-m3-first-step). Scratch slots are freed at the end of each statement (M3, first step)
+- [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
+
+**The simulator, and tests without a GPU**
+
+- [E6](#e6-simulated-pixels). Simulated pixels
+- [E7](#e7-coverage-and-the-128-bit-path). Coverage, and the 128-bit path
+- [E8](#e8-reproducibility). Reproducibility
+- [E10](#e10-small-kernels-and-the-launcher-without-a-gpu). Small kernels, and the launcher without a GPU
+- [E12](#e12-the-simulator-against-the-ptx-isa). The simulator against the PTX ISA
+- [E13](#e13-panics-ordinary-rust-and-f32). Panics, ordinary Rust and `f32`
+- [E14](#e14-a-second-kernel-and-the-gpu-test-script). A second kernel, and the GPU test script
+
+**Proved MIR, and the launch**
+
+- [E4](#e4-the-launch-axiom-in-a-proved-build). The launch axiom in a proved build
+- [E19](#e19-ptx-from-proved-mir). PTX from proved MIR
+
+**Runs on a GPU**
+
+- [E16](#e16-the-first-run-on-a-gpu). The first run on a GPU
+- [E18](#e18-the-second-run-on-a-gpu). The second run on a GPU
+- [E22](#e22-the-third-run-on-a-gpu-with-double). The third run on a GPU, with `double`
+- [E24](#e24-the-fourth-run-on-a-gpu-with-all-six-proved-kernels). The fourth run on a GPU, with all six proved kernels
+- [E27](#e27-the-fifth-run-on-a-gpu-the-ray-tracer-failed-and-why). The fifth run on a GPU: the ray tracer failed, and why
+- [E28](#e28-the-sixth-run-on-a-gpu-all-47-tests-pass-and-the-ray-tracer-is-34-times-faster). The sixth run on a GPU: all 47 tests pass, and the ray tracer is 3.4 times faster
+- [E31](#e31-the-seventh-run-on-a-gpu-all-49-tests-pass-with-the-two-new-proved-kernels). The seventh run on a GPU: all 49 tests pass, with the two new proved kernels
+- [E33](#e33-the-eighth-run-on-a-gpu-all-54-tests-pass-with-each-float-operation-by-itself). The eighth run on a GPU: all 54 tests pass, with each float operation by itself
+- [E35](#e35-the-ninth-run-on-a-gpu-all-65-tests-pass-with-the-integer-operations-comparisons-and-conversions-by-themselves). The ninth run on a GPU: all 65 tests pass, with the integer operations, comparisons and conversions by themselves
+- [E38](#e38-the-tenth-run-on-a-gpu-all-69-tests-pass-with-the-tables). The tenth run on a GPU: all 69 tests pass, with the tables
+- [E40](#e40-the-eleventh-run-on-a-gpu-all-70-tests-pass-with-128-bit-values). The eleventh run on a GPU: all 70 tests pass, with 128-bit values
+- [E47](#e47-the-twelfth-run-on-a-gpu-all-83-tests-pass-with-branches-128-bit-arithmetic-and-frames). The twelfth run on a GPU: all 83 tests pass, with branches, 128-bit arithmetic and frames
+- [E52](#e52-the-thirteenth-run-on-a-gpu-all-93-tests-pass-with-loops-enums-and-arrays). The thirteenth run on a GPU: all 93 tests pass, with loops, enums and arrays
+- [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
+- [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
+
+**Proofs from MIR to PTX**
+
+- [E20](#e20-a-toy-function-proved-from-mir-to-ptx). A toy function proved from MIR to PTX
+- [E21](#e21-the-proofs-model-of-ptx-against-the-simulator). The proof's model of PTX against the simulator
+- [E23](#e23-proofs-that-rattle-ptx-writes). Proofs that rattle-ptx writes
+- [E29](#e29-proofs-with-structs-in-registers-m8). Proofs with structs in registers (M8)
+- [E30](#e30-proofs-of-functions-that-call-each-other-m8). Proofs of functions that call each other (M8)
+- [E32](#e32-proofs-with-f64-m8). Proofs with `f64` (M8)
+- [E34](#e34-proofs-with-the-other-integers-comparisons-and-conversions-m8-step-1a). Proofs with the other integers, comparisons and conversions (M8, step 1a)
+- [E36](#e36-proofs-with-constant-tables-m8-step-1b-the-addresses). Proofs with constant tables (M8, step 1b): the addresses
+- [E37](#e37-proofs-with-constant-tables-m8-step-1b-the-numbers). Proofs with constant tables (M8, step 1b): the numbers
+- [E39](#e39-proofs-with-128-bit-values-m8-step-1b). Proofs with 128-bit values (M8, step 1b)
+- [E41](#e41-proofs-with-branches-m8-step-2-the-first-part). Proofs with branches (M8, step 2, the first part)
+- [E42](#e42-proofs-with--on-bool-m8-step-2-the-second-part). Proofs with `|` on `bool` (M8, step 2, the second part)
+- [E43](#e43-proofs-with-128-bit-arithmetic-m8-step-2-the-third-part). Proofs with 128-bit arithmetic (M8, step 2, the third part)
+- [E44](#e44-proofs-with-frames-and-stores-m8-step-3a-the-first-part). Proofs with frames and stores (M8, step 3a, the first part)
+- [E45](#e45-proofs-with-loads-of-whole-structs-m8-step-3a-the-second-part). Proofs with loads of whole structs (M8, step 3a, the second part)
+- [E46](#e46-a-function-with-no-result-m8-step-3a-the-third-part). A function with no result (M8, step 3a, the third part)
+- [E48](#e48-proofs-with-loops-m8-step-3b-the-first-part). Proofs with loops (M8, step 3b, the first part)
+- [E49](#e49-proofs-with-calls-in-loops-m8-step-3b-the-second-part). Proofs with calls in loops (M8, step 3b, the second part)
+- [E50](#e50-proofs-with-enums-and-switch-m8-step-3a-the-last-part). Proofs with enums and `switch` (M8, step 3a, the last part)
+- [E51](#e51-diceshifted-whole-arrays-and-the-check-for-the-stack-m8-step-3b-the-third-part). `dice::shifted`: whole arrays, and the check for the stack (M8, step 3b, the third part)
+- [E53](#e53-proofs-with-recursion-m8-step-3b-the-fourth-part). Proofs with recursion (M8, step 3b, the fourth part)
+- [E54](#e54-proofs-with-loads-and-moves-of-whole-values-in-the-frame-m8-step-3b-the-fifth-part). Proofs with loads and moves of whole values in the frame (M8, step 3b, the fifth part)
+- [E55](#e55-first_hit-sunlight-and-radiance-values-made-of-others-in-the-frame-m8-step-3b-the-sixth-part). `first_hit`, `sunlight` and `radiance`: values made of others in the frame (M8, step 3b, the sixth part)
+- [E57](#e57-sample-an-arrays-length-from-its-type-m8-step-3b-the-seventh-part). `sample`: an array's length from its type (M8, step 3b, the seventh part)
+- [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
+- [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
+
 ## E1. The pixel kernel's MIR
 
 `rattle mir` writes a crate's MIR. `tools/mirdump` (built on the compiler's `mir` crate) prints it as text, and
@@ -2122,3 +2202,21 @@ ALL 101 PASS
 - These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E60. `double` with one wrong instruction, and a new header for the PTX
+
+**The header.** Every `.ptx` file began with "Unverified: no theorem covers it", from before there were proofs. The line now says that proofs cover functions, and not the whole file.
+In `golden/` that comment is all that changed, one line in each of the 98 files. At commit `a4e8fdb`, `scripts/check.sh` is GREEN in CI: rattle-ptx gives these files again, byte for byte, and AnTT accepts the proofs of
+all 88 functions of the pixel kernel and of the 45 small kernels with them. The GPU run of E59 was with the old comment.
+
+**The demo.** `tools/demo.py --proof` checks the proof of `double` three times, in the same CI run:
+
+| `.ptx` file | Proof | AnTT |
+|---|---|---|
+| as it is | as it is | accepted: 4 declarations, no holes, 7 s with all that it rests on |
+| `add.u64` for `mul.lo.u64` | as it is | refused, since the text differs |
+| `add.u64` | with the sum too | refused, since the checker doesn't say `true` |
+
+AnTT also proves that the checker's answer in the last row is `false`. This is one case of what `tests/refinement/run.py` does for each kernel, with AnTT's own words. [WALKTHROUGH.md](WALKTHROUGH.md) quotes them.
+
+Rerun, after `scripts/check.sh`: `python3.13 tools/demo.py --proof`

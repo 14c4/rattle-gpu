@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compiles kernels from the MIR that a verdict covers, and checks that breaking them loses the verdict.
 
-Proves the small kernels, which are kernels/double, integers, structs, calls, floats, numbers, conversions, tables, wide, branches, frames, loops, enums and arrays, and the ray tracer's pixel kernel in a program of
-its own, by way of scripts/prove.py. Then:
+Proves the small kernels, which are those of kernels/ that SMALL lists, and the ray tracer's pixel kernel in a program
+of its own, by way of scripts/prove.py. Then:
   - rattle-ptx compiles them from the verdicts' MIR
   - the pixel kernel's PTX has to equal the given one, which `rattle mir` and no proof led to
   - rattle-ptx writes a proof for each small kernel and for some functions of the pixel kernel, which tests/refinement/run.py checks. The small kernels' PTX is

@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # The project's gate: green means a change is done.
 #
-#   scripts/check.sh                   quick: two simulated pixels (about 2 minutes)
+#   scripts/check.sh                   quick: two simulated pixels (about 30 minutes on 4 cores)
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
 #   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
 #                                      changed small kernels and filter once those do
 #
-# Steps: build rattle-ptx; rebuild the pixel kernel from upstream's source; ptxas must accept it with no
-# warnings; it must equal golden/pixel.ptx (or --update-golden); the launcher must compile and dry-run; the
-# 128-bit angle test, the small kernels (tests/kernels) and the simulated pixels must equal the CPU's bytes;
-# ptxas must not keep the counter of a loop with a call in a uniform register (tools/uniform.py);
-# the launcher must behave on a fake driver; and the MIR of a proved build must give the same PTX, and broken
-# kernels no verdict (tests/proved); and AnTT must accept the proofs that rattle-ptx writes for the small
-# kernels there, and refuse changed ones (tests/refinement/run.py); and as many of the pixel kernel's functions as
-# golden/pixel_proofs.txt says must have one (tests/refinement/survey.py); and the proof's model of PTX must agree with
-# the simulator (tests/refinement/model.py).
+# Steps:
+#   1. rattle-ptx builds, and compiles the pixel kernel from upstream's source. ptxas accepts the PTX with no
+#      warnings, and it equals golden/pixel.ptx
+#   2. the launcher compiles and dry-runs
+#   3. in the simulator, these equal the CPU's bytes: sin_cos at large angles (tests/trig), the small kernels and
+#      the filter (tests/kernels), and pixels of the ray tracer
+#   4. ptxas keeps no counter of a loop with a call in a uniform register (tools/uniform.py)
+#   5. the launcher behaves on a fake driver (tests/launcher)
+#   6. the MIR of a proved build gives the same PTX, and broken kernels get no verdict (tests/proved)
+#   7. AnTT accepts the proofs that rattle-ptx writes for the small kernels there and for functions of the pixel
+#      kernel, and refuses changed ones (tests/refinement/run.py). The pixel kernel's functions with a proof are
+#      those of golden/pixel_proofs.txt (survey.py)
+#   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -155,10 +159,11 @@ else
   fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
 fi
 proofs=$(sed -n '1s/ .*//p' golden/pixel_proofs.txt)
+small=$(ls golden/proved/*.ptx | wc -l)
 if [ $proved_status = 0 ]; then
-  pass "the PTX of 45 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  pass "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 else
-  fail "the PTX of 45 small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  fail "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 fi
 if wait "$model"; then
   pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"

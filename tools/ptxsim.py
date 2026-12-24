@@ -164,7 +164,11 @@ def statics_in(text):
 
 
 def parse(path):
-    text = open(path).read()
+    with open(path) as file:
+        return parse_text(file.read())
+
+
+def parse_text(text):
     statics = statics_in(text)
     functions = {}
     lines = text.split('\n')
