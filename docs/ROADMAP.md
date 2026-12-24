@@ -30,21 +30,20 @@ not a sequence.
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
 | M4. A test suite beyond one kernel | begun, in pieces |
-| M5. The proven GPU ray tracer | the proof is done (E70), **the GPU run is open** |
-| M6. Level 1 | open, needs M5 |
-| M7. Fast | open, needs M5's host program to be timed in |
+| M5. The proven GPU ray tracer | done (E70 to E72) |
+| M6. Level 1 | open |
+| M7. Fast | open |
 | M8. Level 2: translation validation | **the proofs are done, functions and `.entry`**. The model still has to be compared with a GPU |
 
 ### What comes next
 
-After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are on the proof track. The order:
+After M2 there are two tracks, **proof** (M8) and **demo** (M5, which is done, then M6). The order:
 
 1. M8, what is left: random programs on a GPU, compared with the model of PTX. So far the model is compared with the
    simulator (C21).
 2. M4: the recorded pass rate. It depends on none of the others.
-3. M5. It needs only M2, so the switch to the demo track is possible at any point.
-4. M6. It needs M5, whose axioms it replaces.
-5. M7. It comes last: its new kernel needs a proof of its own.
+3. M6. It replaces M5's hand-written axiom.
+4. M7. It comes last: its new kernel needs a proof of its own.
 
 ### How M8 got here
 
@@ -89,13 +88,12 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 
-### M5. The proven GPU ray tracer (Level 0, end to end)
+### M5. The proven GPU ray tracer (Level 0, end to end; done, E70 to E72)
 - A Rattle host crate, `gpu`; the launch import whose contract is `pixel`'s `ensures` for every index; and `render_gpu`
   with `plain::render`'s `ensures`, proven. The import takes the scene as numbers and slices, since a verdict refuses
   `&Scene` (CLAIMS.md, P2). `launcher/pixel_launch.c` is behind it and calls libcuda.
 - **Done when** a verdict prints exactly two axioms, the launch's contract and excluded middle (`Prim.Axiom.lem`), the
-  program renders on the GPU, and the image is byte-identical to the CPU's. The first is done (CLAIMS.md, P4), and the
-  other two are P6.
+  program renders on the GPU, and the image is byte-identical to the CPU's (CLAIMS.md, P4 and P6).
 
 ### M6. Level 1
 - The launch lemma in AnTT, and rattle-ptx emitting the axiom text from the kernel's contract.

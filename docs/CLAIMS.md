@@ -74,7 +74,7 @@ assumption about ptxas, the driver and the GPU.
 | P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4, `experiments/axioms.sh` |
 | [P4](#p4-render_gpu) | **`render_gpu` gives a picture that the spec allows**: `plain::render`'s contract, for every scene, if it returns and its two axioms hold | **proven from two axioms**, the launch's contract and excluded middle | E70, `gpu/test.py` |
 | [P5](#p5-the-launcher) | The launcher gives the kernel the scene that `render_gpu` got, and reports each failure of the driver | tested without a GPU | E71, `gpu/test.py` |
-| P6 | On an NVIDIA GPU, `render_gpu` gives the CPU's picture, byte for byte | **open**: not run yet. Such a run is a test, and no proof says that the bytes are equal | `gpu/gpu_test.sh` |
+| P6 | On an NVIDIA GPU, `render_gpu` gives the CPU's picture, byte for byte: `stairs` at 64×48 and 320×240 | shown on one GPU, an RTX 4080 SUPER under WSL2. This is a test: no proof says that the bytes are equal | E72, `gpu/gpu_test.sh` |
 
 ## Facts about the target
 

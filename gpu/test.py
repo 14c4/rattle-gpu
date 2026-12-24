@@ -6,8 +6,8 @@ usage: test.py [OUT_DIR]             (default: out/gpu; about two and a half min
   - The scene that launcher/pixel_launch.c rebuilds has Rattle's own bytes in each field and in each byte that the kernel
     reads. The kernel's PTX, simulated on that very memory, gives the CPU's pixels. With two fields changed over, in C or
     in Rattle, that comparison fails.
-  - A failure of any function of the driver, a PTX file with another hash and a missing one or driver end the program with
-    an error and no picture. A picture with no pixels and a scene with no things work.
+  - A failure of any function of the driver, a PTX file with another hash and a missing one or a broken driver end the
+    program with an error and no picture. A picture with no pixels and a scene with no things work.
   - Copies of the crate with one thing wrong have no proof, each because of the claim that it breaks.
 
 The driver is gpu/tests/fake_cuda.c. Not part of scripts/check.sh. Needs scripts/setup.sh's environment.
@@ -234,7 +234,11 @@ def test_errors(harness):
 
     for name in re.findall(r"\{&cu\.\w+, \"(\w+?)(?:_v2)?\"\}", open(launcher).read()):
         fails(f"{name} fails", f"{name}", FAKE_CUDA_FAIL=name)
-    fails("no driver", "can't open libcuda", LD_LIBRARY_PATH=f"{out}/nowhere")
+    # An empty path wouldn't do: where there is a driver, the system finds it all the same. This file stops the search.
+    os.makedirs(f"{out}/broken_driver", exist_ok=True)
+    with open(f"{out}/broken_driver/libcuda.so.1", "w") as file:
+        file.write("not a library")
+    fails("a driver that can't be opened", "can't open libcuda", LD_LIBRARY_PATH=f"{out}/broken_driver:{out}/fake")
     text = open(ptx, "rb").read()
     with open(f"{out}/changed.ptx", "wb") as file:
         file.write(text.replace(b"add.rn.f64", b"sub.rn.f64", 1))

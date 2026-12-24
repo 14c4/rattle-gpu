@@ -59,6 +59,7 @@ CLAIMS.md.
 - [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
+- [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 
 **Proofs from MIR to PTX**
 
@@ -2426,7 +2427,7 @@ field is.
 | two neighboring fields changed over in the launcher's `Scene` or `Thing`, for each of the 20 pairs | the comparison fails for each |
 | `right` and `down` of `Camera` changed over in `optics`, so that Rattle's layout is another | the comparison fails |
 | each of the 12 functions of the driver that the launcher calls fails | the program ends with an error and writes no picture |
-| no driver, no PTX file, a PTX file with one instruction changed | the same. The last is refused for its SHA-256 |
+| a driver that can't be opened, no PTX file, a PTX file with one instruction changed | the same. The last is refused for its SHA-256 |
 | a picture with no pixels | no launch, and no error |
 | a scene with no things | the simulator gives the CPU's pixels |
 | `gpu/gpu_test.sh`, on a driver that gives the CPU's pixels, and with one bit wrong | passes, and fails |
@@ -2434,3 +2435,36 @@ field is.
 **What this doesn't show:** anything about a GPU or NVIDIA's driver. The offsets are tested for these scenes, not proved.
 
 Rerun: `python3.13 gpu/test.py`
+
+## E72. `render_gpu` on a GPU (M5)
+
+`gpu/gpu_test.sh` at commit `2144379`, on the machine of E16. The project's owner proved and built the program there with `gpu/test.py`, and ran it. Its report:
+
+```
+render_gpu on a GPU
+date    2026-12-24T06:42Z
+commit  2144379
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47
+ptx     d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38  golden/pixel.ptx
+
+== stairs 64x48
+pixel_launch: 3072 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+== stairs 320x240
+pixel_launch: 76800 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+ALL PASS
+```
+
+So the program whose verdict has the two axioms of E70 rendered on a GPU, from the scene that the launcher rebuilt.
+
+**What this doesn't show:** that the launch keeps its contract for other scenes and sizes, or on other GPUs. It is one scene at two sizes.
+
+**A wrong test.** On that machine 31 of the 32 tests of `gpu/test.py` passed. The other, "no driver", gave the loader an empty folder to search, and it went on to the
+system's own folders and found NVIDIA's driver there. So the launch rightly worked, and the test was wrong. It now puts a file that is no library first, which ends the search. With the
+fake driver behind it on the path, the old way rendered and the new one gives the error. The launcher hasn't changed.
+
+Rerun: `python3.13 gpu/test.py`, then `gpu/gpu_test.sh`, on a machine with an NVIDIA GPU
