@@ -1,10 +1,19 @@
-# The PTX of small kernels does what their MIR says
+# refinement: the PTX does what the MIR says
 
-A theorem in AnTT, and proofs that rattle-ptx writes with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX and a file
-that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another function that the kernel leads to. So far
-there are proofs for forty-five small kernels (`kernels/double`, the five of `kernels/integers`, `kernels/structs`, `kernels/calls`, and those of
-`kernels/floats`, `kernels/numbers`, `kernels/conversions`, `kernels/tables`, `kernels/wide`, `kernels/branches`, `kernels/frames`, `kernels/loops`, `kernels/enums`, `kernels/arrays` and `kernels/recursion`), and for all 88 functions of the pixel kernel, which `golden/pixel_proofs.txt` lists. Nobody writes anything by hand for a kernel. `scripts/check.sh` checks all of it.
-EVIDENCE.md, E23, E29, E30, E32, E34, E36, E37, E39, E41 to E46, E48 to E51, E53 to E55, E57 and E58, has the results.
+A theorem in AnTT, and what rattle-ptx needs to write proofs with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX
+and a file that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another
+function that the kernel leads to. Nobody writes anything by hand for a kernel, and rattle-ptx doesn't have to be trusted
+for a proof: AnTT checks it.
+
+There are proofs for the 45 small kernels in [`kernels/`](../kernels/README.md), and for all 88 functions of the pixel kernel,
+which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLAIMS.md](../docs/CLAIMS.md) (C20 to C33)
+has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
+
+- To see what is claimed: [What a proof says](#what-a-proof-says), and [What it doesn't say](#what-it-doesnt-say)
+- To check it for yourself: [What is trusted](#what-is-trusted), which is five files
+- How it works: [the checker](#how-it-works), [floats and NaN](#floats-and-nan), [branches](#branches), [128-bit integers](#128-bit-integers),
+  [frames and stores](#frames-and-stores), [enums and `switch`](#enums-and-switch), [tables](#tables), [recursion](#recursion)
+- To extend it: [What it covers](#what-it-covers), and [Working on it](#working-on-it), which says what each file proves
 
 ## What a proof says
 
@@ -148,7 +157,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 - a pointer's address as a number, and a pointer from a number, as `core::slice::element` does;
 - on `u128` moves, calls, fields of structs in registers, constants, casts from `u64` and to it, `+` and `*`, wrapping or not, and shifts by less than 128; and on `i128` the shift to the right, and the casts from `u128` and to `i64`.
 
- A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
+A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
 Not covered: a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant or of a `u128`, `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, some enums (see above), an array as a parameter in the frame, one of floats that crosses a call, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
