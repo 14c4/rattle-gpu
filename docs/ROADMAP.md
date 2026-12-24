@@ -29,18 +29,19 @@ not a sequence.
 | M1. First light on the GPU | done (E16, E18) |
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
-| M4. A test suite beyond one kernel | pass rate recorded: 74 of 296 upstream programs, none wrong (E90). Every refusal is listed (E91), and none is fixed yet |
+| M4. A test suite beyond one kernel | done (E90, E91): in the simulator, 74 of 296 upstream programs pass and none is wrong. The 222 that are refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
 | M6. Level 1 | open |
 | M7. Fast | open |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
+| M9. More of upstream's programs | open |
 
 ### What comes next
 
-After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M8 and M5 are done. The order:
+After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5 and M8 are done. The order:
 
-1. M4: the recorded pass rate. It depends on none of the others.
-2. M6. It replaces M5's hand-written axiom.
+1. M6. It replaces M5's hand-written axiom.
+2. M9. It depends on none of the others, so it can go at any point.
 3. M7. It comes last: its new kernel needs a proof of its own.
 
 ### How M8 got here
@@ -77,12 +78,11 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 - **Done when** `radiance`'s frame in `ptxas.log` is well below 1,320 bytes and `scripts/check.sh --full` is
   green.
 
-### M4. A test suite beyond one kernel
+### M4. A test suite beyond one kernel (done, E90 and E91)
 - Turn upstream programs (`tests/first_programs`, `tests/programs`, `tests/language`) into map kernels, and
   compare the simulator's results, and the GPU's where one is available, with the CPU's or with
   `rattle interpret`.
-- Implement what they need: bulk copies, 128-bit division, statics that point to
-  statics. Done so far (E13): panics, traits with known types, f32, float `min`, `max` and rounding (E14), saturating arithmetic, rotates, bit operations.
+- Implement what they need. Done (E13): panics, traits with known types, f32, float `min`, `max` and rounding (E14), saturating arithmetic, rotates, bit operations. Bulk copies, 128-bit division and statics that point to statics were planned here too, and are now M9's.
 - Measured (E90): of upstream's 296 programs in those three folders, 74 pass, 222 are refused and none gives a wrong result. E91 has the
   causes, by how many programs each one blocks.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
@@ -114,6 +114,13 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   an RTX 4080 SUPER on 314 random programs, compared step by step (C21).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
+
+### M9. More of upstream's programs
+- Implement what most of the 222 refused programs of E91 need: bulk copies, statics that point to statics, the heap, and
+  printing. All four together free 71 programs, and the first two alone 8, by the causes in `tests/upstream/results.tsv`. Then 128-bit division.
+- Measure again with `tests/upstream/run.py`, and run the programs that pass on a GPU. So far they ran in the simulator only.
+- **Done when** rattle-ptx compiles all five, the new pass rate is in EVIDENCE.md with no wrong result, and the passing programs
+  gave the CPU's answer on a GPU.
 
 ## Beyond map kernels
 
