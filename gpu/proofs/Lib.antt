@@ -1,0 +1,96 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Axiom use resize
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, refl, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.gpu.crate.needs use
+    one_by_one-loop-at-preserved-goal, one_by_one-returns-goal, render_gpu-returns-goal
+from Rattle.gpu.specs use Holds, Launched, color_of, scene_of, thing_of
+from Rattle.gpu.types use RawColor, RawView
+from Rattle.lemmas.specs.Prelude use atom, follows, linear
+from Rattle.optics.specs.May use each, ◌∈◌
+from Rattle.optics.specs.Picture use picture, pixel, ◌÷◌
+from Rattle.optics.types use Color, Scene
+from Rattle.plain_gpu.specs.Lines use lines
+from Rattle.plain_gpu.specs.Refines use ε
+from native.List use get_elem?, length-map, lengths
+from std.List use append-nil, append_assoc, map, map-append
+from std.Logic use ∥∥₁_prop
+from std.Path use subst, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, map-append)
+
+held : {P : Type 1} → Holds P → ∥ P ∥₁
+unfolding Holds
+held {P} = (resize {1, 0} ∥ P ∥₁ ∥∥₁_prop).3
+
+of_map : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (b : B)
+    → get_elem? (map f xs) i ≡ Some b
+    → (a : A) × (get_elem? xs i ≡ Some a) × (f a ≡ b)
+of_map f [] i b found = absurd grind
+of_map f (x ∷ xs) zero b found = (x, refl, grind)
+of_map f (x ∷ xs) (suc i) b found = of_map f xs i b found
+
+drawn : (scene : Scene) (out : List RawColor) (pixels : List Color)
+    → Launched scene out
+    → pixels ≡ map color_of out
+    → pixels ∈ picture (1 ÷ 1_000_000_000) lines scene
+unfolding Launched each follows picture
+drawn scene out pixels launched is =
+    (ε, linear tt (reify atom),
+      (rw is (length-map out color_of ∙ launched.0), λ i a found.
+        let (c, there, same) = of_map color_of out i a (rw is at found) in
+        subst (λ a. ∥ a ∈ pixel ε scene lines.throws i ∥₁) same (held (launched.1 i c there))))
+
+pub render_gpu-returns {𝓁} : render_gpu-returns-goal {𝓁}
+render_gpu-returns known =
+    let view : RawView = record {
+          eye = known.raw_point.result; corner = known.raw_point-2.result;
+          right = known.raw_point-3.result; down = known.raw_point-4.result;
+          sun_center = known.raw_point-5.result; sun_radius = known.args.scene.now.sun.radius;
+          width = known.args.scene.now.width; height = known.args.scene.now.height;
+          sun_color = known.raw_color.result; sky = known.raw_color-2.result } in
+    let scene : scene_of known.as_slice.result.now known.as_slice-2.result.now view ≡ known.args.scene.now =
+      grind_qf only (known.prove, known.as_slice.ensures.value, known.as_slice-2.ensures.value,
+        known.raw_point.ensures.value, known.raw_point-2.ensures.value, known.raw_point-3.ensures.value,
+        known.raw_point-4.ensures.value, known.raw_point-5.ensures.value, known.raw_color.ensures.value,
+        known.raw_color-2.ensures.value) in
+    let same : known.borrow-as_mut_slice.new ≡ known.borrow.new = grind_qf in
+    drawn _ _ _ (rw scene at (known.launch_pixels-status.ensures.value known.prove-2))
+      (rw same at known.prove-3)
+
+-- ---- What the launch promises, from `pixel_kernel`'s contract
+
+holds : {P : Type 1} → P → Holds P
+unfolding Holds
+holds {P} p = (resize {1, 0} ∥ P ∥₁ ∥∥₁_prop).2 ∣ p ∣₁
+
+at_end : {A : Type 0} (front : List A) (last : A) (i : ℕ) (a : A)
+    → get_elem? (front ++ [ last ]) i ≡ Some a
+    → (get_elem? front i ≡ Some a) ⊎ ((i ≡ length front) × (last ≡ a))
+at_end [] last zero a found = inr (refl, grind)
+at_end [] last (suc i) a found = absurd grind
+at_end (x ∷ front) last zero a found = inl found
+at_end (x ∷ front) last (suc i) a found = grind (at_end front last i a found)
+
+area : (width height : ℕ) → width < 2 ^ 16 → height < 2 ^ 16 → width * height < 2 ^ 32
+area width height w h = grind
+
+pub one_by_one-loop-at-preserved {𝓁} : one_by_one-loop-at-preserved-goal {𝓁}
+one_by_one-loop-at-preserved known =
+    let (_, count, before) = known.loop-at.invariant in
+    let next : (known.loop-at.at + 1) % 2 ^ 32 ≡ known.loop-at.at + 1 =
+      let small = area _ _ known.ranges.scene-width known.ranges.scene-height in
+      let more = known.loop-at-test.is in omega in
+    rw next (omega, grind (lengths, known.push.ensures.value, count), λ i c found.
+      elim (at_end known.loop-at.out known.raw_color.result i c (rw known.push.ensures.value at found)) [
+        | inl early ↦ before i c early
+        | inr (last, same) ↦
+            holds (rw (← same, last ∙ count, known.raw_color.ensures.value) known.pixel_kernel.ensures.value)
+      ])
+
+pub one_by_one-returns {𝓁} : one_by_one-returns-goal {𝓁}
+unfolding Launched
+one_by_one-returns known = (grind_qf, known.loop-at.invariant.2)

@@ -30,7 +30,7 @@ not a sequence.
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
 | M4. A test suite beyond one kernel | begun, in pieces |
-| M5. The proven GPU ray tracer | open |
+| M5. The proven GPU ray tracer | the proof is done (E70), **the GPU run is open** |
 | M6. Level 1 | open, needs M5 |
 | M7. Fast | open, needs M5's host program to be timed in |
 | M8. Level 2: translation validation | **all functions done, the `.entry` is next** |
@@ -89,11 +89,12 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   either fixed or listed.
 
 ### M5. The proven GPU ray tracer (Level 0, end to end)
-- A Rattle host crate, `gpu`, that calls libcuda; the launch import whose contract is `pixel`'s `ensures` for
-  every index; and `render_gpu` with `plain::render`'s `ensures`, proven. The import has to take the scene as numbers
-  and slices, since a verdict refuses `&Scene` (CLAIMS.md, P2).
-- **Done when** a verdict prints exactly the GPU axioms (and `libcuda`'s), the program renders on the GPU, and
-  the image is byte-identical to the CPU's. CLAIMS P4 is then shown.
+- A Rattle host crate, `gpu`; the launch import whose contract is `pixel`'s `ensures` for every index; and `render_gpu`
+  with `plain::render`'s `ensures`, proven. The import takes the scene as numbers and slices, since a verdict refuses
+  `&Scene` (CLAIMS.md, P2). `launcher/pixel_launch.c` is behind it and calls libcuda.
+- **Done when** a verdict prints exactly two axioms, the launch's contract and excluded middle (`Prim.Axiom.lem`), the
+  program renders on the GPU, and the image is byte-identical to the CPU's. The first is done (CLAIMS.md, P4), and the
+  other two are P6.
 
 ### M6. Level 1
 - The launch lemma in AnTT, and rattle-ptx emitting the axiom text from the kernel's contract.

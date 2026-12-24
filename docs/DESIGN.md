@@ -200,12 +200,14 @@ The verdict prints that contract as an axiom, and `render_gpu`'s `ensures` (`res
 is proven from it, as `plain::render` is proven from its loop. The resulting claim: the pixels are a picture the
 spec allows, and the spec converges to the rendering equation. It holds given the kernel's MIR proof and one
 axiom that reads "rattle-ptx, ptxas, the driver and the GPU ran `pixel`'s MIR correctly". The mechanism works
-in a proved build (`experiments/axioms.sh`, EVIDENCE.md E4). The real version needs `optics`'s and `plain`'s
-specs in the host crate's scope.
+in a proved build (`experiments/axioms.sh`, EVIDENCE.md E4). The real version is `gpu/` (E70).
 
 The import can't take `&Scene`: a verdict refuses a header that reaches a type with no `repr`, or one that owns a
-`Vec`. It accepts numbers and slices of numbers, and a caller's contract about a `&Scene` can be proven from such an
-import. How the real scene is passed that way, and what the kernel then takes as its context, is open.
+`Vec`. So `gpu/src/lib.rt` passes `repr(C)` copies of its parts, and `scene_of` in `gpu/specs/Lib.antt` says which scene
+they stand for. `launcher/pixel_launch.c` rebuilds the `Scene` from them in managed memory, and that is the kernel's context.
+
+An import's contract has to be a `Type 0`, and a pixel's spec is a `Type 1`, so the contract states an equivalent claim
+that excluded middle gives (`Holds`). That is the verdict's second axiom (CLAIMS.md, P4).
 
 ## 7. Testing strategy
 
