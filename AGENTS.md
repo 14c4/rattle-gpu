@@ -55,5 +55,5 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 - **`tools/ptxsim.py` needs Python 3.13** (`math.fma`) and runs about 25 million instructions a minute. Simulate
   a few pixels, in parallel.
 - **`golden/` is committed reference output**; `build/` and `out/` are generated.
-- **The Rattle compiler from `scripts/setup.sh` is rattleup's unofficial build.** For results that matter,
-  bootstrap upstream from source.
+- **The Rattle compiler from `scripts/setup.sh` is an unofficial build,** pinned by the SHA-256 that independent
+  bootstraps give (E60). For results that matter, bootstrap upstream from source.

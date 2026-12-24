@@ -4,17 +4,24 @@
 #   bash scripts/setup.sh          then: . ~/rattle-gpu-env/env.sh && scripts/check.sh
 #
 # Skips whatever is already installed:
-#   1. apt: a C compiler, git, curl, zstd, pipx                  (asks for your password once)
+#   1. apt: a C compiler, git, curl, zstd, pipx, rustup          (asks for your password once)
 #   2. uv, and Python 3.13 through it                            (tools/ptxsim.py needs math.fma)
-#   3. the Rattle compiler, rattleup's build of 3237c1496, in ~/.rattle    (unofficial)
-#   4. AnTT, rattleup's build, in ~/.antt                                  (unofficial)
-#   5. NVIDIA's ptxas and nvdisasm from NVIDIA's PyPI wheels, pinned, sha256-checked
-#   6. upstream Rattle's source at 3237c1496 in ~/rattle-gpu-env/rattle
+#   3. upstream Rattle's source at 3237c1496 in ~/rattle-gpu-env/rattle
+#   4. the Rattle compiler and the standard library's proof results, in ~/.rattle    (unofficial, sha256-checked)
+#   5. AnTT, built from upstream's source, in ~/.antt
+#   6. NVIDIA's ptxas and nvdisasm from NVIDIA's PyPI wheels, pinned, sha256-checked
 #   7. ~/rattle-gpu-env/env.sh, sourced from ~/.bashrc (or appended to $GITHUB_ENV/$GITHUB_PATH in CI)
 #
-# About 1.5 GB of downloads and 4 GB of disk. SKIP_APT=1 skips step 1.
+# Step 4 downloads a compiler that someone else bootstrapped from upstream's source, and no installer. The bootstrap is
+# reproducible, so its sha256 says whether it is the right one, whoever serves it: five people who ran the bootstrap
+# themselves report this one in https://github.com/anthropics/rattle/issues/13. RATTLE_MIRROR names another place that has
+# the same two files. Upstream's own Bazel rules then lay out what a proof reads (tools/make_toolchain.py).
+#
+# About 2 GB of downloads. It needs 16 GB of memory and 15 GB of disk while it runs, and AnTT takes a while to build.
+# SKIP_APT=1 skips step 1.
 set -euo pipefail
 
+here=$(cd "$(dirname "$0")/.." && pwd)
 env_dir=$HOME/rattle-gpu-env
 commit=3237c1496bb7566637d2bacf51c67d8c984d4e56
 mkdir -p "$env_dir/bin"
@@ -34,7 +41,9 @@ else
   [ "$(id -u)" = 0 ] || sudo=sudo
   $sudo apt-get update -qq
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential git curl zstd ca-certificates pipx > /dev/null
-  echo "installed: build-essential git curl zstd pipx"
+  # GitHub's runners and many machines have rustup already, and then the package would be in its way.
+  command -v rustup > /dev/null || $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rustup > /dev/null
+  echo "installed: build-essential git curl zstd pipx rustup"
 fi
 
 step "2/7 uv and Python 3.13"
@@ -45,25 +54,72 @@ ln -sf "$(uv python find 3.13)" "$env_dir/bin/python3.13"
 python3.13 -c 'import math; math.fma(1.0, 2.0, 3.0)' || die "this Python 3.13 has no math.fma"
 python3.13 --version
 
-step "3/7 the Rattle compiler (rattleup's unofficial build of $commit)"
+step "3/7 upstream Rattle's source at $commit"
+[ -d "$env_dir/rattle/.git" ] || git clone -q --depth 1 https://github.com/anthropics/rattle "$env_dir/rattle"
+if [ "$(git -C "$env_dir/rattle" rev-parse HEAD)" != "$commit" ]; then
+  git -C "$env_dir/rattle" fetch -q --depth 1 origin "$commit"
+  git -C "$env_dir/rattle" checkout -q "$commit"
+fi
+echo "at $(git -C "$env_dir/rattle" rev-parse --short HEAD)"
+
+step "4/7 the Rattle compiler ($commit)"
+# fetch URL SHA256 FILE
+fetch() {
+  curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
+  echo "$2  $3" | sha256sum --check --status || die "$1 doesn't have the sha256 $2"
+}
 if [ -x "$HOME/.rattle/bin/rattle" ] && grep -q "${commit:0:9}" "$HOME/.rattle/UPSTREAM_COMMIT" 2> /dev/null; then
   echo "already installed in ~/.rattle"
 else
-  curl -fsSL -o "$env_dir/rattleup-install.sh" https://raw.githubusercontent.com/mikamika06/rattleup/main/install.sh
-  RATTLEUP_VERSION=rattle-${commit:0:9} sh "$env_dir/rattleup-install.sh" > "$env_dir/rattleup-install.log"
+  [ ! -e "$HOME/.rattle" ] || die "~/.rattle has another Rattle, or part of one; move it away first"
+  mirror=${RATTLE_MIRROR:-https://github.com/suryarajendhran/rattle-builds/releases/download/rattle-3237c1496}
+  registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc
+  work=$env_dir/toolchain-build
+  # Bazel's folders are read-only.
+  clean() { [ ! -e "$work" ] || { chmod -R u+w "$work"; rm -rf "$work"; }; }
+  clean
+  mkdir -p "$work"
+  fetch "$mirror/rattle-x86_64-unknown-linux-musl.tar.gz" 509ed75e6e466a3a7220822d75ddd119bac5bd3feea1ca69dd84c620b00d9859 "$work/rattle.tar.gz"
+  fetch "$mirror/checked.tar.gz" 5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785 "$work/checked.tar.gz"
+  fetch https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-x86_64 \
+    7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c "$work/bazel-9.3.1"
+  chmod +x "$work/bazel-9.3.1"
+  printf '#!/bin/sh\nexec "%s" --output_user_root="%s" "$@"\n' "$work/bazel-9.3.1" "$work/bazel" > "$work/run-bazel"
+  chmod +x "$work/run-bazel"
+
+  # In a copy, so that the source that rattle-gpu builds against stays as upstream has it.
+  git clone -q "$env_dir/rattle" "$work/source"
+  mkdir "$work/source/rattle/build"
+  tar -xzOf "$work/rattle.tar.gz" rattle-x86_64-unknown-linux-musl/rattle > "$work/source/rattle/build/rattle"
+  echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  $work/source/rattle/build/rattle" | sha256sum --check --status ||
+    die "the archive's compiler isn't the one that upstream's bootstrap gives"
+  chmod +x "$work/source/rattle/build/rattle"
+  tar -xzf "$work/checked.tar.gz" --no-same-owner -C "$work/source/rattle/build"
+  python3.13 "$here/tools/make_toolchain.py" "$work/run-bazel" "$work/source/rattle" "$work/made" \
+    --lockfile_mode=off --registry="$registry" --color=no --curses=no 2> "$env_dir/toolchain-build.log" ||
+    { tail -20 "$env_dir/toolchain-build.log" >&2; die "can't lay out the toolchain; see $env_dir/toolchain-build.log"; }
+  (cd "$work/source/rattle" && "$work/run-bazel" shutdown > /dev/null 2>&1) || true
+  tar -xzf "$work/rattle.tar.gz" --no-same-owner --strip-components=1 -C "$work/made" rattle-x86_64-unknown-linux-musl/notices
+  echo "$commit" > "$work/made/UPSTREAM_COMMIT"
+  mv "$work/made" "$HOME/.rattle"
+  clean
 fi
 rattle --help > /dev/null && echo "rattle runs; upstream commit $(cat "$HOME/.rattle/UPSTREAM_COMMIT")"
 
-step "4/7 AnTT (rattleup's unofficial build)"
+step "5/7 AnTT (from upstream's source)"
 if [ -x "$HOME/.antt/bin/antt" ]; then
   echo "already installed in ~/.antt"
 else
-  curl -fsSL -o "$env_dir/antt-install.sh" https://raw.githubusercontent.com/mikamika06/rattleup/main/antt/install.sh
-  ANTT_VERSION=${commit:0:9} sh "$env_dir/antt-install.sh" > "$env_dir/antt-install.log"
+  command -v cargo > /dev/null || die "building AnTT needs rustup; install it, or run without SKIP_APT=1"
+  # Its rust-toolchain.toml names the Rust that rustup gets.
+  (cd "$env_dir/rattle/antt" && CARGO_TARGET_DIR="$env_dir/antt-build" cargo build --locked --release --package antt) \
+    > "$env_dir/antt-build.log" 2>&1 || { tail -20 "$env_dir/antt-build.log" >&2; die "can't build AnTT; see $env_dir/antt-build.log"; }
+  install -D "$env_dir/antt-build/release/antt" "$HOME/.antt/bin/antt"
+  rm -rf "$env_dir/antt-build"
 fi
 antt --version
 
-step "5/7 NVIDIA's ptxas and nvdisasm"
+step "6/7 NVIDIA's ptxas and nvdisasm"
 if [ -x "$env_dir/bin/ptxas" ] && [ -x "$env_dir/bin/nvdisasm" ]; then
   echo "already installed"
 else
@@ -90,14 +146,6 @@ for package, version, tool in [("nvidia-cuda-nvcc-cu12", "12.9.86", "ptxas"),
 PY
 fi
 ptxas --version | tail -1
-
-step "6/7 upstream Rattle's source at $commit"
-[ -d "$env_dir/rattle/.git" ] || git clone -q --depth 1 https://github.com/anthropics/rattle "$env_dir/rattle"
-if [ "$(git -C "$env_dir/rattle" rev-parse HEAD)" != "$commit" ]; then
-  git -C "$env_dir/rattle" fetch -q --depth 1 origin "$commit"
-  git -C "$env_dir/rattle" checkout -q "$commit"
-fi
-echo "at $(git -C "$env_dir/rattle" rev-parse --short HEAD)"
 
 step "7/7 environment"
 cat > "$env_dir/env.sh" <<ENV

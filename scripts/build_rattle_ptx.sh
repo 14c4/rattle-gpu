@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds rattle-ptx with a Rattle compiler, against the compiler's own crates from upstream's source.
-#   RATTLE_HOME  the compiler (default ~/.rattle, as rattleup installs it)
+#   RATTLE_HOME  the compiler (default ~/.rattle, as setup.sh installs it)
 #   RATTLE_SRC   upstream's rattle/ folder, at commit 3237c1496 (default ~/rattle-gpu-env/rattle/rattle)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
