@@ -4,42 +4,55 @@
 mod Example where
 use decoding
 from LaunchThread.Blocks use left_of, right_of
-from LaunchThread.Calling use IsQuietProgram, is_quiet
-from LaunchThread.Main use Node', after_call, after_room, after_static
-use LaunchThread.Reaching as Reaching
-from LaunchThread.Starting use HasCalled, HoldsStatics, OneCall
-from PixelThread.Bits use a_scene, gray, main-mir
-from PixelThread.Program use ask_id, ask_mir, color, kernel_for, kernel_id, program
-from PixelThread.Given use kernel_bytes
-from PixelThread.Tables use tables
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from LaunchThread.Calling use is_quiet
+from LaunchThread.Starting use HasCalled, HasStarted, HoldsStatics, IsLaunched
+from LaunchThread.Statement use Launch
+from PixelThread.Bits use a_scene, gray, main-mir, noise_static, scene_static, things_static
+from PixelThread.Linked use IsLinked, has_called, has_started, pixel
+from PixelThread.Reaches use any_program
+from PixelThread.Program use ask_id, ask_mir
+from Proof use claims, entry_names, tables
+use RattlePtxFiles as Given'
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleFunction.Agreement use Agree, Encodes, block_is, has_byte, is_real
-from RattleDenotation.Operations use Invocation, call, for_frame, for_tables, on_world, plain, reserve
-from RattleDenotation.Program use Program, enter
-from RattleGuarantees.Guarantee use main_call
-from RattleIntegers.Integer use pos
-from RattleLanguage.MemoryOp use find_static
-from RattleLanguage.Syntax use Function, Static, Ty, skip, u32, u8
-from RattleLanguage.Types use scalar
-from RattleTrees.Node use op
-from RattleTrees.Proofs.Tree use node-bind, root-node
-from RattleTrees.Tree use node, pure, root
-from RattleLanguage.Bytes use Range, end_of, in_range, range
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Syntax use Function, FunctionId, Static, StaticId, u32, u64
+from RattleLanguage.Bytes use end_of, in_range, range
 from RattleLanguage.Target use x86_64
-from RattleLanguage.Value use Byte, Pointer, byte, int, no_provenance, ptr, to_block, to_c_function, to_function, to_table, uninit
+from RattleLanguage.Value use Byte, byte, no_provenance, to_block, to_c_function, to_function, to_table, uninit
 from RattleMachine.Statics use Placement, initial_memory
-from RattleMemory.Memory use Block, Memory, perform_memory, pointer_into
+from RattleMemory.Memory use Block, Memory
 from RattleMemory.Result use done
-from RattlePtx.Machine use Globals, generic_address, same_name
-from RattlePtx.Statement use Part, Table, decode
-use RattlePtx.Syntax as Ptx
+from RattlePtx.Machine use Globals, Registers, generic_address, same_name
+from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Example use caller as a_window
+from RattlePtx.Proved use parts_of
+from RattlePtx.Syntax use integer
+from RattleFunction.Processor use Cpu
+from RattlePtx.Statement use Table, decode, decode_function, decode_static, decode_types
 from native.Bool use all_below, eqb, leb, ltb, of_all_below
-from native.List use get_elem?, get_or
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
-from std.List use List, [], map, ◌∷◌
-from std.Logic use inl, inr
+from std.List use List, [], ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The program: `main`, `ask`, the 88 functions and all types that rattle-ptx compiled, the scene's statics and the two tables
+
+abbrev functions : FunctionId → Option Function
+functions id = cond (eqb id 204) (some (main-mir 3 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))
+
+abbrev listed : List StaticId → List Static
+listed [] = []
+listed (id ∷ rest) = elim (decode_static Given'.types id) [ some static ↦ static ∷ listed rest | none ↦ listed rest ]
+
+abbrev table_statics : List Static
+table_statics = listed [ 16365006328240479391, 15866877614435849560 ]
+
+abbrev its : Program
+its =
+    any_program (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
+      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code
 
 -- Where the driver put each: the things, the throws of noise, the scene, and the two tables
 abbrev place_of : ℕ → ℕ
@@ -55,9 +68,9 @@ placement = record {
 }
 
 abbrev first : Memory
-first = elim (initial_memory (program a_scene 3 gray) placement) [ done memory ↦ memory | _ ↦ [] ]
+first = elim (initial_memory its placement) [ done memory ↦ memory | _ ↦ [] ]
 
-it_loads : initial_memory (program a_scene 3 gray) placement ≡ done first
+it_loads : initial_memory its placement ≡ done first
 unfolding decoding
 it_loads = refl
 
@@ -222,10 +235,9 @@ globals = record {
   block_size = 128;
 }
 
--- **Memory holds this scene and the kernel's tables as `Starting` asks**, whatever the kernel's code is.
-holds : (parts : List Part) (entry : Ptx.Function) (kernel : Part)
-    → HoldsStatics (kernel_for parts tables entry kernel) (program a_scene 3 gray) placement globals first bytes
-holds _ _ _ = record {
+-- **Memory holds this scene and the kernel's tables as `Starting` asks.**
+holds : HoldsStatics pixel its placement globals first bytes
+holds = record {
   loads = it_loads;
   has_bytes = has_bytes;
   are_mapped = λ id block found. (omega (low id block found).0, omega (low id block found).1);
@@ -233,149 +245,168 @@ holds _ _ _ = record {
       let its = low id block found in
       let below : address < 1060000 = grind only (inside, its.1) in
       grind only below;
-  has_tables = elim [
-    | zero ↦ λ table same. subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
-    | suc zero ↦ λ table same. subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
-    | suc (suc _) ↦ λ table never. absurd (none-ne-some table never)
-  ];
-}
-
--- ## `main` and `ask`, up to the kernel's call
-
-abbrev its : Program
-its = program a_scene 3 gray
-
-abbrev scene_pointer : Pointer
-scene_pointer = pointer_into 2 1049088
-
--- `main` reserves its frame, finds the scene, and calls `ask`.
-abbrev one : Node'
-one = root (enter its (main_call 204))
-
-abbrev two : Node'
-two = after_room one
-
-abbrev three : Node'
-three = after_static two scene_pointer
-
-abbrev asks : Invocation
-asks =
-    call (record { id = ask_id; generic_args = [] })
-      [ ptr scene_pointer, int u32 (pos 3), int u8 (pos 128), int u8 (pos 128), int u8 (pos 128) ]
-      (scalar (Ty.int u8))
-
-one_is : one ≡ op (inl (reserve for_frame)) λ _. node two
-unfolding decoding
-one_is = simp (root-node, node-bind) refl
-
-two_is : two ≡ op (inl (on_world (plain (find_static 203)))) λ pointer. node (after_static two pointer)
-unfolding decoding
-two_is = simp (root-node, node-bind) refl
-
-three_is : three ≡ op (inr asks) (after_call three)
-unfolding decoding
-three_is = simp (root-node, node-bind) refl
-
--- `ask` reserves its frame, and room for its types, and calls the kernel first of all.
-abbrev four : Node'
-four = root (enter its asks)
-
-abbrev five : Node'
-five = after_room four
-
-abbrev six : Node'
-six = after_room five
-
-abbrev kernels : Invocation
-kernels = call (record { id = kernel_id; generic_args = [] }) [ ptr scene_pointer, int u32 (pos 3) ] color
-
-four_is : four ≡ op (inl (reserve for_frame)) λ _. node five
-unfolding decoding
-four_is = simp (root-node, node-bind) refl
-
-five_is : five ≡ op (inl (reserve for_tables)) λ _. node six
-unfolding decoding
-five_is = simp (root-node, node-bind) refl
-
-six_is : six ≡ op (inr kernels) (after_call six)
-unfolding decoding
-six_is = simp (root-node, node-bind) refl
-
-abbrev get_or_none : Option Function → Function
-get_or_none (some f) = f
-get_or_none none = record {
-  generics = record { parameter_count = 0; terms = [] };
-  parameters = [];
-  result = Ty.unit;
-  variables = [];
-  body = skip;
-}
-
-abbrev its_part : Ptx.Function → Part
-its_part code = record { id = kernel_id; generic_args = []; mir = get_or_none (decode kernel_bytes); code = code }
-
-finds_scene : perform_memory x86_64 (find_static 203) tt first ≡ done (scene_pointer, first)
-unfolding decoding
-finds_scene = refl
-
--- **`main` gets to the kernel's call**, with the scene and the index 3, and memory is as it was.
-has_called : (parts : List Part) (entry code : Ptx.Function)
-    → HasCalled (kernel_for parts tables entry (its_part code)) its 204 placement 2 3 first
-has_called parts entry code =
-    Reaching.has_called (kernel_for parts tables entry (its_part code)) its 204 placement 2 3 first
-      [ after_call six, after_call three, pure ] refl (
-        Reaching.calls (
-          Reaching.as_well one_is (
-            Reaching.reserves (
-              Reaching.as_well (root-node _ ∙ two_is) (
-                Reaching.finds scene_pointer finds_scene (
-                  Reaching.as_well (root-node _ ∙ three_is) (
-                    Reaching.calls (
-                      Reaching.as_well four_is (
-                        Reaching.reserves (
-                          Reaching.as_well (root-node _ ∙ five_is) (
-                            Reaching.reserves (
-                              Reaching.as_well (root-node _ ∙ six_is) (Reaching.calls Reaching.is_there)))))))))))))
-
--- ## What is asked of the program, but for the kernel's functions, which the verdict has
-
-kernel_is_quiet : elim (decode kernel_bytes) [ some f ↦ is_quiet f.body | none ↦ true ] ≡ true
-unfolding decoding
-kernel_is_quiet = refl
-
-is_quiet_program : IsQuietProgram its
-is_quiet_program = record {
-  are_all_quiet = λ id f same. by_id (eqb id 204) (eqb id ask_id) (eqb id kernel_id) f same;
-  has_no_foreign_code = λ _ _ _. refl;
+  has_tables = λ index table found. its_table index table (subst (λ all. get_elem? all index ≡ some table) entry_names.are_tables found);
 }
   where
-    kernel_is : (f : Function) → decode kernel_bytes ≡ some f → is_quiet f.body ≡ true
-    kernel_is f same = subst (λ it. elim it [ some f ↦ is_quiet f.body | none ↦ true ] ≡ true) same kernel_is_quiet
+    its_table : (index : ℕ) (table : Table) → get_elem? tables index ≡ some table → generic_address globals table.name ≡ place_of table.id
+    its_table zero table same = subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
+    its_table (suc zero) table same = subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
+    its_table (suc (suc _)) table never = absurd (none-ne-some table never)
 
-    by_id : (a b c : Bool) (f : Function)
-        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (cond c (decode kernel_bytes) none)) ≡ some f → is_quiet f.body ≡ true
-    by_id true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
-    by_id false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
-    by_id false false true f same = kernel_is f same
-    by_id false false false f never = absurd (none-ne-some f never)
+-- ## The program has what `Linked` asks
 
-one_call : (entry code : Ptx.Function) → OneCall (kernel_for [] tables entry (its_part code)) its 2
+-- Each function that rattle-ptx compiled can be decoded, and passes the test of its text.
+abbrev quiet_or_none : Option Function → Bool
+quiet_or_none (some f) = is_quiet f.body
+quiet_or_none none = true
+
+all_quiet : List (ℕ × List ℕ) → Bool
+all_quiet [] = true
+all_quiet ((_, bytes) ∷ rest) = quiet_or_none (decode bytes) && all_quiet rest
+
+are_quiet : all_quiet Given'.functions ≡ true
+unfolding decoding all_quiet
+are_quiet = refl
+
+each_quiet : (all : List (ℕ × List ℕ)) → all_quiet all ≡ true → (id : FunctionId) (f : Function) → decode_function all id ≡ some f → is_quiet f.body ≡ true
+unfolding all_quiet
+each_quiet [] _ _ f never = absurd (none-ne-some f never)
+each_quiet ((own, body) ∷ rest) quiet id f same =
+    by_id (eqb own id) same (left_of {a = quiet_or_none (decode body)} quiet)
+      (each_quiet rest (right_of (quiet_or_none (decode body)) quiet) id f)
+  where
+    by_id : (b : Bool) → cond b (decode body) (decode_function rest id) ≡ some f → quiet_or_none (decode body) ≡ true
+        → (decode_function rest id ≡ some f → is_quiet f.body ≡ true) → is_quiet f.body ≡ true
+    by_id true same here _ = subst (λ it. quiet_or_none it ≡ true) same here
+    by_id false same _ later = later same
+
+-- `main` and `ask` are none of those.
+no_main : decode_function Given'.functions 204 ≡ none
 unfolding decoding
-one_call _ _ = record {
-  has_functions = λ _ part never. absurd (none-ne-some part never);
+no_main = refl
+
+no_ask : decode_function Given'.functions ask_id ≡ none
+unfolding decoding
+no_ask = refl
+
+tables_are_read_only : (index : ℕ) (static : Static) → get_elem? table_statics index ≡ some static → static.writable ≡ false
+unfolding decoding
+tables_are_read_only zero static same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+tables_are_read_only (suc zero) static same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+tables_are_read_only (suc (suc _)) static never = absurd (none-ne-some static never)
+
+is_linked : IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
+    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+is_linked = record {
+  is_main = refl;
+  is_ask = refl;
+  has_functions = λ id f found. is_kept id f found (eqb id 204) (eqb id ask_id) refl refl;
   has_types = λ _ _ same. same;
-  has_depth = omega;
-  is_x86_64 = refl;
-  are_read_only = elim [
-    | zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-    | suc zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-    | suc (suc zero) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-    | suc (suc (suc zero)) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-    | suc (suc (suc (suc zero))) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-    | suc (suc (suc (suc (suc _)))) ↦ λ static never. absurd (none-ne-some static never)
-  ];
-  is_quiet = is_quiet_program;
-  has_context = refl;
-  gives = λ _ _. refl;
-  has_layout = λ _ _. refl;
+  others = table_statics;
+  has_statics = refl;
+  are_read_only = tables_are_read_only;
+  is_quiet = record {
+    are_all_quiet = λ id f. quiet_by (eqb id 204) (eqb id ask_id) id f;
+    has_no_foreign_code = λ _ _ _. refl;
+  };
 }
+  where
+    at_id : (id own : FunctionId) → eqb id own ≡ true → decode_function Given'.functions id ≡ decode_function Given'.functions own
+    at_id id own is_it =
+        let same : id ≡ own = grind only is_it in
+        ap (decode_function Given'.functions) same
+
+    is_kept : (id : FunctionId) (f : Function) → decode_function Given'.functions id ≡ some f
+        → (a b : Bool) → eqb id 204 ≡ a → eqb id ask_id ≡ b
+        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f
+    is_kept id f found true _ is_main _ = absurd (none-ne-some f (sym (at_id id 204 is_main ∙ no_main) ∙ found))
+    is_kept id f found false true _ is_ask = absurd (none-ne-some f (sym (at_id id ask_id is_ask ∙ no_ask) ∙ found))
+    is_kept id f found false false _ _ = found
+
+    quiet_by : (a b : Bool) (id : FunctionId) (f : Function)
+        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f → is_quiet f.body ≡ true
+    quiet_by true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    quiet_by false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    quiet_by false false id f same = each_quiet Given'.functions are_quiet id f same
+
+-- ## The thread, in a launch of 4 pixels whose colors go to 0x300000
+
+abbrev launch : Launch
+launch = record { context = 1049088; results = 3145728; count = 4 }
+
+abbrev given : ℕ → Cells
+given zero = stored (integer u64) 0 1049088 nothing
+given (suc zero) = stored (integer u64) 0 3145728 nothing
+given (suc (suc zero)) = stored (integer u32) 0 4 nothing
+given (suc (suc (suc _))) = nothing
+
+abbrev start : Cpu Registers
+start = record {
+  registers = record {
+    now = record a_window { own = 88; pc = 0; parameters = given; frame = range 0 0 };
+    callers = [];
+  };
+  bytes = bytes;
+}
+
+counted : elim (parts_of Given'.functions claims) [ some parts ↦ length parts | none ↦ 0 ] ≡ 88
+unfolding decoding
+counted = refl
+
+are_88 : 88 ≡ length pixel.parts
+are_88 = sym (subst (λ found. elim found [ some parts ↦ length parts | none ↦ 0 ] ≡ 88) entry_names.are_parts counted)
+
+all_small : List ℕ → Bool
+all_small [] = true
+all_small (first ∷ rest) = ltb first 256 && all_small rest
+
+each_small : (all : List ℕ) → all_small all ≡ true → (index : ℕ) → get_or all index 0 < 256
+unfolding all_small
+each_small [] _ _ = omega
+each_small (first ∷ _) small zero = grind only (left_of {a = ltb first 256} small)
+each_small (first ∷ rest) small (suc index) = each_small rest (right_of (ltb first 256) small) index
+
+all_bytes : (address : ℕ) → bytes address < 256
+unfolding all_small
+all_bytes address =
+    either (ltb address 1048832) _ _ (each_small things_bytes refl (address - 1048576)) (
+      either (ltb address 1049088) _ _ (each_small noise_bytes refl (address - 1048832)) (
+        either (ltb address 1049600) _ _ (each_small scene_bytes refl (address - 1049088)) (
+          either (ltb address 1052672) _ _ (each_small (table_bytes 1) refl (address - 1049600)) (each_small (table_bytes 0) refl (address - 1052672)))))
+  where
+    either : (b : Bool) (one other : ℕ) → one < 256 → other < 256 → cond b one other < 256
+    either true _ _ small _ = small
+    either false _ _ _ small = small
+
+is_launched : IsLaunched pixel its placement globals launch first start
+is_launched = record {
+  is_at_entry = are_88;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  few = omega;
+  is_context = refl;
+  are_bytes = all_bytes;
+  holds = holds;
+  stack_is_mapped = (omega, omega);
+  results_are_aligned = refl;
+  results_end = omega;
+}
+
+-- `main` gets to the kernel's call, by the theorem for every scene.
+called : HasCalled pixel its 204 placement 2 3 first
+called =
+    has_called (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
+      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+      is_linked omega omega omega omega placement globals launch first start refl is_launched
+
+-- **So this thread has started.**
+started : HasStarted pixel its 204 placement 2 globals launch first start called.callers
+unfolding called
+started =
+    has_started (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
+      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+      is_linked omega omega omega omega placement globals launch first start refl is_launched

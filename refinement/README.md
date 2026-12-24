@@ -248,6 +248,7 @@ a kernel AnTT only compares the text. A small test (`accepts_entry`) sees that t
 **It covers kernels that give one number,** an integer of 32 or 64 bits or an `f64` of either type, **and kernels that give a struct** of integers without a sign, `bool`s and pointers, such as the ray tracer's color. Such a struct can have padding and other
 structs in it. The entry loads its numbers from the call's answer one by one and stores each, and the test sees that these are all of the struct's numbers, each in its place. rattle-ptx writes the `entry_theorem` for these kernels, which has the functions'
 theorem in it. Both rest on one answer of the checker, `accepted`, since that takes the most time.
+`entry_names` says which function that entry calls, and that the theorem is about the tables and functions that the file lists.
 
 It leaves out a struct with an `f64` in it: the entry loads each number as an integer, and the model of the ABI doesn't let a float be read as one. A signed number is only a gap in the proof.
 

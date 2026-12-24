@@ -1,51 +1,24 @@
--- The program for one call of the ray tracer's kernel, and what `Starting` takes of the kernel.
+-- What is particular to the ray tracer's kernel, up to its call: the type of its result, and `ask`, which calls it.
 
 mod Program where
 use decoding
-from PixelThread.Bits use ColorBits, SceneBits, main-mir, noise_static, scene_static, things_static
-from PixelThread.Given use ask_bytes, declared, kernel_bytes
-from Prim.Native.Nat use ℕ
-from LaunchThread.Starting use Kernel
-from RattleDenotation.Program use Program, no_foreign_code
-from RattleLanguage.Options use bind
+from PixelThread.Given use ask_bytes
 from RattleLanguage.Syntax use
-    FunctionId, Function, Statement, Static, StaticId, Ty, TypeDefinition, assign, binary, block, constant, copy, default_repr, eq, exit, extract, function, named_term, non_null,
-    operand, raw_pointer, return, skip, u32, u8, ◌⨾◌
+    Function, FunctionId, Statement, Ty, TypeDefinition, assign, binary, block, constant, copy, default_repr, eq, exit, extract, function, named_term,
+    non_null, operand, raw_pointer, return, skip, u32, u8, ◌⨾◌
+from RattleLanguage.Types use Concrete, instance_of, no_args
+from RattlePtx.Statement use decode
+from std.Bool use false
+from std.List use [], ◌∷◌
+from std.Option use some
 from std.Path use refl, ◌≡◌
-from RattleLanguage.Target use x86_64
-from RattleLanguage.Types use Concrete, Declarations, instance_of, no_args
-from RattleLanguage.Layout use layout_of
-from RattleLanguage.Layout.Scalars use int_layout
-from RattlePtx.Statement use Part, Table, decode, decode_static, decode_types
-use RattlePtx.Syntax as Ptx
-from native.Bool use eqb
-from std.Bool use cond, false
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
 
--- The compiler's numbers for `ask`, `pixel_kernel`, and the two tables, 2 / π and the sines
+-- The compiler's numbers for `ask` and `pixel_kernel`
 abbrev pub ask_id : FunctionId
 ask_id = 10662535494731012165
 
 abbrev pub kernel_id : FunctionId
 kernel_id = 17777328673001290396
-
-abbrev pub table_ids : List StaticId
-table_ids = [ 16365006328240479391, 15866877614435849560 ]
-
-abbrev listed : List StaticId → List Static
-listed [] = []
-listed (id ∷ rest) = elim (decode_static declared id) [ some static ↦ static ∷ listed rest | none ↦ listed rest ]
-
-abbrev pub declarations : Declarations
-declarations = record {
-  target = x86_64;
-  limits = record { max_type_depth = 128 };
-  types = decode_types declared;
-  impls = λ _. none;
-  any_trait = 0;
-  thread_locals = λ _. none;
-}
 
 -- struct Color { red: u8, green: u8, blue: u8 }
 abbrev pub color : Concrete
@@ -58,10 +31,6 @@ color_type = record {
   repr = default_repr;
   hides_niche = false;
 }
-
-pub is_color : decode_types declared 14024677664106194320 ≡ some color_type
-unfolding decoding
-is_color = refl
 
 -- `ask`, as the compiler has it: it calls the kernel, and compares each part of the color with what it was given.
 abbrev pub ask_mir : Function
@@ -96,28 +65,3 @@ ask_mir = record {
 pub is_ask : decode ask_bytes ≡ some ask_mir
 unfolding decoding
 is_ask = refl
-
--- `main` asks whether the kernel gives this color for this index. Of the functions only these three matter up to the kernel's call.
-abbrev pub program : SceneBits → (at : ℕ) → ColorBits → Program
-program s at wanted = record {
-  declarations = declarations;
-  functions = λ id.
-      cond (eqb id 204) (some (main-mir at wanted)) (
-        cond (eqb id ask_id) (some ask_mir) (cond (eqb id kernel_id) (decode kernel_bytes) none));
-  statics = [ things_static s.things, noise_static s.noise, scene_static s ] ++ listed table_ids;
-  system_calls = λ _. none;
-  foreign = no_foreign_code;
-}
-
--- What `Starting` takes of the kernel. Its functions, its entry and their code are those of rattle-ptx's proof.
-abbrev pub kernel_for : (parts : List Part) (tables : List Table) (entry : Ptx.Function) (kernel : Part) → Kernel
-kernel_for parts tables entry kernel = record {
-  parts = parts;
-  tables = tables;
-  types = decode_types declared;
-  entry = entry;
-  kernel = kernel;
-  result = color;
-  layout = elim (layout_of declarations color) [ some layout ↦ layout | none ↦ int_layout x86_64 u8 ];
-  context = 203;
-}

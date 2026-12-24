@@ -72,16 +72,18 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Blocks.antt`, `Kept.antt` | the proof of the first two: what one operation does to memory, and where it reads and writes |
 | `thread/Asking.antt`, `Trees.antt` | the proof of the third: what each statement of MIR may ask for, and what a whole tree of them may |
 | `thread/CallingExample.antt` | a small kernel with a call and two blocks that meets all that they assume, and what they say of it |
-| `thread/Starting.antt` | **for any kernel:** how a thread starts when its context is a static of Rattle's program. `IsLaunched` is what the driver sees to. **The claim isn't proved yet** |
+| `thread/Starting.antt` | **for any kernel:** how a thread starts when its context is a static of Rattle's program. `IsLaunched` is what the driver sees to |
+| `thread/Placed.antt`, `Started.antt` | the proof: what upstream's `initial_memory` leaves, and all that a thread then has (E76) |
 | `thread/Reaching.antt` | **for any kernel:** what `main` does up to the kernel's call, as steps of MIR's machine |
-| `thread/StartingExample.antt` | a thread of a small kernel, for which what the claim says is shown, and handed to the theorem behind C34 |
-| `thread/check.py` | checks all of it, and that thirty-nine changed versions are refused |
+| `thread/Naming.antt` | **for any kernel:** from the proof that rattle-ptx writes to what `Starting.antt` takes |
+| `thread/StartingExample.antt` | a thread of a small kernel, for which what the claim says is shown without it, and handed to the theorem behind C34 |
+| `thread/check.py` | checks all of it, and that forty-four changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
 ```
 
-It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
+It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leaves.
 
 ## The ray tracer
 
@@ -101,7 +103,7 @@ It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | the real kernel's program, and a scene in memory as `Starting` asks, with the kernel's own types and tables, and `main` and `ask` up to the call. `thread/check.py` checks it, and refuses seven changed versions |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `thread/check.py` checks it, and refuses ten changed versions |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -142,7 +144,7 @@ The risky parts come first. At each **stop**, report before going on.
 2. **From a thread to a run, on `double` first.** Done for `double` (E73). This was the biggest risk. The lemma: if a PTX thread that `RunsThread` covers ends, some run of the MIR program ends with the value that it stored.
    - It goes as planned, by [`thread/`](#a-thread-of-double-and-a-launch). None of it needed a change upstream or in `Thread.antt`.
    - **What `pixel_kernel` needs beyond it** is `Keeps` for a thread that calls functions and has blocks on its stack: that MIR's memory stays well-formed through each call, store and stack block, and that no function of the program makes an atomic access or looks for an exposed pointer. `Quiet.antt` is only for a thread that loads. Also the start with the scene's three statics and two tables in memory, and a result that is a struct.
-   - **The `Keeps` and `Stays` that it needs are proved for any kernel** (`thread/Calling.antt`, E75). The start and the struct are left. See [below](#a-thread-that-calls-stores-and-has-blocks).
+   - **The `Keeps` and `Stays` that it needs are proved for any kernel** (`thread/Calling.antt`, E75). So is the start (E76). The struct is left. See [below](#a-thread-that-calls-stores-and-has-blocks).
    - By induction on upstream's `Reaches` (`compiler/backend/refinement/function/src/Simulation.antt`). Our own proofs use only `by_instruction`, `by_step`, `by_memory`, `assumes` and `faults`. The other cases have to be ruled out, or answered with "no other thread changed anything". `never_faults` rules out `faults`.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
    - Upstream's `compiler/backend/refinement/threads/src/Theorem.antt` proves the like for a Linux process. It wants every function of the program implemented, so it can't be used whole. Its lemmas on a thread's own memory accesses may help.
@@ -155,7 +157,7 @@ The risky parts come first. At each **stop**, report before going on.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E76 to E79 are free for the steps that are left.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E77 to E79 are free for the steps that are left.
 
 ### A thread that calls, stores and has blocks
 
@@ -171,23 +173,23 @@ They assume that memory is well-formed at the start, that everything in it that 
 - **`Stays` had to change.** MIR may put a stack block in the stack's *shadow*, at addresses from 2^63 up, for a proof that keeps it in registers. `Stays` asked that a thread may write wherever MIR does, and no launch allows that there. It now asks this only of addresses below 2^47, and says that a new block lies on the stack.
   The proofs for `double` use the new one, and what they claim is as it was.
 - **None of this is trusted.** It is what `Following.antt` and `Entering.antt` ask for.
-- **What is left for `pixel_kernel`:** that its thread's start meets what is assumed, with the scene's three statics and the two tables, for each scene that fits. And that the few functions of `Final.alone`'s program that aren't in the verdict pass the test too.
+- **What is left for `pixel_kernel`:** that the few functions of `Final.alone`'s program that aren't in the verdict pass the test too.
 
 `thread/CallingExample.antt` tries them on `outer` of `refinement/src/Example.antt`, which keeps its index in a block and calls `line`, which has a block of its own. Its MIR is run up to the moment when both are there.
 What the first claim says of memory then is also shown without it.
 
 ### How a thread of the ray tracer starts
 
-`thread/Starting.antt` states it, for any kernel, **for the project's owner to review**. No proof has begun.
+`thread/Starting.antt` states it for any kernel, and `thread/Started.antt` proves it (E76). `ray_tracer/thread/Linked.antt` has it for `pixel_kernel`.
 
 - **`IsLaunched` will be assumed by the final theorem,** as what the driver and `launcher/pixel_launch.c` see to. It says nothing of structs. The scene in memory is `initial_memory` of Rattle's own program: a block for each static, where the driver put it, with the bytes that Rattle's layout gives. So no layout is written by hand in what is trusted.
-- **`OneCall` and `HasCalled` are closed facts of the program,** to be shown once: it has the kernel's functions, types and tables, its statics are only read, and `main` gets to the kernel's call.
+- **`OneCall` and `HasCalled` are about the program for one call.** For the ray tracer they follow from a list of closed facts, `IsLinked`, that step 4 has to show of the linked program: it has the kernel's functions, types and tables, its statics are only read, and `main` gets to the kernel's call.
 - **`HasStarted` is what follows:** all that C34, `Following.antt` and `Calling.antt` ask of a start.
 
 `ask` calls the kernel before anything else, so no block is on the stack then, and memory is the five statics.
 
 `ray_tracer/thread/Example.antt` has the scene of `one_call/proofs/Example.antt` in memory, with the bytes as the C structs of `launcher/pixel_launch.c` give them. AnTT finds that Rattle's layout has the same, for all 172 bytes of the scene and the 2,728 of the tables.
-**One thing is in the way of the proof:** the proof that rattle-ptx writes says that the file has an entry for one of its functions, and keeps to itself which. It has to say that this is `pixel_kernel`.
+**rattle-ptx's proof of a kernel says which function its entry calls** (`entry_names`). It used to say only that there is an entry for one of them.
 
 ```bash
 python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/launch_thread out/pixel_thread

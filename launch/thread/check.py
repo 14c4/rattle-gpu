@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample", "Starting", "Reaching", "Placed", "Started", "StartingExample"]
+           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -77,6 +77,19 @@ keeps_memory setting globals file first start ready = its_keeps setting first st
     ("the context is on the thread's stack", "StartingExample", "cond (eqb id 9) 16384 8192", "cond (eqb id 9) 16384 65536", "in `holds`"),
     ("the program calls the kernel for another index", "StartingExample", "(operand (constant (Ty.int u32) 21))", "(operand (constant (Ty.int u32) 22))", "in `three_is`"),
     ("the context can be written", "StartingExample", "(scalar_constant (Ty.int u32) 1) no_constants));\n  writable = false;", "(scalar_constant (Ty.int u32) 1) no_constants));\n  writable = true;", "in `one_call`"),
+    ("nothing says that the statics are off the stack", "Starting", "→ in_range globals.stack address ≡ false", "→ in_range globals.stack address ≡ in_range globals.stack address", "in `lies_low`"),
+    ("nothing says that memory holds the statics' bytes", "Starting", "has_bytes : Agree (λ _. Unit {0}) first bytes", "has_bytes : Agree (λ _. Unit {0}) first bytes → Unit {0}", "in `starts`"),
+    ("nothing says that the statics are only read", "Starting", "≡ some static → static.writable ≡ false", "≡ some static → static.writable ≡ static.writable", "in `constants`"),
+    ("nothing says that the file's functions are apart", "Starting", "find_part (part.id, part.generic_args) k.parts ≡ some index", "find_part (part.id, part.generic_args) k.parts ≡ find_part (part.id, part.generic_args) k.parts", "in `contains`"),
+    ("an axiom about the start", "Started", """pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
+    → StartsWell k program main placement position globals it first start
+starts_well_so k program main placement position globals it first start is_kernel one_call launched called =
+    has_started k program main placement position globals it first start is_kernel one_call launched called""",
+     """axiom pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
+    → StartsWell k program main placement position globals it first start""",
+     "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Started.starts_well_so`"),
 ]
 
 
@@ -106,7 +119,7 @@ def main():
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
     print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread that calls and has blocks leaves MIR's memory well-formed, and keeps to its places: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
             fine = fine and right

@@ -7,8 +7,8 @@ usage: check.py REFINEMENT_DIR STATICS_DIR THREAD_DIR OUT_DIR
   - STATICS_DIR is what launch/ray_tracer/statics.py left
   - THREAD_DIR is what launch/thread/check.py left
 
-Three modules are made here, so that nothing is written twice: `Bits`, the scene as numbers and its statics, out of one_call/proofs; `Given`, the MIR of `ask`
-and what the program declares, from the verdict; and `Tables`, out of the proof that rattle-ptx wrote. About 20 seconds.
+Two modules are made here, so that nothing is written twice: `Bits`, the scene as numbers and its statics, out of one_call/proofs, and `Given`, the MIR of `ask`, from
+the verdict. The kernel's functions, types and tables come from the proof that rattle-ptx wrote of it. About 20 seconds.
 """
 import concurrent.futures
 import json
@@ -23,7 +23,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-FILES = ["Program", "Reaches", "Example"]
+FILES = ["Program", "Reaches", "Linked", "Example"]
 # What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
 BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
                     "noise_constant"),
@@ -37,8 +37,11 @@ WRONG = [
     ("the names of the two tables are exchanged", "Example", '"s_f_core__num__elementary__tables__sine__SINES__promoted_0_0"', '"s_f_core__num__elementary__quarter_turns__TWO_OVER_PI__promoted_0_1"', "in `holds`"),
     ("the scene is on the thread's stack", "Example", "stack = range 2097152 16384;", "stack = range 1049088 16384;", "in `holds`"),
     ("two statics are in one place", "Example", "(cond (eqb id 202) 1048832", "(cond (eqb id 202) 1048576", "in `it_loads`"),
-    ("the kernel is called for another index", "Example", "[ ptr scene_pointer, int u32 (pos 3) ] color", "[ ptr scene_pointer, int u32 (pos 4) ] color", "in `six_is`"),
+    ("the program asks about another index", "Example", "(some (main-mir 3 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "(some (main-mir 2 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "in `is_linked`"),
+    ("the thread is at another function", "Example", "{ own = 88;", "{ own = 87;", "in `is_launched`"),
     ("`ask` compares the parts in another order", "Program", "(extract (copy 6) 0 1)", "(extract (copy 6) 0 2)", "in `is_ask`"),
+    ("the entry calls another function", "Linked", 'claims) "f_plain_gpu__pixel_kernel_0" kernel_id ≡ true', 'claims) "f_plain_gpu__picture__impl_Tracer__pixel_1" kernel_id ≡ true', "in `is_pixel_kernel`"),
+    ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 
 
@@ -60,7 +63,7 @@ def bits(mir):
     return """-- Made by check.py out of launch/ray_tracer/one_call/proofs.
 
 mod Bits where
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from RattleLanguage.Syntax use
     Constant, Constants, Function, Static, StaticId, Term, Ty, aggregate_constant, assign, call, constant, copy, function, i16, impl_term, named_term,
     next_constant, no_constants, non_null, operand, return, scalar_constant, skip, static_constant, static_pointer, type_term, u16, u32, u8,
@@ -85,22 +88,7 @@ from std.List use List, [], ◌∷◌
 
 abbrev pub ask_bytes : List ℕ
 ask_bytes = {bytes_of(mir.functions["ask::ask"][1])}
-
-abbrev pub kernel_bytes : List ℕ
-kernel_bytes = {bytes_of(mir.functions["plain_gpu::pixel_kernel"][1])}
-
--- What the program declares, by its ids: types, statics and more
-abbrev pub declared : List (ℕ × List ℕ)
-declared = [ {', '.join(f'({id}, {bytes_of(data)})' for id, data in mir.declarations.values())} ]
 """
-
-
-def tables(path):
-    with open(path) as file:
-        text = file.read()
-    start = text.index("abbrev pub tables : List Table")
-    return "-- Made by check.py out of the proof that rattle-ptx wrote of the kernel.\n\nmod Tables where\nfrom RattlePtx.Statement use Table\nfrom std.List use List, [], ◌∷◌\n\n" \
-        + text[start:text.index("\n\n", start)] + "\n"
 
 
 def opened(path):
@@ -111,19 +99,38 @@ def opened(path):
     return "".join(re.findall(r"^use Rattle\.mir\.specs\..+\n", text, re.M)), text[start:text.index("theorem =", start)].rstrip()
 
 
+kernel_proof = ""
+
+
+def general(out):
+    """The modules of launch/thread but for the one that names double's files, since two proofs' files have one name."""
+    shutil.copytree(f"{thread}/right/src", f"{out}/general/src", ignore=shutil.ignore_patterns("Example.antt"))
+    with open(f"{out}/general/src/Lib.antt") as file:
+        text = file.read()
+    with open(f"{out}/general/src/Lib.antt", "w") as file:
+        file.write(edited(text, "pub mod Example\n", ""))
+    with open(f"{thread}/right/antt-project.json") as file:
+        mounts = json.load(file)["mounts"]
+    refinement.project(f"{out}/general", "LaunchThread", {name: place for name, place in mounts.items() if name != "RattlePtxFiles"})
+
+
+def edited(text, old, new):
+    assert text.count(old) == 1, (old, text.count(old))
+    return text.replace(old, new)
+
+
 def check(out, name, made, changed="", old="", new=""):
     folder = f"{out}/{name}"
     os.makedirs(f"{folder}/src")
     with open(f"{refined}/double/antt-project.json") as file:
         mounts = json.load(file)["mounts"]
-    refinement.project(folder, "PixelThread", {**mounts, "LaunchThread": f"{thread}/right"})
+    refinement.project(folder, "PixelThread", {**mounts, "LaunchThread": f"{out}/general", "Proof": kernel_proof, "RattlePtxFiles": f"{refined}/pixel_kernel/files"})
     modules, unfolding = opened(f"{refined}/double/src/Lib.antt")
     for module in FILES:
         with open(f"{here}/{module}.antt") as file:
             text = file.read()
         if module == changed:
-            assert text.count(old) == 1, (old, text.count(old))
-            text = text.replace(old, new)
+            text = edited(text, old, new)
         # `unfolding decoding` stands for all that opens a file of MIR.
         with open(f"{folder}/src/{module}.antt", "w") as file:
             file.write(text.replace("use decoding\n", modules).replace("unfolding decoding", unfolding))
@@ -136,17 +143,19 @@ def check(out, name, made, changed="", old="", new=""):
 
 
 def main():
-    global refined, thread
+    global refined, thread, kernel_proof
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     refined, statics, thread, out = (os.path.abspath(path) for path in sys.argv[1:])
+    kernel_proof = kernel_proof or f"{refined}/pixel_kernel"
     shutil.rmtree(out, ignore_errors=True)
+    general(out)
     mir = refinement.Mir(f"{statics}/lent/one_call.mir")
-    made = {"Bits": bits(mir), "Given": given(mir), "Tables": tables(f"{refined}/pixel_kernel/src/Lib.antt")}
+    made = {"Bits": bits(mir), "Given": given(mir)}
     code, report = check(out, "right", made)
     fine = refinement.accepted(code, report, "PixelThread")
     print("  a thread of the ray tracer's kernel, on the scene of the example, starts as `Starting` asks: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", made, *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
             fine = fine and right

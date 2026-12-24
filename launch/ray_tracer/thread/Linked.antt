@@ -1,0 +1,173 @@
+-- **A thread of the ray tracer's kernel starts as the theorems for any kernel ask**, for every scene, index and color. It takes the proof that rattle-ptx wrote of the
+-- kernel, a few closed facts about the linked program (`IsLinked`), and that the driver did its part (`IsLaunched`).
+
+mod Linked where
+use decoding
+from LaunchThread.Calling use IsQuietProgram
+use LaunchThread.Naming as Naming
+from LaunchThread.Naming use is_so, kernel_of
+from LaunchThread.Started use starts_well_so
+from LaunchThread.Starting use HasCalled, HasStarted, IsLaunched, Kernel, OneCall, setting_of
+from LaunchThread.Statement use Launch
+from PixelThread.Bits use ColorBits, SceneBits, main-mir, noise_static, scene_static, things_static
+from PixelThread.Program use ask_id, ask_mir, color, color_type, kernel_id
+from PixelThread.Reaches use any_program, calls_kernel
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from Proof use claims, entry_names, entry_theorem, tables
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Program use Program
+from RattleDenotation.Platform use SystemCall
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Layout.Scalars use Layout, int_layout
+from RattleLanguage.Syntax use
+    Function, FunctionId, Impl, ImplId, Statement, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, assign, construct, copy,
+    function, named_term, non_null, raw_pointer, return, skip, u32, u8, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Value
+from RattleMachine.Statics use Placement, position_of
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use declarations_in
+from RattlePtx.Entry use Result, a_struct
+from RattlePtx.Machine use Globals, Registers
+from RattlePtx.Proved use parts_of
+from RattlePtx.Statement use callee_of, decode_function, decode_types
+from RattlePtx.Syntax use integer
+from RattlePtx.Thread use index_of, result_type
+use RattlePtxFiles as Given'
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+-- How a color lies in memory: three bytes. It depends on nothing else that a program declares.
+abbrev only_colors : Declarations
+only_colors = record {
+  target = x86_64;
+  limits = record { max_type_depth = 128 };
+  types = λ _. some color_type;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+abbrev pub color_layout : Layout
+color_layout = elim (layout_of only_colors color) [ some layout ↦ layout | none ↦ int_layout x86_64 u8 ]
+
+abbrev pub pixel : Kernel
+pixel = kernel_of entry_theorem color color_layout 203
+
+abbrev its_result : Result
+its_result = a_struct 1 3 [ (integer u8, 0), (integer u8, 1), (integer u8, 2) ]
+
+-- The entry calls `pixel_kernel`, and no two of the 88 functions are one.
+is_pixel_kernel : is_so (parts_of Given'.functions claims) "f_plain_gpu__pixel_kernel_0" kernel_id ≡ true
+unfolding decoding
+is_pixel_kernel = refl
+
+is_color' : decode_types Given'.types 14024677664106194320 ≡ some color_type
+unfolding decoding
+is_color' = refl
+
+-- `pixel_kernel`, as the compiler has it: it lends the scene to a `Tracer`, and has that compute the pixel.
+abbrev kernel_mir : Function
+kernel_mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term 14024677664106194320 [], named_term 6434949752708903835 [] ] };
+  parameters = [ non_null, Ty.int u32 ];
+  result = Ty.generic 0;
+  variables = [ Ty.generic 0, Ty.generic 1, non_null, non_null, Ty.usize, Ty.int u32, Ty.unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 3 (construct (Ty.generic 1) 0 [ copy 0 ])
+      ⨾ Statement.call 2 (function 11918799456530497812 []) [ copy 3, copy 1 ]
+      ⨾ return (copy 2)
+      ⨾ skip;
+}
+
+is_kernel_mir : decode_function Given'.functions kernel_id ≡ some kernel_mir
+unfolding decoding
+is_kernel_mir = refl
+
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : FunctionId → Option Function) (statics : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) (at : ℕ) (wanted : ColorBits) where
+  abbrev pub linked : Program
+  linked = any_program types impls any_trait thread_locals functions statics system_calls foreign
+
+  -- **What the linked program has.** All of it is closed, but for the scene, the index and the color, so the linker's own program can be asked by computing.
+  pub record IsLinked : Type 0 where
+    pub is_main : functions 204 ≡ some (main-mir at wanted)
+    pub is_ask : functions ask_id ≡ some ask_mir
+    -- The kernel's functions and types are those that rattle-ptx compiled.
+    pub has_functions : (id : FunctionId) (f : Function) → decode_function Given'.functions id ≡ some f → functions id ≡ some f
+    pub has_types : (id : TypeId) (definition : TypeDefinition) → decode_types Given'.types id ≡ some definition → types id ≡ some definition
+    -- Its statics are the scene's three, and others that are only read: the tables.
+    pub others : List Static
+    pub has_statics : statics ≡ things_static s.things ∷ noise_static s.noise ∷ scene_static s ∷ others
+    pub are_read_only : (index : ℕ) (static : Static) → get_elem? others index ≡ some static → static.writable ≡ false
+    pub is_quiet : IsQuietProgram linked
+
+  mod _ (it : IsLinked) where
+    has_color : types 14024677664106194320 ≡ some color_type
+    has_color = it.has_types 14024677664106194320 color_type is_color'
+
+    is_callee : callee_of pixel.kernel ≡ record { id = kernel_id; generic_args = [] }
+    is_callee =
+        Naming.is_callee entry_theorem tables claims "pixel" "f_plain_gpu__pixel_kernel_0" its_result entry_names kernel_id is_pixel_kernel color color_layout 203
+
+    read_only : (index : ℕ) (static : Static) → get_elem? statics index ≡ some static → static.writable ≡ false
+    read_only index static found = by_place index (subst (λ all. get_elem? all index ≡ some static) it.has_statics found)
+      where
+        by_place : (index : ℕ) → get_elem? (things_static s.things ∷ noise_static s.noise ∷ scene_static s ∷ it.others) index ≡ some static
+            → static.writable ≡ false
+        by_place zero same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+        by_place (suc zero) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+        by_place (suc (suc zero)) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+        by_place (suc (suc (suc more))) same = it.are_read_only more static same
+
+    is_third : position_of 203 statics ≡ some 2
+    is_third = ap (position_of 203) it.has_statics
+
+    gives_color : (placement : Placement x86_64) (globals : Globals)
+        → result_type (setting_of pixel linked placement globals) (record { id = kernel_id; generic_args = [] }) ≡ some color
+    gives_color placement globals = rw (it.has_functions kernel_id kernel_mir is_kernel_mir) refl
+
+    lays_out : (placement : Placement x86_64) (globals : Globals)
+        → layout_of (declarations_in (setting_of pixel linked placement globals)) color ≡ some color_layout
+    lays_out _ _ = rw has_color refl
+
+    one_call : OneCall pixel linked 2
+    one_call = record {
+      has_functions =
+          Naming.has_functions entry_theorem tables claims "pixel" "f_plain_gpu__pixel_kernel_0" its_result entry_names kernel_id is_pixel_kernel color
+            color_layout 203 functions it.has_functions;
+      has_types = it.has_types;
+      has_depth = omega;
+      is_x86_64 = refl;
+      are_read_only = read_only;
+      is_quiet = it.is_quiet;
+      has_context = is_third;
+      gives = λ placement globals. ap (result_type (setting_of pixel linked placement globals)) is_callee ∙ gives_color placement globals;
+      has_layout = lays_out;
+    }
+
+    -- If the numbers fit, and the driver did its part for this thread, whose index is `at`
+    mod _ (few : at < 2 ^ 32) (red : wanted.red < 2 ^ 8) (green : wanted.green < 2 ^ 8) (blue : wanted.blue < 2 ^ 8)
+        (placement : Placement x86_64) (globals : Globals) (launch : Launch) (first : Memory) (start : Cpu Registers)
+        (is_its : index_of globals ≡ at) (launched : IsLaunched pixel linked placement globals launch first start) where
+      pub has_called : HasCalled pixel linked 204 placement 2 (index_of globals) first
+      has_called = subst⁻¹ (λ index. HasCalled pixel linked 204 placement 2 index first) is_its (
+          calls_kernel types impls any_trait thread_locals functions statics system_calls foreign pixel is_callee refl refl at wanted it.is_main it.is_ask
+            has_color few red green blue placement 2 is_third globals first start.bytes launched.holds)
+
+      -- **The start of a thread of `pixel_kernel`**
+      pub has_started : HasStarted pixel linked 204 placement 2 globals launch first start has_called.callers
+      has_started =
+          starts_well_so pixel linked 204 placement 2 globals launch first start
+            (Naming.is_kernel entry_theorem tables claims "pixel" "f_plain_gpu__pixel_kernel_0" its_result entry_names kernel_id is_pixel_kernel color
+              color_layout 203)
+            one_call launched has_called

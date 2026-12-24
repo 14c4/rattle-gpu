@@ -100,6 +100,7 @@ CLAIMS.md.
 - [E73](#e73-what-one-thread-of-double-stores-m6-step-2). What one thread of `double` stores (M6, step 2)
 - [E74](#e74-what-a-whole-launch-of-double-leaves-in-memory-m6-step-3). What a whole launch of `double` leaves in memory (M6, step 3)
 - [E75](#e75-what-a-thread-of-any-kernel-keeps-to-in-mirs-memory-m6-for-step-4). What a thread of any kernel keeps to in MIR's memory (M6, for step 4)
+- [E76](#e76-how-a-thread-of-pixel_kernel-starts-m6-for-step-4). How a thread of `pixel_kernel` starts (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2736,6 +2737,44 @@ They assume that memory is well-formed when the thread starts, that all of it th
 
 Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`, 15 seconds. Then `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, half a minute, and
 `python3 launch/ray_tracer/quiet.py out/refinement out/launch_statics out/launch_thread out/launch_quiet`, 2 seconds
+
+## E76. How a thread of `pixel_kernel` starts (M6, for step 4)
+
+**If the driver has put the scene and the tables in memory and starts a thread at the `.entry` of the ray tracer's kernel, that thread meets all that the theorems for any kernel ask of a start,** for every scene, index and color. That covers what C34, `Following.antt` and `Calling.antt` (E75) assume. AnTT checks it, on no axioms.
+Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`. The project's owner reviewed the statement before the proof.
+
+**For any kernel** (`launch/thread/Starting.antt`, proved in `Started.antt`):
+
+```
+StartsWell = IsKernel k → OneCall k program position → IsLaunched k program placement globals it first start
+    → (called : HasCalled k program main placement position (index_of globals) first) → HasStarted called.callers
+```
+
+- `IsLaunched` is what the driver sees to, and the final theorem will assume it. It says that memory holds the program's statics by upstream's own `initial_memory`, each where the driver put it, so no layout is written by hand.
+- `Placed.antt` proves what `initial_memory` leaves if nothing may be written: a block for each static in their order, all apart, and where MIR finds each.
+- `Reaching.antt` makes a run of MIR's machine from the list of what `main` does.
+
+**For the ray tracer** (`launch/ray_tracer/thread/Linked.antt`): `has_started`, from the proof that rattle-ptx writes of the kernel, from `IsLaunched`, and from `IsLinked`. That is a list of closed facts about the linked program: its `main` and `ask`, that it has the 88 functions and their types, its statics, and that it passes the test of its text.
+`Reaches.antt` runs `main` and `ask` up to the call, for every scene, index below 2^32 and color. `ask` calls the kernel first of all, so no block is on the stack then.
+
+**rattle-ptx's proof of a kernel now says which function its entry calls.** `RunsKernel` says that a file has an entry for one of its functions. The new `entry_names` in each kernel's proof says that these are the listed tables and functions, and names that one (`IsNamed` in `refinement/src/Entry.antt`).
+
+| Test | Result |
+|---|---|
+| the theorem for any kernel (`launch/thread/check.py`) | accepted, no axioms, no holes, with everything of E73 to E75 |
+| a thread of `outer` of `refinement/src/Example.antt` | meets the assumptions. What the theorem says of it is also shown without it, and C34's theorem takes it |
+| the theorem for `pixel_kernel`, on rattle-ptx's proof of all 88 functions (`launch/ray_tracer/thread/check.py`) | accepted, no axioms, no holes |
+| a thread for pixel 3 of a scene with a ball and a block, with the kernel's own functions, types and tables | meets `IsLinked` and all of `IsLaunched`, so it has started. The scene's 172 bytes are written as the structs of `launcher/pixel_launch.c` have them, and Rattle's layout gives the same |
+| another byte in the ball or in a pointer, the tables' names exchanged, the scene on the stack, two statics in one place, another index, another function, another order in `ask` | refused, each at the changed place |
+| nothing says that the statics are off the stack, hold their bytes or are only read, or that the functions are apart; an index with no bound; an axiom | refused, where the proof needs it, and for the axiom |
+
+**What this doesn't show.**
+- **What the thread stores.** That is next: `Following.antt` along the kernel's run, and then the rest of `ask` and `main`, with a struct for the result.
+- That the program of `Final.alone` (E69) is as `IsLinked` says. Its facts are closed, for `antt-core` to compute when the two are joined. The bodies that E69 puts in place of four of `alloc`'s have to pass the test of a program's text too.
+- That a real driver does what `IsLaunched` says. It stays assumed.
+
+Rerun, after `scripts/check.sh`: `python3 launch/thread/check.py out/refinement out/launch_thread`, half a minute, `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, half a minute, and
+`python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/launch_thread out/pixel_thread`, 10 seconds
 
 ## E80. The random programs, made ready for a GPU (M8)
 
