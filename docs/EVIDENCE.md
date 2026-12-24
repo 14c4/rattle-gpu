@@ -33,6 +33,8 @@ CLAIMS.md.
 - [E12](#e12-the-simulator-against-the-ptx-isa). The simulator against the PTX ISA
 - [E13](#e13-panics-ordinary-rust-and-f32). Panics, ordinary Rust and `f32`
 - [E14](#e14-a-second-kernel-and-the-gpu-test-script). A second kernel, and the GPU test script
+- [E90](#e90-upstreams-programs-the-pass-rate-m4). Upstream's programs: the pass rate (M4)
+- [E91](#e91-what-rattle-ptx-refuses-in-upstreams-programs-m4). What rattle-ptx refuses in upstream's programs (M4)
 
 **Proved MIR, and the launch**
 
@@ -2374,3 +2376,102 @@ that MIR stores. AnTT tests that the pieces are all of the struct's numbers, eac
 **The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
 
 Rerun: `scripts/check.sh`
+
+## E90. Upstream's programs: the pass rate (M4)
+
+`tests/upstream/run.py` measures rattle-ptx on every program that upstream declares with `program_test` in `tests/first_programs`,
+`tests/programs` and `tests/language`, at `3237c1496`. Those are 303 declarations of 296 programs, since some build one source with
+other options. None is left out.
+
+Each becomes a kernel by one edit of a copy: its `main` gets another name, and a new function calls it and returns the exit status.
+The rest of the program stays as it is. The kernel is compiled with nothing refused, assembled for sm_75 and sm_89 without a warning,
+and simulated. The status has to be the one that upstream's BUILD file expects, and that the CPU and Rattle's interpreter give.
+
+| | `first_programs` | `programs` | `language` | All |
+|---|---|---|---|---|
+| Passes | 0 | 29 | 43 | **72** |
+| Passes, but checks nothing itself | 0 | 0 | 2 | 2 |
+| **Wrong result** | 0 | 0 | 0 | **0** |
+| Refused (E91) | 26 | 87 | 109 | 222 |
+| All | 26 | 116 | 154 | 296 |
+
+`tests/upstream/results.tsv` has a line for each program, with every cause for which it is refused. A second run gave the same file. These results
+are with the simpler `.entry` of E61. With the one before it, each program had the same outcome, one instruction later.
+
+One of the passes takes a run of its own: `programs/orders/scalars` goes through 19,900 pairs of arrays, in 1,134,361,477 instructions
+and 26 minutes. The script stops at 2 million by default, so `results.tsv` and the script's own table have it as "not finished".
+`python3.13 tests/upstream/run.py out/scalars --only orders/scalars --steps 3000000000` runs it to its end.
+
+**What a pass is worth.** These programs take no input, so each is one comparison of one byte, for one index. Most check themselves
+and give another status if something is wrong. The other 73 ran 886 of the 927 functions in their PTX, and are small: 32 to 47,275
+instructions, half of them under 157. None of them panics. An `asm fn` has a body in Rattle too, and that is what is
+compiled, so nothing here is about its machine code.
+
+**Does it notice a wrong result?** With one instruction changed throughout the PTX, programs that had passed were wrong:
+
+| Changed | Into | Wrong |
+|---|---|---|
+| `mul.lo.u32` | `add.u32` | 4 |
+| `setp.lt.u64` | `setp.le.u64` | 4 |
+| `add.u64` | `sub.u64` | 12 |
+| `setp.eq.u32` | `setp.ne.u32` | 29 |
+
+**The CPU's answers.** The converted program gave upstream's status, and its output where upstream has one, for all but four, which
+were not run: `assuming` needs C code, and three of `linux/` need a network of their own. All four are refused. The machine had AVX-512, which a few of the programs need.
+
+Nothing here ran on a GPU.
+
+Rerun: `scripts/build_rattle_ptx.sh`, then `python3.13 tests/upstream/run.py` (half a minute on 4 cores). It fails if a result is wrong
+or `results.tsv` differs. `scripts/check.sh` doesn't run it.
+
+## E91. What rattle-ptx refuses in upstream's programs (M4)
+
+The 222 refused programs of E90, by cause. "Alone" counts the programs that have no other cause.
+
+| Cause | Programs | Alone |
+|---|---|---|
+| Printing and formatting | 90 | 12 |
+| Files, streams and system calls | 24 | 12 |
+| The heap | 126 | 11 |
+| `dyn` | 45 | 5 |
+| Threads and locks | 33 | 5 |
+| Function pointers | 24 | 4 |
+| Bulk copies, fills and comparisons | 69 | 2 |
+| Statics that point to statics | 37 | 2 |
+| Alignments above 16 bytes | 2 | 2 |
+| A type with no layout | 2 | 2 |
+| A trait's constant from a parameter | 2 | 1 |
+| A `switch` on 128 bits | 1 | 1 |
+| Float remainders | 1 | 1 |
+| Foreign functions | 1 | 1 |
+| Statics that a thread can write | 33 | 0 |
+| `async` | 24 | 0 |
+| Atomics | 20 | 0 |
+| SIMD | 19 | 0 |
+| Thread locals | 10 | 0 |
+| Comparing types (`Any`) | 3 | 0 |
+| Large array repeats | 1 | 0 |
+
+61 programs have one cause. Most of the others have several, so the causes free more together:
+
+| Causes gone | Programs freed | Of the 26 in `first_programs` |
+|---|---|---|
+| The heap, printing and formatting | 26 | 2 |
+| ... and bulk copies | 49 | 11 |
+| ... and statics that point to statics | 71 | 13 |
+| ... and `dyn` | 96 | 17 |
+| ... and SIMD | 111 | 26 |
+| `async` and statics that a thread can write, without the others | 10 | 0 |
+| All the constructs, with none of the four services | 39 | 0 |
+
+**How the causes are counted** (`tests/upstream/causes.py`). Four of them, the heap, printing, files and threads, are services of the
+library, whose code has many refused constructs of its own: statics that a thread can write, atomics, thread locals and system
+calls for the heap alone. What the library reaches only through such a service counts as the service. So "bulk copies" means those outside the services,
+and a version of the service for a GPU is assumed to need nothing that is refused. The calls are those in the PTX, which rattle-ptx writes even if it refuses something.
+Where rattle-ptx says only "this intrinsic" or "this rvalue", the function's MIR says which.
+
+- **The counts are a lower bound.** What a `dyn` call, a call through a pointer or an `async` block leads to isn't compiled, so more may be refused once those work.
+- rattle-ptx compiles all that the kernel leads to, so a cause may be in code that never runs.
+- The two types with no layout are futures that hold themselves. Upstream expects both to abort.
+
+Rerun: as E90, which prints these tables. `out/upstream/refusals.txt` then has every refusal, in rattle-ptx's words.
