@@ -48,7 +48,7 @@ assumption about ptxas, the driver and the GPU.
 | [C34](#c34-the-entry) | **Each thread that starts at the `.entry` of the pixel kernel or of those forty-five computes the result for its index**, stores it in its own element of the array and changes nothing else, or ends if there is none to compute | **proven** for one thread, under the assumptions below | E64, E66, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
-| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E62, `scripts/check.sh` |
+| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs, and what one GPU does, step by step, on the 314 of them that ptxas accepts | shown | E21 to E62, E80, E81, `scripts/check.sh`, `tests/gpu_model/run.sh` |
 
 ## What the proofs assume of a GPU
 
@@ -200,11 +200,15 @@ Frames are put below their caller's, above it and elsewhere, and sometimes where
 
 For each operation of floats these reach NaNs, infinities, zeros and subnormals, with any NaN in place of the simulator's (a root is never subnormal).
 
-**Status:** shown. Both are this project's models, so a misreading that they share would pass.
+**On a GPU:** ptxas accepts 314 of these programs, and an RTX 4080 SUPER gave the model's value in all 17,384 places compared (E81). Each instruction started from the model's values, so this tests them one by one. It covers each kind of instruction that writes a register, and stores, jumps and calls. It adds inputs to what C25, C26, C29, C30, C31 and C32 have from whole kernels.
 
-Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction. The programs for that are ready (E80), and no GPU has run them.
+**Status:** shown, on one GPU and driver, for the inputs of these programs. The simulator and the model are both this project's, so there a misreading that they share would pass. The GPU is the check on that.
 
-Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, `scripts/check.sh`.
+**Not covered on the GPU:** loads and stores through a table (C27), addresses but for how they are used, threads that run together (E27), and ptxas on code without the records. E80 says more.
+
+Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go.
+
+Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, E80, E81, `scripts/check.sh`, `tests/gpu_model/run.sh`.
 
 ### C25. Floats
 

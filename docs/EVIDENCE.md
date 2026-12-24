@@ -90,6 +90,7 @@ CLAIMS.md.
 - [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
+- [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
 ## E1. The pixel kernel's MIR
 
@@ -2378,7 +2379,7 @@ Rerun: `scripts/check.sh`
 
 ## E80. The random programs, made ready for a GPU (M8)
 
-`model.py --gpu` turns the random programs of C21 into files that `launcher/gpu_run` runs on a GPU and checks step by step. `tests/gpu_model/run.sh` runs them. **No GPU has run them yet.** This entry is about the test itself.
+`model.py --gpu` turns the random programs of C21 into files that `launcher/gpu_run` runs on a GPU and checks step by step. `tests/gpu_model/run.sh` runs them. This entry is about the test itself, before any GPU ran it. E81 has the run.
 
 **How.** After each instruction that writes a register, the program records the register and then loads the model's value into it. So each instruction starts from what the model has, and one difference doesn't lead to others. ptxas can't compute a result in advance either, since it doesn't know what is loaded. After each store the program records the eight bytes around, and after each call the caller's frame. `tests/refinement/on_gpu.py` has the details.
 
@@ -2395,7 +2396,7 @@ Rerun: `scripts/check.sh`
 | The machine code for `sm_89`, searched for the `f64` operations that ran | all there but one `setp.lt` of a register with itself, which ptxas knows to be false |
 | `run.sh` on a fake driver: the right answers, another NaN, a number for a NaN, one wrong bit, a trap, and a control that passes | it passes the first two and fails the rest |
 
-**What a run on a GPU will not show:**
+**What a run on a GPU doesn't show:**
 
 - **Addresses.** The model's differ from the GPU's, so the program adds the difference before each load, store and `cvta`. `cvta.global` gets a table's address, whatever the register has.
 - **Tables.** No random program loads from a table or stores to one. C27 has its own tests.
@@ -2404,3 +2405,32 @@ Rerun: `scripts/check.sh`
 - **ptxas on code without the records.** With them it has less to optimize.
 
 Rerun: `python3.13 tests/refinement/model.py out/model_gpu --gpu tests/gpu_model --no-mutants` (which writes the same archive), then `python3.13 tests/gpu_model/test.py out/gpu_model_test`
+
+## E81. The random programs on a GPU: all 314 agree with the model (M8)
+
+`tests/gpu_model/run.sh` at commit `06422fe`, on the machine of E16. The project's owner ran it. The report:
+
+```
+rattle-gpu, the model of PTX against a GPU
+date      2026-12-24T06:48Z
+commit    06422fe
+programs  7c5c8c80983769d3
+kernel    Linux 6.18.33.2-microsoft-standard-WSL2
+gpu       NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+stack per thread: 16384 bytes
+the control fails, as it has to
+314 programs PASS, 0 FAIL, 37544 results, 135 s
+ALL 314 PASS
+```
+
+- **The GPU gave what the model says at each step,** in each of the 314 programs, twice. `programs` is the start of the SHA-256 of the archive of E80, whose runs AnTT has checked against `refinement/src/Machine.antt`.
+- **17,384 records compare a value.** The archive has 37,544 results. 42 of the others are records whose value the model leaves open, and the rest are zeros that fill up a launch.
+- **Each of the 201 kinds of instructions that write a register was compared at least once,** and so were stores, by what is in memory after them. The jumps went where the model says, since each record has its place in the program.
+- **The model needed no change.**
+
+What this doesn't show is in E80. It is one run, on one GPU and driver.
+
+Rerun: `tests/gpu_model/run.sh`, on a machine with an NVIDIA GPU

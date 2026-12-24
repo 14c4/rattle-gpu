@@ -17,7 +17,7 @@ usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants] [--gpu DIR]       
 With --gpu, it also writes the programs to DIR in a form that tests/gpu_model/run.sh runs on a GPU (see on_gpu.py). Each then runs as a thread that a
 launch can have. AnTT checks these same runs.
 
-It is agreement between two models that one project wrote. Neither is a GPU.
+It is agreement between two models that one project wrote. tests/gpu_model/run.sh compares a GPU with them.
 Needs scripts/setup.sh's environment.
 """
 import argparse
