@@ -10,8 +10,6 @@ NVIDIA PTX, and writes a proof that the PTX does what the Rattle compiler's inte
 This is upstream's verified ray tracer. An RTX 4080 SUPER draws the picture with the same bytes as the CPU, and AnTT,
 Rattle's proof assistant, accepts a proof for each of the 88 functions of the pixel kernel.
 
-Unofficial and research-grade. Not affiliated with or endorsed by Anthropic.
-
 ## What is proven, and what isn't
 
 | | |
