@@ -169,7 +169,7 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,950 lines:
+Read these five files, about 1,980 lines:
 
 | File | What it says |
 |---|---|
@@ -187,6 +187,7 @@ For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on
 - a constant in an instruction stands for its number, in decimal as in base 16;
 - `mul.hi.u64` gives the high 64 bits of the product of two unsigned numbers, `mad.lo.u64` the low 64 bits of a product and sum, `sub.u32` takes a constant as its first operand too, `selp.b64` gives its first register if the predicate holds, and else its second, and `selp.b32` does the same with 0 or 1 in place of the first;
 - `setp.eq.b32` holds if all bits are the same;
+- `%tid.x`, `%ctaid.x` and `%ntid.x` give the thread's number, its block's and the block's size, and never change. No function that has a proof reads the last two;
 - `add.cc.u64` and the `addc.u64` on the next line add 128 bits: `d = a + b`, with the carry-out in a condition code, and `d = a + b + CC.CF`. "No other instructions access the condition code" (9.7.2);
 - `bra` goes on at its label. With a guard `@!%p` it does so if the predicate doesn't hold, with `@%p` if it does, and else goes on after it. A label does nothing. The function has to have the label exactly once;
 - a comparison with a NaN is false, but for `neu`, and `setp.nan` finds NaNs.
@@ -229,6 +230,19 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
   and a reader puts them together.
 
+## The entry, which has no proof yet
+
+`src/Thread.antt` is a draft of what will be proved of a kernel's `.entry` (ROADMAP.md, M8, step 4). It is a definition, and nothing is proved of it, so no claim rests on it. It says of one thread:
+
+- its index is `%ctaid.x * %ntid.x + %tid.x`, in 32 bits;
+- if that isn't below the launch's count, it ends, and has written nothing;
+- else it reaches the kernel's first instruction with the context and the index, and memory as it was. From there `Refines` goes on. When the kernel has returned, the thread writes the bytes that MIR would store for the
+  result to its own element of the array, and nothing anywhere else, and ends;
+- on the way it does nothing that PTX leaves undefined, and reads no memory by itself.
+
+It assumes of the driver what `Starts` lists: where the thread begins, its parameters, that memory is as MIR has it, and a stack with nothing on it. It asks that the array is aligned and ends below 2⁶⁴. That each index
+has one thread, and that threads don't disturb each other, is about the launch, and isn't in it.
+
 ## Recursion
 
 A function that calls itself, or two that call each other, need nothing of their own (`kernels/recursion`). The checker looks at each function once, and at a call it needs only the types of the callee's parameters. `functions_compose` joins them.
@@ -253,6 +267,7 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 
 | File | What it proves |
 |---|---|
+| `src/Thread.antt` | Nothing yet. A draft of the statement about the `.entry` |
 | `src/Names.antt` | Whether two names are the same, by AnTT's own comparison of texts |
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Integers.antt` | Two's complement: what a register holds for an integer of each type, and what each operation makes of it |

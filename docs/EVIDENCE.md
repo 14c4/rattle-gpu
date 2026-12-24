@@ -84,6 +84,7 @@ CLAIMS.md.
 - [E57](#e57-sample-an-arrays-length-from-its-type-m8-step-3b-the-seventh-part). `sample`: an array's length from its type (M8, step 3b, the seventh part)
 - [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
 - [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
+- [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
 
 ## E1. The pixel kernel's MIR
 
@@ -2243,3 +2244,26 @@ The `.entry` around each kernel has no proof yet. Before it gets one, its PTX is
 **No GPU has run it yet.** The run of E59 was with the old entry.
 
 Rerun: `scripts/check.sh`, which also has rattle-ptx write the files again and compares them. Then `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E62. The model and the statement for the entry (M8, step 4, the second part)
+
+**Nothing is proved of the entry yet.** This is what a proof needs first.
+
+**The model** has the two reads that it lacked, `mov.u32` from `%ctaid.x` and from `%ntid.x`. The numbers of a thread are now part of what stays the same while it runs (`Globals` in `refinement/src/Machine.antt`), and so is `%tid.x`,
+which could be another number each time before. The PTX ISA has them as read-only registers that are set when the thread starts. So a little more is assumed of `%tid.x` than before (C31), and a statement can say which index a thread has.
+
+**The statement** is in `refinement/src/Thread.antt`, a draft: what one thread does from the entry's first instruction to its end. `refinement/README.md` has it in words. AnTT accepts it as a definition, which says only that it makes sense.
+
+| Test | Result |
+|---|---|
+| The theorem behind the proofs, with the changed model | 1,629 declarations, no axioms and no holes |
+| `Text.entry`, on terms for the entries of `golden/proved/double.ptx` and `golden/pixel.ptx` | the text of both files, character for character |
+| The model against the simulator (E21) | the same on 400 random programs, 33,515 instructions, now with the numbers of a random thread for each |
+| Broken versions of the model | all 118 are found, two new ones among them: a thread's block has the thread's number, and a block has as many threads as there are before it |
+
+The random programs come from another seed, 17 in place of 15. With 15 no program had a `gt` of floats that holds any more, and the test asks for each such case.
+
+**With AnTT from upstream's own source.** All of this ran with AnTT built from `antt/` of upstream at `3237c1496` (`cargo build --release -p antt`, 17 minutes on 4 cores), not with rattleup's build. It accepts the theorem as it was before, too: 1,616
+declarations, as in E58. The proofs of the kernels need files that the Rattle compiler writes, so only CI has checked those.
+
+Rerun: `python3.13 tests/refinement/model.py out/model`, and `scripts/check.sh` for the rest

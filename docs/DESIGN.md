@@ -277,7 +277,7 @@ the arbiter.
   long in between, and the proof takes the list up again when it returns.
 - **Every path has to return.** MIR is undefined where a body runs off its end, so the theorem would hold and say nothing. The checker refuses that.
 - **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
-- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
+- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`, which stays the same for as long as the thread runs, as the PTX ISA says. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
 - **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
 
 ### 8.4 Integers

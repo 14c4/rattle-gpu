@@ -2115,9 +2115,9 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
           (drops code.body now.pc first (second ∷ third ∷ fourth ∷ rest) here_1.is_next).0
           has_narrow tt tt
           λ fresh.
-            let one_done = put b32 narrow fresh.thread (moved now) in
+            let one_done = put b32 narrow globals.thread (moved now) in
             let here_2 =
-              (after_put now b32 narrow fresh.thread first (second ∷ third ∷ fourth ∷ rest)
+              (after_put now b32 narrow globals.thread first (second ∷ third ∷ fourth ∷ rest)
                 here_1).0 in
             let r = get b32 narrow (moved one_done) in
             executes (at one_done (suc instructions)) second here_2.same_own
@@ -2161,7 +2161,7 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
                             keeps_one b64 wide extended three_done width n not_wide
                             ∙ keeps_one b32 narrow masked two_done width n not_narrow
                             ∙ keeps_one b32 narrow (r * r + r) one_done width n not_narrow
-                            ∙ keeps_one b32 narrow fresh.thread now width n not_narrow
+                            ∙ keeps_one b32 narrow globals.thread now width n not_narrow
       where
         keeps_one : (own : Width) (n value : ℕ) (before : Window) (width : Width) (m : ℕ)
             → same_register (own, n) (width, m) ≡ false

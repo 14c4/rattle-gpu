@@ -81,7 +81,7 @@ from RattlePtx.Syntax use
     add, add_f64, add_u128, address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
     bits_xor, block, bra, bra_if, check_local, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
     eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
-    le_f64, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, read_thread, real,
+    le_f64, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, read_block, read_block_size, read_thread, real,
     rem, ret, retval, saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
 use RattlePtxFiles as Given
 from std.Bool use false, true

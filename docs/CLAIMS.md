@@ -47,7 +47,7 @@ assumption about ptxas, the driver and the GPU.
 | [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory for which the MIR is defined | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
-| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E51, `scripts/check.sh` |
+| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E62, `scripts/check.sh` |
 
 ## What the proofs assume of a GPU
 
@@ -60,7 +60,7 @@ assumption about ptxas, the driver and the GPU.
 | [C27](#c27-tables-on-the-gpu) | A table's name gives its address, and the driver has put the table's bytes there | shown for the tables tested, else assumed | E36 to E38 |
 | [C29](#c29-128-bit-arithmetic) | The instructions of 128-bit arithmetic do what the PTX ISA says | shown for the inputs tested, else assumed | E43, E47 |
 | [C30](#c30-frames-and-the-stack) | Frames overlap no other and are aligned, and every call finds room on the stack | the first two shown for the calls tested, else assumed. The room is assumed | E44, E47, E53, E56 |
-| [C31](#c31-the-threads-number) | `%tid.x` gives some number, and `mad.lo.u32` the low 32 bits | assumed | E27, E49, E52, E56, E59 |
+| [C31](#c31-the-threads-number) | `%tid.x` gives a number that never changes, and `mad.lo.u32` the low 32 bits | assumed | E27, E49, E52, E56, E59 |
 | [C32](#c32-enums) | The instructions that enums need do what the PTX ISA says | assumed | E50, E52, E56 |
 | [C33](#c33-checks-for-the-stack) | Each check that a pointer leads to the stack says yes | shown for `filled`, else assumed | E51, E52 |
 
@@ -173,7 +173,7 @@ Evidence: E37, `scripts/check.sh`.
 
 ### C21. The model against the simulator
 
-The PTX semantics that C20 assumes does what `tools/ptxsim.py` does, for each of its instructions, on 400 random programs of up to three functions that branch, store, have frames, give something or nothing and call each other, and 116 broken versions of it don't.
+The PTX semantics that C20 assumes does what `tools/ptxsim.py` does, for each of its instructions, on 400 random programs of up to three functions that branch, store, have frames, give something or nothing and call each other, and 118 broken versions of it don't.
 
 Frames are put below their caller's, above it and elsewhere, and sometimes where the model has no room, and then both stop. Integers are often at the ends of their range, and conversions get NaNs and values out of range.
 
@@ -183,7 +183,7 @@ For each operation of floats these reach NaNs, infinities, zeros and subnormals,
 
 Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction.
 
-Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, `scripts/check.sh`.
+Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, `scripts/check.sh`.
 
 ### C25. Floats
 
@@ -249,7 +249,7 @@ Evidence: E44, E47, E53, E56, `scripts/gpu_test.sh`.
 
 ### C31. The thread's number
 
-What the proofs with calls in loops take of a GPU: `mov.u32` from `%tid.x` gives some number, and `mad.lo.u32` the low 32 bits of the product and sum. The proofs show that the zero that rattle-ptx makes of these is one for every number, and that adding it changes nothing.
+What the proofs with calls in loops take of a GPU: `mov.u32` from `%tid.x` gives some number, the same each time, and `mad.lo.u32` the low 32 bits of the product and sum. The proofs show that the zero that rattle-ptx makes of these is one for every number, and that adding it changes nothing.
 
 **Status:** **Assumed**, from the PTX ISA 9.5. Nothing is assumed of which number it is. The ray tracer, `called`, `filled`, `sliced`, `given`, `moved` and `joined`, whose loops have this zero, gave the CPU's bytes on a GPU (C9). That it keeps ptxas from sharing a loop's counter between threads is C23, and no proof says it.
 

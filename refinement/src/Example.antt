@@ -201,6 +201,9 @@ globals = record {
   generic_local = λ address. address + 65536;
   is_local = λ _. false;
   stack = range 65536 4096;
+  thread = 0;
+  block = 0;
+  block_size = 1;
 }
 
 -- A program with these two functions, whose numbers are 8 and 7.
@@ -480,7 +483,7 @@ mir_gives_164 = reserves (
 
 -- Nothing here depends on what the model leaves open, but for where the frame of `line` is.
 abbrev unknown : Unknown
-unknown = record { window = record caller { frame = range 2064 16 }; thread = 0; nan = 0 }
+unknown = record { window = record caller { frame = range 2064 16 }; nan = 0 }
 
 abbrev after : (count : ℕ) → Cpu Registers → Cpu Registers
 after zero cpu = cpu
