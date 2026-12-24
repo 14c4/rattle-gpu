@@ -27,6 +27,7 @@ CLAIMS.md.
 - [E6](#e6-simulated-pixels). Simulated pixels
 - [E7](#e7-coverage-and-the-128-bit-path). Coverage, and the 128-bit path
 - [E8](#e8-reproducibility). Reproducibility
+- [E63](#e63-a-fresh-setup-without-rattleup). A fresh setup without rattleup
 - [E10](#e10-small-kernels-and-the-launcher-without-a-gpu). Small kernels, and the launcher without a GPU
 - [E12](#e12-the-simulator-against-the-ptx-isa). The simulator against the PTX ISA
 - [E13](#e13-panics-ordinary-rust-and-f32). Panics, ordinary Rust and `f32`
