@@ -1,0 +1,215 @@
+-- How a thread of any kernel starts, when the context is a static of Rattle's program, with all that it leads to: the claim, with no proof yet.
+--
+-- **`IsLaunched` is trusted.** It is what the driver has to see to, and the final theorem will assume it. The rest isn't: `OneCall` and `HasCalled` are closed
+-- facts of one program, and `HasStarted` is what `Entering` and `Theorem` go on from.
+
+mod Starting where
+from LaunchThread.Calling use IsQuietProgram, IsReady, Leads
+from LaunchThread.Following use IsPlain, SeesAll
+from LaunchThread.Statement use Launch
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use call
+from RattleDenotation.Program use Program, enter
+from RattleFunction.Agreement use Agree
+from RattleFunction.Frames use call_frame
+from RattleFunction.Function use CallSite
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, Setting, function
+from RattleFunction.Simulation use State
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Syntax use FunctionId, Static, StaticId, TypeDefinition, TypeId, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use BlockId, Pointer, int, ptr
+from RattleMachine.History use empty_history
+from RattleMachine.Machine use Steps, running
+from RattleMachine.Statics use Placement, initial_memory, position_of
+from RattleMachine.Thread use Caller, Thread, new_thread
+from RattleMachine.World use World
+from RattleMemory.Memory use Block, Memory, pointer_into
+from RattleMemory.Result use done
+from RattlePtx.Abi use declarations_in
+from RattlePtx.Checker use find_part
+from RattlePtx.Machine use Globals, Registers, generic_address, ptx
+from RattlePtx.Statement use Contains, Part, Table, callee_of
+from RattlePtx.Syntax use Function, integer
+use RattlePtx.Thread as Thread'
+from RattlePtx.Thread use IsSite, Starts, index_of, result_type, with_entry
+from native.List use get_elem?, length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What a proof that rattle-ptx writes has of a kernel, and which static the launch gives it.
+pub record Kernel : Type 0 where
+  pub parts : List Part
+  pub tables : List Table
+  pub types : TypeId → Option TypeDefinition
+  pub entry : Function
+  pub kernel : Part
+  pub result : Concrete
+  pub layout : Layout
+  pub context : StaticId
+
+-- ## What the driver sees to
+
+mod _ (k : Kernel) (program : Program) (placement : Placement program.declarations.target) where
+  -- Memory holds the program's statics as Rattle lays them out, where `placement` says. `first` is that memory as MIR has it, a block for each static:
+  -- the context, all that it points to, and the tables.
+  pub record HoldsStatics (globals : Globals) (first : Memory) (bytes : (address : ℕ) → ℕ) : Type 0 where
+    pub loads : initial_memory program placement ≡ done first
+    -- Each byte that Rattle gives a value is there. The others, between fields, may be anything.
+    pub has_bytes : Agree (λ _. Unit {0}) first bytes
+    -- They lie where upstream's model of memory has room, from 4096 up to 4096 below 2 ^ 47, and not on the thread's stack.
+    pub are_mapped : (id : BlockId) (block : Block) → get_elem? first id ≡ some block
+        → (4096 ≤ block.addresses.start) × (end_of block.addresses + 4096 ≤ 2 ^ 47)
+    pub are_apart : (id : BlockId) (block : Block) (address : ℕ) → get_elem? first id ≡ some block
+        → in_range block.addresses address ≡ true
+        → in_range globals.stack address ≡ false
+    -- Each table is where its name leads.
+    pub has_tables : (index : ℕ) (table : Table) → get_elem? k.tables index ≡ some table
+        → generic_address globals table.name ≡ placement.of_static table.id
+
+  pub record IsLaunched (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers) : Type 0 where
+    -- It is at the entry's first instruction. Nobody has called it, and it has nothing on its stack.
+    pub is_at_entry : start.registers.now.own ≡ length k.parts
+    pub is_at_first : start.registers.now.pc ≡ 0
+    pub has_no_caller : start.registers.callers ≡ []
+    pub has_no_frame : start.registers.now.frame.size ≡ 0
+    -- Its parameters are the launch's, and the first leads to the context.
+    pub has_context : start.registers.now.parameters 0 0 ≡ some (integer u64, it.context)
+    pub has_results : start.registers.now.parameters 1 0 ≡ some (integer u64, it.results)
+    pub has_count : start.registers.now.parameters 2 0 ≡ some (integer u32, it.count)
+    pub few : it.count < 2 ^ 32
+    pub is_context : it.context ≡ placement.of_static k.context
+    -- Memory has a byte at each address, and the statics.
+    pub are_bytes : (address : ℕ) → start.bytes address < 256
+    pub holds : HoldsStatics globals first start.bytes
+    pub stack_is_mapped : (4096 ≤ globals.stack.start) × (end_of globals.stack + 4096 ≤ 2 ^ 47)
+    -- The array is aligned, and ends below 2 ^ 64.
+    pub results_are_aligned : it.results % k.layout.align ≡ 0
+    pub results_end : it.results + it.count * k.layout.size < 2 ^ 64
+
+-- The functions are where the file has them, and the statics where the driver put them. There is no cache, and nothing else in the image.
+abbrev pub setting_of : (k : Kernel) (program : Program) → Placement program.declarations.target → Globals → Setting
+setting_of k program placement globals = record {
+  program = program;
+  image = record {
+    bytes = λ _. none;
+    code = range 0 0;
+    entry = elim [
+      | function callee _ _ ↦ find_part (callee.id, callee.generic_args) k.parts
+      | _ ↦ none
+    ];
+    static_address = placement.of_static;
+    thread_local_offset = λ _ _ _. none;
+    cache_words = range 0 0;
+    table_space = range 0 0;
+    instance = λ _. [];
+  };
+  stack = globals.stack;
+  thread_pointer = 0;
+}
+
+-- ## What is asked of the kernel and of the program for one call
+
+-- The kernel is one of the functions, and no two of them are one function of MIR for the same types.
+pub record IsKernel (k : Kernel) : Type 0 where
+  pub is_one : (index : ℕ) × (get_elem? k.parts index ≡ some k.kernel)
+  pub are_apart : (index : ℕ) (part : Part) → get_elem? k.parts index ≡ some part → find_part (part.id, part.generic_args) k.parts ≡ some index
+
+-- It has the kernel's functions, types and context, and nothing that a thread could write or that asks for more than plain accesses.
+pub record OneCall (k : Kernel) (program : Program) (position : BlockId) : Type 0 where
+  pub has_functions : (index : ℕ) (part : Part) → get_elem? k.parts index ≡ some part → program.functions part.id ≡ some part.mir
+  pub has_types : (type : TypeId) (definition : TypeDefinition) → k.types type ≡ some definition
+      → program.declarations.types type ≡ some definition
+  pub has_depth : 32 ≤ program.declarations.limits.max_type_depth
+  pub is_x86_64 : program.declarations.target ≡ x86_64
+  pub are_read_only : (index : ℕ) (static : Static) → get_elem? program.statics index ≡ some static → static.writable ≡ false
+  pub is_quiet : IsQuietProgram program
+  pub has_context : position_of k.context program.statics ≡ some position
+  -- The kernel gives such a result, which is laid out so.
+  pub gives : (placement : Placement program.declarations.target) (globals : Globals)
+      → result_type (setting_of k program placement globals) (callee_of k.kernel) ≡ some k.result
+  pub has_layout : (placement : Placement program.declarations.target) (globals : Globals)
+      → layout_of (declarations_in (setting_of k program placement globals)) k.result ≡ some k.layout
+
+mod _ (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (index : ℕ) where
+  abbrev pub context : Pointer
+  context = pointer_into position (placement.of_static k.context)
+
+  -- The kernel has just been called, with the context and the index.
+  abbrev pub at_call : List Caller → Thread
+  at_call callers = resumed (enter program (call (callee_of k.kernel) [ ptr context, int u32 (pos index) ] k.result)) callers
+
+  -- `main` gets there by itself, and leaves memory as it was.
+  pub record HasCalled (first : Memory) : Type 0 where
+    pub callers : List Caller
+    pub world : World
+    pub steps : Steps program
+        (running [ new_thread (main_call main) ] (record { memory = first; history = empty_history; sleepers = []; trace = [] }))
+        (running [ at_call callers ] world)
+    pub leads : (globals : Globals)
+        → Leads (setting_of k program placement globals) (new_thread (main_call main)) (at_call callers)
+    pub same_memory : world.memory ≡ first
+    pub nobody_sleeps : world.sleepers ≡ []
+    pub no_events : world.trace ≡ []
+    pub sees_all : SeesAll world.history
+
+-- ## What a thread has then, on MIR's side
+
+mod _ (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers) where
+  abbrev pub the_setting : Setting
+  the_setting = setting_of k program placement globals
+
+  abbrev pub site_of : List Caller → CallSite
+  site_of callers = record {
+    callee = callee_of k.kernel;
+    arguments = [ ptr (context k program main placement position (index_of globals)), int u32 (pos (index_of globals)) ];
+    result_type = k.result;
+    way = 0;
+    callers = callers;
+  }
+
+  abbrev pub begun : List Caller → State (ptx globals (with_entry k.parts k.entry))
+  begun callers = record {
+    thread = at_call k program main placement position (index_of globals) callers;
+    memory = first;
+    frames = [ call_frame ];
+    touched = [];
+    steps = 0;
+    cpu = start;
+    tables = tt;
+    instructions = 0;
+  }
+
+  abbrev pub its_launch : Thread'.Launch
+  its_launch = record {
+    context = context k program main placement position (index_of globals);
+    results = it.results;
+    count = it.count;
+  }
+
+  -- All that the theorems for any kernel ask of a start: C34's (`Contains`, `IsSite`, `Starts`), `Following`'s (`IsPlain`) and `Calling`'s (`IsReady`).
+  pub record HasStarted (callers : List Caller) : Type 0 where
+    pub contains : Contains the_setting globals k.parts k.tables k.types
+    pub is_site : IsSite the_setting globals its_launch k.kernel (site_of callers)
+    pub has_layout : layout_of (declarations_in the_setting) k.result ≡ some k.layout
+    pub starts : Starts globals the_setting k.parts k.entry its_launch (site_of callers) (begun callers)
+    pub is_plain : IsPlain globals (with_entry k.parts k.entry) the_setting
+    pub is_ready : IsReady the_setting first (begun callers).thread
+
+  -- **The claim.** If the driver did its part, and `main` has called the kernel for this thread's index, the thread meets all of that.
+  abbrev pub StartsWell : Type 0
+  StartsWell = IsKernel k
+      → OneCall k program position
+      → IsLaunched k program placement globals it first start
+      → (called : HasCalled k program main placement position (index_of globals) first)
+      → HasStarted called.callers

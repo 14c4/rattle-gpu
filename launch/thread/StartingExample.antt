@@ -1,0 +1,464 @@
+-- `Starting` tried on a small kernel: `outer` of refinement/src/Example.antt, which has a stack block, calls `line` and reads a table. Here a program calls it on a
+-- static, and thread 5 of block 2 starts, whose index is 21. The driver's part and the program's are met, `main` gets to the call, and what the claim says of this
+-- thread is shown without the claim.
+
+mod StartingExample where
+from LaunchThread.Calling use IsQuietProgram, Leads, is_quiet, plain_from_there
+from LaunchThread.Following use HasBytes, performs_plain
+from LaunchThread.Starting use HasCalled, HasStarted, HoldsStatics, IsKernel, IsLaunched, Kernel, OneCall, begun, its_launch, setting_of, site_of
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Statement use Launch
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use LaunchThread.Calling as Calling
+from LaunchThread.Main use Node', after_call, after_room, after_static
+from LaunchThread.Trees use asks_for_nothing
+from RattleDenotation.Operations use Builtin, Invocation, call, for_frame, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+use RattleInstances.Thread as Instances
+from RattleIntegers.Integer use pos
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Options use any
+from RattleMachine.History use empty_history
+use RattleMachine.Machine as Machine
+from RattleMachine.Machine use Step, Steps, first_step, no_steps, running
+use RattleMachine.Thread as Threads
+from RattleMachine.Thread use Caller, Thread, at_node
+from RattleMachine.World use Sleeper, World
+from RattleFunction.Agreement use Encodes, IsWellFormed, block_is, has_byte, is_own, is_real, shadow
+from RattleFunction.Operations use IsRoutine, calls_system, calls_system_with_six, maps, remaps, spawns, unmaps, waits, wakes
+from RattleFunction.Processor use Cpu, Routine, Setting
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Syntax use
+    Function, Static, Statement, Ty, aggregate_constant, assign, binary, cast, constant, copy, eq, function, next_constant, no_constants,
+    named_term, non_null, operand, return, scalar_constant, skip, static_pointer, u32, u64, u8, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use BlockId, Value, int, ptr, uninit
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Block, Memory, has_address, holds_static, is_stack, new_block, pointer_into, static
+from RattleMemory.Result use done
+use RattlePtx.Example as Example
+from RattlePtx.Entry use a_number, entry_of, numbers_suit, runs_entry
+from RattlePtx.Machine use Globals, Registers, generic_address
+from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Checker use find_part
+from RattlePtx.Statement use Contains, Part, Table, callee_of
+from RattlePtx.Sound use part_found
+from RattlePtx.Thread use RunsThread
+from RattlePtx.Syntax use b64, integer
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, pure, root
+from native.Bool use eqb, ltb
+from native.Decide use ℕ_discrete
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+nowhere : Block
+nowhere = new_block (static 0) (range 0 0) λ _. uninit
+
+abbrev outer : Part
+outer = record { id = 8; generic_args = []; mir = Example.outer_mir; code = Example.outer_code }
+
+abbrev line : Part
+line = get_or Example.parts 1 outer
+
+abbrev kernel : Kernel
+kernel = record {
+  parts = Example.parts;
+  tables = Example.tables;
+  types = Example.declared;
+  entry = entry_of "example" "outer" (a_number b64);
+  kernel = outer;
+  result = scalar (Ty.int u64);
+  layout = int_layout x86_64 u64;
+  context = 101;
+}
+
+-- ## The program
+
+-- static SCENE: Line = Line { slope: 2, start: 1 };
+abbrev scene : Static
+scene = record {
+  id = 101;
+  terms = [ named_term 5 [] ];
+  type = Ty.generic 0;
+  initial =
+      aggregate_constant (Ty.generic 0) 0
+        (next_constant (scalar_constant (Ty.int u32) 2) (next_constant (scalar_constant (Ty.int u32) 1) no_constants));
+  writable = false;
+}
+
+-- The table's static: [7, 100]
+abbrev table : Static
+table = record {
+  id = 9;
+  terms = [];
+  type = Ty.array (Ty.int u64) 2;
+  initial =
+      aggregate_constant (Ty.array (Ty.int u64) 2) 0
+        (next_constant (scalar_constant (Ty.int u64) 7) (next_constant (scalar_constant (Ty.int u64) 100) no_constants));
+  writable = false;
+}
+
+-- fn main() -> u8 { (outer(&SCENE, 21) == 164) as u8 }
+abbrev main_mir : Function
+main_mir = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool, Ty.int u8 ];
+  body =
+      assign 0 (static_pointer 101)
+      ⨾ assign 1 (operand (constant (Ty.int u32) 21))
+      ⨾ Statement.call 2 (function 8 []) [ copy 0, copy 1 ]
+      ⨾ assign 3 (operand (constant (Ty.int u64) 164))
+      ⨾ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨾ assign 5 (cast Ty.bool (Ty.int u8) (copy 4))
+      ⨾ return (copy 5)
+      ⨾ skip;
+}
+
+abbrev program : Program
+program = record Example.setting.program {
+  functions = λ id. cond (eqb id 204) (some main_mir) (cond (eqb id 8) (some outer.mir) (cond (eqb id 7) (some line.mir) none));
+  statics = [ scene, table ];
+}
+
+abbrev placement : Placement x86_64
+placement = record {
+  of_static = λ id. cond (eqb id 9) 16384 8192;
+  of_nans = λ _. 0;
+  of_function = λ _ _. (1, omega);
+  of_table = λ _ _. (1, omega);
+}
+
+-- What MIR has in memory, by upstream's own account
+abbrev first : Memory
+first = elim (initial_memory program placement) [ done memory ↦ memory | _ ↦ [] ]
+
+it_loads : initial_memory program placement ≡ done first
+it_loads = refl
+
+-- What holds of the blocks that are there holds of whichever is found there.
+found_at : (P : Block → Type 0) {own block : Block} → some own ≡ some block → P own → P block
+found_at P {own} {block} same its = subst P (some-injective own block same) its
+
+each_block : (P : BlockId → Block → Type 0) → P 0 (get_or first 0 nowhere) → P 1 (get_or first 1 nowhere)
+    → (id : BlockId) (block : Block) → get_elem? first id ≡ some block → P id block
+each_block P one _ zero block same = found_at (P 0) same one
+each_block P _ two (suc zero) block same = found_at (P 1) same two
+each_block _ _ _ (suc (suc _)) block never = absurd (none-ne-some block never)
+
+-- ## What is asked of the kernel and the program
+
+is_kernel : IsKernel kernel
+is_kernel = record {
+  is_one = (0, refl);
+  are_apart = elim [
+    | zero ↦ λ part same. subst (λ (it : Part). find_part (it.id, it.generic_args) Example.parts ≡ some 0) (some-injective _ part same) refl
+    | suc zero ↦ λ part same. subst (λ (it : Part). find_part (it.id, it.generic_args) Example.parts ≡ some 1) (some-injective _ part same) refl
+    | suc (suc _) ↦ λ part never. absurd (none-ne-some part never)
+  ];
+}
+
+is_a_quiet_program : IsQuietProgram program
+is_a_quiet_program = record {
+  are_all_quiet = λ id f same. by_id (eqb id 204) (eqb id 8) (eqb id 7) f same;
+  has_no_foreign_code = λ _ _ _. refl;
+}
+  where
+    by_id : (a b c : Bool) (f : Function)
+        → cond a (some main_mir) (cond b (some outer.mir) (cond c (some line.mir) none)) ≡ some f → is_quiet f.body ≡ true
+    by_id true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false false true f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false false false f never = absurd (none-ne-some f never)
+
+one_call : OneCall kernel program 0
+one_call = record {
+  has_functions = elim [
+    | zero ↦ λ part same. subst (λ (it : Part). program.functions it.id ≡ some it.mir) (some-injective _ part same) refl
+    | suc zero ↦ λ part same. subst (λ (it : Part). program.functions it.id ≡ some it.mir) (some-injective _ part same) refl
+    | suc (suc _) ↦ λ part never. absurd (none-ne-some part never)
+  ];
+  has_types = λ _ _ same. same;
+  has_depth = omega;
+  is_x86_64 = refl;
+  are_read_only = elim [
+    | zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc _) ↦ λ static never. absurd (none-ne-some static never)
+  ];
+  is_quiet = is_a_quiet_program;
+  has_context = refl;
+  gives = λ _ _. refl;
+  has_layout = λ _ _. refl;
+}
+
+-- ## The launch: 30 results at 20480
+
+abbrev it : Launch
+it = record { context = 8192; results = 20480; count = 30 }
+
+abbrev given : ℕ → Cells
+given zero = stored (integer u64) 0 8192 nothing
+given (suc zero) = stored (integer u64) 0 20480 nothing
+given (suc (suc zero)) = stored (integer u32) 0 30 nothing
+given (suc (suc (suc _))) = nothing
+
+abbrev start : Cpu Registers
+start = record {
+  registers = record {
+    now = record Example.caller { own = 2; pc = 0; parameters = given; frame = range 0 0 };
+    callers = [];
+  };
+  bytes = Example.byte_at;
+}
+
+-- All below a number, one by one
+abbrev AllBelow : ℕ → (ℕ → Type 0) → Type 0
+AllBelow zero _ = Unit
+AllBelow (suc n) P = P n × AllBelow n P
+
+all_below : (n : ℕ) (P : ℕ → Type 0) → AllBelow n P → (at : ℕ) → at < n → P at
+all_below zero _ _ _ never = absurd omega
+all_below (suc n) P (last, rest) at small =
+    elim (ℕ_discrete at n) [ yes same ↦ subst⁻¹ P same last | no other ↦ all_below n P rest at (omega (small, other)) ]
+
+agree_in : (block : Block) (start size : ℕ)
+    → AllBelow size (λ at. Encodes (λ _. Unit {0}) first (block.contents (start + at)) (Example.byte_at (start + at)))
+    → (address : ℕ) → in_range (range start size) address ≡ true
+    → Encodes (λ _. Unit {0}) first (block.contents address) (Example.byte_at address)
+agree_in block start size all address inside =
+    let within : (start ≤ address) × (address < start + size) = grind only inside in
+    subst (λ it. Encodes (λ _. Unit {0}) first (block.contents it) (Example.byte_at it)) omega
+      (all_below size (λ at. Encodes (λ _. Unit {0}) first (block.contents (start + at)) (Example.byte_at (start + at))) all (address - start) omega)
+
+holds : HoldsStatics kernel program placement Example.globals first start.bytes
+holds = record {
+  loads = it_loads;
+  has_bytes = λ id block address found there. each_block
+      (λ _ it. has_byte address it ≡ true → Encodes (λ _. Unit {0}) first (it.contents address) (Example.byte_at address))
+      (λ has. agree_in (get_or first 0 nowhere) 8192 8 ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), tt)))))))) address (grind only has))
+      (λ has. agree_in (get_or first 1 nowhere) 16384 16 ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), tt)))))))))))))))) address (grind only has))
+      id block found there;
+  are_mapped = each_block (λ _ it. (4096 ≤ it.addresses.start) × (end_of it.addresses + 4096 ≤ 2 ^ 47)) (omega, omega) (omega, omega);
+  are_apart = λ id block address found. each_block
+      (λ _ it. in_range it.addresses address ≡ true → in_range Example.globals.stack address ≡ false)
+      (λ inside. grind only inside) (λ inside. grind only inside) id block found;
+  has_tables = elim [
+    | zero ↦ λ table same.
+        subst (λ (it : Table). generic_address Example.globals it.name ≡ placement.of_static it.id) (some-injective _ table same) refl
+    | suc _ ↦ λ table never. absurd (none-ne-some table never)
+  ];
+}
+
+is_launched : IsLaunched kernel program placement Example.globals it first start
+is_launched = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  few = omega;
+  is_context = refl;
+  are_bytes = λ address. grind_qf only;
+  holds = holds;
+  stack_is_mapped = (omega, omega);
+  results_are_aligned = refl;
+  results_end = omega;
+}
+
+-- ## `main`, up to the call
+
+abbrev one : Node'
+one = root (enter program (main_call 204))
+
+abbrev two : Node'
+two = after_room one
+
+abbrev three : Node'
+three = after_static two (pointer_into 0 8192)
+
+one_is : one ≡ op (inl (reserve for_frame)) λ _. node two
+one_is = simp (root-node, node-bind) refl
+
+two_is : two ≡ op (inl (on_world (plain (find_static 101)))) λ pointer. node (after_static two pointer)
+two_is = simp (root-node, node-bind) refl
+
+abbrev the_call : Invocation
+the_call = call (callee_of outer) [ ptr (pointer_into 0 8192), int u32 (pos 21) ] (scalar (Ty.int u64))
+
+three_is : three ≡ op (inr the_call) (after_call three)
+three_is = simp (root-node, node-bind) refl
+
+-- Who waits for the kernel: what is left of `main`
+abbrev waiting : List Caller
+waiting = [ after_call three, pure ]
+
+abbrev at_first : World
+at_first = record { memory = first; history = empty_history; sleepers = []; trace = [] }
+
+abbrev the_setting : Setting
+the_setting = setting_of kernel program placement Example.globals
+
+-- One step of the only thread
+goes : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+    → Machine.StepBy program [ thread ] world 0 thread after → Step program (running [ thread ] world) after
+goes {thread} {world} awake step =
+    Machine.schedules [ thread ] world 0 thread refl (ap (any λ (it : Sleeper). eqb it.thread 0) awake) step
+
+goes_from : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
+    → n ≡ m → Steps program (running [ at_node m callers ] world) last → Steps program (running [ at_node n callers ] world) last
+goes_from {callers} {world} {last} same = subst⁻¹ (λ it. Steps program (running [ at_node it callers ] world) last) same
+
+leads_from : {n m : Node'} {callers : List Caller} {last : Thread} (globals : Globals)
+    → n ≡ m → Leads (setting_of kernel program placement globals) (at_node m callers) last
+    → Leads (setting_of kernel program placement globals) (at_node n callers) last
+leads_from {callers} {last} globals same = subst⁻¹ (λ it. Leads (setting_of kernel program placement globals) (at_node it callers) last) same
+
+has_called : HasCalled kernel program 204 placement 0 21 first
+has_called =
+    let found = performs_plain (find_static 101) tt at_first (pointer_into 0 8192) first refl λ n never. absurd omega in
+    record {
+      callers = waiting;
+      world = found.after;
+      steps =
+          first_step (goes refl (Machine.moves (Threads.calls (main_call 204) pure []))) (
+            goes_from one_is (
+              first_step (goes refl (Machine.moves (Threads.reserves _ _ [ pure ]))) (
+                goes_from (root-node _ ∙ two_is) (
+                  first_step (goes refl (Machine.performs (plain (find_static 101)) _ [ pure ] tt _ found.after found.is_done)) (
+                    goes_from (root-node _ ∙ three_is) (
+                      first_step (goes found.same_sleepers (Machine.moves (Threads.calls the_call _ [ pure ]))) (no_steps _)))))));
+      leads = λ globals.
+          Calling.moves (Instances.calls (main_call 204) pure []) (
+            leads_from globals one_is (
+              Calling.moves (Instances.reserves _ _ [ pure ]) (
+                leads_from globals (root-node _ ∙ two_is) (
+                  Calling.answers (pointer_into 0 8192) (
+                    leads_from globals (root-node _ ∙ three_is) (
+                      Calling.moves (Instances.calls the_call _ [ pure ]) Calling.is_there))))));
+      same_memory = found.same_memory;
+      nobody_sleeps = found.same_sleepers;
+      no_events = found.same_trace;
+      sees_all = found.sees_all;
+    }
+
+-- ## What the claim says of this thread, without the claim
+
+apart_from_stack : (address : ℕ) → in_range (range 65536 4096) address || in_range (shadow (range 65536 4096)) address ≡ true
+    → (in_range (range 8192 8) address ≡ false) × (in_range (range 16384 16) address ≡ false)
+apart_from_stack address on_stack = (grind only on_stack, grind only on_stack)
+
+starts_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed the_setting first bytes
+starts_well _ all = record {
+  has_bytes = all;
+  has_image = λ _ n never. absurd (none-ne-some n never);
+  is_mapped = λ address there. grind only there;
+  image_is_apart = λ address never. absurd (grind only never);
+  cache_is_apart = λ address never. absurd (grind only never);
+  has_statics = λ id block item found. each_block
+      (λ _ it. holds_static item it ≡ true → (is_real it ≡ true) × (it.addresses.start ≡ placement.of_static item))
+      (λ is_it. (refl, grind only is_it)) (λ is_it. (refl, grind only is_it)) id block found;
+  are_disjoint = λ id other address both. in_place id address (left_of both) ∙ sym (in_place other address (right_of _ both));
+  owns_stack = λ id block address found. each_block
+      (λ _ it. has_address it address ≡ true
+        → in_range (range 65536 4096) address || in_range (shadow (range 65536 4096)) address ≡ true
+        → is_own the_setting it ≡ true)
+      (λ has on_stack. absurd (false≢true (sym (apart_from_stack address on_stack).0 ∙ left_of has)))
+      (λ has on_stack. absurd (false≢true (sym (apart_from_stack address on_stack).1 ∙ left_of has)))
+      id block found;
+}
+  where
+    in_place : (id : BlockId) (address : ℕ) → block_is (has_byte address) first id ≡ true → id ≡ cond (ltb address 16384) 0 1
+    in_place zero address there = grind only there
+    in_place (suc zero) address there = grind only there
+    in_place (suc (suc _)) _ never = absurd (false≢true never)
+
+no_routine : (o : Builtin) (routine : Routine) (arguments : List Value) → IsRoutine o routine arguments → the_setting.image.entry routine ≡ none
+no_routine _ _ _ maps = refl
+no_routine _ _ _ unmaps = refl
+no_routine _ _ _ remaps = refl
+no_routine _ _ _ spawns = refl
+no_routine _ _ _ waits = refl
+no_routine _ _ _ wakes = refl
+no_routine _ _ _ calls_system = refl
+no_routine _ _ _ calls_system_with_six = refl
+
+contains : Contains the_setting Example.globals Example.parts Example.tables Example.declared
+contains = record {
+  has_functions = one_call.has_functions;
+  has_types = λ _ _ same. same;
+  has_depth = omega;
+  is_x86_64 = refl;
+  has_no_instances = λ _. refl;
+  is_placed = λ index part found _ _. is_kernel.are_apart index part found;
+  has_no_others = λ callee _ _ address is_there.
+      let (part, is_part, same) = part_found (callee.id, callee.generic_args) Example.parts address is_there in
+      (address, part, is_part, λ i. record { id = (sym same i).0; generic_args = (sym same i).1 });
+  has_tables = holds.has_tables;
+}
+
+has_started : HasStarted kernel program 204 placement 0 Example.globals it first start waiting
+unfolding has_called
+has_started = record {
+  contains = contains;
+  is_site = record { is_kernel = refl; has_arguments = refl; has_type = refl };
+  has_layout = refl;
+  starts = record {
+    is_at_entry = refl;
+    is_at_first = refl;
+    has_no_caller = refl;
+    has_no_frame = refl;
+    has_context = refl;
+    has_results = refl;
+    has_count = refl;
+    are_numbers = (omega, omega);
+    has_entered = refl;
+    has_frame = refl;
+    in_sync = holds.has_bytes;
+    is_public = refl;
+    same_stack = refl;
+    stack_is_free = λ address on_stack. grind only on_stack;
+    owns_nothing = elim [ zero ↦ refl | suc zero ↦ refl | suc (suc _) ↦ refl ];
+  };
+  is_plain = record {
+    has_no_instances = λ _. refl;
+    has_no_panic = refl;
+    has_no_overflow = refl;
+    has_no_routine = λ {o} {routine} {arguments}. no_routine o routine arguments;
+    has_no_cache = refl;
+    has_no_tables = refl;
+    is_x86_64 = refl;
+  };
+  is_ready = record {
+    starts_well = starts_well;
+    is_constant = elim [
+      | zero ↦ λ block same. found_at (λ it. (it.writable ≡ false) × (is_stack it.kind ≡ false)) same (refl, refl)
+      | suc zero ↦ λ block same. found_at (λ it. (it.writable ≡ false) × (is_stack it.kind ≡ false)) same (refl, refl)
+      | suc (suc _) ↦ λ block never. absurd (none-ne-some block never)
+    ];
+    starts_plain =
+        plain_from_there the_setting (asks_for_nothing the_setting is_a_quiet_program (main_call 204)) (has_called.leads Example.globals);
+    has_no_thread_locals = λ _ _ _. refl;
+  };
+}
+
+-- That is what the theorem behind C34 takes, so it says how this thread goes. The proof that rattle-ptx writes of a kernel has this step (`RunsThreads`).
+runs : RunsThread Example.globals the_setting Example.parts kernel.entry (its_launch kernel program 204 placement 0 Example.globals it first start)
+    (site_of kernel program 204 placement 0 Example.globals it first start waiting) kernel.layout
+    (begun kernel program 204 placement 0 Example.globals it first start waiting)
+runs =
+    runs_entry Example.declared Example.tables Example.parts Example.hints refl the_setting has_started.contains "example" "outer" (a_number b64) 0
+      outer refl refl refl refl (scalar non_null) refl refl _ _ kernel.layout has_started.is_site has_started.has_layout
+      (numbers_suit the_setting kernel.result b64 refl) is_launched.results_are_aligned is_launched.results_end _ has_started.starts

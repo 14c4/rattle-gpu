@@ -303,7 +303,7 @@ plain_function declarations f generic_args arguments result quiet =
               plain_bind _ _ (plain_body context (local_types f) f.body locals quiet) λ flow. plain_or_fault _)
           (plain_abort _)))
 
-mod _ (setting : Setting) (quiet : IsQuietProgram setting) where
+mod _ (setting : Setting) (quiet : IsQuietProgram setting.program) where
   plain_tree : (invocation : Invocation) → Plainly (own_tree (program_in setting) invocation)
   plain_tree (call callee arguments result) = by_function (setting.program.functions callee.id) refl
     where

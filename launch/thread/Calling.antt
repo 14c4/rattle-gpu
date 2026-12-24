@@ -10,6 +10,7 @@ mod Calling where
 from LaunchThread.Following use HasBytes, Keeps, Stays
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Operations use Invocation, atomic, fence, on_memory, on_world, plain
+from RattleDenotation.Program use Program
 from RattleFunction.Agreement use IsWellFormed, has_byte, is_own
 from RattleFunction.Operations use at_builtin, resumed
 from RattleFunction.Processor use Setting, program_in
@@ -160,13 +161,13 @@ abbrev mutual
   are_quiet (arm _ body rest) = is_quiet body && are_quiet rest
   are_quiet (otherwise body) = is_quiet body
 
-pub record IsQuietProgram (setting : Setting) : Type 0 where
-  pub are_all_quiet : (id : FunctionId) (f : Function) → setting.program.functions id ≡ some f → is_quiet f.body ≡ true
+pub record IsQuietProgram (program : Program) : Type 0 where
+  pub are_all_quiet : (id : FunctionId) (f : Function) → program.functions id ≡ some f → is_quiet f.body ≡ true
   pub has_no_foreign_code : (id : FunctionId) (arguments : List Value) (result : Concrete)
-      → setting.program.foreign id arguments result ≡ node fault
+      → program.foreign id arguments result ≡ node fault
 
 -- **The third claim.** If no function of the program has one of those intrinsics, no thread of it ever asks for what isn't plain.
 abbrev pub AsksForNothing : Setting → Type 0
 AsksForNothing setting =
-    IsQuietProgram setting
+    IsQuietProgram setting.program
     → (invocation : Invocation) → StaysPlain setting (new_thread invocation)

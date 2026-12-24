@@ -65,7 +65,7 @@ is_fine c grid it first proved launched = fine_there c grid it first proved laun
     ("a fence passes the test of a program's text", "Calling", "is_quiet_intrinsic Mir.fence = false", "is_quiet_intrinsic Mir.fence = true", "in `fine_intrinsic`"),
     ("a vector's lanes pass that test, whatever they do", "Calling", "is_quiet_vector (each_lane rvalue) = is_quiet_rvalue rvalue", "is_quiet_vector (each_lane rvalue) = true", "in `fine_plan`"),
     ("nothing says that what isn't on the stack is only read", "Calling", "(block.writable ≡ false) × (is_stack block.kind", "(block.writable ≡ block.writable) × (is_stack block.kind", "in `its_own`"),
-    ("nothing says that the program has no foreign code", "Calling", "→ setting.program.foreign id arguments result ≡ node fault", "→ setting.program.foreign id arguments result ≡ setting.program.foreign id arguments result", "in `plain_tree`"),
+    ("nothing says that the program has no foreign code", "Calling", "→ program.foreign id arguments result ≡ node fault", "→ program.foreign id arguments result ≡ program.foreign id arguments result", "in `plain_tree`"),
     ("an axiom about memory", "Kept", """pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
     → KeepsMemory setting globals file first start
 keeps_memory setting globals file first start ready = its_keeps setting first start ready globals file""",
