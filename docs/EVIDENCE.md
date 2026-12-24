@@ -89,6 +89,7 @@ CLAIMS.md.
 - [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
 - [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
+- [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 
 ## E1. The pixel kernel's MIR
 
@@ -2374,3 +2375,32 @@ that MIR stores. AnTT tests that the pieces are all of the struct's numbers, eac
 **The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
 
 Rerun: `scripts/check.sh`
+
+## E80. The random programs, made ready for a GPU (M8)
+
+`model.py --gpu` turns the random programs of C21 into files that `launcher/gpu_run` runs on a GPU and checks step by step. `tests/gpu_model/run.sh` runs them. **No GPU has run them yet.** This entry is about the test itself.
+
+**How.** After each instruction that writes a register, the program records the register and then loads the model's value into it. So each instruction starts from what the model has, and one difference doesn't lead to others. ptxas can't compute a result in advance either, since it doesn't know what is loaded. After each store the program records the eight bytes around, and after each call the caller's frame. `tests/refinement/on_gpu.py` has the details.
+
+**Which programs.** ptxas refuses 86 of the 400, which have a jump without its one label or a call that doesn't fit, on purpose. The other 314 are in `tests/gpu_model/programs.tar.gz`. Where the model stops, a program ends after the last record before that.
+
+| Test | Result |
+|---|---|
+| AnTT on the same 400 runs, with thread numbers that a launch can have | the model agrees with the simulator |
+| The 314 programs in the simulator, as whole launches, with other addresses than the model's and other bytes in unwritten memory | all 17,384 records that count are as the model says |
+| A wrong result from one of the 201 kinds of instructions that write a register | found, for each kind |
+| 17 instructions exchanged for others, such as `setp.lt` for `setp.le`, and all frames in one place | found, each |
+| ptxas 12.9.86, for `sm_75` and `sm_89` | assembles all 314 |
+| Seeds 1, 2 and 3, for `sm_89` | the same: 311, 315 and 301 programs |
+| The machine code for `sm_89`, searched for the `f64` operations that ran | all there but one `setp.lt` of a register with itself, which ptxas knows to be false |
+| `run.sh` on a fake driver: the right answers, another NaN, a number for a NaN, one wrong bit, a trap, and a control that passes | it passes the first two and fails the rest |
+
+**What a run on a GPU will not show:**
+
+- **Addresses.** The model's differ from the GPU's, so the program adds the difference before each load, store and `cvta`. `cvta.global` gets a table's address, whatever the register has.
+- **Tables.** No random program loads from a table or stores to one. C27 has its own tests.
+- **What the model leaves open:** which NaN an operation gives, the integer that a NaN converts to, and bytes that were in a frame that is gone. The records leave these out, and any NaN passes for another.
+- **Threads together.** One thread runs each program, and the others in its launch only fill results. So this says nothing about E27.
+- **ptxas on code without the records.** With them it has less to optimize.
+
+Rerun: `python3.13 tests/refinement/model.py out/model_gpu --gpu tests/gpu_model --no-mutants` (which writes the same archive), then `python3.13 tests/gpu_model/test.py out/gpu_model_test`

@@ -12,7 +12,10 @@ place too: at a `trap`, a misaligned load or store, a call without room, or a ch
 
 A test with the model broken in one way at a time shows that a difference is found.
 
-usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants]        (three minutes on four cores)
+usage: model.py OUT_DIR [--seed N] [--count N] [--no-mutants] [--gpu DIR]        (three minutes on four cores)
+
+With --gpu, it also writes the programs to DIR in a form that tests/gpu_model/run.sh runs on a GPU (see on_gpu.py). Each then runs as a thread that a
+launch can have. AnTT checks these same runs.
 
 It is agreement between two models that one project wrote. Neither is a GPU.
 Needs scripts/setup.sh's environment.
@@ -29,6 +32,7 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [here, os.path.join(os.path.dirname(os.path.dirname(here)), "tools")]
+import on_gpu
 import ptxsim
 from run import antt, edited, libraries, literal, project, root
 from terms import INSTRUCTIONS, ITEMS, TYPES, Name, WHOLE, bits_of, function_text, joined, register, split, term_of
@@ -692,13 +696,16 @@ class Sample:
         self.kinds.append((name, kind))
         self.nans.append(regs[to])
 
-    def simulated(self, machine):
+    def simulated(self, machine, launch=None):
         """What Samples.steps should give, by the simulator, and which instructions ran. Where an operation of floats gives a
         NaN, any other takes its place, as the model allows."""
         rows, ran, touched, stack = [], [], [], []
         self.nans, self.kinds = [], []
         # The thread's number, its block's and the block's size: `%tid.x`, `%ctaid.x` and `%ntid.x`, for the whole run.
         self.numbers = [self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)]) for _ in range(3)]
+        if launch:  # those of a thread that a GPU can have
+            self.numbers = launch
+        self.trace = []  # the state before each instruction, for on_gpu.py
         self.frames, self.frame_sizes = [], []
         read, write, run = machine.memory.read, machine.memory.write, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
@@ -766,6 +773,7 @@ class Sample:
                     assert function.terms[passed].startswith("label ")
                     ran.append("label #")
                     rows.append([index, passed + 1] + values)
+            self.trace.append((index, pc, dict(regs), list(machine.frames)))
             self.last, self.before, self.last_place = split(function.terms[pc]), dict(regs), pc
             ran.append(self.last[0])
             called = re.fullmatch(r'call "(\w+)" (\d+) \w+', function.terms[pc])
@@ -899,6 +907,7 @@ def main():
     options.add_argument("--seed", type=int, default=17)
     options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
+    options.add_argument("--gpu")
     options = options.parse_args()
     out = os.path.abspath(options.out)
     if os.path.isdir(out):
@@ -911,9 +920,13 @@ def main():
     with open(f"{out}/samples.ptx", "w") as file:
         file.write("".join(f".global .align 8 .b8 {name}[24];\n" for name in TABLES) + "".join(sample.text() for sample in samples))
     parsed = ptxsim.parse(f"{out}/samples.ptx")
+    bad, programs = 0, []
     ran, stops, texts = {"call": 0, **{name: 0 for name in INSTRUCTIONS}}, 0, []
     for sample in samples:
-        rows, executed, stopped = sample.simulated(ptxsim.Machine(*parsed))
+        machine = ptxsim.Machine(*parsed)
+        rows, executed, stopped = sample.simulated(machine, on_gpu.launch_for(options.seed, sample.name) if options.gpu else None)
+        if options.gpu and not on_gpu.refused(sample):
+            programs.append(on_gpu.OnGpu(sample, rows, stopped, [machine.symbols[name] for name in TABLES]))
         stops += stopped
         for name in executed:
             ran["call" if name.startswith("call ") else name] += 1
@@ -942,7 +955,11 @@ globals : Globals
 globals = placed {ptxsim.GLOBAL} {ptxsim.LOCAL} {STACK_SIZE} [ {', '.join(f'("{name}", {at - ptxsim.GLOBAL})' for name, at in ptxsim.Machine(*parsed).symbols.items())} ]
 """
 
-    bad = 0
+    if options.gpu:
+        for problem in on_gpu.problems(programs):
+            print(f"  WRONG: {problem}")
+            bad += 1
+        on_gpu.write(options.gpu, programs)
     missing = constructors() ^ set(names)
     if missing:
         print(f"  WRONG: model.py and Syntax.antt differ in {', '.join(sorted(missing))}")

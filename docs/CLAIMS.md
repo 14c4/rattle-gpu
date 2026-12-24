@@ -202,7 +202,7 @@ For each operation of floats these reach NaNs, infinities, zeros and subnormals,
 
 **Status:** shown. Both are this project's models, so a misreading that they share would pass.
 
-Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction.
+Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction. The programs for that are ready (E80), and no GPU has run them.
 
 Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, `scripts/check.sh`.
 
