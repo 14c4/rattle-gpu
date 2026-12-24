@@ -10,9 +10,9 @@ from LaunchThread.Starting use IsLaunched
 from LaunchThread.Stored use AreBytes, Asks, HasProof, asks, yes
 from PixelThread.Bits use ColorBits, SceneBits
 from PixelThread.Colors use is_color
-from PixelThread.Linked use IsLinked, has_called, one_call, pixel, pixel_is_kernel, says_yes
+from PixelThread.Linked use IsLinked, SceneStatics, has_called, one_call, pixel, pixel_is_kernel, says_yes, statics_of
 from PixelThread.Reaches use a_color
-from PixelThread.Stores use StoresAColor, color_at, colors, statics
+from PixelThread.Stores use StoresAColor, StoresAColorOf, color_at, colors_of, statics
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Prim.Native.String use String
 from Proof use entry_names, entry_theorem
@@ -53,7 +53,7 @@ is_number memory found n actual same has = (subst (λ it. Encodes (λ _. Unit {0
 
 mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
     (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
-    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) where
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneStatics) where
   -- The program that asks about the color at an address in memory
   asks_so : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
       → ((wanted : ColorBits)
@@ -61,8 +61,8 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
             (statics types impls any_trait thread_locals functions others system_calls foreign s) system_calls foreign s (index_of globals) wanted)
       → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
       → ((answer : ColorBits) → IsLaunched pixel
-          (asks (colors types impls any_trait thread_locals functions others system_calls foreign s) (index_of globals) answer) placement globals it first start)
-      → Asks pixel (colors types impls any_trait thread_locals functions others system_calls foreign s) placement globals first bytes at
+          (asks (colors_of types impls any_trait thread_locals functions others system_calls foreign s) (index_of globals) answer) placement globals it first start)
+      → Asks pixel (colors_of types impls any_trait thread_locals functions others system_calls foreign s) placement globals first bytes at
   asks_so placement globals it first start linked bytes are_bytes at launched =
       let wanted = color_at bytes at in
       let index = index_of globals in
@@ -85,7 +85,7 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
             let is_wanted : result ≡ a_color wanted =
               found.is_it ∙ λ i. a_color (record { red = sym red i; green = sym green i; blue = sym blue i }) in
             subst⁻¹
-              (λ value. Steps (asks (colors types impls any_trait thread_locals functions others system_calls foreign s) index wanted)
+              (λ value. Steps (asks (colors_of types impls any_trait thread_locals functions others system_calls foreign s) index wanted)
                   (running [ at_node (ret value)
                     (has_called types impls any_trait thread_locals (functions index wanted) its system_calls foreign s index wanted is_linked few (are_bytes at)
                       (are_bytes (at + 1)) (are_bytes (at + 2)) placement globals it first start refl (launched wanted)).callers ] world)
@@ -95,9 +95,18 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
                 (are_bytes (at + 1)) (are_bytes (at + 2)) placement globals it first start refl (launched wanted) world awake quiet);
       }
 
+  pub stores_a_color_of {ℓ} : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
+      (Allowed : ColorBits → Type ℓ)
+      → StoresAColorOf types impls any_trait thread_locals functions others system_calls foreign s placement globals it first start ended Allowed
+  stores_a_color_of placement globals it first start ended Allowed linked =
+      stores_right pixel (colors_of types impls any_trait thread_locals functions others system_calls foreign s) placement globals it first start ended Allowed
+        has_proof pixel_is_kernel ends (asks_so placement globals it first start linked)
+
+-- For a scene
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) where
   pub stores_a_color {ℓ} : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
       (Allowed : ColorBits → Type ℓ)
       → StoresAColor types impls any_trait thread_locals functions others system_calls foreign s placement globals it first start ended Allowed
-  stores_a_color placement globals it first start ended Allowed linked =
-      stores_right pixel (colors types impls any_trait thread_locals functions others system_calls foreign s) placement globals it first start ended Allowed
-        has_proof pixel_is_kernel ends (asks_so placement globals it first start linked)
+  stores_a_color = stores_a_color_of types impls any_trait thread_locals functions others system_calls foreign (statics_of s)

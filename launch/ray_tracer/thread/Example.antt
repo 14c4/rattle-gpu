@@ -11,7 +11,9 @@ from LaunchThread.Stored use HasEnded, IsProved, Question, RunsTo, asks
 from PixelThread.Answers use stores_a_color
 from RattlePtx.Thread use index_of, with_entry
 from PixelThread.Bits use ColorBits, a_scene, gray, main-mir, noise_static, scene_static, things_static
-from PixelThread.Linked use IsLinked, color_layout, has_called, has_started, pixel
+from PixelThread.Joined use ThreadsAreRight, question
+from RattleGuarantees.Crates use CrateCode
+from PixelThread.Linked use SceneStatics, IsLinked, color_layout, has_called, has_started, pixel, statics_of
 from PixelThread.Reaches use a_color, any_program
 from PixelThread.Stores use color_at, colors
 from PixelThread.Program use ask_id, ask_mir
@@ -66,7 +68,7 @@ abbrev place_of : ℕ → ℕ
 place_of id =
     cond (eqb id 201) 1048576 (cond (eqb id 202) 1048832 (cond (eqb id 203) 1049088 (cond (eqb id 15866877614435849560) 1052672 1049600)))
 
-abbrev placement : Placement x86_64
+abbrev pub placement : Placement x86_64
 placement = record {
   of_static = place_of;
   of_nans = λ _. 0;
@@ -74,7 +76,7 @@ placement = record {
   of_table = λ _ _. (1, omega);
 }
 
-abbrev first : Memory
+abbrev pub first : Memory
 first = elim (initial_memory its placement) [ done memory ↦ memory | _ ↦ [] ]
 
 it_loads : initial_memory its placement ≡ done first
@@ -230,7 +232,7 @@ low = each_block (λ block. (1048576 ≤ block.addresses.start) × (end_of block
     (grind only its, grind only its)
 
 -- Thread 3 of block 0
-abbrev globals : Globals
+abbrev pub globals : Globals
 globals = record {
   address = λ name. cond (same_name name "s_f_core__num__elementary__tables__sine__SINES__promoted_0_0") 1052672 1049600;
   generic = λ address. address;
@@ -303,7 +305,7 @@ tables_are_read_only (suc zero) static same = subst (λ (it : Static). it.writab
 tables_are_read_only (suc (suc _)) static never = absurd (none-ne-some static never)
 
 linked_for : (index : ℕ) (wanted : ColorBits) → IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) (functions_for index wanted)
-    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene index wanted
+    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code (statics_of a_scene) index wanted
 linked_for index wanted = record {
   is_main = refl;
   is_ask = refl;
@@ -337,12 +339,12 @@ linked_for index wanted = record {
     quiet_by false false id f same = each_quiet Given'.functions are_quiet id f same
 
 abbrev is_linked : IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
-    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code (statics_of a_scene) 3 gray
 is_linked = linked_for 3 gray
 
 -- ## The thread, in a launch of 4 pixels whose colors go to 0x300000
 
-abbrev launch : Launch
+abbrev pub launch : Launch
 launch = record { context = 1049088; results = 3145728; count = 4 }
 
 abbrev given : ℕ → Cells
@@ -351,7 +353,7 @@ given (suc zero) = stored (integer u64) 0 3145728 nothing
 given (suc (suc zero)) = stored (integer u32) 0 4 nothing
 given (suc (suc (suc _))) = nothing
 
-abbrev start : Cpu Registers
+abbrev pub start : Cpu Registers
 start = record {
   registers = record {
     now = record a_window { own = 88; pc = 0; parameters = given; frame = range 0 0 };
@@ -411,7 +413,7 @@ is_launched = record {
 called : HasCalled pixel its 204 placement 2 3 first
 called =
     has_called (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
-      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code (statics_of a_scene) 3 gray
       is_linked omega omega omega omega placement globals launch first start refl is_launched
 
 -- **So this thread has started.**
@@ -419,7 +421,7 @@ started : HasStarted pixel its 204 placement 2 globals launch first start called
 unfolding called
 started =
     has_started (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
-      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+      (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code (statics_of a_scene) 3 gray
       is_linked omega omega omega omega placement globals launch first start refl is_launched
 
 -- ## After the kernel's return
@@ -477,3 +479,46 @@ is_right ended Allowed proved runs has_ended =
     stores_a_color (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions_for table_statics (λ _. none) no_foreign_code a_scene
       placement globals launch first start ended Allowed (linked_for (index_of globals)) proved
       (record { is_launched = launched_for; has_work = omega; runs = runs; has_ended = has_ended })
+
+-- ## The same thread, on the linker's own program
+
+-- This memory is what `initial_memory` gives for the statics of any such program, if that computes. Nothing else of the driver's part speaks of the program.
+pub this_thread {ℓ} : (below : List CrateCode) (s : SceneStatics) (pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ)
+    → leb 4 pixels ≡ true
+    → ((wanted : ColorBits) → initial_memory (asks (question below s) 3 wanted) placement ≡ done first)
+    → ThreadsAreRight below s pixels Allowed
+    → (ended : Cpu Registers)
+    → RunsTo globals (with_entry pixel.parts pixel.entry) start ended
+    → HasEnded globals (with_entry pixel.parts pixel.entry) ended
+    → Allowed 3 (color_at ended.bytes (3145728 + 3 * 3))
+this_thread below s pixels Allowed enough loads right ended runs has_ended =
+    right placement globals launch first start ended (grind only enough)
+      (record {
+        is_launched = λ wanted.
+            let its = is_launched in
+            record {
+              is_at_entry = its.is_at_entry;
+              is_at_first = its.is_at_first;
+              has_no_caller = its.has_no_caller;
+              has_no_frame = its.has_no_frame;
+              has_context = its.has_context;
+              has_results = its.has_results;
+              has_count = its.has_count;
+              few = its.few;
+              is_context = its.is_context;
+              are_bytes = its.are_bytes;
+              holds = record {
+                loads = loads wanted;
+                has_bytes = its.holds.has_bytes;
+                are_mapped = its.holds.are_mapped;
+                are_apart = its.holds.are_apart;
+                has_tables = its.holds.has_tables;
+              };
+              stack_is_mapped = its.stack_is_mapped;
+              results_are_aligned = its.results_are_aligned;
+              results_end = its.results_end;
+            };
+        has_work = omega;
+        runs = runs;
+        has_ended = has_ended;
+      })

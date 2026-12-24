@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Links the checked files that a term reaches into a folder, for `antt-core`.
 
-usage: closure.py BAZEL_BIN OUT_DIR TERM.core.antt
+usage: closure.py BAZEL_BIN OUT_DIR TERM.core.antt [CACHE]
+
+CACHE is what `antt check` left of launch/thread and launch/ray_tracer/thread, for the join. Where both have a module, it has to be the same one.
 
 No `typing` caches: they hold other versions of modules that the verdict has.
 """
 import os, re, sys
-bin_dir, out, term = sys.argv[1:]
+bin_dir, out, term, *cache = sys.argv[1:]
 LIBRARY = ["core", "os", "access", "heap", "global", "alloc", "std"]
 folders = [f"library/{c}/{c}.{s}.cache" for c in LIBRARY for s in ("contracts", "theorem")]
 folders += [f"gpu/{c}/{c}.{s}.cache" for c in ("optics", "lemmas", "plain_gpu", "ask") for s in ("contracts", "theorem")]
 folders += ["gpu/one_call/one_call.theorem.cache", "gpu/one_call/one_call.verdict.cache"]
+folders = [f"{bin_dir}/{folder}" for folder in folders] + cache
 where, imports, clash = {}, {}, []
 for folder in folders:
-    for place, _, files in os.walk(f"{bin_dir}/{folder}"):
+    for place, _, files in os.walk(folder):
         for file in files:
             if not file.endswith(".oantt"): continue
             path = f"{place}/{file}"

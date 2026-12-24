@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -23,7 +24,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Example"]
+FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Joined", "Example"]
 # What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
 BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
                     "noise_constant"),
@@ -45,7 +46,10 @@ WRONG = [
     ("`ask` says yes if two parts are the same", "Reaches", "(cond (r && g && b) 1 0)))\n    compares", "(cond (r && g) 1 0)))\n    compares", "in `compares`"),
     ("a color's green is taken for its blue", "Colors", "green = green.is_own.n; blue = blue.is_own.n", "green = blue.is_own.n; blue = blue.is_own.n", "in `three`"),
     ("the kernel's color is another one", "Answers", "green = sym green i; blue = sym blue i", "green = sym blue i; blue = sym green i", "in `asks_so`"),
-    ("the linked program is only given for gray", "Stores", "((wanted : ColorBits)\n        → IsLinked", "((wanted : ColorBits) → Path ℕ wanted.red 128\n        → IsLinked", "in `stores_a_color`"),
+    ("the linked program is only given for gray", "Stores", "((wanted : ColorBits)\n        → IsLinked", "((wanted : ColorBits) → Path ℕ wanted.red 128\n        → IsLinked", "in `stores_a_color_of`"),
+    ("nothing says that the crates below have the kernel's functions", "Joined", "are_functions : found_in (all_code below).functions mir ≡ what_is mir", "are_functions : found_in (all_code below).functions mir ≡ found_in (all_code below).functions mir", "in `is_linked`"),
+    ("nothing says that their functions pass the test", "Joined", "all_quiet (all_code below).functions ≡ true", "all_quiet (all_code below).functions ≡ all_quiet (all_code below).functions", "in `is_linked`"),
+    ("a thread may have an index that isn't in the picture", "Joined", "→ it.count ≤ pixels\n", "→ it.count ≤ it.count\n", "in `threads_are_right`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 
@@ -101,7 +105,9 @@ def opened(path):
     with open(path) as file:
         text = file.read()
     start = text.index("unfolding", text.index("pub theorem"))
-    return "".join(re.findall(r"^use Rattle\.mir\.specs\..+\n", text, re.M)), text[start:text.index("theorem =", start)].rstrip()
+    # The kernel's list of types has a few other declarations in it, which `Decoded` opens too.
+    more = " Grammar.impl Grammar.method Grammar.thread_local Shapes.impl Shapes.method Shapes.thread_local"
+    return "".join(re.findall(r"^use Rattle\.mir\.specs\..+\n", text, re.M)), text[start:text.index("theorem =", start)].rstrip() + more
 
 
 kernel_proof = ""
@@ -117,6 +123,53 @@ def general(out):
     with open(f"{thread}/right/antt-project.json") as file:
         mounts = json.load(file)["mounts"]
     refinement.project(f"{out}/general", "LaunchThread", {name: place for name, place in mounts.items() if name != "RattlePtxFiles"})
+
+
+def decoded(out):
+    """`Decoded`: the MIR that rattle-ptx was given, as AnTT decodes it. `Joined` has AnTT check that it is that."""
+    with open(f"{refined}/double/antt-project.json") as file:
+        mounts = json.load(file)["mounts"]
+    os.makedirs(f"{out}/decoding/src")
+    refinement.project(f"{out}/decoding", "Decoding", {**mounts, "RattlePtxFiles": f"{refined}/pixel_kernel/files"})
+    modules, unfolding = opened(f"{refined}/double/src/Lib.antt")
+    with open(f"{out}/decoding/src/Lib.antt", "w") as file:
+        file.write(f"""mod Decoding where
+{modules}from Prim.Native.Nat use ℕ
+from Rattle.mir.specs.Internal.Sound use loaded
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Function, TypeDefinition
+from RattlePtx.Statement use decode, definition_in
+use RattlePtxFiles as Given'
+from std.List use List, map
+from std.Option use Option
+
+pub mir : List (ℕ × Option Function)
+{unfolding}
+mir = map (λ (one : ℕ × List ℕ). (one.0, decode one.1)) Given'.functions
+
+pub types : List (ℕ × Option TypeDefinition)
+{unfolding}
+types = map (λ (one : ℕ × List ℕ). (one.0, bind (loaded Shapes.declaration Grammar.declaration one.1) definition_in)) Given'.types
+""")
+    texts = {}
+    for name in ("mir", "types"):
+        done = subprocess.run(["antt", "nf", f"{out}/decoding/src/Lib.antt", name], capture_output=True, text=True, env={**os.environ, "ANTT_CACHE_DIR": f"{thread}/cache"})
+        assert done.returncode == 0, done.stderr[:3000]
+        texts[name] = done.stdout.strip().replace("std.List.", "").replace("std.Option.", "")
+    return """-- Made by check.py: the MIR that rattle-ptx was given for the kernel, as AnTT decodes it.
+
+mod Decoded where
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use Function, TypeDefinition
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub mir : List (ℕ × Option Function)
+mir = """ + texts["mir"] + """
+
+abbrev pub types : List (ℕ × Option TypeDefinition)
+types = """ + texts["types"] + "\n"
 
 
 def edited(text, old, new):
@@ -156,7 +209,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     general(out)
     mir = refinement.Mir(f"{statics}/lent/one_call.mir")
-    made = {"Bits": bits(mir), "Given": given(mir)}
+    made = {"Bits": bits(mir), "Given": given(mir), "Decoded": decoded(out)}
     code, report = check(out, "right", made)
     fine = refinement.accepted(code, report, "PixelThread")
     print("  a thread of the ray tracer's kernel starts as `Starting` asks and stores a color that the contract allows, with an example: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))

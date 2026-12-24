@@ -100,9 +100,26 @@ is_kernel_mir : decode_function Given'.functions kernel_id ≡ some kernel_mir
 unfolding decoding
 is_kernel_mir = refl
 
+-- The three statics that hold a scene, in the order in which the program has them. They have the ids that `main` and each other name, and are only read.
+pub record SceneStatics : Type 0 where
+  pub things : Static
+  pub noise : Static
+  pub scene : Static
+  pub are_named : (things.id ≡ 201) × (noise.id ≡ 202) × (scene.id ≡ 203)
+  pub are_constant : (things.writable ≡ false) × (noise.writable ≡ false) × (scene.writable ≡ false)
+
+abbrev pub statics_of : SceneBits → SceneStatics
+statics_of s = record {
+  things = things_static s.things;
+  noise = noise_static s.noise;
+  scene = scene_static s;
+  are_named = (refl, refl, refl);
+  are_constant = (refl, refl, refl);
+}
+
 mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
     (functions : FunctionId → Option Function) (statics : List Static) (system_calls : (name : String) → Option SystemCall)
-    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) (at : ℕ) (wanted : ColorBits) where
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneStatics) (at : ℕ) (wanted : ColorBits) where
   abbrev pub linked : Program
   linked = any_program types impls any_trait thread_locals functions statics system_calls foreign
 
@@ -115,7 +132,7 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
     pub has_types : (id : TypeId) (definition : TypeDefinition) → decode_types Given'.types id ≡ some definition → types id ≡ some definition
     -- Its statics are the scene's three, and others that are only read: the tables.
     pub others : List Static
-    pub has_statics : statics ≡ things_static s.things ∷ noise_static s.noise ∷ scene_static s ∷ others
+    pub has_statics : statics ≡ s.things ∷ s.noise ∷ s.scene ∷ others
     pub are_read_only : (index : ℕ) (static : Static) → get_elem? others index ≡ some static → static.writable ≡ false
     pub is_quiet : IsQuietProgram linked
 
@@ -130,15 +147,15 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
     read_only : (index : ℕ) (static : Static) → get_elem? statics index ≡ some static → static.writable ≡ false
     read_only index static found = by_place index (subst (λ all. get_elem? all index ≡ some static) it.has_statics found)
       where
-        by_place : (index : ℕ) → get_elem? (things_static s.things ∷ noise_static s.noise ∷ scene_static s ∷ it.others) index ≡ some static
+        by_place : (index : ℕ) → get_elem? (s.things ∷ s.noise ∷ s.scene ∷ it.others) index ≡ some static
             → static.writable ≡ false
-        by_place zero same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-        by_place (suc zero) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
-        by_place (suc (suc zero)) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+        by_place zero same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) s.are_constant.0
+        by_place (suc zero) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) s.are_constant.1
+        by_place (suc (suc zero)) same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) s.are_constant.2
         by_place (suc (suc (suc more))) same = it.are_read_only more static same
 
     is_third : position_of 203 statics ≡ some 2
-    is_third = ap (position_of 203) it.has_statics
+    is_third = ap (position_of 203) it.has_statics ∙ rw s.are_named.0 (rw s.are_named.1 (rw s.are_named.2 refl))
 
     gives_color : (placement : Placement x86_64) (globals : Globals)
         → result_type (setting_of pixel linked placement globals) (record { id = kernel_id; generic_args = [] }) ≡ some color
