@@ -1,0 +1,368 @@
+-- What one operation of a thread does to MIR's memory: nothing, or it changes one block, or it adds one on the thread's stack. Each leaves memory well-formed.
+-- The operations are those that `Following` leaves to a thread (`IsLocal`).
+
+mod Blocks where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleFunction.Agreement use
+    IsWellFormed, block_is, has_byte, is_outside_mir, is_own, is_real, lies_on, shadow
+from RattleFunction.Processor use Setting, in_cache
+from RattleFunction.Proofs.Blocks use PointsInto, any_at, any_found, by_equality, by_test, when_done
+from RattleLanguage.Bytes use Bytes, Range, end_of, in_range, is_inside, overlap, overwrite, range
+from RattleLanguage.Options use all, any, is_some
+from RattleLanguage.Syntax use StaticId
+from RattleLanguage.Target use address_space, x86_64
+from RattleLanguage.Value use BlockId, Pointer, uninit
+from RattleMemory.Memory use
+    Block, Memory, access, allocate, block_id, deallocate, has_address, holds_static, is_clear_of, is_stack, mark_exposed, new_block, pointer_into,
+    stack, static, store_bytes, write_block
+from RattleMemory.Proofs.Memory use IfDone, is_clear
+from RattleMemory.Result use Result, assume, done, impossible, require, undefined, ◌>>=◌, ◌>>◌
+from RattleMirOptimizer.Proofs.Hiding.Memories use set_other, set_same
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Booleans
+
+pub left_of : {a b : Bool} → a && b ≡ true → a ≡ true
+left_of {a = true} _ = refl
+left_of {a = false} never = never
+
+pub right_of : (a : Bool) {b : Bool} → a && b ≡ true → b ≡ true
+right_of true its = its
+right_of false never = absurd (false≢true never)
+
+pub both_of : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+both_of {a = true} _ its = its
+both_of {a = false} never _ = never
+
+pub in_left : {a b : Bool} → a ≡ true → a || b ≡ true
+in_left {a = true} _ = refl
+in_left {a = false} never = absurd (false≢true never)
+
+pub in_right : (a : Bool) {b : Bool} → b ≡ true → a || b ≡ true
+in_right true _ = refl
+in_right false its = its
+
+pub either_of : {Goal : Type 0} (a : Bool) {b : Bool} → a || b ≡ true → (a ≡ true → Goal) → (b ≡ true → Goal) → Goal
+either_of true _ one _ = one refl
+either_of false its _ other = other its
+
+pub is_false : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+is_false true never = absurd (never refl)
+is_false false _ = refl
+
+never_both : {b : Bool} → b ≡ false → b ≡ true → ⊥
+never_both not_so so = false≢true (sym not_so ∙ so)
+
+-- ## Lists with one entry changed or added
+
+pub record Put (memory : Memory) (id : BlockId) (new : Block) (after : Memory) : Type 0 where
+  pub here : get_elem? after id ≡ some new
+  pub elsewhere : (other : BlockId) → (other ≡ id → ⊥) → get_elem? after other ≡ get_elem? memory other
+
+pub set_puts : (memory : Memory) (id : BlockId) (old new : Block) → get_elem? memory id ≡ some old → Put memory id new (set memory id new)
+set_puts memory id old new found = record {
+  here = set_same memory id old new found;
+  elsewhere = λ other differs. set_other memory id other new differs;
+}
+
+get_end : (memory : Memory) (new : Block) → get_elem? (memory ++ [ new ]) (length memory) ≡ some new
+get_end [] _ = refl
+get_end (_ ∷ rest) new = get_end rest new
+
+get_before : (memory : Memory) (new : Block) (other : BlockId) → (other ≡ length memory → ⊥)
+    → get_elem? (memory ++ [ new ]) other ≡ get_elem? memory other
+get_before [] _ zero differs = absurd (differs refl)
+get_before [] _ (suc _) _ = refl
+get_before (_ ∷ _) _ zero _ = refl
+get_before (_ ∷ rest) new (suc other) differs = get_before rest new other λ same. differs (ap suc same)
+
+pub get_past : (memory : Memory) → get_elem? memory (length memory) ≡ none
+get_past [] = refl
+get_past (_ ∷ rest) = get_past rest
+
+pub add_puts : (memory : Memory) (new : Block) → Put memory (length memory) new (memory ++ [ new ])
+add_puts memory new = record { here = get_end memory new; elsewhere = get_before memory new }
+
+all_at : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Block)
+    → all test memory ≡ true → get_elem? memory id ≡ some block → test block ≡ true
+all_at _ [] _ block _ never = absurd (none-ne-some block never)
+all_at test (first ∷ _) zero block passes same = subst (λ it. test it ≡ true) (some-injective first block same) (left_of passes)
+all_at test (first ∷ rest) (suc id) block passes same = all_at test rest id block (right_of (test first) passes) same
+
+pub block_at : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Block)
+    → get_elem? memory id ≡ some block → test block ≡ true → block_is test memory id ≡ true
+block_at test memory id block found passes =
+    subst⁻¹ (λ it. elim it [ some block ↦ test block | none ↦ false ] ≡ true) found passes
+
+at_block : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Block)
+    → get_elem? memory id ≡ some block → block_is test memory id ≡ true → test block ≡ true
+at_block test memory id block found passes = subst (λ it. elim it [ some block ↦ test block | none ↦ false ] ≡ true) found passes
+
+block_there : (test : Block → Bool) (memory : Memory) (id : BlockId) → block_is test memory id ≡ true
+    → (block : Block) × (get_elem? memory id ≡ some block) × (test block ≡ true)
+block_there test memory id = by_found (get_elem? memory id) refl
+  where
+    by_found : (found : Option Block) → get_elem? memory id ≡ found
+        → elim found [ some block ↦ test block | none ↦ false ] ≡ true
+        → (block : Block) × (get_elem? memory id ≡ some block) × (test block ≡ true)
+    by_found (some block) same passes = (block, same, passes)
+    by_found none _ never = absurd (false≢true never)
+
+mod _ (setting : Setting) where
+  -- ## A block that fits where it is put
+
+  pub record Fits (memory : Memory) (id : BlockId) (new : Block) : Type 0 where
+    -- Each of its bytes was a byte of the block that was there, or is on the stack.
+    pub had_it : (address : ℕ) → has_byte address new ≡ true
+        → (in_range setting.stack address ≡ true)
+          ⊎ ((old : Block) × (get_elem? memory id ≡ some old) × (has_byte address old ≡ true) × (old.writable ≡ new.writable))
+    pub is_static : (item : StaticId) → holds_static item new ≡ true
+        → (is_real new ≡ true) × (new.addresses.start ≡ setting.image.static_address item)
+    pub is_apart : (other : BlockId) (address : ℕ) → (other ≡ id → ⊥)
+        → block_is (has_byte address) memory other ≡ true → has_byte address new ≡ true → ⊥
+    pub is_its : (address : ℕ) → has_address new address ≡ true
+        → in_range setting.stack address || in_range (shadow setting.stack) address ≡ true
+        → is_own setting new ≡ true
+
+  mod _ {memory after : Memory} {id : BlockId} {new : Block} (put : Put memory id new after) (fits : Fits memory id new)
+      {bytes : ℕ → ℕ} (well : IsWellFormed setting memory bytes) where
+    -- What some block has now, one had before, or it is on the stack.
+    had : (address : ℕ) (test : Block → Bool)
+        → (test new ≡ true → has_byte address new ≡ true)
+        → ((old : Block) → has_byte address old ≡ true → old.writable ≡ new.writable → test new ≡ true → test old ≡ true)
+        → any test after ≡ true
+        → (in_range setting.stack address ≡ true) ⊎ (any test memory ≡ true)
+    had address test is_byte keeps there =
+        let (at, block, found, passes) = any_found test after there in
+        by_equality at id
+          (λ same.
+            let is_new : block ≡ new = some-injective block new (sym found ∙ ap (get_elem? after) same ∙ put.here) in
+            let its : test new ≡ true = subst (λ it. test it ≡ true) is_new passes in
+            elim (fits.had_it address (is_byte its)) [
+              | inl on_stack ↦ inl on_stack
+              | inr (old, was_there, has, writable) ↦ inr (any_at test memory id old was_there (keeps old has writable its))
+            ])
+          λ differs. inr (any_at test memory at block (sym (put.elsewhere at differs) ∙ found) passes)
+
+    had_byte : (address : ℕ) → any (has_byte address) after ≡ true
+        → (in_range setting.stack address ≡ true) ⊎ (any (has_byte address) memory ≡ true)
+    had_byte address = had address (has_byte address) (λ its. its) λ _ has _ _. has
+
+    had_writable : (address : ℕ) → any (λ block. has_byte address block && block.writable) after ≡ true
+        → (in_range setting.stack address ≡ true) ⊎ (any (λ block. has_byte address block && block.writable) memory ≡ true)
+    had_writable address =
+        had address (λ block. has_byte address block && block.writable) left_of
+          λ old has writable its. both_of has (writable ∙ right_of (has_byte address new) its)
+
+    is_mapped : (address : ℕ) → any (has_byte address) after || in_range setting.stack address || is_outside_mir setting address ≡ true
+        → 4096 ≤ address × address + 4096 < 2 ^ 47
+    is_mapped address there =
+        either_of (any (has_byte address) after || in_range setting.stack address) there
+          (λ inside. either_of (any (has_byte address) after) inside
+            (λ now. elim (had_byte address now) [
+              | inl on_stack ↦ in_stack on_stack
+              | inr before ↦ well.is_mapped address (in_left (in_left before))
+            ])
+            in_stack)
+          λ outside. well.is_mapped address (in_right _ outside)
+      where
+        in_stack : in_range setting.stack address ≡ true → 4096 ≤ address × address + 4096 < 2 ^ 47
+        in_stack on_stack = well.is_mapped address (in_left (in_right (any (has_byte address) memory) on_stack))
+
+    image_is_apart : (address : ℕ) → is_outside_mir setting address ≡ true
+        → in_range setting.stack address || any (λ block. has_byte address block && block.writable) after ≡ false
+    image_is_apart address outside =
+        let apart = well.image_is_apart address outside in
+        is_false _ λ there. either_of (in_range setting.stack address) there
+          (λ on_stack. never_both apart (in_left on_stack))
+          λ now. elim (had_writable address now) [
+            | inl on_stack ↦ never_both apart (in_left on_stack)
+            | inr before ↦ never_both apart (in_right (in_range setting.stack address) before)
+          ]
+
+    cache_is_apart : (address : ℕ) → in_cache setting.image address ≡ true
+        → any (has_byte address) after || is_some (setting.image.bytes address) ≡ false
+    cache_is_apart address cached =
+        let apart = well.cache_is_apart address cached in
+        is_false _ λ there. either_of (any (has_byte address) after) there
+          (λ now. elim (had_byte address now) [
+            | inl on_stack ↦
+              never_both (well.image_is_apart address (in_right (is_some (setting.image.bytes address)) cached)) (in_left on_stack)
+            | inr before ↦ never_both apart (in_left before)
+          ])
+          λ imaged. never_both apart (in_right (any (has_byte address) memory) imaged)
+
+    -- A block of memory now is the new one, or was there before.
+    each_block : {Goal : Type 0} (at : BlockId) (block : Block) → get_elem? after at ≡ some block
+        → (new ≡ block → at ≡ id → Goal) → ((at ≡ id → ⊥) → get_elem? memory at ≡ some block → Goal) → Goal
+    each_block at block found one other = by_equality at id
+        (λ same. one (some-injective new block (sym put.here ∙ ap (get_elem? after) (sym same) ∙ found)) same)
+        λ differs. other differs (sym (put.elsewhere at differs) ∙ found)
+
+    -- The same, for what is asked of a block's bytes
+    each_test : {Goal : Type 0} (test : Block → Bool) (at : BlockId) → block_is test after at ≡ true
+        → (test new ≡ true → at ≡ id → Goal) → ((at ≡ id → ⊥) → block_is test memory at ≡ true → Goal) → Goal
+    each_test test at passes one other = by_equality at id
+        (λ same. one (at_block test after id new put.here (subst (λ it. block_is test after it ≡ true) same passes)) same)
+        λ differs. other differs (
+          subst (λ it. elim it [ some block ↦ test block | none ↦ false ] ≡ true) (put.elsewhere at differs) passes)
+
+    pub still_well : IsWellFormed setting after bytes
+    still_well = record {
+      has_bytes = well.has_bytes;
+      has_image = well.has_image;
+      is_mapped = is_mapped;
+      image_is_apart = image_is_apart;
+      cache_is_apart = cache_is_apart;
+      has_statics = λ at block item found is_static. each_block at block found
+          (λ is_new _.
+            subst (λ (it : Block). (is_real it ≡ true) × (it.addresses.start ≡ setting.image.static_address item)) is_new
+              (fits.is_static item (subst⁻¹ (λ it. holds_static item it ≡ true) is_new is_static)))
+          λ _ before. well.has_statics at block item before is_static;
+      are_disjoint = λ one other address both.
+          let test = has_byte address in
+          each_test test one (left_of both)
+            (λ has_one is_one. each_test test other (right_of _ both)
+              (λ _ is_other. is_one ∙ sym is_other)
+              λ differs has_other. absurd (fits.is_apart other address differs has_other has_one))
+            λ differs has_one. each_test test other (right_of _ both)
+              (λ has_other _. absurd (fits.is_apart one address differs has_one has_other))
+              λ _ has_other. well.are_disjoint one other address (both_of has_one has_other);
+      owns_stack = λ at block address found has on_stack. each_block at block found
+          (λ is_new _.
+            subst (λ it. is_own setting it ≡ true) is_new
+              (fits.is_its address (subst⁻¹ (λ it. has_address it address ≡ true) is_new has) on_stack))
+          λ _ before. well.owns_stack at block address before has on_stack;
+    }
+
+  -- ## The two kinds of change
+
+  -- A block that is where and what the old one was, with no address more
+  pub record IsLike (old new : Block) : Type 0 where
+    pub same_kind : new.kind ≡ old.kind
+    pub same_addresses : new.addresses ≡ old.addresses
+    pub same_writable : new.writable ≡ old.writable
+    pub no_more : (address : ℕ) → has_address new address ≡ true → has_address old address ≡ true
+
+  pub like_fits : {memory : Memory} {id : BlockId} {old new : Block} {bytes : ℕ → ℕ}
+      → IsWellFormed setting memory bytes → get_elem? memory id ≡ some old → IsLike old new → Fits memory id new
+  like_fits {memory} {id} {old} {new} well found like = record {
+    had_it = λ address has. inr (old, found, had_before address has, sym like.same_writable);
+    is_static = λ item is_static.
+        let (real, start) = well.has_statics id old item found (
+            subst (λ kind. elim kind [ static own ↦ eqb own item | _ ↦ false ] ≡ true) like.same_kind is_static) in
+        (ap (λ (it : Range). ltb 0 it.start && ltb it.start (2 ^ 63)) like.same_addresses ∙ real,
+          ap (λ (it : Range). it.start) like.same_addresses ∙ start);
+    is_apart = λ other address differs has_other has.
+        differs (well.are_disjoint other id address (
+          both_of has_other (block_at (has_byte address) memory id old found (had_before address has))));
+    is_its = λ address has on_stack.
+        ap₂ (λ kind (it : Range). is_stack kind && lies_on setting.stack it) like.same_kind like.same_addresses
+        ∙ well.owns_stack id old address found (like.no_more address has) on_stack;
+  }
+    where
+      had_before : (address : ℕ) → has_byte address new ≡ true → has_byte address old ≡ true
+      had_before address has =
+          both_of
+            (sym (ap (λ (it : Range). ltb 0 it.start && ltb it.start (2 ^ 63)) like.same_addresses) ∙ left_of has)
+            (like.no_more address (right_of (is_real new) has))
+
+  -- A new block of the thread's own
+  abbrev pub fresh : (address size : ℕ) → Block
+  fresh address size = new_block stack (range address size) λ _. uninit
+
+  pub fresh_fits : (memory : Memory) (start size : ℕ)
+      → lies_on setting.stack (range start size) ≡ true
+      → all (is_clear_of (range start size)) memory ≡ true
+      → Fits memory (length memory) (fresh start size)
+  fresh_fits memory start size on_stack clear = record {
+    had_it = λ address has. inl (grind only (on_stack, has));
+    is_static = λ _ never. absurd (false≢true never);
+    is_apart = λ other address _ has_other has.
+        let (old, found, has_old) = block_there (has_byte address) memory other has_other in
+        never_both
+          (is_clear (range start size) old address (all_at (is_clear_of (range start size)) memory other old clear found)
+            (left_of (right_of (is_real (fresh start size)) has)))
+          (right_of (is_real old) has_old);
+    is_its = λ _ _ _. on_stack;
+  }
+
+-- ## The operations
+
+mod _ (memory : Memory) (pointer : Pointer) (size : ℕ) where
+  reaches : IfDone (access memory pointer size) (PointsInto memory pointer size)
+  reaches = grind_qf
+
+  after_access : (next : BlockId × Block → Result Memory) (P : Memory → Type 0)
+      → ((id : BlockId) (block : Block) → PointsInto memory pointer size (id, block) → IfDone (next (id, block)) P)
+      → (first : Result (BlockId × Block)) → IfDone first (PointsInto memory pointer size)
+      → IfDone (first >>= next) P
+  after_access _ _ rest (done (id, block)) there = rest id block there
+  after_access _ _ _ undefined _ = tt
+  after_access _ _ _ impossible _ = tt
+
+  when_allowed : (test : Bool) (after : Memory) (P : Memory → Type 0) → (test ≡ true → P after) → IfDone (require test >> done after) P
+  when_allowed true _ _ holds = holds refl
+  when_allowed false _ _ _ = tt
+
+  -- A store of no bytes changes nothing. Another one changes what a block holds, which may be written.
+  abbrev pub Stored : Bytes → Memory → Type 0
+  Stored bytes after =
+      (size ≡ 0) × (memory ≡ after)
+      ⊎ ((id : BlockId) × (block : Block) × PointsInto memory pointer size (id, block) × (block.writable ≡ true)
+        × (set memory id (record block { contents = overwrite (range pointer.address size) bytes block.contents }) ≡ after))
+
+  pub stores : (align : ℕ) (bytes : Bytes) (after : Memory) → store_bytes memory pointer size align bytes ≡ done after → Stored bytes after
+  stores align bytes after went = when_done (Stored bytes) (store_bytes memory pointer size align bytes) went (
+      by_tests (eqb (pointer.address % align) 0) (eqb size 0) refl)
+    where
+      by_tests : (is_aligned is_empty : Bool) → eqb size 0 ≡ is_empty
+          → IfDone (require is_aligned >> cond is_empty (done memory) (access memory pointer size >>= write_block memory pointer size bytes))
+              (Stored bytes)
+      by_tests false _ _ = tt
+      by_tests true true none_there = inl (grind_qf only none_there, refl)
+      by_tests true false _ = after_access (write_block memory pointer size bytes) (Stored bytes)
+          (λ id block there. when_allowed block.writable _ (Stored bytes) λ writable. inr (id, block, there, writable, refl))
+          (access memory pointer size) reaches
+
+  -- What is freed is a block of a stack, and it only dies.
+  abbrev pub Freed : Memory → Type 0
+  Freed after =
+      (id : BlockId) × (block : Block) × PointsInto memory pointer size (id, block) × (is_stack block.kind ≡ true)
+      × (set memory id (record block { live = false }) ≡ after)
+
+  pub frees : (after : Memory) → deallocate memory pointer size is_stack ≡ done after → Freed after
+  frees after went = when_done Freed (deallocate memory pointer size is_stack) went (
+      after_access
+        (λ found. require (eqb size found.1.addresses.size && is_stack found.1.kind) >> done (set memory found.0 (record found.1 { live = false })))
+        Freed
+        (λ id block there. when_allowed (eqb size block.addresses.size && is_stack block.kind) _ Freed
+          λ fine. (id, block, there, right_of (eqb size block.addresses.size) fine, refl))
+        (access memory pointer size) reaches)
+
+-- A new block is clear of all that there are, and the pointer is to its start.
+pub allocates : (memory : Memory) (new : Block) (align : ℕ) (answer : Pointer) (after : Memory)
+    → allocate x86_64 new align memory ≡ done (answer, after)
+    → (all (is_clear_of new.addresses) memory ≡ true) × (pointer_into (length memory) new.addresses.start ≡ answer) × (memory ++ [ new ] ≡ after)
+allocates memory new align answer after went = when_done
+    (λ (it : Pointer × Memory).
+      (all (is_clear_of new.addresses) memory ≡ true) × (pointer_into (length memory) new.addresses.start ≡ it.0) × (memory ++ [ new ] ≡ it.1))
+    (allocate x86_64 new align memory) went (
+      by_tests (ltb 0 new.addresses.start && eqb (new.addresses.start % align) 0) (ltb (end_of new.addresses) (address_space x86_64))
+        (all (is_clear_of new.addresses) memory) refl)
+  where
+    by_tests : (a b clear : Bool) → all (is_clear_of new.addresses) memory ≡ clear
+        → IfDone {A = Pointer × Memory}
+            (assume a >> (assume b >> (assume clear >> done (pointer_into (length memory) new.addresses.start, memory ++ [ new ]))))
+            λ it. (all (is_clear_of new.addresses) memory ≡ true) × (pointer_into (length memory) new.addresses.start ≡ it.0)
+              × (memory ++ [ new ] ≡ it.1)
+    by_tests true true true clear = (clear, refl, refl)
+    by_tests true true false _ = tt
+    by_tests true false _ _ = tt
+    by_tests false _ _ _ = tt

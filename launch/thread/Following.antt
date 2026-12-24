@@ -307,7 +307,7 @@ fails_plain o choice before went = ap (λ (it : Result (MemoryAnswer o × Memory
     with_history o before result (recorded before.history (plain_access o result.0))) went
 
 -- With nothing skipped, the thread's own operations are the machine's. None of them can be refused.
-same_operation : (memory : Memory) (o : MemoryOp) (choice : MemoryChoice o)
+pub same_operation : (memory : Memory) (o : MemoryOp) (choice : MemoryChoice o)
     → perform_local memory o choice 0 ≡ perform_memory x86_64 o choice memory
 same_operation memory (allocate_stack size align) address =
     ap (perform_memory x86_64 (allocate_stack size align) address) (append-nil memory)
