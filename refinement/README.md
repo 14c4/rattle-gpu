@@ -223,7 +223,7 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of what comes after a check for the stack that fails. The code traps there.
 - Nothing of whether the stack is large enough (see "Recursion"). A call whose frame finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
-- For a kernel that doesn't give one number, nothing of the `.entry` around it: how a thread picks the index, calls the function and stores the result.
+- For a kernel that gives an enum, an array, a number of 8 or 16 bits, an `f32`, or a struct with a float or a signed number in it, nothing of the `.entry` around it: how a thread picks the index, calls the function and stores the result.
 - Nothing of the launch: that each index has one thread, and that threads don't disturb each other.
 - Nothing of any other function. The pixel kernel has none, but rattle-ptx is still trusted for those of other kernels.
 - Not which NaN comes out, nor that it is the CPU's.
@@ -243,16 +243,20 @@ A launch runs a kernel's `.entry` in each thread. `src/Thread.antt` says what th
 - on the way the entry does nothing that PTX leaves undefined, and reads no memory by itself.
 
 **There is no checker for it.** rattle-ptx writes the same entry for every kernel, but for two names and how the result is moved. So `entry_of` in `src/Entry.antt` is that template, its instructions are run once in the proof, for any numbers, and for
-a kernel AnTT only compares the text. A small test (`accepts_entry`) sees that the function that it calls takes a pointer and a `u32`, and gives a number of the right width.
+a kernel AnTT only compares the text. A small test (`accepts_entry`) sees that the function that it calls takes a pointer and a `u32`, and gives what this entry stores.
 
-**It covers kernels that give one number:** an integer of 32 or 64 bits, or an `f64` of either type. rattle-ptx writes the `entry_theorem` for those, which has the functions' theorem in it. The ray tracer's kernel gives a struct of three bytes,
-and has none yet.
+**It covers kernels that give one number,** an integer of 32 or 64 bits or an `f64` of either type, **and kernels that give a struct** of integers without a sign, `bool`s and pointers, such as the ray tracer's color. Such a struct can have padding and other
+structs in it. The entry loads its numbers from the call's answer one by one and stores each, and the test sees that these are all of the struct's numbers, each in its place. rattle-ptx writes the `entry_theorem` for these kernels, which has the functions'
+theorem in it. Both rest on one answer of the checker, `accepted`, since that takes the most time.
+
+It leaves out a struct with an `f64` in it: the entry loads each number as an integer, and the model of the ABI doesn't let a float be read as one. A signed number is only a gap in the proof.
 
 **What it assumes** is what `Starts` lists, of the driver: where the thread begins, its parameters, that memory is as MIR has it, and a stack with nothing on it. It asks that the array is aligned and ends below 2⁶⁴, and that MIR calls the kernel
 for a result of the kernel's own type. That each index has one thread, and that threads don't disturb each other, is about the launch, and isn't in it.
 
 `src/EntryExample.antt` has a thread that meets all of this, so the theorem isn't true for lack of threads: thread 5 of block 2, in blocks of 8, in a launch of 30 results. It computes index 21, and AnTT, running the PTX, finds 164 in its element
 and the elements beside it as they were. In a launch of 21 results the same thread ends after 10 instructions.
+It also has structs that the test takes, one of them with padding, and wrong entries that it refuses.
 
 ## Recursion
 
@@ -300,5 +304,5 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 | `src/Sound.antt` | The two side by side, from a call's start or a callee's return to the next call or the function's own return |
 | `src/Accepted.antt` | The theorem for one function, and then for all of them together |
 | `src/Proved.antt` | The step from the checker's yes to `Refines`, which rattle-ptx's files use |
-| `src/Entry.antt` | What the `.entry` does, for every kernel that gives one number, and the step to `RunsKernel` |
+| `src/Entry.antt` | What the `.entry` does, for every kernel that gives one number or a struct of integers, and the step to `RunsKernel` |
 | `src/Example.antt`, `src/EntryExample.antt` | That what the theorems assume can be met |

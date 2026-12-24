@@ -537,7 +537,7 @@ impl<'p> Compiler<'p> {
 
     /// The AnTT file that proves each function of this name, and all that it calls, once `module` has compiled them. It
     /// is an error if one of them has an instruction that the model of PTX doesn't have. `entry` is the name of the entry that
-    /// calls it, or empty. That gets a proof too, if the function gives one number of 32 or 64 bits.
+    /// calls it, or empty. That gets a proof too, if it has one for what the function gives.
     pub fn proof(&self, path: &str, entry: &str) -> Lower<String> {
         if self.unsupported_count() > 0 {
             return no("some of it is refused");
@@ -552,16 +552,8 @@ impl<'p> Compiler<'p> {
             return no("the kernel doesn't call it");
         }
         let kernel = &self.insts[order[0]];
-        let width = match self.scalar(kernel.result_ty) {
-            Ok(Scalar::Int(int)) => match int.width() {
-                32 => "b32",
-                64 => "b64",
-                _ => "",
-            },
-            Ok(Scalar::Float(_)) => if kernel.result.kind == Kind::F64 { "f64" } else { "" },
-            _ => "",
-        };
-        let around = if entry.is_empty() || width.is_empty() { None } else { Some((entry, kernel.name.as_str(), width)) };
+        let gives = self.given_by(kernel.result_ty, kernel.result);
+        let around = if entry.is_empty() || gives.is_empty() { None } else { Some((entry, kernel.name.as_str(), gives.as_str())) };
         let mut paths: Vec<String> = Vec::new();
         let mut at = 0;
         while at < order.len() {
@@ -611,6 +603,47 @@ impl<'p> Compiler<'p> {
         }
         tables.sort_by_key(|table| self.static_text.iter().position(|text| text.as_str() == table.text));
         proof::write(&parts, &tables, around)
+    }
+
+    /// What a kernel gives, as refinement/src/Entry.antt has it: one number of 32 or 64 bits, or a struct of integers without
+    /// a sign, `bool`s and pointers. Empty for all else, whose entry has no proof yet. A struct with a `u128` or a `MaybeUninit`
+    /// looks like one of those here, and AnTT refuses its theorem.
+    fn given_by(&self, ty: Concrete, info: Info) -> String {
+        match self.scalar(ty) {
+            Ok(Scalar::Int(int)) => {
+                return match int.width() {
+                    32 => String::from("(a_number b32)"),
+                    64 => String::from("(a_number b64)"),
+                    _ => String::new(),
+                };
+            }
+            Ok(Scalar::Float(_)) => {
+                return if info.kind == Kind::F64 { String::from("(a_number f64)") } else { String::new() };
+            }
+            Ok(_) => return String::new(),
+            Err(_) => {}
+        }
+        // The entry has asked for these already.
+        let known = match self.leaves.get(&ty) {
+            Some(known) => known.clone(),
+            None => None,
+        };
+        let Some(leaves) = known else {
+            return String::new();
+        };
+        let mut pieces: Vec<String> = Vec::new();
+        for leaf in &leaves {
+            let covered = match leaf.scalar {
+                Scalar::Bool | Scalar::Pointer => true,
+                Scalar::Int(int) => !int.is_signed() && int.width() <= 64,
+                _ => false,
+            };
+            if info.kind != Kind::Mem || !covered {
+                return String::new();
+            }
+            pieces.push(format!("(integer u{}, {})", 8 * leaf.size, leaf.offset));
+        }
+        format!("(a_struct {} {} [ {} ])", info.align, info.size, pieces.join(", "))
     }
 
     /// A type as AnTT writes it, for a proof.

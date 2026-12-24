@@ -3,15 +3,15 @@
 -- It is the same for every kernel but for two names and how the result is moved, so there is no checker for it. Its instructions are run here once, for
 -- any numbers.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
 from RattleDenotation.Program use Program
-from RattleFunction.Agreement use Encodes
+from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Function use CallSite, IsEntry, IsExit
 from RattleFunction.Processor use Cpu, Encoding, Processor, Setting, function, plain
 from RattleFunction.Proofs.Blocks use by_test
 from RattleFunction.Proofs.Compose use WholeSimulation, reaches_then
-from RattleFunction.Simulation use State, arrives
+from RattleFunction.Simulation use State, arrives, assumes
 from RattleIeee.Bits use nan_bits
 from RattleIeee.Float use binary64
 from RattleIntegers.Integer use modulo, pos, ℤ
@@ -21,9 +21,9 @@ from RattleLanguage.Layout use layout_of
 from RattleLanguage.Layout.Scalars use
     Layout, float_layout, int_layout, maybe_nan_layout, scalar_layout
 use RattleLanguage.Options
-from RattleLanguage.Options use is_some
-from RattleLanguage.Proofs.Options use bind_found
-from RattleLanguage.Syntax use IntTy, Ty, TypeDefinition, TypeId, i32, i64, u32, u64
+from RattleLanguage.Options use is_some, only_if
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use IntTy, Ty, TypeDefinition, TypeId, i32, i64, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, Declarations, concrete_type, scalar
 use RattleLanguage.Value
@@ -32,40 +32,43 @@ from RattleMachine.Statics use Placement
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
     AreRepresented, Cells, Holds, Represents, Scalar, a_float, a_maybe_nan, a_pointer, an_integer,
-    bits, bits_in, bytes_in, declarations_in, item_in, item_of, nothing, parameter_types, scalar_of,
-    unsigned
+    bits, bits_in, bytes_in, declarations_in, fields_of, item_in, item_of, nothing, parameter_types,
+    scalar_of, unsigned
 from RattlePtx.Accepted use all_implement
 use RattlePtx.Checker
-from RattlePtx.Checker use Places, accept_all
+from RattlePtx.Checker use Home, Leaf, Places, Sized, Tree, Trees, accept_all, next_tree, no_trees
 use RattlePtx.Code
+use RattlePtx.Crossing
 use RattlePtx.Floats
 use RattlePtx.Machine
 from RattlePtx.Machine use
-    Answers, File, Globals, GoesOn, HasRoom, HaveKinds, IsSafe, Permits, Registers, Takes, Unknown,
-    Window, access_of, apply, converted, entered, eqb_Width, execute, extended, fetched,
-    find_function, get, holds_for, is_declared, jumped, number_in, passes_nothing, ptx, target_in,
-    with_number
+    Answers, File, Globals, GoesOn, HasRoom, HasType, HaveKinds, IsSafe, Passing, Permits,
+    Registers, Takes, Unknown, Window, access_of, apply, converted, entered, eqb_Width, execute,
+    extended, fetched, find_function, get, holds_for, is_declared, jumped, number_in,
+    passes_nothing, ptx, same_item, target_in, with_number
+use RattlePtx.Meaning
 from RattlePtx.Proved use
-    Claim, contents_in, parts_of, places_of, refines_with, same_texts, tables_are_right, texts_as
+    Claim, accepts_claims, contents_in, parts_of, places_of, refines_with, same_texts,
+    tables_are_right, texts_as
 use RattlePtx.Sound
 from RattlePtx.Statement use
-    Contains, Part, Table, callee_of, decode_types, file_of, texts_of, written
+    Contains, Part, Table, callee_of, declaring, decode_types, depth, file_of, texts_of, written
 use RattlePtx.Storing
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Width, answer, argument, b16, b32, b64, begin_call, binary,
-    bra_if, call, compare, convert, declare_answer, declare_argument, end_call, f64, integer, is_ge,
-    label, ld_param, mad_lo_u32, mad_lo_u64, parameter, pred, read_block, read_block_size,
-    read_thread, real, register_for, ret, st, st_param, whole, word
+    block, bra_if, call, compare, convert, declare_answer, declare_argument, end_call, f64, field,
+    integer, is_ge, label, ld_param, mad_lo_u32, mad_lo_u64, parameter, pred, read_block,
+    read_block_size, read_thread, real, register_for, ret, st, st_param, whole, word
 use RattlePtx.Text
 from RattlePtx.Thread use
     Alone, HasEnded, HasResult, IsSite, Launch, RunsKernel, RunsThread, RunsThreads, Starts,
     arrives as is_done, element_of, index_of, moves, result_type, with_entry
-from RattlePtx.Types use concretes, instantiates
+from RattlePtx.Types use concretes, instantiates, layouts_so
 from native.Bool use eqb, leb, ltb
-from native.List use get_elem?, length
+from native.List use drop, get_elem?, length
 from native.Nat use
-    add-mod, add-mod-mod, add-mul-mod_self_right, le_of_lt, mod-eq_of_lt, mod-lt, mod-mod,
-    mul-le-mul_right, mul-mod
+    add-mod, add-mod-mod, dvd-add, dvd-mul_left_of_dvd, dvd_of_mod-eq-zero, mod-eq-zero_of_dvd,
+    mod-eq_of_lt, mod-lt, mod-mod, mod_self, mul-le-mul_right, mul-mod
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -116,9 +119,44 @@ abbrev pub floats_in : Width → ℕ
 floats_in f64 = 2
 floats_in _ = 0
 
--- The entry of a kernel that gives one number, which fills its register.
-abbrev pub entry_of : (name callee : String) → Width → Function
-entry_of name callee width = record {
+-- What a kernel gives: one number, which fills its register, or a struct, whose numbers are moved one by one. Each has its place in the struct.
+pub data Result : Type 0 where
+  a_number : Width → Result
+  a_struct : (align size : ℕ) (pieces : List (Item × ℕ)) → Result
+
+abbrev pub kind_of : Result → Kind
+kind_of (a_number width) = word width
+kind_of (a_struct align size _) = block align size
+
+abbrev pub size_of : Result → ℕ
+size_of (a_number width) = bytes_in (item_for width)
+size_of (a_struct _ size _) = size
+
+abbrev pub floats_of : Result → ℕ
+floats_of (a_number width) = floats_in width
+floats_of (a_struct _ _ _) = 0
+
+-- The register for a piece of a struct.
+abbrev pub register_with : Item → ℕ
+register_with item = register_in (register_for item)
+
+abbrev pub moves_each : List (Item × ℕ) → List Instruction → List Instruction
+moves_each [] rest = rest
+moves_each ((item, at) ∷ pieces) rest =
+    ld_param item (register_with item) answer (field at)
+    ∷ st item (register_with item) 4 at
+    ∷ moves_each pieces rest
+
+abbrev pub moves_of : Result → List Instruction
+moves_of (a_number width) =
+    ld_param (item_for width) (register_in width) answer whole
+    ∷ st (item_for width) (register_in width) 4 0
+    ∷ after_moves
+moves_of (a_struct _ _ pieces) = moves_each pieces after_moves
+
+-- The entry of a kernel that gives this.
+abbrev pub entry_of : (name callee : String) → Result → Function
+entry_of name callee result = record {
   name = name;
   result = none;
   parameters = [ word b64, word b64, word b32 ];
@@ -127,12 +165,54 @@ entry_of name callee width = record {
   rs_count = 0;
   r_count = 7;
   rd_count = 6;
-  fd_count = floats_in width;
-  body = before_moves callee (bytes_in (item_for width)) (word width) (
-      ld_param (item_for width) (register_in width) answer whole
-      ∷ st (item_for width) (register_in width) 4 0
-      ∷ after_moves);
+  fd_count = floats_of result;
+  body = before_moves callee (size_of result) (kind_of result) (moves_of result);
 }
+
+-- Where `$L0` is, counted from the call on. The `ret` is right after it.
+pub record Lands (result : Result) (last : ℕ) : Type 0 where
+  pub is_found : Machine.find_label 0 (moves_of result) ≡ some last
+  pub is_only : Machine.times_label 0 (moves_of result) ≡ 1
+  pub is_label : get_elem? (moves_of result) last ≡ some (label 0)
+  pub is_ret : get_elem? (moves_of result) (suc last) ≡ some ret
+
+-- That place in the whole entry, after the 18 instructions before.
+abbrev beyond : ℕ → ℕ
+beyond n = suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc
+      (suc n)))))))))))))))))
+
+abbrev last_after : List (Item × ℕ) → ℕ
+last_after [] = 1
+last_after (_ ∷ pieces) = suc (suc (last_after pieces))
+
+abbrev last_of : Result → ℕ
+last_of (a_number _) = 3
+last_of (a_struct _ _ pieces) = last_after pieces
+
+-- What a search finds, if so many other instructions come first.
+abbrev after_so_many : ℕ → Option ℕ → Option ℕ
+after_so_many zero found = found
+after_so_many (suc n) found =
+    RattleLanguage.Options.bind (after_so_many n found) λ at. some (suc at)
+
+numbers_land : (width : Width) → Lands (a_number width) 3
+numbers_land _ = record { is_found = refl; is_only = refl; is_label = refl; is_ret = refl }
+
+pieces_land : (align size : ℕ) (pieces : List (Item × ℕ))
+    → Lands (a_struct align size pieces) (last_after pieces)
+pieces_land _ _ [] = record { is_found = refl; is_only = refl; is_label = refl; is_ret = refl }
+pieces_land align size (_ ∷ pieces) =
+    let lands = pieces_land align size pieces in
+    record {
+      is_found = ap (after_so_many 2) lands.is_found;
+      is_only = lands.is_only;
+      is_label = lands.is_label;
+      is_ret = lands.is_ret;
+    }
+
+lands_so : (result : Result) → Lands result (last_of result)
+lands_so (a_number width) = numbers_land width
+lands_so (a_struct align size pieces) = pieces_land align size pieces
 
 -- ## Numbers in 32 and in 64 bits
 
@@ -143,15 +223,16 @@ abbrev L : ℕ
 L = 2 ^ 64
 
 -- What the registers do to the index: each keeps the low bits of what it gets.
-index_is : (block size thread : ℕ)
-    → (block % M % M * (size % M % M) + thread % M % M) % M % M ≡ (block * size + thread) % M
-index_is block size thread =
-    mod-mod (block % M % M * (size % M % M) + thread % M % M) M
-    ∙ rw (mod-mod block M, mod-mod size M, mod-mod thread M) refl
-    ∙ add-mod-mod (block % M * (size % M)) thread M
-    ∙ add-mod (block % M * (size % M)) thread M
-    ∙ ap (λ m. (m + thread % M) % M) (sym (mul-mod block size M))
-    ∙ sym (add-mod (block * size) thread M)
+index_is : (own_block size thread : ℕ)
+    → (own_block % M % M * (size % M % M) + thread % M % M) % M % M
+      ≡ (own_block * size + thread) % M
+index_is own_block size thread =
+    mod-mod (own_block % M % M * (size % M % M) + thread % M % M) M
+    ∙ rw (mod-mod own_block M, mod-mod size M, mod-mod thread M) refl
+    ∙ add-mod-mod (own_block % M * (size % M)) thread M
+    ∙ add-mod (own_block % M * (size % M)) thread M
+    ∙ ap (λ m. (m + thread % M) % M) (sym (mul-mod own_block size M))
+    ∙ sym (add-mod (own_block * size) thread M)
 
 mod-eq_of_lt_thrice : (n m : ℕ) → n < m → n % m % m % m ≡ n
 mod-eq_of_lt_thrice n m small = rw (mod-eq_of_lt small, mod-eq_of_lt small, mod-eq_of_lt small) refl
@@ -308,13 +389,13 @@ standing window bytes = record {
 }
 
 mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
-    (width : Width) (may_write : (address : ℕ) → Bool) (Goal : Cpu Registers → Type ℓ)
+    (result : Result) (may_write : (address : ℕ) → Bool) (Goal : Cpu Registers → Type ℓ)
     (window : Window) (bytes : ℕ → ℕ) (is_own : window.own ≡ length parts)
     (context results count : ℕ) (has_context : window.parameters 0 0 ≡ some (integer u64, context))
     (has_results : window.parameters 1 0 ≡ some (integer u64, results))
     (has_count : window.parameters 2 0 ≡ some (integer u32, count)) where
   abbrev code : Function
-  code = entry_of name callee width
+  code = entry_of name callee result
 
   abbrev Runs : Cpu Registers → Type ℓ
   Runs = Alone globals setting parts code may_write Goal
@@ -366,10 +447,11 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
       ∙ tests_so (index_of globals) count index_is_small small
 
   -- `$L0` is before the last instruction.
-  jumps_to_end : target_in (with_entry parts code) window.own 0 ≡ some 21
+  jumps_to_end : target_in (with_entry parts code) window.own 0 ≡ some (beyond (last_of result))
   jumps_to_end =
       ap (λ found. RattleLanguage.Options.bind found λ (f : Function). Machine.find_label 0 f.body)
         (ap (get_elem? (with_entry parts code)) is_own ∙ entry_at parts code)
+      ∙ ap (after_so_many 18) (lands_so result).is_found
 
   -- The thread at this instruction, with memory as it was.
   abbrev at_place : ℕ → Cpu Registers
@@ -379,15 +461,18 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
   branched test target = cond (eqb test 1) (jumped target (at_place 9)) (at_place 9)
 
   pub skips_so :
-      count < M → count ≤ index_of globals → Goal (at_place 22) → Runs (standing window bytes)
+      count < M
+      → count ≤ index_of globals
+      → Goal (at_place (suc (beyond (last_of result))))
+      → Runs (standing window bytes)
   skips_so small none_left goal = gets_there (
-      moves_on globals setting parts code may_write Goal tested (at_place 21) (bra_if 1 0) is_own
-        refl refl refl tt
+      moves_on globals setting parts code may_write Goal tested (at_place (beyond (last_of result)))
+        (bra_if 1 0) is_own refl refl (lands_so result).is_only tt
         (λ _.
           ap₂ branched (has_answer small ∙ ap (λ holds. cond holds 1 0) (is_past none_left))
             jumps_to_end)
-        (steps_on globals setting parts code may_write Goal (at_place 21) (label 0) is_own refl refl
-          tt refl (λ _. refl) (is_done goal)))
+        (steps_on globals setting parts code may_write Goal (at_place (beyond (last_of result)))
+          (label 0) is_own (lands_so result).is_label refl tt refl (λ _. refl) (is_done goal)))
     where
       is_past : count ≤ index_of globals → leb count (index_of globals) ≡ true
       is_past less = grind only less
@@ -395,7 +480,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
   goes_on : count < M → index_of globals < count → Runs (at_place 9) → Runs (standing window bytes)
   goes_on small some_left rest = gets_there (
       moves_on globals setting parts code may_write Goal tested (at_place 9) (bra_if 1 0) is_own
-        refl refl refl tt
+        refl refl (lands_so result).is_only tt
         (λ _.
           ap₂ branched (has_answer small ∙ ap (λ holds. cond holds 1 0) (is_below some_left))
             jumps_to_end)
@@ -406,10 +491,10 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
 
   -- The arguments and where the result goes, once there is one to compute.
   abbrev size : ℕ
-  size = bytes_in (item_for width)
+  size = size_of result
 
   abbrev ready : Cpu Registers
-  ready = one (declare_answer (word width)) (
+  ready = one (declare_answer (kind_of result)) (
       one (st_param (integer u32) 5 (argument 1) whole) (
         one (declare_argument 1 (word b32)) (
           one (st_param (integer u64) 1 (argument 0) whole) (
@@ -429,7 +514,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
                 (step _ (declare_argument 1 (word b32)) is_own refl refl tt refl (λ _. refl)
                   (step _ (st_param (integer u32) 5 (argument 1) whole) is_own refl refl
                     (word b32, refl, refl) refl (λ _. refl)
-                    (step _ (declare_answer (word width)) is_own refl refl tt refl (λ _. refl)
+                    (step _ (declare_answer (kind_of result)) is_own refl refl tt refl (λ _. refl)
                       rest)))))))
 
   -- The thread's own window while the kernel runs.
@@ -446,7 +531,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
       → find_function callee (with_entry parts code) ≡ some own
       → get_elem? (with_entry parts code) own ≡ some kernel
       → kernel.parameters ≡ [ word b64, word b32 ]
-      → kernel.result ≡ some (word width)
+      → kernel.result ≡ some (kind_of result)
       → ((inner : Window)
           → HasRoom globals kernel (entered own inner waiting) [ waiting ]
           → Runs (entered_at own inner))
@@ -456,7 +541,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
         refl (own, kernel, is_found, is_kernel, ap length (sym has_parameters),
           subst⁻¹ (λ kinds. HaveKinds kinds ready.registers.now.passing.arguments) has_parameters
             (refl, (refl, tt)),
-          subst⁻¹ (λ kind. Takes kind (some (word width))) has_result refl,
+          subst⁻¹ (λ kind. Takes kind (some (kind_of result))) has_result refl,
           ap is_some (sym has_result))
         tt
         λ fresh room.
@@ -537,7 +622,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
 
   mod _ (width : Width) (is_kind : window.passing.answered.kind ≡ some (word width)) where
     abbrev whole_code : Function
-    whole_code = entry_of name callee width
+    whole_code = entry_of name callee (a_number width)
 
     abbrev its_size : ℕ
     its_size = bytes_in (item_for width)
@@ -553,7 +638,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
 
   stores_64 : (is_kind : window.passing.answered.kind ≡ some (word b64)) → Stores b64 is_kind
   stores_64 is_kind has_cell small aligned may ends =
-      let code_64 = entry_of name callee b64 in
+      let code_64 = entry_of name callee (a_number b64) in
       let step = steps_on globals setting parts code_64 may_write Goal in
       let got : extended (integer u64) (number_in (cells 0)) % L % L ≡ n =
         ap (λ it. extended (integer u64) (number_in it) % L % L) has_cell ∙ stays_64 n small in
@@ -578,7 +663,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
 
   stores_32 : (is_kind : window.passing.answered.kind ≡ some (word b32)) → Stores b32 is_kind
   stores_32 is_kind has_cell small aligned may ends =
-      let code_32 = entry_of name callee b32 in
+      let code_32 = entry_of name callee (a_number b32) in
       let step = steps_on globals setting parts code_32 may_write Goal in
       let got : extended (integer u32) (number_in (cells 0)) % M % M ≡ n =
         ap (λ it. extended (integer u32) (number_in it) % M % M) has_cell ∙ stays_32 n small in
@@ -603,7 +688,7 @@ mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name ca
 
   stores_f64 : (is_kind : window.passing.answered.kind ≡ some (word f64)) → Stores f64 is_kind
   stores_f64 is_kind has_cell small aligned may ends =
-      let code_f64 = entry_of name callee f64 in
+      let code_f64 = entry_of name callee (a_number f64) in
       let step = steps_on globals setting parts code_f64 may_write Goal in
       let got : extended real (number_in (cells 0)) % L % L ≡ n =
         ap (λ it. extended real (number_in it) % L % L) has_cell
@@ -749,9 +834,9 @@ mod _ (memory : Memory) (cells : Cells) (value : Value) where
 -- ## From the kernel's return to the thread's end
 
 mod _ (globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
-    (width : Width) (launch : Launch) where
+    (result : Result) (launch : Launch) where
   abbrev the_entry : Function
-  the_entry = entry_of name callee width
+  the_entry = entry_of name callee result
 
   abbrev State_here : Type 0
   State_here = State (ptx globals (with_entry parts the_entry))
@@ -760,7 +845,7 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (name callee :
   place_for layout = launch.results + index_of globals * layout.size
 
   -- What is left to do once the kernel has returned this value.
-  abbrev Finishes : Layout → Value → (exited : State_here) → Cpu Registers → Type 0
+  abbrev pub Finishes : Layout → Value → (exited : State_here) → Cpu Registers → Type 0
   Finishes layout value exited =
       Alone globals setting parts the_entry (in_range (element_of globals launch layout.size))
         λ cpu.
@@ -770,7 +855,7 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (name callee :
 
   has_ended : (own pc : ℕ)
       → own ≡ length parts
-      → pc ≡ 22
+      → pc ≡ suc (beyond (last_of result))
       → (RattleLanguage.Options.bind
           (get_elem? (with_entry parts the_entry) own)
           λ f. get_elem? f.body pc)
@@ -781,8 +866,12 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (name callee :
           RattleLanguage.Options.bind (get_elem? (with_entry parts the_entry) a)
             λ f. get_elem? f.body b)
         is_own is_last
-      ∙ ap (λ found. RattleLanguage.Options.bind found λ (f : Function). get_elem? f.body 22)
+      ∙ ap
+          (λ found.
+            RattleLanguage.Options.bind found
+              λ (f : Function). get_elem? f.body (suc (beyond (last_of result))))
           (entry_at parts the_entry)
+      ∙ (lands_so result).is_ret
 
   -- What a store leaves there, byte by byte.
   each_byte : (size place n : ℕ) (bytes : ℕ → ℕ) (i : ℕ)
@@ -792,72 +881,80 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (name callee :
       let hits : in_range (range place size) (place + i) ≡ true = grind only less in
       let same : place + i - place ≡ i = omega in rw hits (ap (λ k. n / 256 ^ k % 256) same)
 
-  has_result : (layout : Layout) (value : Value) (exited : State_here)
-      → layout.size ≡ bytes_in (item_for width)
-      → (cells : Cells) (it : Answer exited.memory cells (item_for width) layout value)
-        (later : Window)
-      → HasResult globals setting parts the_entry
-          (element_of globals launch layout.size)
-          layout value exited
-          (record {
-            registers = record { now = later; callers = [] };
-            bytes =
-                with_number
-                  (bytes_in (item_for width))
-                  (place_for layout)
-                  it.number exited.cpu.bytes;
-          })
-  has_result layout value exited same_size cells it later =
-      let size = bytes_in (item_for width) in
-      ((it.number, it.new, it.is_new,
-          λ at less.
-            it.stands (place_for layout)
-              (with_number size (place_for layout) it.number exited.cpu.bytes)
-              (each_byte size (place_for layout) it.number exited.cpu.bytes) at
-              (subst (λ m. at < m) same_size less)),
-        λ address outside.
-          let misses : in_range (range (place_for layout) size) address ≡ false =
-            subst (λ m. in_range (range (place_for layout) m) address ≡ false) same_size outside in
-          rw misses refl)
+has_result :
+    (globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
+    (width : Width) (launch : Launch) (layout : Layout) (value : Value)
+    (exited : State (ptx globals (with_entry parts (entry_of name callee (a_number width)))))
+    → layout.size ≡ bytes_in (item_for width)
+    → (cells : Cells) (it : Answer exited.memory cells (item_for width) layout value)
+      (later : Window)
+    → HasResult globals setting parts
+        (entry_of name callee (a_number width))
+        (element_of globals launch layout.size)
+        layout value exited
+        (record {
+          registers = record { now = later; callers = [] };
+          bytes =
+              with_number
+                (bytes_in (item_for width))
+                (launch.results + index_of globals * layout.size)
+                it.number exited.cpu.bytes;
+        })
+has_result globals setting parts name callee width launch layout value exited same_size cells it
+      later =
+    let place = launch.results + index_of globals * layout.size in
+    let size = bytes_in (item_for width) in
+    ((it.number, it.new, it.is_new,
+        λ at less.
+          it.stands place (with_number size place it.number exited.cpu.bytes)
+            (each_byte globals setting parts name callee (a_number width) launch size place
+              it.number exited.cpu.bytes)
+            at (subst (λ m. at < m) same_size less)),
+      λ address outside.
+        let misses : in_range (range place size) address ≡ false =
+          subst (λ m. in_range (range place m) address ≡ false) same_size outside in
+        rw misses refl)
 
 -- For a result of this type, wherever the thread is.
-abbrev Finished : Concrete → Width → Type 0
-Finished type width =
-    (globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
-    (launch : Launch) (layout : Layout) (value : Value)
-    (exited : State (ptx globals (with_entry parts (entry_of name callee width)))) (window : Window)
-    (cells : Cells)
-    → scalar_layout_of type ≡ some layout
+abbrev pub Finished : Setting → Concrete → Result → Type 0
+Finished setting type result =
+    (globals : Globals) (parts : List Part) (name callee : String) (launch : Launch)
+    (layout : Layout) (value : Value)
+    (exited : State (ptx globals (with_entry parts (entry_of name callee result))))
+    (window : Window) (cells : Cells)
+    → layout_of (declarations_in setting) type ≡ some layout
     → window.own ≡ length parts
-    → window.passing.answered.kind ≡ some (word width)
+    → window.passing.answered.kind ≡ some (kind_of result)
     → get b64 4 window ≡ launch.results + index_of globals * layout.size
-    → launch.results + index_of globals * layout.size < L
+    → launch.results + index_of globals * layout.size + layout.size < L
     → (launch.results + index_of globals * layout.size) % layout.align ≡ 0
     → record { now = record window { pc = 18; passing.answered.cells = cells }; callers = [] }
       ≡ exited.cpu.registers
-    → Represents (Encodes (λ _. Unit) exited.memory) (declarations_in setting) cells (word width)
-        type value
-    → Finishes globals setting parts name callee width launch layout value exited exited.cpu
+    → Represents (Encodes (λ _. Unit) exited.memory) (declarations_in setting) cells
+        (kind_of result) type value
+    → HasType (declarations_in setting) type value
+    → ((address : ℕ) → exited.cpu.bytes address < 256)
+    → Finishes globals setting parts name callee result launch layout value exited exited.cpu
 
 -- By the moves of its width, for a layout that is known.
-finishes_by : (type : Concrete) (width : Width) (layout : Layout)
-    → scalar_layout_of type ≡ some layout
+finishes_by : (setting : Setting) (type : Concrete) (width : Width) (layout : Layout)
+    → layout_of (declarations_in setting) type ≡ some layout
     → (layout.size ≡ bytes_in (item_for width)) × (layout.align ≡ bytes_in (item_for width))
     → bits_in (item_for width) ≡ bits width
     → ((memory : Memory) (declarations : Declarations) (cells : Cells) (value : Value)
         → Represents (Encodes (λ _. Unit) memory) declarations cells (word width) type value
         → Answer memory cells (item_for width) layout value)
-    → ((globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
+    → ((globals : Globals) (own_setting : Setting) (parts : List Part) (name callee : String)
           (may_write : (address : ℕ) → Bool) (Goal : Cpu Registers → Type 0) (window : Window)
           (bytes : ℕ → ℕ) (is_own : window.own ≡ length parts) (address n : ℕ) (cells : Cells)
           (is_at : get b64 4 window ≡ address) (is_small : address < L)
           (is_kind : window.passing.answered.kind ≡ some (word width))
-        → Stores globals setting parts name callee may_write Goal window bytes is_own address n
+        → Stores globals own_setting parts name callee may_write Goal window bytes is_own address n
             cells is_at is_small width is_kind)
-    → Finished type width
-finishes_by type width layout is_layout (same_size, same_align) same_bits answers stores globals
-      setting parts name callee launch other value exited window cells is_other is_own is_kind is_at
-      small aligned is_cpu represents =
+    → Finished setting type (a_number width)
+finishes_by setting type width layout is_layout (same_size, same_align) same_bits answers stores
+      globals parts name callee launch other value exited window cells is_other is_own is_kind is_at
+      fits aligned is_cpu represents _ _ =
     let same : layout ≡ other = some-injective layout other (sym is_layout ∙ is_other) in
     let size = bytes_in (item_for width) in
     let it =
@@ -868,20 +965,20 @@ finishes_by type width layout is_layout (same_size, same_align) same_bits answer
     let place = launch.results + index_of globals * other.size in
     let may = in_range (element_of globals launch other.size) in
     let Goal : Cpu Registers → Type 0 = λ cpu.
-      HasEnded globals setting parts (entry_of name callee width) cpu
-      × HasResult globals setting parts (entry_of name callee width)
+      HasEnded globals setting parts (entry_of name callee (a_number width)) cpu
+      × HasResult globals setting parts (entry_of name callee (a_number width))
           (element_of globals launch other.size) other value exited cpu in
-    subst (Finishes globals setting parts name callee width launch other value exited)
+    subst (Finishes globals setting parts name callee (a_number width) launch other value exited)
       (λ i. record { registers = is_cpu i; bytes = exited.cpu.bytes })
       (stores globals setting parts name callee may Goal window exited.cpu.bytes is_own place
-        it.number cells is_at small is_kind it.is_there
+        it.number cells is_at (omega fits) is_kind it.is_there
         (subst (λ b. it.number < 2 ^ b) same_bits it.is_small)
         (subst (λ m. place % m ≡ 0) align_is aligned)
         (λ i less.
           subst⁻¹ (λ m. in_range (range place m) (place + i) ≡ true) size_is (grind only less))
         λ later is_its is_last. ((refl,
-            has_ended globals setting parts name callee width launch later.own later.pc is_its
-              is_last),
+            has_ended globals setting parts name callee (a_number width) launch later.own later.pc
+              is_its is_last),
           has_result globals setting parts name callee width launch other value exited size_is cells
             it later))
 
@@ -927,39 +1024,46 @@ floats_so own value memory cells (item, is_its, _, holds) =
       (some-injective item real (sym is_its)) holds
 
 -- Whatever the kernel gives, if it is one of these numbers.
-finishes_so :
-    (type : Concrete) (width : Width) → width_of_result type ≡ some width → Finished type width
-finishes_so (scalar (Ty.int u32)) width is_width =
-    subst (Finished (scalar (Ty.int u32))) (some-injective b32 width is_width) (
-      finishes_by (scalar (Ty.int u32)) b32 (int_layout x86_64 u32) refl (refl, refl) refl
+finishes_so : (setting : Setting) (type : Concrete) (width : Width)
+    → width_of_result type ≡ some width
+    → Finished setting type (a_number width)
+finishes_so setting (scalar (Ty.int u32)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.int u32)) (a_number own))
+      (some-injective b32 width is_width)
+      (finishes_by setting (scalar (Ty.int u32)) b32 (int_layout x86_64 u32) refl (refl, refl) refl
         (integers_so u32 b32 refl refl refl refl refl) stores_32)
-finishes_so (scalar (Ty.int i32)) width is_width =
-    subst (Finished (scalar (Ty.int i32))) (some-injective b32 width is_width) (
-      finishes_by (scalar (Ty.int i32)) b32 (int_layout x86_64 i32) refl (refl, refl) refl
+finishes_so setting (scalar (Ty.int i32)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.int i32)) (a_number own))
+      (some-injective b32 width is_width)
+      (finishes_by setting (scalar (Ty.int i32)) b32 (int_layout x86_64 i32) refl (refl, refl) refl
         (integers_so i32 b32 refl refl refl refl refl) stores_32)
-finishes_so (scalar (Ty.int u64)) width is_width =
-    subst (Finished (scalar (Ty.int u64))) (some-injective b64 width is_width) (
-      finishes_by (scalar (Ty.int u64)) b64 (int_layout x86_64 u64) refl (refl, refl) refl
+finishes_so setting (scalar (Ty.int u64)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.int u64)) (a_number own))
+      (some-injective b64 width is_width)
+      (finishes_by setting (scalar (Ty.int u64)) b64 (int_layout x86_64 u64) refl (refl, refl) refl
         (integers_so u64 b64 refl refl refl refl refl) stores_64)
-finishes_so (scalar (Ty.int i64)) width is_width =
-    subst (Finished (scalar (Ty.int i64))) (some-injective b64 width is_width) (
-      finishes_by (scalar (Ty.int i64)) b64 (int_layout x86_64 i64) refl (refl, refl) refl
+finishes_so setting (scalar (Ty.int i64)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.int i64)) (a_number own))
+      (some-injective b64 width is_width)
+      (finishes_by setting (scalar (Ty.int i64)) b64 (int_layout x86_64 i64) refl (refl, refl) refl
         (integers_so i64 b64 refl refl refl refl refl) stores_64)
-finishes_so (scalar (Ty.float binary64)) width is_width =
-    subst (Finished (scalar (Ty.float binary64))) (some-injective f64 width is_width) (
-      finishes_by (scalar (Ty.float binary64)) f64 (float_layout x86_64 binary64) refl (refl, refl)
-        refl
+finishes_so setting (scalar (Ty.float binary64)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.float binary64)) (a_number own))
+      (some-injective f64 width is_width)
+      (finishes_by setting (scalar (Ty.float binary64)) f64 (float_layout x86_64 binary64) refl
+        (refl, refl) refl
         (λ memory _ cells value it.
           a_float_so memory cells value (floats_so a_float value memory cells it))
         stores_f64)
-finishes_so (scalar (Ty.maybe_nan binary64)) width is_width =
-    subst (Finished (scalar (Ty.maybe_nan binary64))) (some-injective f64 width is_width) (
-      finishes_by (scalar (Ty.maybe_nan binary64)) f64 (maybe_nan_layout x86_64 binary64) refl
-        (refl, refl) refl
+finishes_so setting (scalar (Ty.maybe_nan binary64)) width is_width =
+    subst (λ own. Finished setting (scalar (Ty.maybe_nan binary64)) (a_number own))
+      (some-injective f64 width is_width)
+      (finishes_by setting (scalar (Ty.maybe_nan binary64)) f64 (maybe_nan_layout x86_64 binary64)
+        refl (refl, refl) refl
         (λ memory _ cells value it.
           a_maybe_nan_so memory cells value (floats_so a_maybe_nan value memory cells it))
         stores_f64)
-finishes_so _ width never = absurd (none-ne-some width never)
+finishes_so _ _ width never = absurd (none-ne-some width never)
 
 -- Its layout, whichever of these it is.
 abbrev Measured : Layout → Concrete → Width → Type 0
@@ -1003,11 +1107,40 @@ measures (scalar (Ty.maybe_nan binary64)) width _ layout wide same =
       wide refl refl refl same
 measures _ width _ _ never _ = absurd (none-ne-some width never)
 
+-- All that the thread's proof asks of the result: that the code after the call does its part, and the size that the elements have.
+pub record Suits (setting : Setting) (type : Concrete) (result : Result) : Type 0 where
+  pub finishes : Finished setting type result
+  pub is_small : ltb (size_of result) (2 ^ 64) ≡ true
+  pub measures_so : (layout : Layout)
+      → layout_of (declarations_in setting) type ≡ some layout
+      → (layout.size ≡ size_of result) × (layout.size % layout.align ≡ 0)
+
+number_is_small : (width : Width) → ltb (bytes_in (item_for width)) (2 ^ 64) ≡ true
+number_is_small pred = refl
+number_is_small b16 = refl
+number_is_small b32 = refl
+number_is_small b64 = refl
+number_is_small f64 = refl
+
+pub numbers_suit : (setting : Setting) (type : Concrete) (width : Width)
+    → width_of_result type ≡ some width
+    → Suits setting type (a_number width)
+numbers_suit setting type width is_width = record {
+  finishes = finishes_so setting type width is_width;
+  is_small = number_is_small width;
+  measures_so = λ layout is_layout.
+      let it = measures type width (declarations_in setting) layout is_width is_layout in
+      (it.1, ap (λ m. m % layout.align) (it.1 ∙ sym it.2) ∙ mod_self layout.align);
+}
+
 -- What holds at the end of a run of MIR and code side by side may be put in other words.
 whole_then :
     {processor : Processor} {setting : Setting} {start : State processor}
     {Done Then : State processor → Type 0}
-    → ((now : State processor) → Done now → Then now)
+    → ((now : State processor)
+        → ((address : ℕ) → now.cpu.bytes address < 256)
+        → Done now
+        → Then now)
     → WholeSimulation processor setting start Done
     → WholeSimulation processor setting start Then
 whole_then says it = record {
@@ -1015,33 +1148,490 @@ whole_then says it = record {
   at_start = it.at_start;
   is_kept = λ now holds.
       reaches_then 0 0
-        (λ middle _ _ goal.
-          arrives (elim goal [ inl done ↦ inl (says middle done) | inr more ↦ inr more ]))
+        (λ middle _ _ goal. elim goal [
+          | inl done ↦ assumes λ valid. arrives (inl (says middle valid.0.has_bytes done))
+          | inr more ↦ arrives (inr more)
+        ])
         (it.is_kept now holds) omega omega;
 }
+
+-- ## Results that are structs
+
+-- The items that a piece can have. In the ABI, a cell with an `f64` isn't one with a `u64`, and the entry loads every piece as an integer.
+abbrev is_piece : Item → Bool
+is_piece (integer u8) = true
+is_piece (integer u16) = true
+is_piece (integer u32) = true
+is_piece (integer u64) = true
+is_piece _ = false
+
+piece_has_no_sign : (item : Item) → is_piece item ≡ true → unsigned item ≡ item
+piece_has_no_sign (integer u8) _ = refl
+piece_has_no_sign (integer u16) _ = refl
+piece_has_no_sign (integer u32) _ = refl
+piece_has_no_sign (integer u64) _ = refl
+piece_has_no_sign _ never = absurd (false≢true never)
+
+-- Whether these are the numbers of the result, in this order, as the kernel leaves them.
+abbrev are_pieces : List (Item × ℕ) → List Leaf → Bool
+are_pieces [] [] = true
+are_pieces ((item, at) ∷ pieces) ((own, spot, it) ∷ leaves) =
+    (is_piece item && same_item own item)
+    && ((Checker.same_by Checker.compare_spots spot (field at)
+          && Checker.same_by Checker.compare_expressions it
+              (Checker.received item answer (field at)))
+        && are_pieces pieces leaves)
+are_pieces _ _ = false
+
+mod _ {ℓ} (globals : Globals) (setting : Setting) (parts : List Part) (name callee : String)
+    (align size : ℕ) (all_pieces : List (Item × ℕ)) (may_write : (address : ℕ) → Bool)
+    (Goal : Cpu Registers → Type ℓ) where
+  abbrev struct_code : Function
+  struct_code = entry_of name callee (a_struct align size all_pieces)
+
+  abbrev with_these : Window → (bytes : ℕ → ℕ) → Cpu Registers
+  with_these now bytes = record { registers = record { now = now; callers = [] }; bytes = bytes }
+
+  abbrev Moving : Window → (bytes : ℕ → ℕ) → Type ℓ
+  Moving now bytes = Alone globals setting parts struct_code may_write Goal (with_these now bytes)
+
+  -- One piece: a load from the answer and a store to the element.
+  abbrev MovesOne : Item → Type ℓ
+  MovesOne item =
+      (at n : ℕ) (now : Window) (bytes : ℕ → ℕ)
+      → now.own ≡ length parts
+      → get_elem? struct_code.body now.pc
+        ≡ some (ld_param item (register_with item) answer (field at))
+      → get_elem? struct_code.body (suc now.pc) ≡ some (st item (register_with item) 4 at)
+      → Machine.HasPlace now.passing.answered.kind item (field at)
+      → now.passing.answered.cells at ≡ some (item, n)
+      → (get b64 4 now + at) % L % bytes_in item ≡ 0
+      → ((i : ℕ) → i < bytes_in item → may_write ((get b64 4 now + at) % L + i) ≡ true)
+      → ((later : Window)
+          → later.own ≡ length parts
+          → later.pc ≡ suc (suc now.pc)
+          → later.passing ≡ now.passing
+          → get b64 4 later ≡ get b64 4 now
+          → Moving later (
+              with_number (bytes_in item) ((get b64 4 now + at) % L)
+                (extended item n % 2 ^ bits (register_for item)) bytes))
+      → Moving now bytes
+
+  moves_one : (item : Item) → is_piece item ≡ true → MovesOne item
+  moves_one (integer u8) _ at n now bytes is_own is_load is_store has_place has_cell aligned may
+        rest =
+      let load = ld_param (integer u8) 6 answer (field at) in
+      let loaded =
+        after globals setting parts struct_code may_write Goal load (with_these now bytes) in
+      let address = (get b64 4 now + at) % L in
+      let got = extended (integer u8) n % M in
+      let done = record loaded.registers.now { pc = suc (suc now.pc) } in
+      steps_on globals setting parts struct_code may_write Goal (with_these now bytes) load is_own
+        is_load refl (has_place, (n, has_cell)) refl (λ _. refl)
+        (moves_on globals setting parts struct_code may_write Goal loaded
+          (with_these done (with_number 1 address got bytes)) (st (integer u8) 6 4 at) is_own
+          is_store refl aligned may
+          (λ _.
+            ap (λ number. with_these done (with_number 1 address number bytes))
+              (ap (λ it. extended (integer u8) (number_in it) % M % M) has_cell
+                ∙ mod-mod (extended (integer u8) n) M))
+          (rest done is_own refl refl refl))
+  moves_one (integer u16) _ at n now bytes is_own is_load is_store has_place has_cell aligned may
+        rest =
+      let load = ld_param (integer u16) 6 answer (field at) in
+      let loaded =
+        after globals setting parts struct_code may_write Goal load (with_these now bytes) in
+      let address = (get b64 4 now + at) % L in
+      let got = extended (integer u16) n % M in
+      let done = record loaded.registers.now { pc = suc (suc now.pc) } in
+      steps_on globals setting parts struct_code may_write Goal (with_these now bytes) load is_own
+        is_load refl (has_place, (n, has_cell)) refl (λ _. refl)
+        (moves_on globals setting parts struct_code may_write Goal loaded
+          (with_these done (with_number 2 address got bytes)) (st (integer u16) 6 4 at) is_own
+          is_store refl aligned may
+          (λ _.
+            ap (λ number. with_these done (with_number 2 address number bytes))
+              (ap (λ it. extended (integer u16) (number_in it) % M % M) has_cell
+                ∙ mod-mod (extended (integer u16) n) M))
+          (rest done is_own refl refl refl))
+  moves_one (integer u32) _ at n now bytes is_own is_load is_store has_place has_cell aligned may
+        rest =
+      let load = ld_param (integer u32) 6 answer (field at) in
+      let loaded =
+        after globals setting parts struct_code may_write Goal load (with_these now bytes) in
+      let address = (get b64 4 now + at) % L in
+      let got = extended (integer u32) n % M in
+      let done = record loaded.registers.now { pc = suc (suc now.pc) } in
+      steps_on globals setting parts struct_code may_write Goal (with_these now bytes) load is_own
+        is_load refl (has_place, (n, has_cell)) refl (λ _. refl)
+        (moves_on globals setting parts struct_code may_write Goal loaded
+          (with_these done (with_number 4 address got bytes)) (st (integer u32) 6 4 at) is_own
+          is_store refl aligned may
+          (λ _.
+            ap (λ number. with_these done (with_number 4 address number bytes))
+              (ap (λ it. extended (integer u32) (number_in it) % M % M) has_cell
+                ∙ mod-mod (extended (integer u32) n) M))
+          (rest done is_own refl refl refl))
+  moves_one (integer u64) _ at n now bytes is_own is_load is_store has_place has_cell aligned may
+        rest =
+      let load = ld_param (integer u64) 5 answer (field at) in
+      let loaded =
+        after globals setting parts struct_code may_write Goal load (with_these now bytes) in
+      let address = (get b64 4 now + at) % L in
+      let got = extended (integer u64) n % L in
+      let done = record loaded.registers.now { pc = suc (suc now.pc) } in
+      steps_on globals setting parts struct_code may_write Goal (with_these now bytes) load is_own
+        is_load refl (has_place, (n, has_cell)) refl (λ _. refl)
+        (moves_on globals setting parts struct_code may_write Goal loaded
+          (with_these done (with_number 8 address got bytes)) (st (integer u64) 5 4 at) is_own
+          is_store refl aligned may
+          (λ _.
+            ap (λ number. with_these done (with_number 8 address number bytes))
+              (ap (λ it. extended (integer u64) (number_in it) % L % L) has_cell
+                ∙ mod-mod (extended (integer u64) n) L))
+          (rest done is_own refl refl refl))
+  moves_one _ never _ _ _ _ _ _ _ _ _ _ _ _ = absurd (false≢true never)
+
+  -- All of them, one after another. The checker's numbers are those of the answer, seen from the first of these windows on.
+  mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (first : Window)
+      (first_bytes : ℕ → ℕ) (readable : ℕ → Bool) where
+    abbrev element : Checker.Expression
+    element = Checker.held b64 4
+
+    abbrev MovesAll : List (Item × ℕ) → List Leaf → Type ℓ
+    MovesAll pieces leaves =
+        (now : Window) (bytes : ℕ → ℕ)
+        → now.own ≡ length parts
+        → drop now.pc struct_code.body ≡ moves_each pieces after_moves
+        → now.passing ≡ first.passing
+        → get b64 4 now ≡ get b64 4 first
+        → Storing.MayCompute types memory globals struct_code first_bytes first readable leaves
+        → Code.AreOpen_for globals struct_code first_bytes first may_write
+            (Checker.puts_at element 0 leaves)
+        → ((later : Window)
+            → later.own ≡ length parts
+            → get_elem? struct_code.body later.pc ≡ some ret
+            → Goal (
+                with_these later (
+                  Code.filled_from globals struct_code first_bytes first
+                    (Checker.puts_at element 0 leaves) bytes)))
+        → Moving now bytes
+
+    then_ends : MovesAll [] []
+    then_ends now bytes is_own is_next _ _ _ _ ends =
+        let (is_end, next) = Code.drops struct_code.body now.pc end_call [ label 0, ret ] is_next in
+        let (is_label, last) = Code.drops struct_code.body (suc now.pc) (label 0) [ ret ] next in
+        let (is_ret, _) = Code.drops struct_code.body (suc (suc now.pc)) ret [] last in
+        let step = steps_on globals setting parts struct_code may_write Goal in
+        step (with_these now bytes) end_call is_own is_end refl tt refl (λ _. refl)
+          (step _ (label 0) is_own is_label refl tt refl (λ _. refl)
+            (is_done (ends _ is_own is_ret)))
+
+    then_moves : (item : Item) (at : ℕ) (pieces : List (Item × ℕ)) (leaves : List Leaf)
+        → is_piece item ≡ true
+        → MovesAll pieces leaves
+        → MovesAll
+            ((item, at) ∷ pieces)
+            ((item, field at, Checker.received item answer (field at)) ∷ leaves)
+    then_moves item at pieces leaves passes more now bytes is_own is_next same_passing same_place
+          ((has_place, (n, has_cell)), others) (aligned, may, open_too) ends =
+        let load = ld_param item (register_with item) answer (field at) in
+        let store = st item (register_with item) 4 at in
+        let rest = moves_each pieces after_moves in
+        let (is_load, next) = Code.drops struct_code.body now.pc load (store ∷ rest) is_next in
+        let (is_store, last) = Code.drops struct_code.body (suc now.pc) store rest next in
+        let same_address : (get b64 4 now + at) % L ≡ (get b64 4 first + (0 + at)) % L =
+          ap₂ (λ a b. (a + b) % L) same_place omega in
+        moves_one item passes at n now bytes is_own is_load is_store
+          (subst⁻¹ (λ (it : Passing). Machine.HasPlace it.answered.kind item (field at))
+            same_passing has_place)
+          (ap (λ (it : Passing). it.answered.cells at) same_passing
+            ∙ has_cell
+            ∙ ap (λ own. some (own, n)) (piece_has_no_sign item passes))
+          (ap (λ m. m % bytes_in item) same_address ∙ aligned)
+          (λ i less. ap (λ m. may_write (m + i)) same_address ∙ may i less)
+          λ later is_its is_after still_passing still_there.
+            subst⁻¹ (Moving later)
+              (ap₂ (λ where_to number. with_number (bytes_in item) where_to number bytes)
+                same_address
+                (ap (λ it. extended item (number_in it) % 2 ^ bits (register_for item))
+                  (sym has_cell)))
+              (more later _ is_its (ap (λ pc. drop pc struct_code.body) is_after ∙ last)
+                (still_passing ∙ same_passing) (still_there ∙ same_place) others open_too ends)
+
+    moves_all : (pieces : List (Item × ℕ)) (leaves : List Leaf)
+        → are_pieces pieces leaves ≡ true
+        → MovesAll pieces leaves
+    moves_all [] [] _ = then_ends
+    moves_all ((item, at) ∷ pieces) ((own, spot, it) ∷ leaves) same =
+        let (here, later) = Code.both (is_piece item && same_item own item) _ same in
+        let (passes, alike) = Code.both (is_piece item) (same_item own item) here in
+        let (its, others) =
+          Code.both
+            (Checker.same_by Checker.compare_spots spot (field at)
+              && Checker.same_by Checker.compare_expressions it
+                  (Checker.received item answer (field at)))
+            (are_pieces pieces leaves) later in
+        let (same_spot, same_number) =
+          Code.both (Checker.same_by Checker.compare_spots spot (field at)) _ its in
+        let is_leaf : ◌≡◌ {A = Leaf} (own, spot, it)
+            (item, field at, Checker.received item answer (field at)) =
+          λ i. (Code.same_item_is own item alike i,
+            Code.same_is Checker.compare_spots spot (field at) same_spot i,
+            Code.same_is Checker.compare_expressions it (Checker.received item answer (field at))
+              same_number i) in
+        subst⁻¹ (λ leaf. MovesAll ((item, at) ∷ pieces) (leaf ∷ leaves)) is_leaf
+          (then_moves item at pieces leaves passes (moves_all pieces leaves others))
+    moves_all [] (_ ∷ _) never = absurd (false≢true never)
+    moves_all (_ ∷ _) [] never = absurd (false≢true never)
+
+is_some_there :
+    {A : Type 0} (found : Option A) → is_some found ≡ true → (it : A) × (found ≡ some it)
+is_some_there (some it) _ = (it, refl)
+is_some_there none never = absurd (false≢true never)
+
+same_number : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+same_number a b same = grind only same
+
+mod _ (types : TypeId → Option TypeDefinition) where
+  -- A home for each number of a struct. Which registers these name doesn't matter.
+  abbrev homes_of : (Concrete → Tree Home) → List (ℕ × Concrete) → Trees Home
+  homes_of _ [] = no_trees
+  homes_of home ((_, type) ∷ fields) = next_tree (home type) (homes_of home fields)
+
+  abbrev homes_in : (limit : ℕ) → Concrete → Tree Home
+  homes_in zero _ = Checker.unknown
+  homes_in (suc limit) type = elim (scalar_of type) [
+    | some own ↦ Checker.single (own, 0)
+    | none ↦ elim (fields_of (declaring types) type) [
+      | some fields ↦ Checker.struct 0 (homes_of (homes_in limit) fields)
+      | none ↦ Checker.unknown
+    ]
+  ]
+
+  -- Whether the entry with these pieces is right for a kernel that gives this type.
+  abbrev pub has_pieces : (align size : ℕ) → List (Item × ℕ) → Concrete → Bool
+  has_pieces align size pieces type = is_some (
+      RattleLanguage.Options.bind (layout_of (declaring types) type) λ layout.
+        RattleLanguage.Options.bind
+          (Checker.received_as types answer (block align size) type (homes_in depth type))
+          λ tree.
+            RattleLanguage.Options.bind
+              (Checker.leaves_of types (block layout.align layout.size) type 0 tree)
+              λ leaves.
+                only_if
+                  ((eqb layout.align align && eqb layout.size size)
+                    && ((ltb size (2 ^ 64) && eqb (size % align) 0)
+                        && ((are_pieces pieces leaves && Checker.all_apart leaves)
+                            && (Checker.has_no_tags types type tree
+                                && Checker.has_no_loose_nans tree))))
+                  tt)
+
+  -- What a yes means.
+  record HasPieces (align size : ℕ) (pieces : List (Item × ℕ)) (type : Concrete) : Type 0 where
+    layout : Layout
+    is_layout : layout_of (declaring types) type ≡ some layout
+    tree : Tree Sized
+    is_tree :
+        Checker.received_as types answer (block align size) type (homes_in depth type) ≡ some tree
+    leaves : List Leaf
+    are_leaves : Checker.leaves_of types (block layout.align layout.size) type 0 tree ≡ some leaves
+    same_align : layout.align ≡ align
+    same_size : layout.size ≡ size
+    is_small : ltb size (2 ^ 64) ≡ true
+    divides : size % align ≡ 0
+    are_these : are_pieces pieces leaves ≡ true
+    apart : Checker.all_apart leaves ≡ true
+    no_tags : Checker.has_no_tags types type tree ≡ true
+    tight : Checker.has_no_loose_nans tree ≡ true
+
+  pieces_so : (align size : ℕ) (pieces : List (Item × ℕ)) (type : Concrete)
+      → has_pieces align size pieces type ≡ true
+      → HasPieces align size pieces type
+  pieces_so align size pieces type passes =
+      let (_, all_there) = is_some_there _ passes in
+      let (layout, is_layout, one) = bind_found (layout_of (declaring types) type) _ all_there in
+      let (tree, is_tree, two) =
+        bind_found (Checker.received_as types answer (block align size) type (homes_in depth type))
+          _ one in
+      let (leaves, are_leaves, three) =
+        bind_found (Checker.leaves_of types (block layout.align layout.size) type 0 tree) _ two in
+      let (tests, _) = only_if_found _ _ three in
+      let (measured, rest) = Code.both (eqb layout.align align && eqb layout.size size) _ tests in
+      let (a, b) = Code.both (eqb layout.align align) _ measured in
+      let (sized, others) = Code.both (ltb size (2 ^ 64) && eqb (size % align) 0) _ rest in
+      let (c, d) = Code.both (ltb size (2 ^ 64)) _ sized in
+      let (listed, last) =
+        Code.both (are_pieces pieces leaves && Checker.all_apart leaves) _ others in
+      let (e, f) = Code.both (are_pieces pieces leaves) _ listed in
+      let (g, h) = Code.both (Checker.has_no_tags types type tree) _ last in
+      record {
+        layout = layout;
+        is_layout = is_layout;
+        tree = tree;
+        is_tree = is_tree;
+        leaves = leaves;
+        are_leaves = are_leaves;
+        same_align = same_number layout.align align a;
+        same_size = same_number layout.size size b;
+        is_small = c;
+        divides = same_number (size % align) 0 d;
+        are_these = e;
+        apart = f;
+        no_tags = g;
+        tight = h;
+      }
+
+  structs_suit :
+      (setting : Setting)
+      (knows_types : (id : TypeId) (definition : TypeDefinition)
+        → types id ≡ some definition
+        → setting.program.declarations.types id ≡ some definition)
+      (is_deeper : depth ≤ setting.program.declarations.limits.max_type_depth) (type : Concrete)
+      (align size : ℕ) (pieces : List (Item × ℕ))
+      → HasPieces align size pieces type
+      → Suits setting type (a_struct align size pieces)
+  structs_suit setting knows_types is_deeper type align size pieces it = record {
+    finishes = finishes_it;
+    is_small = it.is_small;
+    measures_so = λ layout is_layout.
+        let same = same_layout layout is_layout in
+        (ap (λ (own : Layout). own.size) (sym same) ∙ it.same_size,
+          ap (λ (own : Layout). own.size % own.align) (sym same)
+            ∙ ap₂ (λ a b. a % b) it.same_size it.same_align
+            ∙ it.divides);
+  }
+    where
+      given : Declarations
+      given = setting.program.declarations
+
+      same_layout : (layout : Layout)
+          → layout_of (declarations_in setting) type ≡ some layout
+          → it.layout ≡ layout
+      same_layout layout is_layout = some-injective it.layout layout (
+          sym (
+            layouts_so types setting.program.declarations knows_types is_deeper type it.layout
+              it.is_layout)
+          ∙ is_layout)
+
+      is_below : (place more : ℕ) → place + more < L → place < L
+      is_below place more less = omega less
+
+      finishes_it : Finished setting type (a_struct align size pieces)
+      finishes_it globals parts name callee launch other value exited window cells is_other is_own
+            is_kind is_at fits aligned is_cpu represents typed has_bytes =
+          let same = same_layout other is_other in
+          let whole_code = entry_of name callee (a_struct align size pieces) in
+          let first = record window { pc = 18; passing.answered.cells = cells } in
+          let bytes = exited.cpu.bytes in
+          let place = launch.results + index_of globals * other.size in
+          let may = in_range (element_of globals launch other.size) in
+          let Goal : Cpu Registers → Type 0 = λ cpu.
+            HasEnded globals setting parts whole_code cpu
+            × HasResult globals setting parts whole_code (element_of globals launch other.size)
+                other value exited cpu in
+          let element = Checker.held b64 4 in
+          let (stands_value, allowed) =
+            Crossing.received_so types setting.program.declarations knows_types is_deeper
+              exited.memory globals whole_code bytes first may answer (block align size) type
+              (homes_in depth type) it.tree value is_kind it.is_tree represents in
+          let is_whole =
+            Crossing.block_whole types setting.program.declarations knows_types is_deeper
+              exited.memory globals whole_code bytes first answer align size type
+              (homes_in depth type) it.tree it.is_tree in
+          let inside_all =
+            Storing.leaves_inside types exited.memory globals whole_code bytes first it.layout.align
+              it.layout.size type 0 it.tree it.leaves it.are_leaves in
+          let is_place : place ≡ (get b64 4 window + 0) % L =
+            sym (
+              ap (λ m. (m + 0) % L) is_at
+              ∙ omega (mod-eq_of_lt (is_below place other.size fits))) in
+          let its_size : it.layout.size ≡ other.size = ap (λ (own : Layout). own.size) same in
+          let its_align : it.layout.align ≡ other.align = ap (λ (own : Layout). own.align) same in
+          let its_fits : place + it.layout.size < L = subst⁻¹ (λ m. place + m < L) its_size fits in
+          let its_aligned : place % it.layout.align ≡ 0 =
+            subst⁻¹ (λ m. place % m ≡ 0) its_align aligned in
+          let (is_open, outside) =
+            Storing.stays_inside types exited.memory globals whole_code bytes first it.leaves
+              it.layout.align it.layout.size element 0 place may bytes inside_all is_place its_fits
+              its_aligned
+              λ i less.
+                subst (λ m. in_range (range place m) (place + i) ≡ true) its_size
+                  (grind only less) in
+          let (new, is_new) = is_some_there (it.layout.encode 0 value) (
+            subst⁻¹ (λ (own : Layout). is_some (own.encode 0 value) ≡ true) same
+              (rw is_other at typed)) in
+          let final =
+            Code.filled_from globals whole_code bytes first (Checker.puts_at element 0 it.leaves)
+              bytes in
+          let encoded : (at : ℕ)
+              → in_range (range place it.layout.size) at ≡ true
+              → Encodes (λ _. Unit) exited.memory (new (at - place)) (final at) =
+            Storing.encodes_so types exited.memory globals whole_code bytes first type it.layout
+              it.tree value it.leaves element 0 place 0 new has_bytes it.is_layout it.are_leaves
+              it.apart it.no_tags stands_value is_whole is_place its_fits
+              (λ a_nan. absurd (false≢true (
+                  sym (
+                    Meaning.has_no_loose (IsPublic (λ _. Unit) exited.memory) globals whole_code
+                      bytes first it.tree value it.tight stands_value)
+                  ∙ a_nan)))
+              is_new in
+          subst
+            (Finishes globals setting parts name callee (a_struct align size pieces) launch other
+              value exited)
+            (λ i. record { registers = is_cpu i; bytes = exited.cpu.bytes })
+            (moves_all globals setting parts name callee align size pieces may Goal types
+              exited.memory first bytes may pieces it.leaves it.are_these first bytes is_own refl
+              refl refl
+              (Storing.leaves_computed types exited.memory globals whole_code bytes first may
+                (block it.layout.align it.layout.size) type 0 it.tree it.leaves it.are_leaves
+                allowed)
+              is_open
+              λ later is_its is_ret. ((refl,
+                  ap
+                      (λ own.
+                        RattleLanguage.Options.bind (get_elem? (with_entry parts whole_code) own)
+                          λ f. get_elem? f.body later.pc)
+                      is_its
+                    ∙ ap
+                        (λ found.
+                          RattleLanguage.Options.bind found
+                            λ (f : Function). get_elem? f.body later.pc)
+                        (entry_at parts whole_code)
+                    ∙ is_ret),
+                ((0, new, subst (λ (own : Layout). own.encode 0 value ≡ some new) same is_new,
+                  λ at less.
+                    let same_spot : place + at - place ≡ at = omega in
+                    subst (λ k. Encodes (λ _. Unit) exited.memory (new k) (final (place + at)))
+                      same_spot
+                      (encoded (place + at) (
+                        subst⁻¹ (λ m. in_range (range place m) (place + at) ≡ true) its_size
+                          (grind only less)))),
+                λ address not_there.
+                  outside address
+                    (subst⁻¹ (λ m. in_range (range place m) address ≡ false) its_size not_there))))
 
 -- ## A whole thread
 
 mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
     (hints : List Places) (passes : accept_all types tables parts parts hints ≡ true)
     {globals : Globals} (setting : Setting) (contains : Contains setting globals parts tables types)
-    (name callee : String) (width : Width) (index : ℕ) (kernel : Part)
+    (name callee : String) (result : Result) (index : ℕ) (kernel : Part)
     (is_kernel : get_elem? parts index ≡ some kernel)
     (is_found : find_function callee (file_of parts) ≡ some index)
     (has_parameters : kernel.code.parameters ≡ [ word b64, word b32 ])
-    (has_result : kernel.code.result ≡ some (word width)) (first : Concrete)
+    (has_result : kernel.code.result ≡ some (kind_of result)) (first : Concrete)
     (is_pointer : scalar_of first ≡ some a_pointer)
     (has_types : Checker.types_of types tables parts kernel ≡ some [ first, scalar (Ty.int u32) ])
     (launch : Launch) (site : CallSite) (layout : Layout)
     (is_site : IsSite setting globals launch kernel site)
     (is_layout : layout_of (declarations_in setting) site.result_type ≡ some layout)
-    (is_width : width_of_result site.result_type ≡ some width)
-    (is_aligned : launch.results % layout.align ≡ 0)
+    (suits : Suits setting site.result_type result) (is_aligned : launch.results % layout.align ≡ 0)
     (fits_in : launch.results + launch.count * layout.size < L)
-    (start : State (ptx globals (with_entry parts (entry_of name callee width))))
-    (starts : Starts globals setting parts (entry_of name callee width) launch site start) where
+    (start : State (ptx globals (with_entry parts (entry_of name callee result))))
+    (starts : Starts globals setting parts (entry_of name callee result) launch site start) where
   abbrev code_here : Function
-  code_here = entry_of name callee width
+  code_here = entry_of name callee result
 
   abbrev all_code : File
   all_code = with_entry parts code_here
@@ -1059,33 +1649,32 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
   }
 
   -- Sizes and places.
-  has_measures : Measured layout site.result_type width
-  has_measures = measures site.result_type width (declarations_in setting) layout is_width is_layout
+  has_measures : (layout.size ≡ size_of result) × (layout.size % layout.align ≡ 0)
+  has_measures = suits.measures_so layout is_layout
 
-  below_end : (one count size all : ℕ) → one < count → all + count * size < L → all + one * size < L
-  below_end one count size all less fits = omega (mul-le-mul_right size (le_of_lt less), fits)
+  below_end :
+      (one count size all : ℕ) → one < count → all + count * size < L → all + one * size + size < L
+  below_end one count size all less fits = omega (mul-le-mul_right size less, fits)
 
-  is_low : index_of globals < launch.count → launch.results + index_of globals * layout.size < L
+  is_low :
+      index_of globals < launch.count
+      → launch.results + index_of globals * layout.size + layout.size < L
   is_low less = below_end (index_of globals) launch.count layout.size launch.results less fits_in
 
   is_aligned_there : (launch.results + index_of globals * layout.size) % layout.align ≡ 0
   is_aligned_there =
-      let same : layout.size ≡ layout.align = has_measures.1 ∙ sym has_measures.2 in
-      ap (λ m. (launch.results + index_of globals * m) % layout.align) same
-      ∙ add-mul-mod_self_right launch.results (index_of globals) layout.align
-      ∙ is_aligned
-
-  small_size : (own : Width) → ltb (bytes_in (item_for own)) (2 ^ 64) ≡ true
-  small_size pred = refl
-  small_size b16 = refl
-  small_size b32 = refl
-  small_size b64 = refl
-  small_size f64 = refl
+      let its_size : index_of globals * layout.size % layout.align ≡ 0 =
+        mod-eq-zero_of_dvd layout.align (
+          dvd-mul_left_of_dvd layout.align (dvd_of_mod-eq-zero layout.align has_measures.1)
+            (index_of globals)) in
+      mod-eq-zero_of_dvd layout.align (
+        dvd-add layout.align (dvd_of_mod-eq-zero layout.align is_aligned)
+          (dvd_of_mod-eq-zero layout.align its_size))
 
   -- The thread while the kernel runs, and the kernel's code.
   abbrev waits : Window
   waits =
-      waiting globals setting parts name callee width (λ _. false) (λ _. Unit {0}) begun
+      waiting globals setting parts name callee result (λ _. false) (λ _. Unit {0}) begun
         start.cpu.bytes starts.is_at_entry launch.context.address launch.results launch.count
         starts.has_context starts.has_results starts.has_count
 
@@ -1133,7 +1722,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               | none ↦ ⊥
             ])
             is_pointer (integer u64, refl, refl, (launch.context.address,
-              gives_context globals setting parts name callee width (λ _. false) (λ _. Unit {0})
+              gives_context globals setting parts name callee result (λ _. false) (λ _. Unit {0})
                 begun start.cpu.bytes starts.is_at_entry launch.context.address launch.results
                 launch.count starts.has_context starts.has_results starts.has_count
                 starts.are_numbers.0,
@@ -1147,7 +1736,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             (scalar (Ty.int u32))
             (Value.int u32 (pos (index_of globals)))
       the_index = (integer u32, refl, refl, (index_of globals,
-          gives_index globals setting parts name callee width (λ _. false) (λ _. Unit {0}) begun
+          gives_index globals setting parts name callee result (λ _. false) (λ _. Unit {0}) begun
             start.cpu.bytes starts.is_at_entry launch.context.address launch.results launch.count
             starts.has_context starts.has_results starts.has_count,
           is_less, (pos (index_of globals), refl, is_fitting (index_of globals) is_less,
@@ -1195,36 +1784,37 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
   abbrev Then : Window → State (ptx globals all_code) → Type 0
   Then inner exited =
       (exit : IsExit (ptx globals all_code) setting site (called_with inner) exited) × Finishes
-        globals setting parts name callee width launch layout exit.result exited exited.cpu
+        globals setting parts name callee result launch layout exit.result exited exited.cpu
 
   goes_back :
       index_of globals < launch.count
       → (inner : Window) (exited : State (ptx globals all_code))
+      → ((address : ℕ) → exited.cpu.bytes address < 256)
       → IsExit (ptx globals all_code) setting site (called_with inner) exited
       → Then inner exited
-  goes_back some_left inner exited exit =
+  goes_back some_left inner exited has_bytes exit =
       let (f, cells, is_f, answers, typed, same_registers) = exit.is_return.returns in
       let same_code : f ≡ kernel.code = some-injective f kernel.code (sym is_f ∙ kernel_there) in
       let represented : Represents (Encodes (λ _. Unit) exited.memory) (declarations_in setting)
-          cells (word width) site.result_type exit.result =
+          cells (kind_of result) site.result_type exit.result =
         subst
           (λ kind.
             Answers (Encodes (λ _. Unit) exited.memory) (declarations_in setting) cells kind
               site.result_type exit.result)
           (ap (λ (it : Function). it.result) same_code ∙ has_result) answers in
-      let same_place : index_of globals * bytes_in (item_for width) + launch.results
+      let same_place : index_of globals * size_of result + launch.results
           ≡ launch.results + index_of globals * layout.size =
-        ap (λ m. index_of globals * m + launch.results) (sym has_measures.1) ∙ omega in
+        ap (λ m. index_of globals * m + launch.results) (sym has_measures.0) ∙ omega in
       let low = is_low some_left in
       (exit,
-        finishes_so site.result_type width is_width globals setting parts name callee launch layout
-          exit.result exited waits cells has_measures.0 starts.is_at_entry refl
-          (has_address globals setting parts name callee width (λ _. false) (λ _. Unit {0}) begun
+        suits.finishes globals parts name callee launch layout exit.result exited waits cells
+          is_layout starts.is_at_entry refl
+          (has_address globals setting parts name callee result (λ _. false) (λ _. Unit {0}) begun
               start.cpu.bytes starts.is_at_entry launch.context.address launch.results launch.count
               starts.has_context starts.has_results starts.has_count omega
-              (subst⁻¹ (λ m. m < L) same_place low)
+              (subst⁻¹ (λ m. m < L) same_place (omega low))
             ∙ same_place)
-          low is_aligned_there (sym same_registers) represented)
+          low is_aligned_there (sym same_registers) represented typed has_bytes)
 
   -- What the thread gets to at the kernel's first instruction.
   abbrev Kernel : Cpu Registers → Type 1
@@ -1234,7 +1824,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       × IsEntry (ptx globals all_code) setting site called
       × WholeSimulation (ptx globals all_code) setting called λ exited.
         (exit : IsExit (ptx globals all_code) setting site called exited) × Finishes globals setting
-          parts name callee width launch layout exit.result exited exited.cpu
+          parts name callee result launch layout exit.result exited exited.cpu
 
   pub runs_entry : RunsThread globals setting parts code_here launch site layout start
   runs_entry = record {
@@ -1243,23 +1833,23 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
           (Alone globals setting parts code_here (λ _. false)
             λ cpu. HasEnded globals setting parts code_here cpu × (cpu.bytes ≡ start.cpu.bytes))
           begins
-          (skips_so globals setting parts name callee width (λ _. false)
+          (skips_so globals setting parts name callee result (λ _. false)
             (λ cpu. HasEnded globals setting parts code_here cpu × (cpu.bytes ≡ start.cpu.bytes))
             begun start.cpu.bytes starts.is_at_entry launch.context.address launch.results
             launch.count starts.has_context starts.has_results starts.has_count starts.are_numbers.1
             none_left ((refl,
-                has_ended globals setting parts name callee width launch begun.own 22
-                  starts.is_at_entry refl),
+                has_ended globals setting parts name callee result launch begun.own
+                  (suc (beyond (last_of result))) starts.is_at_entry refl),
               refl));
     computes = λ some_left.
         subst (Alone globals setting parts code_here (λ _. false) Kernel) begins (
-          goes_on globals setting parts name callee width (λ _. false) Kernel begun start.cpu.bytes
+          goes_on globals setting parts name callee result (λ _. false) Kernel begun start.cpu.bytes
             starts.is_at_entry launch.context.address launch.results launch.count starts.has_context
             starts.has_results starts.has_count starts.are_numbers.1 some_left
-            (gets_ready globals setting parts name callee width (λ _. false) Kernel begun
+            (gets_ready globals setting parts name callee result (λ _. false) Kernel begun
               start.cpu.bytes starts.is_at_entry launch.context.address launch.results launch.count
-              starts.has_context starts.has_results starts.has_count (small_size width)
-              (calls_kernel globals setting parts name callee width (λ _. false) Kernel begun
+              starts.has_context starts.has_results starts.has_count suits.is_small
+              (calls_kernel globals setting parts name callee result (λ _. false) Kernel begun
                 start.cpu.bytes starts.is_at_entry launch.context.address launch.results
                 launch.count starts.has_context starts.has_results starts.has_count index
                 kernel.code (Code.name_there (file_of parts) [ code_here ] callee index is_found)
@@ -1289,9 +1879,9 @@ abbrev are_words : List Kind → Bool
 are_words [ word b64, word b32 ] = true
 are_words _ = false
 
-abbrev is_word : Width → Option Kind → Bool
-is_word width (some (word own)) = eqb_Width own width
-is_word _ _ = false
+abbrev has_kind : Kind → Option Kind → Bool
+has_kind kind (some own) = Checker.same_by Checker.compare_kinds own kind
+has_kind _ none = false
 
 abbrev all_known : Option (List Concrete) → Bool
 all_known (some found) = are_arguments found
@@ -1308,10 +1898,9 @@ words_so : (kinds : List Kind) → are_words kinds ≡ true → kinds ≡ [ word
 words_so [ word b64, word b32 ] _ = refl
 words_so _ never = absurd (false≢true never)
 
-word_so :
-    (width : Width) (kind : Option Kind) → is_word width kind ≡ true → kind ≡ some (word width)
-word_so width (some (word own)) same = ap (λ it. some (word it)) (Code.same_width own width same)
-word_so _ _ never = absurd (false≢true never)
+kind_so : (kind : Kind) (own : Option Kind) → has_kind kind own ≡ true → own ≡ some kind
+kind_so kind (some own) same = ap some (Code.same_is Checker.compare_kinds own kind same)
+kind_so _ none never = absurd (false≢true never)
 
 points_so : (own : Option Scalar) → points own ≡ true → own ≡ some a_pointer
 points_so (some a_pointer) _ = refl
@@ -1343,84 +1932,116 @@ result_so width (some type) passes = (type, refl, by_width (width_of_result type
 result_so _ none never = absurd (false≢true never)
 
 mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part) where
+  -- Whether this is how a kernel gives such a type.
+  abbrev gives_so : Result → Option Concrete → Bool
+  gives_so (a_number width) found = is_width_of width found
+  gives_so (a_struct align size pieces) (some type) = has_pieces types align size pieces type
+  gives_so _ none = false
+
+  abbrev Gives : Result → Concrete → Type 0
+  Gives (a_number width) type = width_of_result type ≡ some width
+  Gives (a_struct align size pieces) type = HasPieces types align size pieces type
+
+  gives_what : (result : Result) (found : Option Concrete)
+      → gives_so result found ≡ true
+      → (type : Concrete) × (found ≡ some type) × Gives result type
+  gives_what (a_number width) found passes = result_so width found passes
+  gives_what (a_struct align size pieces) (some type) passes =
+      (type, refl, pieces_so types align size pieces type passes)
+  gives_what (a_struct _ _ _) none never = absurd (false≢true never)
+
+  suits_so :
+      (setting : Setting) {globals : Globals}
+      (contains : Contains setting globals parts tables types) (type : Concrete) (result : Result)
+      → Gives result type
+      → Suits setting type result
+  suits_so setting _ type (a_number width) is_width = numbers_suit setting type width is_width
+  suits_so setting contains type (a_struct align size pieces) has_them =
+      structs_suit types setting contains.has_types contains.has_depth type align size pieces
+        has_them
+
   abbrev result_of : Part → Option Concrete
   result_of part =
       RattleLanguage.Options.bind (Checker.environment_of types tables parts part)
         λ environment. concrete_type x86_64 environment part.mir.result
 
-  abbrev is_for : Width → Part → Bool
-  is_for width kernel =
-      (are_words kernel.code.parameters && is_word width kernel.code.result)
+  abbrev is_for : Result → Part → Bool
+  is_for result kernel =
+      (are_words kernel.code.parameters && has_kind (kind_of result) kernel.code.result)
       && (all_known (Checker.types_of types tables parts kernel)
-          && is_width_of width (result_of kernel))
+          && gives_so result (result_of kernel))
 
-  abbrev pub accepts_entry : (callee : String) → Width → Bool
-  accepts_entry callee width = elim (find_function callee (file_of parts)) [
-    | some index ↦ elim (get_elem? parts index) [ some kernel ↦ is_for width kernel | none ↦ false ]
+  abbrev pub accepts_entry : (callee : String) → Result → Bool
+  accepts_entry callee result = elim (find_function callee (file_of parts)) [
+    | some index ↦ elim (get_elem? parts index) [
+      | some kernel ↦ is_for result kernel
+      | none ↦ false
+    ]
     | none ↦ false
   ]
 
   -- What a yes means.
-  record Fits (callee : String) (width : Width) : Type 0 where
+  record Fits (callee : String) (result : Result) : Type 0 where
     index : ℕ
     kernel : Part
     is_found : find_function callee (file_of parts) ≡ some index
     is_kernel : get_elem? parts index ≡ some kernel
     has_parameters : kernel.code.parameters ≡ [ word b64, word b32 ]
-    has_result : kernel.code.result ≡ some (word width)
+    has_result : kernel.code.result ≡ some (kind_of result)
     first : Concrete
     is_pointer : scalar_of first ≡ some a_pointer
     has_types : Checker.types_of types tables parts kernel ≡ some [ first, scalar (Ty.int u32) ]
-    result : Concrete
-    is_result : result_of kernel ≡ some result
-    is_width : width_of_result result ≡ some width
+    type : Concrete
+    is_type : result_of kernel ≡ some type
+    gives : Gives result type
 
   fits_so :
-      (callee : String) (width : Width) → accepts_entry callee width ≡ true → Fits callee width
-  fits_so callee width = by_index (find_function callee (file_of parts)) refl
+      (callee : String) (result : Result) → accepts_entry callee result ≡ true → Fits callee result
+  fits_so callee result = by_index (find_function callee (file_of parts)) refl
     where
       by_kernel : (index : ℕ) (found : Option Part)
           → find_function callee (file_of parts) ≡ some index
           → get_elem? parts index ≡ found
-          → (elim found [ some kernel ↦ is_for width kernel | none ↦ false ]) ≡ true
-          → Fits callee width
+          → (elim found [ some kernel ↦ is_for result kernel | none ↦ false ]) ≡ true
+          → Fits callee result
       by_kernel _ none _ _ never = absurd (false≢true never)
       by_kernel index (some kernel) is_found is_kernel passes =
           let (kinds, all_types) =
-            Code.both (are_words kernel.code.parameters && is_word width kernel.code.result) _
+            Code.both
+              (are_words kernel.code.parameters && has_kind (kind_of result) kernel.code.result) _
               passes in
           let (given_kinds, result_kind) = Code.both (are_words kernel.code.parameters) _ kinds in
           let (own_types, own_result) =
             Code.both (all_known (Checker.types_of types tables parts kernel)) _ all_types in
           let (first, is_pointer, are_types) =
             arguments_so (Checker.types_of types tables parts kernel) own_types in
-          let (result, is_result, is_width) = result_so width (result_of kernel) own_result in
+          let (type, is_type, gives) = gives_what result (result_of kernel) own_result in
           record {
             index = index;
             kernel = kernel;
             is_found = is_found;
             is_kernel = is_kernel;
             has_parameters = words_so kernel.code.parameters given_kinds;
-            has_result = word_so width kernel.code.result result_kind;
+            has_result = kind_so (kind_of result) kernel.code.result result_kind;
             first = first;
             is_pointer = is_pointer;
             has_types = are_types;
-            result = result;
-            is_result = is_result;
-            is_width = is_width;
+            type = type;
+            is_type = is_type;
+            gives = gives;
           }
 
       by_index : (found : Option ℕ)
           → find_function callee (file_of parts) ≡ found
           → (elim found [
             | some index ↦ elim (get_elem? parts index) [
-              | some kernel ↦ is_for width kernel
+              | some kernel ↦ is_for result kernel
               | none ↦ false
             ]
             | none ↦ false
           ])
             ≡ true
-          → Fits callee width
+          → Fits callee result
       by_index none _ never = absurd (false≢true never)
       by_index (some index) is_found passes =
           by_kernel index (get_elem? parts index) is_found refl passes
@@ -1444,29 +2065,27 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
 -- ## A kernel's file
 
 mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table) (claims : List Claim)
-    (name callee : String) (width : Width) where
+    (name callee : String) (result : Result) where
   abbrev its_types : TypeId → Option TypeDefinition
   its_types = decode_types type_bytes
 
-  -- What AnTT runs: the checker on the functions, and the test above for the entry.
-  abbrev pub accepts_kernel : Bool
-  accepts_kernel = elim (parts_of function_bytes claims) [
-    | some parts ↦
-        accept_all its_types tables parts parts (places_of function_bytes claims)
-        && accepts_entry its_types tables parts callee width
+  -- What AnTT runs for the entry: the test above. The checker has gone over the functions already.
+  abbrev pub fits_entry : Bool
+  fits_entry = elim (parts_of function_bytes claims) [
+    | some parts ↦ accepts_entry its_types tables parts callee result
     | none ↦ false
   ]
 
   threads_of : {ptx_file : String} (parts : List Part) (others : List String)
       → ptx_file ≡ written others
-          (texts_of tables parts ++ [ Text.entry (entry_of name callee width) ])
+          (texts_of tables parts ++ [ Text.entry (entry_of name callee result) ])
       → accept_all its_types tables parts parts (places_of function_bytes claims) ≡ true
-      → accepts_entry its_types tables parts callee width ≡ true
+      → accepts_entry its_types tables parts callee result ≡ true
       → RunsThreads ptx_file type_bytes tables parts
   threads_of parts others has_text passes fits =
-      let it = fits_so its_types tables parts callee width fits in
+      let it = fits_so its_types tables parts callee result fits in
       record {
-        entry = entry_of name callee width;
+        entry = entry_of name callee result;
         others = others;
         has_code = has_text;
         kernel = it.kernel;
@@ -1474,19 +2093,19 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
         runs =
             λ setting globals contains launch site layout is_site is_layout aligned fits_in start
                 starts.
-              let same_type : it.result ≡ site.result_type =
-                some-injective it.result site.result_type (
-                  sym (
-                    ap (result_type setting) is_site.is_kernel
-                    ∙ type_so its_types tables parts setting contains it.index it.kernel it.result
-                        it.is_kernel it.is_result)
-                  ∙ is_site.has_type) in
+              let same_type : it.type ≡ site.result_type = some-injective it.type site.result_type (
+                sym (
+                  ap (result_type setting) is_site.is_kernel
+                  ∙ type_so its_types tables parts setting contains it.index it.kernel it.type
+                      it.is_kernel it.is_type)
+                ∙ is_site.has_type) in
               runs_entry its_types tables parts (places_of function_bytes claims) passes setting
-                contains name callee width it.index it.kernel it.is_kernel it.is_found
+                contains name callee result it.index it.kernel it.is_kernel it.is_found
                 it.has_parameters it.has_result it.first it.is_pointer it.has_types launch site
                 layout is_site is_layout
-                (subst (λ type. width_of_result type ≡ some width) same_type it.is_width) aligned
-                fits_in start starts;
+                (subst (λ type. Suits setting type result) same_type
+                  (suits_so its_types tables parts setting contains it.type result it.gives))
+                aligned fits_in start starts;
       }
 
   -- The last line of a proof that rattle-ptx writes for a kernel with this entry. The first two texts cut the file for the functions, and for the
@@ -1494,39 +2113,41 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
   pub runs_kernel : {ptx_file : String} (others others_too : List String)
       → ptx_file ≡ written others (texts_as function_bytes tables claims)
       → ptx_file ≡ written others_too
-          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee width) ])
-      → accepts_kernel ≡ true
+          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ])
+      → accepts_claims function_bytes type_bytes tables claims ≡ true
+      → fits_entry ≡ true
       → tables_are_right ptx_file type_bytes tables ≡ true
       → ((program : Program) (placement : Placement program.declarations.target)
           → map (contents_in program placement type_bytes) tables
             ≡ map (λ table. some (table.align, table.bytes)) tables)
       → RunsKernel ptx_file function_bytes type_bytes
-  runs_kernel {ptx_file} others others_too has_text has_text_too accepted right contents =
-      by_parts (parts_of function_bytes claims) refl accepted
+  runs_kernel {ptx_file} others others_too has_text has_text_too accepted fitting right contents =
+      by_parts (parts_of function_bytes claims) refl accepted fitting
     where
       by_parts : (found : Option (List Part))
           → parts_of function_bytes claims ≡ found
           → (elim found [
-            | some parts ↦
-                accept_all its_types tables parts parts (places_of function_bytes claims)
-                && accepts_entry its_types tables parts callee width
+            | some parts ↦ accept_all its_types tables parts parts (places_of function_bytes claims)
+            | none ↦ false
+          ])
+            ≡ true
+          → (elim found [
+            | some parts ↦ accepts_entry its_types tables parts callee result
             | none ↦ false
           ])
             ≡ true
           → RunsKernel ptx_file function_bytes type_bytes
-      by_parts none _ never = absurd (false≢true never)
-      by_parts (some parts) are_parts both_pass =
-          let (passes, fits) = Code.both (accept_all its_types tables parts parts _) _ both_pass in
-          record {
-            has_functions =
-                refines_with function_bytes tables claims others parts are_parts has_text passes
-                  right contents;
-            has_entry =
-                threads_of parts others_too
-                  (has_text_too
-                    ∙ ap
-                        (λ texts.
-                          written others_too (texts ++ [ Text.entry (entry_of name callee width) ]))
-                        (same_texts function_bytes tables claims parts are_parts))
-                  passes fits;
-          }
+      by_parts none _ never _ = absurd (false≢true never)
+      by_parts (some parts) are_parts passes fits = record {
+        has_functions =
+            refines_with function_bytes tables claims others parts are_parts has_text passes right
+              contents;
+        has_entry =
+            threads_of parts others_too
+              (has_text_too
+                ∙ ap
+                    (λ texts.
+                      written others_too (texts ++ [ Text.entry (entry_of name callee result) ]))
+                    (same_texts function_bytes tables claims parts are_parts))
+              passes fits;
+      }

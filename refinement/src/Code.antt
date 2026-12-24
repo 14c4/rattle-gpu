@@ -414,7 +414,7 @@ begins_at body place first rest same =
 pub not_refused : (end : Option ℕ) (exits : List (Option ℕ)) → ¬ (refused ≡ leads end exits)
 not_refused _ _ never = cc only never
 
-drops : {A : Type 0} (list : List A) (at : ℕ) (first : A) (rest : List A)
+pub drops : {A : Type 0} (list : List A) (at : ℕ) (first : A) (rest : List A)
     → drop at list ≡ first ∷ rest
     → (get_elem? list at ≡ some first) × (drop (suc at) list ≡ rest)
 drops [] zero first rest never = absurd (cons≢nil (sym never))
