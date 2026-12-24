@@ -44,9 +44,9 @@ After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are
    - give the model the two reads of the thread's block and the `.entry`'s text, and compare it with the simulator
      (done, E62);
    - state what the entry does (done, `refinement/src/Thread.antt`);
-   - prove it for kernels that give one number, `double` and the other small ones (done, E63), then for structs, as the
+   - prove it for kernels that give one number, `double` and the other small ones (done, E64), then for structs, as the
      ray tracer's color;
-   - have rattle-ptx write the entry's part of each proof, and break it on purpose (done for those, E63).
+   - have rattle-ptx write the entry's part of each proof, and break it on purpose (done for those, E64).
 2. M4: the recorded pass rate. It depends on none of the others.
 3. M5. It needs only M2, so the switch to the demo track is possible at any point.
 4. M6. It needs M5, whose axioms it replaces.

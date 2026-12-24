@@ -85,7 +85,7 @@ CLAIMS.md.
 - [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
 - [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
 - [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
-- [E63](#e63-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
+- [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 
 ## E1. The pixel kernel's MIR
 
@@ -2269,7 +2269,7 @@ declarations, as in E58. The proofs of the kernels need files that the Rattle co
 
 Rerun: `python3.13 tests/refinement/model.py out/model`, and `scripts/check.sh` for the rest
 
-## E63. The entry, proved for kernels that give one number (M8, step 4, the third part)
+## E64. The entry, proved for kernels that give one number (M8, step 4, the third part)
 
 **A thread of a launch does what `refinement/src/Thread.antt` says, for every kernel that gives a 32- or 64-bit integer or an `f64`.** AnTT accepts the theorem, `runs_entry` in `src/Entry.antt`, with no axioms and no holes. It takes the thread from the
 entry's first instruction to the kernel, by the functions' own theorem through the kernel, and from its return to the thread's end. All 45 small kernels give such a number, `double` among them. The ray tracer's kernel gives a struct, so it isn't covered.
