@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Checks launch/thread: what one thread of a launch of `double` stores (M6, step 2), with its proof, and a thread that meets all that it assumes.
+Also the claim about a whole launch (step 3), which has no proof yet, and a launch that meets all that it assumes.
 
 usage: check.py REFINEMENT_DIR OUT_DIR        (REFINEMENT_DIR is out/refinement, which scripts/check.sh leaves; about 20 seconds)
 
@@ -17,7 +18,7 @@ root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Theorem"]
+MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Theorem", "Model", "Launches", "LaunchExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -35,6 +36,12 @@ WRONG = [
     ("an axiom", "Theorem", """pub is_a_run_of : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsARun c globals it start ended
 is_a_run_of c globals it start ended proved it_did = is_a_run c globals it start ended proved it_did""",
      "axiom is_a_run_of : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsARun c globals it start ended", "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Theorem.is_a_run_of`"),
+    ("a launch leaves 5 for index 2", "LaunchExample", "last.shared 20496 ≡ 4", "last.shared 20496 ≡ 5", "in `leaves`"),
+    ("two threads have one number", "LaunchExample", "thread = who % 2;", "thread = 0;", "in `is_a_launch`"),
+    ("there are too few threads", "LaunchExample", "blocks = 2;", "blocks = 1;", "in `is_a_launch`"),
+    ("the array is on the stacks", "LaunchExample", "stack = range 65536 4096;", "stack = range 20480 4096;", "in `is_a_launch`"),
+    ("a launch stops one round early", "LaunchExample", "last = after (rounds 13", "last = after (rounds 12", "in `all_have_ended`"),
+    ("a thread may not read the context", "Launches", "(range it.context 4)", "(range it.context 3)", "in `touch_only_theirs`"),
 ]
 
 
@@ -63,10 +70,10 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, and one that meets the assumptions: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, one that meets the assumptions, and a launch that meets those of step 3: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
-            right = code == 1 and about in report and "not in scope" not in report
+            right = code == 1 and about in report and ": Scope: " not in report
             fine = fine and right
             print(f"  refused, {what}: " + ("ok" if right else f"WRONG\n{report[:3000]}"))
     print("ALL PASS" if fine else "FAILED")

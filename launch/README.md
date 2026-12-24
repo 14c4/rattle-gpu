@@ -59,13 +59,15 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 | `thread/Start.antt` | the thread meets what C34 asks, with that program on MIR's side |
 | `thread/Ending.antt` | nothing changes after the end, and the result is the number in the element |
 | `thread/Theorem.antt` | `is_a_run_of` and `is_right`, the claim |
-| `thread/check.py` | checks all of it, and that eleven changed versions are refused |
+| `thread/Model.antt`, `Launches.antt` | what step 3 is to prove of a whole launch, **not proved yet** |
+| `thread/LaunchExample.antt` | a launch of four threads, in turns, that meets all that step 3 assumes, with its whole run |
+| `thread/check.py` | checks all of it, and that seventeen changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
 ```
 
-It takes 10 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
+It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
 
 ## The ray tracer
 
@@ -128,6 +130,7 @@ The risky parts come first. At each **stop**, report before going on.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
    - Upstream's `compiler/backend/refinement/threads/src/Theorem.antt` proves the like for a Linux process. It wants every function of the program implemented, so it can't be used whole. Its lemmas on a thread's own memory accesses may help.
 3. **The launch model and its lemma.** Blocks of 128 threads over shared memory, in any order, each thread with a stack of its own. Write the statement first, **for the project's owner to review**.
+   - `thread/Launches.antt` has it, for `double`: `GivesAll`, what comes out, and `IsFine`, that no thread traps or touches what another writes. `thread/Model.antt` is the model. No proof has begun.
    - Each index below the count has exactly one thread. M5's `no_wrap` gives that.
    - Threads don't disturb each other. A thread may write only its own stack, or what MIR wrote (`is_writable`), and all that MIR has in shared memory is read-only. The store at the end goes to the thread's own element.
 4. **Join them,** for `double` and then for the ray tracer. The numbers that `launch_pixels` gets stand for the scene in memory (`scene_of` against `SceneBits`), and the conclusion is `specs.Launched` itself.

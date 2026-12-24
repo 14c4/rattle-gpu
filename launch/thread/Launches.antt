@@ -1,0 +1,79 @@
+-- What a whole launch of `double` leaves in memory: the claim of M6's third step, with no proof yet.
+--
+-- Trusted, with `Model` and what `Statement` names.
+
+mod Launches where
+from LaunchThread.Model use AllHaveEnded, Grid, HasEnded, RunsTo, State, seen_by, threads_in
+from LaunchThread.Statement use IsLaunched, IsProved, Launch, the_file
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Processor use plain
+from RattleLanguage.Bytes use Range, in_range, range
+from RattlePtx.Machine use Runs, number_at
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The array for the results, and the element for one index
+abbrev pub array_of : Launch → Range
+array_of it = range it.results (it.count * 8)
+
+abbrev pub element_of : Launch → (index : ℕ) → Range
+element_of it index = range (it.results + index * 8) 8
+
+-- ## What is assumed
+
+-- The driver sees to this for a launch on the context `c`.
+pub record IsALaunch (c : ℕ) (grid : Grid) (it : Launch) (first : State) : Type 0 where
+  -- Each thread has its own numbers, `%tid.x`, `%ctaid.x` and `%ntid.x`.
+  pub has_thread : (who : ℕ) → who < threads_in grid → (grid.globals who).thread ≡ who % grid.block_size
+  pub has_block : (who : ℕ) → who < threads_in grid → (grid.globals who).block ≡ who / grid.block_size
+  pub has_block_size : (who : ℕ) → who < threads_in grid → (grid.globals who).block_size ≡ grid.block_size
+  -- There are enough threads, and not so many that two get one index in 32 bits.
+  pub are_enough : it.count ≤ threads_in grid
+  pub are_few : threads_in grid ≤ 2 ^ 32
+  -- Each thread starts as the second step asks: at the entry, with the parameters, and seeing the context.
+  pub starts : (who : ℕ) → who < threads_in grid → IsLaunched c (grid.globals who) it (seen_by the_file grid first who)
+  -- The array is apart from the context, and from where the stacks are.
+  pub context_is_apart : (at : ℕ) → at < 4 → in_range (array_of it) (it.context + at) ≡ false
+  pub stacks_are_apart : (who : ℕ) → who < threads_in grid
+      → (address : ℕ)
+      → in_range (array_of it) address ≡ true
+      → in_range (grid.globals who).stack address ≡ false
+
+-- ## What a thread may touch
+
+-- It reads its own stack and the context, and nothing else.
+abbrev pub may_read : Grid → Launch → (who address : ℕ) → Bool
+may_read grid it who address = in_range (grid.globals who).stack address || in_range (range it.context 4) address
+
+-- It writes its own stack and its own element, if it has one.
+abbrev pub may_write : Grid → Launch → (who address : ℕ) → Bool
+may_write grid it who address =
+    in_range (grid.globals who).stack address || ltb who it.count && in_range (element_of it who) address
+
+-- ## The two claims
+
+mod _ (c : ℕ) (grid : Grid) (it : Launch) (first : State) where
+  -- What E67 has for each index
+  abbrev pub AllProved : Type 0
+  AllProved = (index : ℕ) → index < it.count → IsProved c index
+
+  -- **What comes out.** When all threads have ended, in whatever order they went, each element holds the context times its index, and shared memory is as
+  -- it was everywhere else.
+  abbrev pub GivesAll : Type 0
+  GivesAll =
+      AllProved → IsALaunch c grid it first
+      → (last : State) → RunsTo the_file grid first last → AllHaveEnded the_file grid last
+      → ((index : ℕ) → index < it.count → number_at 8 last.shared (it.results + index * 8) ≡ c * index)
+        × ((address : ℕ) → in_range (array_of it) address ≡ false → last.shared address ≡ first.shared address)
+
+  -- **What happens on the way.** At each moment, each thread has ended, or its next instruction is defined in PTX and touches only what that thread may. So
+  -- no thread traps, and none touches what another writes.
+  abbrev pub IsFine : Type 0
+  IsFine =
+      AllProved → IsALaunch c grid it first
+      → (now : State) → RunsTo the_file grid first now
+      → (who : ℕ) → who < threads_in grid
+      → HasEnded the_file grid (seen_by the_file grid now who)
+        ⊎ Runs the_file (plain (may_read grid it who) (may_write grid it who)) (seen_by the_file grid now who)
