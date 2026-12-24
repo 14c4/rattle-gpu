@@ -23,6 +23,7 @@ from RattleIntegers.Integer use
     eqb_ℤ, floor_div, leb_ℤ, ltb_ℤ, modulo, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use Range, end_of, in_range, range
 from RattleLanguage.Floats use some_nan
+from RattleLanguage.Layout use layout_of
 from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use IntTy, u32, unit
@@ -734,6 +735,11 @@ Answers encoding declarations cells (some kind) type value =
     Represents encoding declarations cells kind type value
 Answers _ _ _ none type value = (type ≡ scalar unit) × (value ≡ Value.unit)
 
+-- MIR tests that a result has its function's type, which means that the type's layout has bytes for it.
+abbrev pub HasType : Declarations → Concrete → Value → Type 0
+HasType declarations type value =
+    is_some (bind (layout_of declarations type) λ layout. layout.encode 0 value) ≡ true
+
 -- ## The processor
 
 -- Generic code finds its witness tables in upstream's cache. rattle-ptx has none.
@@ -789,6 +795,7 @@ ptx globals file = record {
     | function _ type _ ↦ λ _ start result cpu.
         (f : Function) × (cells : Cells) × (get_elem? file start.registers.now.own ≡ some f)
         × Answers encoding (declarations_in setting) cells f.result type result
+        × HasType (declarations_in setting) type result
         × (cpu.registers ≡ returned_to start.registers.callers cells start.registers)
     | _ ↦ λ _ _ _ _. ⊥
   ];

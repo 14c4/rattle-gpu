@@ -1203,7 +1203,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       → IsExit (ptx globals all_code) setting site (called_with inner) exited
       → Then inner exited
   goes_back some_left inner exited exit =
-      let (f, cells, is_f, answers, same_registers) = exit.is_return.returns in
+      let (f, cells, is_f, answers, typed, same_registers) = exit.is_return.returns in
       let same_code : f ≡ kernel.code = some-injective f kernel.code (sym is_f ∙ kernel_there) in
       let represented : Represents (Encodes (λ _. Unit) exited.memory) (declarations_in setting)
           cells (word width) site.result_type exit.result =
