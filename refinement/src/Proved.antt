@@ -8,7 +8,7 @@ from RattleLanguage.Proofs.Options use bind_found
 from RattleLanguage.Syntax use FunctionId, Static
 from RattleLanguage.Types use Concrete
 from RattleMachine.Statics use Placement
-from RattlePtx.Accepted use all_implement
+from RattlePtx.Accepted use implement_alone
 from RattlePtx.Checker use Places, accept_all
 from RattlePtx.Code use both
 from RattlePtx.Integers use is_not
@@ -75,7 +75,7 @@ maps_at _ [] _ it never = absurd (none-ne-some it never)
 maps_at f (first ∷ _) zero it same = ap (λ own. some (f own)) (some-injective first it same)
 maps_at f (_ ∷ rest) (suc index) it same = maps_at f rest index it same
 
-each_table : {ptx_file : String} {declaration_bytes : List (ℕ × List ℕ)} {tables : List Table}
+pub each_table : {ptx_file : String} {declaration_bytes : List (ℕ × List ℕ)} {tables : List Table}
     → tables_are_right ptx_file declaration_bytes tables ≡ true
     → ((program : Program) (placement : Placement program.declarations.target)
         → map (contents_in program placement declaration_bytes) tables
@@ -181,7 +181,7 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
   a_list = some
 
   -- The parts have the claims' text, and MIR from the file.
-  same_texts : (tables : List Table) (claims : List Claim) (parts : List Part)
+  pub same_texts : (tables : List Table) (claims : List Claim) (parts : List Part)
       → parts_of claims ≡ some parts
       → texts_as tables claims ≡ texts_of tables parts
   same_texts (table ∷ tables) claims parts same =
@@ -196,7 +196,7 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
         (sym (part_so claim first is_first).0) (same_texts [] claims more are_more)
       ∙ ap (texts_of []) (some-injective (first ∷ more) parts joined)
 
-  each_mir : (claims : List Claim) (parts : List Part)
+  pub each_mir : (claims : List Claim) (parts : List Part)
       → parts_of claims ≡ some parts
       → (index : ℕ) (part : Part) → get_elem? parts index ≡ some part
       → decode_function function_bytes part.id ≡ some part.mir
@@ -224,6 +224,33 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
             (some-injective first part found) has_mir
       at_index (suc below) _ _ _ found again = again below found
 
+  -- For these parts, which the claims are about.
+  abbrev pub refines_with :
+      {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (tables : List Table)
+      (claims : List Claim) (others : List String) (parts : List Part)
+      → parts_of claims ≡ some parts
+      → ptx_file ≡ written others (texts_as tables claims)
+      → accept_all (decode_types type_bytes) tables parts parts (places_of claims) ≡ true
+      → tables_are_right ptx_file type_bytes tables ≡ true
+      → ((program : Program) (placement : Placement program.declarations.target)
+          → map (contents_in program placement type_bytes) tables
+            ≡ map (λ table. some (table.align, table.bytes)) tables)
+      → Refines ptx_file function_bytes type_bytes
+  refines_with {ptx_file} {type_bytes} tables claims others parts are_parts has_text passes right
+        contents =
+      record {
+        parts = parts;
+        tables = tables;
+        others = others;
+        has_code = has_text ∙ ap (written others) (same_texts tables claims parts are_parts);
+        are_tables = each_table right contents;
+        are_apart = (both (all (is_right ptx_file type_bytes) tables) _ right).1;
+        has_mir = each_mir claims parts are_parts;
+        implements = λ setting _ contains.
+            implement_alone (decode_types type_bytes) tables parts (places_of claims) passes setting
+              contains;
+      }
+
   pub refines :
       {ptx_file : String} {type_bytes : List (ℕ × List ℕ)} (tables : List Table)
       (claims : List Claim) (others : List String)
@@ -247,15 +274,5 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
             ≡ true
           → Refines ptx_file function_bytes type_bytes
       by_parts none _ never = absurd (false≢true never)
-      by_parts (some parts) are_parts passes = record {
-        parts = parts;
-        tables = tables;
-        others = others;
-        has_code = has_text ∙ ap (written others) (same_texts tables claims parts are_parts);
-        are_tables = each_table right contents;
-        are_apart = (both (all (is_right ptx_file type_bytes) tables) _ right).1;
-        has_mir = each_mir claims parts are_parts;
-        implements = λ setting _ contains.
-            all_implement (decode_types type_bytes) tables parts (places_of claims) passes setting
-              contains;
-      }
+      by_parts (some parts) are_parts passes =
+          refines_with tables claims others parts are_parts has_text passes right contents

@@ -120,18 +120,25 @@ def literal(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
 
 
+def entry_in(ptx):
+    """The text of the file's entry, which is its last function."""
+    return ptx[ptx.index(".visible .entry "):]
+
+
 def write_files(folder, ptx, texts, functions, types):
     """The files, as a module. The texts of the tables and functions cut the PTX in pieces."""
     def bytes_of(items):
         return "[ " + ", ".join(f"({id}, [ {', '.join(map(str, data))} ])" for id, data in items) + " ]" if items else "[]"
 
-    others, end = [], 0
-    for text in texts:
-        # A changed file doesn't have the text that the proof has, and then it doesn't matter where it is cut.
-        at = max(ptx.find(text, end), end)
-        others.append(ptx[end:at])
-        end = min(at + len(text), len(ptx))
-    others.append(ptx[end:])
+    def between(texts):
+        others, end = [], 0
+        for text in texts:
+            # A changed file doesn't have the text that the proof has, and then it doesn't matter where it is cut.
+            at = max(ptx.find(text, end), end)
+            others.append(ptx[end:at])
+            end = min(at + len(text), len(ptx))
+        return others + [ptx[end:]]
+
     os.makedirs(f"{folder}/src")
     with open(f"{folder}/src/Lib.antt", "w") as file:
         file.write(f"""-- Written by tests/refinement/run.py from a .ptx file and a file of MIR.
@@ -145,7 +152,11 @@ ptx = {literal(ptx)}
 
 -- What is before, between and after the tables and functions in it.
 abbrev pub others : List String
-others = [ {', '.join(map(literal, others))} ]
+others = [ {', '.join(map(literal, between(texts)))} ]
+
+-- And what is around those and the entry.
+abbrev pub others_too : List String
+others_too = [ {', '.join(map(literal, between(texts + [entry_in(ptx)])))} ]
 
 -- MIR's functions, by their ids.
 abbrev pub functions : List (ℕ × List ℕ)
@@ -367,7 +378,7 @@ class Proof:
     """A proof that rattle-ptx wrote, of one function and all that it calls."""
 
     def __init__(self, proved, name, mir, ptx):
-        self.name = name
+        self.name, self.mir_file = name, mir
         mir = Mir(f"{proved}/{mir}.mir")
         # `Contains` assumes this of the program.
         with open(f"{root}/refinement/src/Statement.antt") as file:
@@ -410,20 +421,30 @@ PARTS = ("the text", "the code", "the names and statics", "the contents")
 
 def failed_part(text, report):
     """Which of these AnTT refuses."""
+    if re.search(r"TypeMismatch: in `accepted`", report):
+        return "the code"
     last = next(n for n, line in enumerate(text.splitlines(), 1) if line.startswith("theorem = "))
     line = text.splitlines()[last - 1]
-    at = [found.start() + 1 for found in re.finditer(r"(?<= )(refl|λ _ _\. refl)", line)]
+    at = [found.start() + 1 for found in re.finditer(r"(?<= )(refl|accepted|λ _ _\. refl)", line)]
     assert len(at) == len(PARTS), line
     where = re.search(rf"Lib\.antt:{last}:(\d+): TypeMismatch: in `theorem`", report)
     return PARTS[max((k for k in range(len(at)) if at[k] <= int(where[1])), default=0)] if where else None
 
 
+def by_itself(proof):
+    """The same theorem, which asks the checker itself. Then a mistake that the checker sees too doesn't hide what else is wrong."""
+    head, accepted = proof.split("\n-- What the checker says of the code.")
+    theorem = accepted[accepted.index("\npub theorem : "):].split("\n-- And that each thread of a launch")[0]
+    assert theorem.count(" accepted ") == 1
+    return head + theorem.replace(" accepted ", " refl ")
+
+
 def refusal(proof):
     """The same file, with a theorem that the checker refuses it."""
-    head, theorem = proof.split("pub theorem : ")
-    unfolding = theorem[theorem.index("unfolding "):theorem.index("\ntheorem = ")]
-    return (head + "refused : Proved.accepts_claims Given.functions Given.types tables claims ≡ Bool.false\n" + unfolding + "\nrefused = refl\n").replace(
-        "from std.List use", "use RattlePtx.Proved\nuse std.Bool\nfrom std.List use").replace("from std.Path use refl", "from std.Path use refl, ◌≡◌")
+    head, accepted = proof.split("\naccepted : ")
+    said = accepted[:accepted.index("\naccepted = ")]
+    assert said.count(" ≡ true\n") == 1
+    return f"{head}\nrefused : {said.replace(' ≡ true', ' ≡ false')}\nrefused = refl\n"
 
 
 def changed_tables(proof):
@@ -1088,7 +1109,7 @@ def claims(proof, rng):
                 changed = body[:at] + bytes([(body[at] + more) % 256]) + body[at + 1:]
                 this = proof.name, k, len(body) - at, more
                 bodies.append((k, id, changed, "some true" if this in SAME_MEANING else "some false" if this in REFUSED_ANYWAY else "none"))
-    unfolding = proof.text[proof.text.index("unfolding "):proof.text.index("\ntheorem = ")]
+    unfolding = proof.text[proof.text.index("unfolding "):proof.text.index("\naccepted = ")]
     uses = "\n".join(line for line in proof.text.splitlines() if line.startswith("use Rattle.mir."))
     # The names that the changed instructions may have, some of which the proof doesn't need.
     syntax = "from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8\n" + re.search(r"from RattlePtx.Syntax use\n.*?(?=\n\S)", proof.text, re.S)[0]
@@ -1171,6 +1192,48 @@ is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k i
 """, len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
+def loses_only(report, name):
+    """Whether AnTT refuses this declaration for its type, and no other. Its notes, which name others too, don't count."""
+    errors = re.findall(r"antt:\d+:\d+: ([A-Z]\w+): in `(\w+)`", report)
+    return errors == [("TypeMismatch", name)] and re.search(r"library `Proof`: .*? admitted, 1 not[, ]", report) is not None
+
+
+def changed_entries(ptx):
+    """The file with something wrong in its entry: what, and the file."""
+    entry = entry_in(ptx)
+    size = re.search(r"mad\.lo\.u64 %rd4, %rd3, (\d+), %rd2;", entry)[1]
+    for what, old, new in (("that takes its block's size for its number", "%ctaid.x", "%ntid.x"),
+                           ("that also computes a result past the last", "setp.ge.u32", "setp.gt.u32"),
+                           ("without the test for that", "    @%p1 bra $L0;\n", ""),
+                           ("whose results overlap", f"%rd3, {size},", f"%rd3, {int(size) // 2},"),
+                           ("that gives the kernel its thread's number", "[a1], %r5", "[a1], %r4"),
+                           ("that stores to the array's start", "[%rd4]", "[%rd2]")):
+        assert entry.count(old) == 1, (old, entry)
+        yield what, ptx.replace(entry, entry.replace(old, new))
+    # A struct is moved one number at a time.
+    moves = re.findall(r"    ld\.param\.u\d+ %\w+, \[r\+\d+\];\n    st\.u\d+ \[%rd4\+\d+\], %\w+;\n", entry)
+    if moves:
+        yield "that leaves a number out", ptx.replace(entry, entry.replace(moves[-1], ""))
+        yield "that stores one twice", ptx.replace(entry, entry.replace(moves[-1], re.sub(r"\[r\+\d+\]", "[r]", moves[-1])))
+
+
+def template(proof):
+    """How the proof names its entry: a term for its instructions, which only the names and the result's type choose."""
+    return "entry_of " + re.search(r"^    runs_kernel \w[\w.]* [\w.]+ tables claims (.*) Given\.others Given\.others_too$", proof.text, re.M)[1]
+
+
+def write_entries(folder, term, entries):
+    """A file of AnTT that says of each of these texts that it is what the template prints."""
+    os.makedirs(f"{folder}/src")
+    with open(f"{folder}/src/Lib.antt", "w") as file:
+        file.write("from RattlePtx.Entry use a_number, a_struct, entry_of\nfrom RattlePtx.Syntax use b32, b64, f64, integer\nuse RattlePtx.Text\n"
+                   "from RattleLanguage.Syntax use u16, u32, u64, u8\nfrom std.List use [], ◌∷◌\nfrom std.Path use refl, ◌≡◌\n")
+        for number, entry in enumerate(entries):
+            file.write(f"\nentry_{number} : Text.entry ({term}) ≡ {literal(entry)}\nentry_{number} = refl\n")
+    project(folder, "Entries", dict(MOUNTS))
+    return folder
+
+
 def check(proof, out, cache, broken=None):
     """Every check of one proof. Gives lines to print, and how many are wrong. `broken` is what `claims` gives, if that is there already."""
     said, bad = [], 0
@@ -1187,6 +1250,30 @@ def check(proof, out, cache, broken=None):
     calls = "" if len(texts) == 1 else f", with the {len(texts) - 1} that it calls" if proof.first else f", {len(texts)} functions in all"
     say(f"the PTX does what its MIR says{calls}, by the proof that rattle-ptx wrote", accepted(code, report, "Proof"), report)
 
+    # Kernels are proved with their entry. Another entry has no theorem, and the functions keep theirs.
+    is_kernel = proof.mir_file.split("/")[0] != "pixel" or proof.name == "pixel_kernel"
+    if ("entry_theorem" in proof.text) != is_kernel:
+        say("a theorem for its entry" if is_kernel else "no theorem for an entry", False)
+    elif is_kernel:
+        said[-1] += ", and each thread of a launch stores what it gives"
+        wrong = [(what, other) for what, other in changed_entries(proof.ptx) if other != proof.ptx]
+        gives_struct = "(a_struct " in template(proof)
+        if proof.name == "pixel_kernel":
+            # AnTT needs minutes for this one, so it only compares the entries here.
+            place = write_entries(f"{out}/{proof.name}_entries", template(proof), [entry_in(proof.ptx)] + [entry_in(other) for _, other in wrong])
+            code, report = antt(f"{place}/src", cache)
+            refused = re.findall(r"antt:\d+:\d+: TypeMismatch: in `entry_(\d+)`", report)
+            if code != 1 or sorted(map(int, refused)) != list(range(1, len(wrong) + 1)):
+                say("other entries: refused, and only those", False, report)
+            wrong_ones = []
+        else:
+            wrong_ones = wrong
+        for number, (what, other) in enumerate(wrong_ones):
+            code, report = antt(f"{proof.lay_out(f'{out}/{proof.name}_entry_{number}', other)}/src", cache)
+            if code != 1 or not loses_only(report, "entry_theorem"):
+                say(f"an entry {what}: refused, and only that", False, report)
+        say(f"no theorem for {len(wrong)} other entries, as {', '.join(what for what, _ in wrong)}", len(wrong) == (8 if gives_struct else 6))
+
     # A changed file with the proof as it is: a digit of the last function's text, or the last byte of its MIR.
     start = proof.ptx.index(texts[-1])
     at = max(place.start() for place in re.finditer(r"\d;", texts[-1][:texts[-1].index("ret;")])) + start
@@ -1196,7 +1283,7 @@ def check(proof, out, cache, broken=None):
     for name, ptx, mir in (("its .ptx file", other_ptx, None), ("its MIR", None, other_mir)):
         place = proof.lay_out(f"{out}/{proof.name}_{'mir' if mir else 'ptx'}_changed", ptx, mir)
         code, report = antt(f"{place}/src", cache)
-        say(f"no theorem with {name} changed", code == 1 and "TypeMismatch: in `theorem`" in report, report)
+        say(f"no theorem with {name} changed", code == 1 and f"TypeMismatch: in `{'accepted' if mir else 'theorem'}`" in report, report)
 
     refused, taken = 0, 0
     for number, (what, (ptx, types, text), part) in enumerate([] if proof.name in TABLES_ELSEWHERE else changed_tables(proof)):
@@ -1208,6 +1295,9 @@ def check(proof, out, cache, broken=None):
             said_no, answer = antt(f"{place}/src", cache)
             right = code == 1 and accepted(said_no, answer, "Proof")
         else:
+            if part and failed_part(text or proof.text, report) == "the code":
+                text = by_itself(text or proof.text)
+                code, report = antt(f"{proof.lay_out(f'{place}_by_itself', ptx, None, types, text)}/src", cache)
             right = accepted(code, report, "Proof") if part is None else code == 1 and (failed_part(text or proof.text, report) or "nothing") in part
         refused, taken = refused + (part is not None), taken + (part is None)
         if not right:

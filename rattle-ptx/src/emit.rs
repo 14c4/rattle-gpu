@@ -536,8 +536,9 @@ impl<'p> Compiler<'p> {
     }
 
     /// The AnTT file that proves each function of this name, and all that it calls, once `module` has compiled them. It
-    /// is an error if one of them has an instruction that the model of PTX doesn't have.
-    pub fn proof(&self, path: &str) -> Lower<String> {
+    /// is an error if one of them has an instruction that the model of PTX doesn't have. `entry` is the name of the entry that
+    /// calls it, or empty. That gets a proof too, if it has one for what the function gives.
+    pub fn proof(&self, path: &str, entry: &str) -> Lower<String> {
         if self.unsupported_count() > 0 {
             return no("some of it is refused");
         }
@@ -550,6 +551,9 @@ impl<'p> Compiler<'p> {
         if order.is_empty() {
             return no("the kernel doesn't call it");
         }
+        let kernel = &self.insts[order[0]];
+        let gives = self.given_by(kernel.result_ty, kernel.result);
+        let around = if entry.is_empty() || gives.is_empty() { None } else { Some((entry, kernel.name.as_str(), gives.as_str())) };
         let mut paths: Vec<String> = Vec::new();
         let mut at = 0;
         while at < order.len() {
@@ -598,7 +602,48 @@ impl<'p> Compiler<'p> {
             }
         }
         tables.sort_by_key(|table| self.static_text.iter().position(|text| text.as_str() == table.text));
-        proof::write(&parts, &tables)
+        proof::write(&parts, &tables, around)
+    }
+
+    /// What a kernel gives, as refinement/src/Entry.antt has it: one number of 32 or 64 bits, or a struct of integers without
+    /// a sign, `bool`s and pointers. Empty for all else, whose entry has no proof yet. A struct with a `u128` or a `MaybeUninit`
+    /// looks like one of those here, and AnTT refuses its theorem.
+    fn given_by(&self, ty: Concrete, info: Info) -> String {
+        match self.scalar(ty) {
+            Ok(Scalar::Int(int)) => {
+                return match int.width() {
+                    32 => String::from("(a_number b32)"),
+                    64 => String::from("(a_number b64)"),
+                    _ => String::new(),
+                };
+            }
+            Ok(Scalar::Float(_)) => {
+                return if info.kind == Kind::F64 { String::from("(a_number f64)") } else { String::new() };
+            }
+            Ok(_) => return String::new(),
+            Err(_) => {}
+        }
+        // The entry has asked for these already.
+        let known = match self.leaves.get(&ty) {
+            Some(known) => known.clone(),
+            None => None,
+        };
+        let Some(leaves) = known else {
+            return String::new();
+        };
+        let mut pieces: Vec<String> = Vec::new();
+        for leaf in &leaves {
+            let covered = match leaf.scalar {
+                Scalar::Bool | Scalar::Pointer => true,
+                Scalar::Int(int) => !int.is_signed() && int.width() <= 64,
+                _ => false,
+            };
+            if info.kind != Kind::Mem || !covered {
+                return String::new();
+            }
+            pieces.push(format!("(integer u{}, {})", 8 * leaf.size, leaf.offset));
+        }
+        format!("(a_struct {} {} [ {} ])", info.align, info.size, pieces.join(", "))
     }
 
     /// A type as AnTT writes it, for a proof.
@@ -727,19 +772,27 @@ impl<'p> Compiler<'p> {
             return no("the kernel returns nothing");
         }
         let callee = self.insts[root].name.clone();
+        // In the style of the functions, so that refinement/src/Text.antt can print it: only what differs between kernels
+        // is the names, the result's size and how it is moved.
         let mut t = String::new();
-        t.push_str(format!(".visible .entry {}(\n    .param .u64 p_context,\n    .param .u64 p_out,\n    .param .u32 p_n)\n{{\n", name).as_str());
-        t.push_str("    .reg .pred %p<2>;\n    .reg .b32 %r<8>;\n    .reg .b64 %rd<8>;\n    .reg .f32 %f<2>;\n    .reg .f64 %fd<2>;\n");
-        t.push_str("    ld.param.u64 %rd1, [p_context];\n    ld.param.u64 %rd2, [p_out];\n    ld.param.u32 %r1, [p_n];\n");
+        t.push_str("// For the index of each thread that is below p2: the result for the context at p0 goes into the array at p1.\n");
+        t.push_str(format!(".visible .entry {}(.param .b64 p0, .param .b64 p1, .param .b32 p2)\n{{\n", name).as_str());
+        t.push_str("    .reg .b32 %r<7>;\n    .reg .b64 %rd<6>;\n");
+        match result.kind {
+            Kind::F32 => t.push_str("    .reg .f32 %f<2>;\n"),
+            Kind::F64 => t.push_str("    .reg .f64 %fd<2>;\n"),
+            _ => {}
+        }
+        t.push_str("    .reg .pred %p<2>;\n");
+        t.push_str("    ld.param.b64 %rd1, [p0];\n    ld.param.b64 %rd2, [p1];\n    ld.param.b32 %r1, [p2];\n");
         t.push_str("    mov.u32 %r2, %ctaid.x;\n    mov.u32 %r3, %ntid.x;\n    mov.u32 %r4, %tid.x;\n");
-        t.push_str("    mad.lo.u32 %r5, %r2, %r3, %r4;\n    setp.ge.u32 %p1, %r5, %r1;\n    @%p1 bra $DONE;\n");
-        t.push_str("    cvta.to.global.u64 %rd2, %rd2;\n    cvt.u64.u32 %rd3, %r5;\n");
-        t.push_str(format!("    mad.lo.u64 %rd4, %rd3, {}, %rd2;\n", result.size).as_str());
+        t.push_str("    mad.lo.u32 %r5, %r2, %r3, %r4;\n    setp.ge.u32 %p1, %r5, %r1;\n    @%p1 bra $L0;\n");
+        t.push_str(format!("    cvt.u64.u32 %rd3, %r5;\n    mad.lo.u64 %rd4, %rd3, {}, %rd2;\n", result.size).as_str());
         t.push_str("    {\n    .param .b64 a0;\n    st.param.b64 [a0], %rd1;\n    .param .b32 a1;\n    st.param.b32 [a1], %r5;\n");
         match result.kind {
             Kind::Mem => {
-                t.push_str(format!("    .param .align {} .b8 ret[{}];\n", result.align, result.size).as_str());
-                t.push_str(format!("    call (ret), {}, (a0, a1);\n", callee).as_str());
+                t.push_str(format!("    .param .align {} .b8 r[{}];\n", result.align, result.size).as_str());
+                t.push_str(format!("    call (r), {}, (a0, a1);\n", callee).as_str());
                 for (at, w) in pieces {
                     let (reg, ty) = match w {
                         8 => ("%rd5", "u64"),
@@ -747,8 +800,9 @@ impl<'p> Compiler<'p> {
                         2 => ("%r6", "u16"),
                         _ => ("%r6", "u8"),
                     };
-                    t.push_str(format!("    ld.param.{} {}, [ret+{}];\n", ty, reg, at).as_str());
-                    t.push_str(format!("    st.global.{} [%rd4+{}], {};\n", ty, at, reg).as_str());
+                    let more = if at == 0 { String::new() } else { format!("+{}", at) };
+                    t.push_str(format!("    ld.param.{} {}, [r{}];\n", ty, reg, more).as_str());
+                    t.push_str(format!("    st.{} [%rd4{}], {};\n", ty, more, reg).as_str());
                 }
             }
             kind => {
@@ -758,18 +812,18 @@ impl<'p> Compiler<'p> {
                     Kind::F32 => ("%f1", "f32"),
                     _ => ("%fd1", "f64"),
                 };
-                t.push_str(format!("    .param {} ret;\n", param_type(kind)).as_str());
-                t.push_str(format!("    call (ret), {}, (a0, a1);\n", callee).as_str());
-                t.push_str(format!("    ld.param.{} {}, [ret];\n", bits_type(kind), reg).as_str());
+                t.push_str(format!("    .param {} r;\n", param_type(kind)).as_str());
+                t.push_str(format!("    call (r), {}, (a0, a1);\n", callee).as_str());
+                t.push_str(format!("    ld.param.{} {}, [r];\n", bits_type(kind), reg).as_str());
                 let narrow = if kind == Kind::B32 && result.size < 4 {
                     if result.size == 1 { "u8" } else { "u16" }
                 } else {
                     store
                 };
-                t.push_str(format!("    st.global.{} [%rd4], {};\n", narrow, reg).as_str());
+                t.push_str(format!("    st.{} [%rd4], {};\n", narrow, reg).as_str());
             }
         }
-        t.push_str("    }\n$DONE:\n    ret;\n}\n");
+        t.push_str("    }\n$L0:\n    ret;\n}\n");
         Ok(t)
     }
 

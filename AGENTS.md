@@ -3,7 +3,7 @@
 rattle-gpu compiles proven [Rattle](https://github.com/anthropics/rattle) kernels to NVIDIA PTX and checks
 them byte for byte against the CPU. Progress is measured on the **trust ladder** in `docs/ROADMAP.md`.
 Today the project is at Level 0, with most of Level 2 done: Rattle proves the kernel's MIR, and AnTT checks a proof that the PTX
-does what that MIR says, for all 88 functions of the pixel kernel. The `.entry` around it, the launch, ptxas, the driver and
+does what that MIR says, for all 88 functions of the pixel kernel and the `.entry` around it. The launch, ptxas, the driver and
 the GPU are trusted.
 
 ## Scope

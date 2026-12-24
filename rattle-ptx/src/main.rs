@@ -128,10 +128,12 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::FAILURE);
     }
     if !proof.is_empty() {
+        // The entry is around the kernel, so only the kernel's own proof has it.
         if proved.is_empty() {
             proved = kernel.clone();
         }
-        let written = match compiler.proof(proved.as_str()) {
+        let around = if proved == kernel { entry.as_str() } else { "" };
+        let written = match compiler.proof(proved.as_str(), around) {
             Ok(written) => written,
             Err(reason) => return Err(format!("error: no proof of {}: {}", proved, reason)),
         };

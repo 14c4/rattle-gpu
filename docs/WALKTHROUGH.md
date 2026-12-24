@@ -44,7 +44,7 @@ comments added:
 ```
 
 After it, the file has a `.entry`. It works out the thread's index, calls this function and stores the result. The entry has
-no proof yet.
+[a proof of its own](../refinement/README.md#the-entry), which `rattle-ptx` writes into the same file.
 
 ## 3. The proof
 
@@ -105,12 +105,12 @@ TypeMismatch: in `theorem`: as printed, the two types first differ where one has
 ```
 
 Change the proof in the same way, so that the text matches, and the checker refuses the code, since the register doesn't hold
-what the MIR says. The theorem needs a `true` from the checker and doesn't get one:
+what the MIR says. The theorem rests on `accepted`, which says that the checker's answer is `true`, and it isn't:
 
 ```
-TypeMismatch: in `theorem`: as printed, the two types differ only where one has `true` (expected), right after
-`accepts_claims Given.functions ?0 tables claims ≡`
-  and the other has `accepts_claims Given.functions ?0 tables claims` (found)
+TypeMismatch: in `accepted`: as printed, the two types differ only where one has `true` (expected), right after
+`accepts_claims Given.functions Given.types tables claims ≡`
+  and the other has `accepts_claims Given.functions Given.types tables claims` (found)
 ```
 
 That the checker's answer is `false` here is something that AnTT proves, too. So it isn't only that the proof went wrong
@@ -129,6 +129,6 @@ python3.13 tools/demo.py --proof
 ## Where to go from here
 
 - [What a proof says](../refinement/README.md#what-a-proof-says), exactly, and [what it doesn't](../refinement/README.md#what-it-doesnt-say)
-- [What is trusted](../refinement/README.md#what-is-trusted): the five files to read
+- [What is trusted](../refinement/README.md#what-is-trusted): the files to read
 - [The other small kernels](../kernels/README.md), one for each feature that the proofs cover
 - [CLAIMS.md](CLAIMS.md), for what all of this adds up to
