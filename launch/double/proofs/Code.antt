@@ -2,16 +2,21 @@
 
 mod Code where
 from RattleDenotation.Program use Program
+from RattleDenotation.Platform use Event
 from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, faulted, returned
 from RattleLanguage.Syntax use
-    Function, Static, Ty, assign, binary, bool, call, cast, cond, constant, copy, deref, eq, function, int, load, mul,
-    non_null, operand, raw_pointer, return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit,
-    usize, ◌⨾◌ as ◌⨟◌
+    Function, Static, Ty, assign, binary, call, cast, cond, constant, copy, deref, eq, function, int, load, mul, non_null, operand, raw_pointer,
+    return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit, usize, ◌⨾◌ as ◌⨟◌
 from RattleLanguage.Target use x86_64
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌
 from std.Bool use false
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Option use none
+from std.Path use ◌≡◌
 
 -- The compiler's number for `double`.
 abbrev pub double_id : ℕ
@@ -73,3 +78,13 @@ program c i v =
         statics = [ a_number 101 c (Ty.int u32) ];
         thread_locals = [];
       } ]
+
+-- What `Launch` proves of that program's runs, for every `v` of 64 bits. The proof about a thread (launch/thread) starts from these two.
+abbrev pub GivesTheContract : (c i : ℕ) → Type 0
+GivesTheContract c i =
+    (v : ℕ) → v < 2 ^ 64
+    → (trace : List Event) → MayEnd (program c i v) (main_call 104) (returned (Value.int u8 (pos 1))) trace → v ≡ c * i
+
+abbrev pub NeverFaults : (c i : ℕ) → Type 0
+NeverFaults c i =
+    (v : ℕ) → v < 2 ^ 64 → (trace : List Event) → MayEnd (program c i v) (main_call 104) faulted trace → ⊥

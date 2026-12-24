@@ -1,0 +1,191 @@
+-- The end of a thread of `double`: once it has ended it changes nothing more, and its element holds the number that MIR returns.
+
+mod Ending where
+from LaunchThread.Following use HasBytes, OneGoes, RunsIn, goes, is_there, keeps_bytes
+from LaunchThread.Statement use the_file
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Cpu
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Bytes use Bytes, digits, number_bytes
+from RattleLanguage.Options use only_if
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Syntax use i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
+from RattleLanguage.Target use little_endian, x86_64
+from RattleLanguage.Value use
+    Value, aggregate, any_bytes, bool, fits, float, int, maybe_nan, no_provenance, ptr, to_bits, unit
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use Globals, Registers, execute, fetched, number_at, returned_to
+from RattlePtx.Syntax use Instruction, ret, trap
+from native.Nat use pow-suc
+from std.Bool use Bool, false, false≢true, true
+from std.List use []
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Nothing after the end
+
+-- Nothing that could change memory comes next, there or later.
+abbrev pub is_idle : Option Instruction → Bool
+is_idle none = true
+is_idle (some ret) = true
+is_idle (some trap) = true
+is_idle (some _) = false
+
+abbrev at_place : (own pc : ℕ) → Option Instruction
+at_place own pc = RattleLanguage.Options.bind (native.List.get_elem? the_file own) λ f. native.List.get_elem? f.body pc
+
+stays_idle : (own pc : ℕ) → is_idle (at_place own pc) ≡ true → is_idle (at_place own (suc pc)) ≡ true
+stays_idle zero zero never = absurd (false≢true never)
+stays_idle zero (suc zero) never = absurd (false≢true never)
+stays_idle zero (suc (suc zero)) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc zero))) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc (suc zero)))) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc (suc (suc zero))))) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc (suc (suc (suc zero)))))) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc (suc (suc (suc (suc zero))))))) never = absurd (false≢true never)
+stays_idle zero (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) _ = refl
+stays_idle zero (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) _ = refl
+stays_idle zero (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) _ = refl
+stays_idle zero (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))))) _ = refl
+stays_idle (suc zero) zero never = absurd (false≢true never)
+stays_idle (suc zero) (suc zero) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc zero)) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc zero))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc zero)))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc zero))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc zero)))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc zero))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))))))))))))) never = absurd (false≢true never)
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))))))))))))) _ = refl
+stays_idle (suc zero) (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))))))))))))))))) _ = refl
+stays_idle (suc (suc _)) _ _ = refl
+
+-- What an idle thread does
+idles : (globals : Globals) {before after : Cpu Registers}
+    → before.registers.callers ≡ []
+    → is_idle (fetched the_file before.registers.now) ≡ true
+    → OneGoes globals the_file before after
+    → (after.bytes ≡ before.bytes) × (after.registers.callers ≡ [])
+      × (is_idle (fetched the_file after.registers.now) ≡ true)
+idles globals {before} {after} nobody idle (instruction, is_next, unknown, went, _) =
+    by_instruction instruction is_next (subst (λ it. is_idle it ≡ true) is_next idle) went
+  where
+    -- It goes one place on, and that is all.
+    one_on : Cpu Registers
+    one_on = record before { registers.now.pc = suc before.registers.now.pc }
+
+    enough : one_on ≡ after
+        → (after.bytes ≡ before.bytes) × (after.registers.callers ≡ [])
+          × (is_idle (fetched the_file after.registers.now) ≡ true)
+    enough same =
+        subst
+          (λ (it : Cpu Registers). (it.bytes ≡ before.bytes) × (it.registers.callers ≡ [])
+              × (is_idle (fetched the_file it.registers.now) ≡ true))
+          same (refl, nobody, stays_idle before.registers.now.own before.registers.now.pc idle)
+
+    by_instruction : (instruction : Instruction)
+        → fetched the_file before.registers.now ≡ some instruction
+        → is_idle (some instruction) ≡ true
+        → execute globals the_file unknown instruction before ≡ after
+        → (after.bytes ≡ before.bytes) × (after.registers.callers ≡ [])
+          × (is_idle (fetched the_file after.registers.now) ≡ true)
+    by_instruction ret _ _ went =
+        enough
+          (sym (ap (λ it. record one_on { registers = returned_to it before.registers.now.passing.result one_on.registers }) nobody)
+            ∙ went)
+    by_instruction trap _ _ went = enough went
+    by_instruction _ _ never _ = absurd (false≢true never)
+
+pub rests : (globals : Globals) {count : ℕ} {first last : Cpu Registers}
+    → first.registers.callers ≡ []
+    → is_idle (fetched the_file first.registers.now) ≡ true
+    → RunsIn globals the_file count first last
+    → last.bytes ≡ first.bytes
+rests globals _ _ is_there = refl
+rests globals nobody idle (goes one rest) =
+    let (same, still, idle_too) = idles globals nobody idle one in
+    rests globals still idle_too rest ∙ same
+
+pub still_bytes : (globals : Globals) {count : ℕ} {first last : Cpu Registers}
+    → RunsIn globals the_file count first last → HasBytes first.bytes → HasBytes last.bytes
+still_bytes globals is_there all = all
+still_bytes globals {first} (goes (instruction, _, unknown, went, _) rest) all =
+    still_bytes globals rest
+      (subst (λ (it : Cpu Registers). HasBytes it.bytes) went
+        (keeps_bytes globals the_file unknown instruction first all))
+
+-- ## The number in the element
+
+number_is : (memory : Memory) (size n : ℕ) (actual : ℕ → ℕ) (place : ℕ)
+    → n < 256 ^ size
+    → ((at : ℕ) → at < size → Encodes (λ _. Unit {0}) memory (digits n no_provenance at) (actual (place + at)))
+    → number_at size actual place ≡ n
+number_is _ zero n _ _ small _ = omega small
+number_is memory (suc size) n actual place small has =
+    let here : actual place ≡ n % 256 = ap actual omega ∙ (has 0 omega).0 in
+    let power : 256 ^ suc size ≡ 256 * 256 ^ size = pow-suc 256 size ∙ omega in
+    let less : n / 256 < 256 ^ size = grind only (small, power) in
+    let later : number_at size actual (place + 1) ≡ n / 256 =
+      number_is memory size (n / 256) actual (place + 1) less λ at below.
+        subst (λ it. Encodes (λ _. Unit {0}) memory (digits (n / 256) no_provenance at) (actual it)) omega
+          (has (suc at) omega) in
+    grind only (here, later)
+
+-- If the element has the bytes of a result, the result is the number in it.
+pub is_number : (memory : Memory) (nans : ℕ) (result : Value) (bytes : Bytes) (actual : ℕ → ℕ) (place : ℕ)
+    → (int_layout x86_64 u64).encode nans result ≡ some bytes
+    → ((at : ℕ) → at < 8 → Encodes (λ _. Unit {0}) memory (bytes at) (actual (place + at)))
+    → result ≡ int u64 (pos (number_at 8 actual place))
+is_number memory _ (int u64 (pos m)) bytes actual place encoded has = by_test (fits u64 (pos m)) refl
+  where
+    by_test : (b : Bool) → fits u64 (pos m) ≡ b → int u64 (pos m) ≡ int u64 (pos (number_at 8 actual place))
+    by_test false large =
+        absurd (none-ne-some bytes (
+          subst (λ b. only_if b (number_bytes little_endian 8 (m % 2 ^ 64) no_provenance) ≡ some bytes) large encoded))
+    by_test true fine =
+        let small : m < 2 ^ 64 = grind only fine in
+        let same : number_bytes little_endian 8 (m % 2 ^ 64) no_provenance ≡ bytes =
+          some-injective _ _ (
+            subst (λ b. only_if b (number_bytes little_endian 8 (m % 2 ^ 64) no_provenance) ≡ some bytes) fine encoded) in
+        let as_it_is : m % 2 ^ 64 ≡ m = grind only small in
+        let found : number_at 8 actual place ≡ m =
+          number_is memory 8 m actual place small λ at less.
+            subst (λ (it : Bytes). Encodes (λ _. Unit {0}) memory (it at) (actual (place + at)))
+              (sym same ∙ ap (λ n. number_bytes little_endian 8 n no_provenance) as_it_is) (has at less) in
+        ap (λ n. int u64 (pos n)) (sym found)
+is_number _ _ (int u64 (negsuc m)) bytes _ _ encoded _ =
+    let below_zero : fits u64 (negsuc m) ≡ false = grind in
+    absurd (none-ne-some bytes (
+        subst
+          (λ b. only_if b (number_bytes little_endian 8 (to_bits u64 (negsuc m)) no_provenance) ≡ some bytes) below_zero
+          encoded))
+is_number _ _ (int u8 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int u16 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int u32 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int u128 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int i8 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int i16 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int i32 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int i64 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (int i128 n) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ unit bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (bool _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (float _ _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (maybe_nan _ _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (ptr _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (any_bytes _ _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)
+is_number _ _ (aggregate _ _ _) bytes _ _ encoded _ = absurd (none-ne-some bytes encoded)

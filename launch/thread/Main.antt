@@ -1,0 +1,96 @@
+-- The steps of `main` before its call of `double` and after it.
+
+mod Main where
+from LaunchThread.Code use double_id, program
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use Call, Invocation, Op, call, for_frame, on_memory, on_world, plain, reserve
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Types use scalar
+from RattleDenotation.Program use enter
+from RattleGuarantees.Guarantee use main_call
+from RattleTrees.Node use Node, fault, op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use Tree, node, root
+from std.Logic use inl, inr
+from RattleLanguage.Value use Pointer, Value, fits, int, ptr
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.Syntax use Ty, u32, u64, u8
+from RattleMemory.Memory use pointer_into
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub Tree' : Type 0
+Tree' = Tree (Op ⊕ Call) Value
+
+abbrev pub Node' : Type 0
+Node' = Node (Op ⊕ Call) Value Tree'
+
+-- What comes after a node that asks for room, or for a static, or calls
+abbrev pub after_room : Node' → Node'
+after_room (op (inl (reserve _)) next) = root (next tt)
+after_room other = other
+
+abbrev pub after_static : Node' → Pointer → Node'
+after_static (op (inl (on_world (plain (find_static _)))) next) pointer = root (next pointer)
+after_static other _ = other
+
+abbrev pub after_call : Node' → Value → Tree'
+after_call (op (inr _) next) value = next value
+after_call _ _ = node fault
+
+abbrev pub calls_double : (i : ℕ) → Pointer → Invocation
+calls_double i pointer = call (record { id = double_id; generic_args = [] }) [ ptr pointer, int u32 (pos i) ] (scalar (Ty.int u64))
+
+mod _ (c i v context : ℕ) (few : i < 2 ^ 32) (small : v < 2 ^ 64) (above : 4096 ≤ context) (below : context < 2 ^ 47) where
+  abbrev pub first : Node'
+  first = root (enter (program c i v) (main_call 104))
+
+  abbrev pub second : Node'
+  second = after_room first
+
+  abbrev pub third : Node'
+  third = after_static second (pointer_into 0 context)
+
+  pub first_is : first ≡ op (inl (reserve for_frame)) (λ _. node second)
+  first_is = simp (root-node, node-bind) refl
+
+  pub second_is : second ≡ op (inl (on_memory (find_static 101))) (λ pointer. node (after_static second pointer))
+  second_is =
+    let a1 : ltb i (2 ^ 32) ≡ true = grind in
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    simp (a1, a3, root-node, node-bind) refl
+
+  pub third_is : third ≡ op (inr (calls_double i (pointer_into 0 context))) (after_call third)
+  third_is =
+    let a1 : ltb i (2 ^ 32) ≡ true = grind in
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    let a4 : ltb 0 context ≡ true = grind in
+    let a5 : ltb context (2 ^ 64) ≡ true = grind in
+    simp (a1, a3, a4, a5, root-node, node-bind) refl
+
+  -- `main` compares whatever it is given with `v`.
+  pub answers : (r : ℕ) → r < 2 ^ 64 → (b : Bool) → eqb_ℤ (pos r) (pos v) ≡ b
+      → root (after_call third (int u64 (pos r))) ≡ ret (int u8 (pos (cond b 1 0)))
+  answers r fits_so true same =
+    let a1 : ltb i (2 ^ 32) ≡ true = grind in
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    let a4 : ltb 0 context ≡ true = grind in
+    let a5 : ltb context (2 ^ 64) ≡ true = grind in
+    let b1 : ltb v (2 ^ 64) ≡ true = grind in
+    let b3 : fits u64 (pos v) ≡ true = grind in
+    let b5 : fits u64 (pos r) ≡ true = grind in
+    simp (a1, a3, a4, a5, b1, b3, b5, root-node, node-bind) (simp (same, root-node, node-bind) refl)
+  answers r fits_so false same =
+    let a1 : ltb i (2 ^ 32) ≡ true = grind in
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    let a4 : ltb 0 context ≡ true = grind in
+    let a5 : ltb context (2 ^ 64) ≡ true = grind in
+    let b1 : ltb v (2 ^ 64) ≡ true = grind in
+    let b3 : fits u64 (pos v) ≡ true = grind in
+    let b5 : fits u64 (pos r) ≡ true = grind in
+    simp (a1, a3, a4, a5, b1, b3, b5, root-node, node-bind) (simp (same, root-node, node-bind) refl)
+
+  pub says_yes : root (after_call third (int u64 (pos v))) ≡ ret (int u8 (pos 1))
+  says_yes = answers v small true grind

@@ -1,0 +1,87 @@
+-- `double`'s MIR in that program: it reserves its frame, loads the context, and returns the product.
+
+mod Double where
+from LaunchThread.Code use program
+from LaunchThread.Main use Node', Tree', after_room, calls_double
+from LaunchThread.Memory use context_block, context_bytes
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use for_frame, on_memory, on_world, plain, reserve
+from RattleDenotation.Program use enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, from_offset, overwrite, range, read_number
+from RattleLanguage.MemoryOp use load
+from RattleLanguage.Proofs.Bytes use overwrite_inside, read_written_number
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Target use little_endian, x86_64
+from RattleLanguage.Value use fits, int, no_provenance, uninit
+from RattleMemory.Memory use pointer_into, perform_memory
+from RattleMemory.Result use done
+from RattleTrees.Node use fault, op, ret
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, root
+from native.Nat use mul-le-mul, zero-add
+from native.Bool use eqb, leb, ltb
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inl
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub after_load : Node' → Bytes → Tree'
+after_load (op (inl (on_world (plain (load _ _ _)))) next) bytes = next bytes
+after_load _ _ = node fault
+
+-- What the load gives
+abbrev pub loaded : (c context : ℕ) → Bytes
+loaded c context =
+    overwrite (range 0 4) (from_offset context (context_block c context).contents) λ _. uninit
+
+pub loads_context : (c context : ℕ) → context % 4 ≡ 0
+    → perform_memory x86_64 (load (pointer_into 0 context) 4 4) tt [ context_block c context ]
+      ≡ done (loaded c context, [ context_block c context ])
+loads_context c context aligned =
+    let a : eqb (context % 4) 0 ≡ true = grind only aligned in
+    let b : leb context context ≡ true = grind in
+    let d : leb (context + 4) (context + 4) ≡ true = grind in
+    simp (a, b, d) refl
+
+pub reads_c : (c context : ℕ) → c < 2 ^ 32 → read_number little_endian 4 (loaded c context) ≡ some c
+reads_c c context small =
+    read_written_number little_endian 4 c no_provenance (loaded c context) small λ i less.
+      ap (loaded c context) (sym (zero-add i))
+      ∙ overwrite_inside (range 0 4) (from_offset context (context_block c context).contents) (λ _. uninit) i less
+      ∙ overwrite_inside (range context 4) (context_bytes c) (λ _. uninit) i less
+
+product_fits : (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → fits u64 (pos (c * i)) ≡ true
+product_fits c i small few =
+    let bounded : c * i ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) = mul-le-mul {n₂ = 2 ^ 32 - 1} {m₂ = 2 ^ 32 - 1} omega omega in
+    grind only bounded
+
+mod _ (c i v context : ℕ) (small : c < 2 ^ 32) (few : i < 2 ^ 32) (above : 4096 ≤ context) (below : context < 2 ^ 47) where
+  abbrev pub begins : Node'
+  begins = root (enter (program c i v) (calls_double i (pointer_into 0 context)))
+
+  abbrev pub loading : Node'
+  loading = after_room begins
+
+  pub begins_is : begins ≡ op (inl (reserve for_frame)) (λ _. node loading)
+  begins_is = simp (root-node, node-bind) refl
+
+  pub loading_is : loading ≡ op (inl (on_memory (load (pointer_into 0 context) 4 4))) (after_load loading)
+  loading_is =
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    let a4 : ltb 0 context ≡ true = grind in
+    let a5 : ltb context (2 ^ 64) ≡ true = grind in
+    simp (a3, a4, a5, root-node, node-bind) refl
+
+  pub returns_product : (bytes : Bytes) → read_number little_endian 4 bytes ≡ some c
+      → root (after_load loading bytes) ≡ ret (int u64 (pos (c * i)))
+  returns_product bytes reads =
+    let a3 : fits u32 (pos i) ≡ true = grind in
+    let a4 : ltb 0 context ≡ true = grind in
+    let a5 : ltb context (2 ^ 64) ≡ true = grind in
+    let b3 : fits u32 (pos c) ≡ true = grind in
+    let d1 : fits u64 (pos c) ≡ true = grind in
+    let d2 : fits u64 (pos i) ≡ true = grind in
+    let d3 : fits u64 (pos (c * i)) ≡ true = product_fits c i small few in
+    simp (a3, a4, a5, b3, d1, d2, reads, root-node, node-bind) (simp (d3, root-node, node-bind) refl)

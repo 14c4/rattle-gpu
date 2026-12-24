@@ -1,0 +1,90 @@
+-- A thread that calls nothing more, and of memory only loads. Such a thread leaves MIR's memory as it is, so `Following` applies to it.
+
+mod Quiet where
+from LaunchThread.Following use Keeps
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from RattleDenotation.Operations use on_memory, on_world, plain, reserve
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Operations use Finds, IsAtomic, at_builtin, finds_exposed, finds_thread_local, is_atomic, is_fence, perform_local, resumed
+from RattleFunction.Processor use Access, Setting, program_in
+use RattleInstances.Thread as Instances
+from RattleLanguage.MemoryOp use
+    MemoryAnswer, MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack, free_thread_local, load, map_pages, store,
+    unmap_pages
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Pointer
+from RattleMachine.Thread use Caller, Computation, Thread, at_node
+from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
+from RattleMemory.Result use done
+from RattlePtx.Machine use File, Globals
+from RattleTrees.Node use op, ret
+from RattleTrees.Tree use root
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Path use subst, sym, ◌≡◌
+
+-- After at most so many steps the thread has ended.
+abbrev pub Quiet : ℕ → Memory → Thread → Type 0
+Quiet (suc _) _ (at_node (ret _) []) = Unit
+Quiet (suc n) memory (at_node (ret value) (caller ∷ callers)) = Quiet n memory (at_node (root (caller value)) callers)
+Quiet (suc n) memory (at_node (op (inl (reserve _)) next) callers) = Quiet n memory (at_node (root (next tt)) callers)
+Quiet (suc n) memory (at_node (op (inl (on_world (plain (load pointer size align)))) next) callers) =
+    (answer : MemoryAnswer (load pointer size align)) (after : Memory)
+    → perform_memory x86_64 (load pointer size align) tt memory ≡ done (answer, after)
+    → (after ≡ memory) × Quiet n memory (at_node (root (next answer)) callers)
+Quiet _ _ _ = ⊥
+
+mod _ (globals : Globals) (file : File) (setting : Setting) (memory : Memory)
+    (is_well_formed : (bytes : ℕ → ℕ) → ((address : ℕ) → bytes address < 256) → IsWellFormed setting memory bytes) where
+  abbrev pub IsQuiet : Thread → Memory → Type 0
+  IsQuiet thread now = (n : ℕ) × (now ≡ memory) × Quiet n memory thread
+
+  steps_quietly : {before after : Thread} {now : Memory}
+      → Instances.ThreadStep (program_in setting) before after → IsQuiet before now → IsQuiet after now
+  steps_quietly _ (zero, _, never) = absurd never
+  steps_quietly (Instances.chooses _ _ _ _) (suc _, _, never) = absurd never
+  steps_quietly (Instances.reserves _ _ _) (suc n, same, quiet) = (n, same, quiet)
+  steps_quietly (Instances.calls _ _ _) (suc _, _, never) = absurd never
+  steps_quietly (Instances.returns _ _ _) (suc n, same, quiet) = (n, same, quiet)
+
+  loads_quietly : (o : MemoryOp) {next : MemoryAnswer o → Computation} {callers : List Caller} {now after : Memory}
+      (choice : MemoryChoice o) (answer : MemoryAnswer o)
+      → perform_local now o choice 0 ≡ done (answer, after)
+      → IsQuiet (at_builtin (on_memory o) next callers) now
+      → IsQuiet (resumed (next answer) callers) after
+  loads_quietly _ _ _ _ (zero, _, never) = absurd never
+  loads_quietly (load pointer size align) _ answer went (suc n, same, quiet) =
+      let (unchanged, later) =
+        quiet answer _ (subst (λ it. perform_memory x86_64 (load pointer size align) tt it ≡ done (answer, _)) same went) in
+      (n, unchanged, later)
+  loads_quietly (store _ _ _ _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (allocate_stack _ _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (free_stack _ _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (free_thread_local _ _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (map_pages _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (unmap_pages _ _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (expose _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (find_exposed _) _ _ _ (suc _, _, never) = absurd never
+  loads_quietly (find_static _) _ _ _ (suc _, _, never) = absurd never
+
+  never_finds : {thread : Thread} {now : Memory} {address : ℕ} {next : Pointer → Thread}
+      → IsQuiet thread now → Finds setting thread address next → ⊥
+  never_finds (zero, _, never) _ = never
+  never_finds (suc _, _, never) finds_exposed = never
+  never_finds (suc _, _, never) (finds_thread_local _) = never
+
+  never_atomic : {thread : Thread} {now : Memory} {access : Access}
+      → IsQuiet thread now → IsAtomic setting now thread access → ⊥
+  never_atomic (zero, _, never) _ = never
+  never_atomic (suc _, _, never) (is_atomic _ _ _) = never
+  never_atomic (suc _, _, never) (is_fence _) = never
+
+  pub keeps : Keeps globals file setting IsQuiet
+  keeps = record {
+    is_valid = λ quiet bytes.
+        subst (λ it. IsWellFormed setting it _) (sym quiet.1) (is_well_formed _ bytes);
+    by_itself = steps_quietly;
+    by_access = λ {o} choice answer _ went quiet. loads_quietly o choice answer went quiet;
+    finds_nothing = never_finds;
+    has_no_atomics = never_atomic;
+  }

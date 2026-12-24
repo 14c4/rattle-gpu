@@ -54,7 +54,7 @@ from RattleOwnership.Setting {𝓁} use
 from RattleSpecs.Contract {𝓁} use the_logic
 from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
 from RattleSpecs.ThisTarget use ThisTarget, targeting
-from Rattle.double.crate.proofs.Code use a_number, double_id, double-mir, main-mir, program
+from Rattle.double.crate.proofs.Code use GivesTheContract, NeverFaults, a_number, double_id, double-mir, main-mir, program
 from RattleStatements.Goal {𝓁} use Goal, at_height, own_floor
 from RattleStatements.Linking.Closing {0, 0, 𝓁} use code_of, first_values, loaded_values
 from RattleStatements.Linking.Crates {𝓁} use CrateProofs, crate_is_proved
@@ -414,3 +414,10 @@ mod _ (c i v : ℕ) (small : (c < 2 ^ 32) × (i < 2 ^ 32) × (v < 2 ^ 64)) where
   gives_the_contract proved trace run =
       ∥∥₁_elim ((every_run proved).ends_well (returned (Value.int u8 (pos 1))) trace run) hlevel
         λ it. it.3 (ap number_shown it.2)
+
+-- Both, for the program as `Code` has it. This is what the proof about a thread takes from here.
+pub contract_of_runs : DoubleIsProved → (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → GivesTheContract c i
+contract_of_runs proved c i small_c small_i v small = gives_the_contract c i v (small_c, small_i, small) proved
+
+pub no_run_faults : DoubleIsProved → (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → NeverFaults c i
+no_run_faults proved c i small_c small_i v small = never_faults c i v (small_c, small_i, small) proved

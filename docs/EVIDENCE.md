@@ -97,6 +97,7 @@ CLAIMS.md.
 - [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
 - [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
 - [E69](#e69-the-runs-of-the-ray-tracers-program-one-that-gives-1-shows-a-color-that-the-contract-allows-m6-step-1). The runs of the ray tracer's program: one that gives 1 shows a color that the contract allows (M6, step 1)
+- [E73](#e73-what-one-thread-of-double-stores-m6-step-2). What one thread of `double` stores (M6, step 2)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2598,6 +2599,55 @@ system's own folders and found NVIDIA's driver there. So the launch rightly work
 fake driver behind it on the path, the old way rendered and the new one gives the error. The launcher hasn't changed.
 
 Rerun: `python3.13 gpu/test.py`, then `gpu/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E73. What one thread of `double` stores (M6, step 2)
+
+**For `double`, the step from a PTX thread to a run of the MIR works.** This was the biggest risk in M6. If a thread that the driver started has ended, and its index is below the launch's count, its element of the array holds the context times its index. AnTT checks it, on no axioms. Nothing upstream
+or in `refinement/` was changed for it.
+
+From `launch/thread/`:
+
+```
+IsARun  = IsProved c (index_of globals) → IsDone
+    → MayEnd (program c (index_of globals) (stored globals it ended)) (main_call 104) (returned (Value.int u8 (pos 1))) []
+IsRight = IsProved c (index_of globals) → IsDone → stored globals it ended ≡ c * index_of globals
+
+pub is_a_run_of : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsARun c globals it start ended
+pub is_right : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsRight c globals it start ended
+```
+
+`IsDone` says that the thread starts as the driver should start it, runs any number of instructions by the model of PTX, and has ended. `IsProved` is what E67 proves of the MIR program for one call.
+
+**How it goes.** The theorem behind C34 says how MIR keeps up with the thread, however the code goes. `Following.antt` follows it along the thread's own run, by induction on how many instructions are left, and gathers MIR's moves as a run of MIR's machine. No case of upstream's `Reaches` stayed open:
+
+| Case | What is done with it |
+|---|---|
+| an instruction, a step of MIR, a memory access | followed. One thread never races with itself |
+| `assumes` | MIR's memory is well-formed at each step |
+| `faults`, and an access that MIR leaves undefined | a run that faults, which `never_faults` rules out |
+| the cache, a panic, an overflow, a routine of the linker | ruled out, since the setting has none |
+| a search for an exposed pointer, an atomic access | ruled out for this program |
+
+This file isn't about `double`. The run's result is then the number that the thread stored, since the element has the bytes of it, and `main` says yes to it.
+
+| Test (`launch/thread/check.py`) | Result |
+|---|---|
+| the statement, its proof and the example | accepted, no axioms, no holes. `antt check --no-cache` too |
+| a thread that meets all of the assumptions: context 2, index 21 of 30 | its whole run of 31 instructions stores 42 |
+| the two functions of the statement | equal to the text of `golden/proved/double.ptx`, but for what isn't code |
+| `launch/check.py`: `Launch.antt` proves the two premises in the words that both share (`Code.antt`) | accepted |
+| the example stores 43, has another index, has its context on the stack, or stops one instruction early | refused, each at the changed place |
+| another product in the claim, PTX that multiplies something else or gives its result before it has it, MIR that multiplies something else | refused, at the claim or by the checker of `refinement/` |
+| nothing says that the context is aligned, or that the stack is apart from it; an axiom | refused, where the proof needs it, and for the axiom |
+
+**What this doesn't show.**
+- **That any thread ends,** beyond the example's.
+- **That it changes nothing else in memory,** or that other threads don't disturb it. The thread runs by itself here. Both are step 3.
+- That a real driver keeps to the assumptions. The new one is about addresses: the context and the stack lie from 4096 up to 4096 below 2^47, since upstream's model of memory asks that. `Thread.antt` doesn't say it, and it wasn't checked on a GPU.
+- **Anything of `pixel_kernel`.** `Following.antt` asks a program to show `Keeps`, and `Quiet.antt` shows it only for a thread that loads and calls nothing. For `pixel_kernel` it has to be shown for calls, stores and blocks on the stack.
+- That the premises hold, in one theorem. The compiler proves E67's, and AnTT this, in two checks that share the file with the words. E67's own premise is the compiler's goal for `double`.
+
+Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`. 10 seconds. `python3 launch/check.py out/launch` for the premises, half a minute
 
 ## E80. The random programs, made ready for a GPU (M8)
 

@@ -1,0 +1,357 @@
+-- The claim of `Statement`, proved: a thread of `double` that has ended leaves the context times its index in its element.
+--
+-- The theorem behind C34 says how MIR keeps up with the thread. `Following` follows it along the thread's own run, which gives a run of the MIR
+-- program for one call that asks about the number that the thread stored. That run can't fault, by E67, so it says yes.
+
+mod Theorem where
+from LaunchThread.Code use GivesTheContract, NeverFaults, program
+from LaunchThread.Double use begins, begins_is, loaded, loading, loading_is, loads_context, reads_c, returns_product
+from LaunchThread.Ending use is_idle, is_number, rests, still_bytes
+from LaunchThread.Following use Arrives, HasBytes, IsPlain, Matches, RunsIn, SeesAll, follow_alone, follow_whole, performs_plain, steps_then
+use LaunchThread.Following as Following
+from LaunchThread.Main use Node', after_call, answers, first_is, says_yes, second_is, third, third_is
+from LaunchThread.Memory use context_block, loads, placement
+from LaunchThread.Quiet use IsQuiet, Quiet, keeps
+from LaunchThread.Start use is_well_formed, parts, runs_thread, setting_of, site, start_state
+use LaunchThread.Statement as Statement
+from LaunchThread.Statement use IsARun, IsDone, IsProved, IsRight, Launch, RunsTo, double_entry, follows, stored, the_file
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use Builtin, plain
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Processor use Cpu, Routine, Setting
+from RattleFunction.Function use CallSite, IsExit
+from RattleFunction.Proofs.Compose use WholeSimulation
+from RattleFunction.Operations use
+    IsRoutine, calls_system, calls_system_with_six, maps, remaps, spawns, unmaps, waits, wakes
+from RattleFunction.Simulation use State
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.Bytes use in_range, read_number
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Syntax use u64, u8
+from RattleLanguage.Target use little_endian, x86_64
+from RattleLanguage.Value use Value, int
+use RattleMachine.Machine as Machine
+from RattleMachine.History use empty_history
+from RattleMachine.Machine use MayEnd, Outcome, Step, Steps, first_step, halted, no_steps, returned, running, start as start_of
+use RattleMachine.Thread as Threads
+from RattleMachine.Thread use Caller, Thread, at_node, new_thread
+from RattleMachine.World use Sleeper, World
+from RattleMemory.Memory use Memory, pointer_into
+from RattleMemory.Result use Result, done
+from RattlePtx.Machine use Globals, Registers, number_at, ptx
+from RattlePtx.Storing use number_below
+use RattlePtx.Thread as Thread
+from RattlePtx.Thread use Alone, index_of
+from RattleTrees.Node use ret
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure
+from native.Nat use mod-lt, mul-le-mul
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The run with its length
+counted : {globals : Globals} {first last : Cpu Registers} → RunsTo globals first last
+    → (count : ℕ) × RunsIn globals the_file count first last
+counted Statement.is_there = (0, Following.is_there)
+counted (Statement.goes one rest) = let (count, more) = counted rest in (suc count, Following.goes one more)
+
+no_routine : (c i v : ℕ) (globals : Globals) (context : ℕ) (o : Builtin) (routine : Routine) (arguments : List Value)
+    → IsRoutine o routine arguments
+    → (setting_of c i v globals context).image.entry routine ≡ none
+no_routine _ _ _ _ _ _ _ _ maps = refl
+no_routine _ _ _ _ _ _ _ _ unmaps = refl
+no_routine _ _ _ _ _ _ _ _ remaps = refl
+no_routine _ _ _ _ _ _ _ _ spawns = refl
+no_routine _ _ _ _ _ _ _ _ waits = refl
+no_routine _ _ _ _ _ _ _ _ wakes = refl
+no_routine _ _ _ _ _ _ _ _ calls_system = refl
+no_routine _ _ _ _ _ _ _ _ calls_system_with_six = refl
+
+plainly : (c i v : ℕ) (globals : Globals) (context : ℕ) → IsPlain globals the_file (setting_of c i v globals context)
+plainly c i v globals context = record {
+  has_no_instances = λ _. refl;
+  has_no_panic = refl;
+  has_no_overflow = refl;
+  has_no_routine = λ {o} {routine} {arguments}. no_routine c i v globals context o routine arguments;
+  has_no_cache = refl;
+  has_no_tables = refl;
+  is_x86_64 = refl;
+}
+
+or_else : {A : Type 0} → A → Result A → A
+or_else _ (done a) = a
+or_else other _ = other
+
+mod _ (c i v context : ℕ) (small_c : c < 2 ^ 32) (few : i < 2 ^ 32) (small : v < 2 ^ 64) (above : 4096 ≤ context)
+    (below : context < 2 ^ 47) (aligned : context % 4 ≡ 0) (product : c * i < 2 ^ 64) where
+  abbrev memory : Memory
+  memory = [ context_block c context ]
+
+  abbrev waiting : List Caller
+  waiting = [ after_call (third c i v context few small above below), pure ]
+
+  -- ## MIR's steps up to `double`
+
+  abbrev at_first : World
+  at_first = record { memory = memory; history = empty_history; sleepers = []; trace = [] }
+
+  abbrev P : RattleDenotation.Program.Program
+  P = program c i v
+
+  one : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+      → Machine.StepBy P [ thread ] world 0 thread after → Step P (running [ thread ] world) after
+  one {thread} {world} awake step = Machine.schedules [ thread ] world 0 thread refl (ap (RattleLanguage.Options.any λ (it : Sleeper). native.Bool.eqb it.thread 0) awake) step
+
+  record Reached : Type 0 where
+    world : World
+    same_memory : world.memory ≡ memory
+    nobody_sleeps : world.sleepers ≡ []
+    no_events : world.trace ≡ []
+    sees_all : SeesAll world.history
+    steps : Steps P (running [ new_thread (main_call 104) ] at_first) (running [ at_node (begins c i v context small_c few above below) waiting ] world)
+
+  goes_from : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
+      → n ≡ m → Steps P (running [ at_node m callers ] world) last → Steps P (running [ at_node n callers ] world) last
+  goes_from {callers} {world} {last} same = subst⁻¹ (λ it. Steps P (running [ at_node it callers ] world) last) same
+
+  reached : Reached
+  reached =
+      let found = performs_plain (find_static 101) tt at_first (pointer_into 0 context) memory refl λ n never. absurd omega in
+      record {
+        world = found.after;
+        same_memory = found.same_memory;
+        nobody_sleeps = found.same_sleepers;
+        no_events = found.same_trace;
+        sees_all = found.sees_all;
+        steps =
+            first_step (one refl (Machine.moves (Threads.calls (main_call 104) pure []))) (
+              goes_from (first_is c i v context few small above below) (
+                first_step (one refl (Machine.moves (Threads.reserves _ _ [ pure ]))) (
+                  goes_from (root-node _ ∙ second_is c i v context few small above below) (
+                    first_step (one refl (Machine.performs (plain (find_static 101)) _ [ pure ] tt _ found.after found.is_done)) (
+                      goes_from (root-node _ ∙ third_is c i v context few small above below) (
+                        first_step (one found.same_sleepers (Machine.moves (Threads.calls _ _ [ pure ])))
+                          (no_steps _)))))));
+      }
+
+  -- `double` calls nothing, and only loads the context. What is left of `main` only compares.
+  quiet_from : (count : ℕ) (callers : List Caller) {n m : Node'}
+      → n ≡ m → Quiet count memory (at_node m callers) → Quiet count memory (at_node n callers)
+  quiet_from count callers same = subst⁻¹ (λ it. Quiet count memory (at_node it callers)) same
+
+  quiet_after : Quiet 3 memory (at_node (ret (int u64 (pos (c * i)))) waiting)
+  quiet_after =
+      quiet_from 2 [ pure ] (answers c i v context few small above below (c * i) product (eqb_ℤ (pos (c * i)) (pos v)) refl)
+        (quiet_from 1 [] (root-node (ret (int u8 (pos (cond (eqb_ℤ (pos (c * i)) (pos v)) 1 0))))) tt)
+
+  quiet_load : Quiet 4 memory (at_node (loading c i v context small_c few above below) waiting)
+  unfolding or_else
+  quiet_load =
+      quiet_from 4 waiting (loading_is c i v context small_c few above below) λ bytes after went.
+        let same : (loaded c context, memory) ≡ (bytes, after) =
+          ap (or_else (bytes, after)) (sym (loads_context c context aligned) ∙ went) in
+        (ap (λ it. it.1) (sym same),
+            quiet_from 3 waiting
+              (returns_product c i v context small_c few above below bytes
+                (subst (λ it. read_number little_endian 4 it ≡ some c) (ap (λ it. it.0) same) (reads_c c context small_c)))
+              quiet_after)
+
+  is_quiet : Quiet 5 memory (at_node (begins c i v context small_c few above below) waiting)
+  is_quiet =
+      quiet_from 5 waiting (begins_is c i v context small_c few above below)
+        (quiet_from 4 waiting (root-node (loading c i v context small_c few above below)) quiet_load)
+
+-- ## The thread
+
+mod _ (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers)
+    (proved : IsProved c (index_of globals)) (done : IsDone c globals it start ended) where
+  abbrev i : ℕ
+  i = index_of globals
+
+  abbrev v : ℕ
+  v = stored globals it ended
+
+  abbrev place : ℕ
+  place = it.results + i * 8
+
+  few : i < 2 ^ 32
+  few = mod-lt _ omega
+
+  small_c : c < 2 ^ 32
+  small_c = subst (λ n. n < 2 ^ 32) done.is_launched.is_context (number_below 4 start.bytes it.context done.is_launched.are_bytes)
+
+  run : (count : ℕ) × RunsIn globals the_file count start ended
+  run = counted done.runs
+
+  small_v : v < 2 ^ 64
+  small_v = number_below 8 ended.bytes place (still_bytes globals run.1 done.is_launched.are_bytes)
+
+  product : c * i < 2 ^ 64
+  product =
+      let bounded : c * i ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) =
+        mul-le-mul {n₂ = 2 ^ 32 - 1} {m₂ = 2 ^ 32 - 1} (omega small_c) (omega few) in
+      grind only bounded
+
+  abbrev context : ℕ
+  context = it.context
+
+  above : 4096 ≤ context
+  above = done.is_launched.context_is_mapped.0
+
+  below : context < 2 ^ 47
+  below = omega done.is_launched.context_is_mapped.1
+
+  abbrev callers : List Caller
+  callers = waiting c i v context small_c few small_v above below done.is_launched.context_is_aligned product
+
+  before : Reached c i v context small_c few small_v above below done.is_launched.context_is_aligned product
+  before = reached c i v context small_c few small_v above below done.is_launched.context_is_aligned product
+
+  abbrev begun : State (ptx globals the_file)
+  begun = start_state c v globals it start done.is_launched done.has_work callers
+
+  abbrev P' : RattleDenotation.Program.Program
+  P' = program c i v
+
+  abbrev the_setting : Setting
+  the_setting = setting_of c i v globals context
+
+  abbrev fine : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed the_setting [ context_block c context ] bytes
+  fine =
+      is_well_formed c i v globals context above done.is_launched.context_is_mapped.1 done.is_launched.stack_is_mapped.0
+        done.is_launched.stack_is_mapped.1 done.is_launched.context_is_apart
+
+  abbrev Same : State (ptx globals the_file) → World → Type 0
+  Same =
+      Matches globals the_file the_setting (plainly c i v globals context)
+        (IsQuiet globals the_file the_setting [ context_block c context ] fine)
+        (keeps globals the_file the_setting [ context_block c context ] fine) ended done.has_ended
+
+  -- Any run of MIR from here to an end is a run of the program.
+  whole_run : {outcome : Outcome}
+      → Steps P' (running [ begun.thread ] before.world) (halted outcome [])
+      → MayEnd P' (main_call 104) outcome []
+  whole_run rest =
+      (_, (placement context,
+          ap (start_of (main_call 104))
+            (loads c i v context small_c above done.is_launched.context_is_aligned done.is_launched.context_is_mapped.1)),
+          steps_then before.steps rest)
+
+  abbrev Follows : (Goal : State (ptx globals the_file) → Type 0) → State (ptx globals the_file) → ℕ → World → Type 0
+  Follows =
+      Arrives globals the_file the_setting (plainly c i v globals context)
+        (IsQuiet globals the_file the_setting [ context_block c context ] fine)
+        (keeps globals the_file the_setting [ context_block c context ] fine) ended done.has_ended
+
+  abbrev its_launch : Thread.Launch
+  its_launch = record { context = pointer_into 0 context; results = it.results; count = it.count }
+
+  abbrev its_site : CallSite
+  its_site = site c v globals it start done.is_launched done.has_work callers
+
+  -- What the thread does once the kernel has returned
+  abbrev Writes : (exited : State (ptx globals the_file)) → Value → Cpu Registers → Type 0
+  Writes exited result cpu =
+      Thread.HasEnded globals the_setting parts double_entry cpu
+      × Thread.HasResult globals the_setting parts double_entry (Thread.element_of globals its_launch 8) (int_layout x86_64 u64)
+          result exited cpu
+
+  -- The kernel's result is what the thread has stored when it has ended.
+  is_stored : (exited : State (ptx globals the_file)) (result : Value) (there : Cpu Registers) (left : ℕ)
+      → Writes exited result there
+      → RunsIn globals the_file left there ended
+      → result ≡ int u64 (pos v)
+  is_stored exited result there left ((nobody, at_ret), ((nans, bytes, encoded, has), _)) more =
+      let same : ended.bytes ≡ there.bytes = rests globals nobody (subst⁻¹ (λ o. is_idle o ≡ true) at_ret refl) more in
+      is_number exited.memory nans result bytes there.bytes place encoded has
+      ∙ ap (λ bytes. int u64 (pos (number_at 8 bytes place))) (sym same)
+
+  one' : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+      → Machine.StepBy P' [ thread ] world 0 thread after → Step P' (running [ thread ] world) after
+  one' = one c i v context small_c few small_v above below done.is_launched.context_is_aligned product
+
+  from_here : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
+      → n ≡ m → Steps P' (running [ at_node m callers ] world) last → Steps P' (running [ at_node n callers ] world) last
+  from_here = goes_from c i v context small_c few small_v above below done.is_launched.context_is_aligned product
+
+  -- From the kernel's return, MIR says yes.
+  then_yes : (thread : Thread) (result : Value) (world : World)
+      → thread ≡ at_node (ret result) callers
+      → result ≡ int u64 (pos v)
+      → world.sleepers ≡ [] → world.trace ≡ []
+      → Steps P' (running [ thread ] world) (halted (returned (Value.int u8 (pos 1))) [])
+  then_yes thread result world returning is_v awake quiet =
+      let answer : Thread = at_node (ret (int u64 (pos v))) callers in
+      let at_answer : thread ≡ answer = returning ∙ ap (λ it. at_node (ret it) callers) is_v in
+      subst⁻¹ (λ it. Steps P' (running [ it ] world) (halted (returned (Value.int u8 (pos 1))) [])) at_answer (
+        first_step (one' awake (Machine.moves (Threads.returns _ _ [ pure ]))) (
+          from_here (says_yes c i v context few small_v above below) (
+            first_step (one' awake (Machine.moves (Threads.returns _ _ []))) (
+              from_here (root-node (ret (Value.int u8 (pos 1)))) (
+                subst
+                  (λ trace. Steps P' (running [ at_node (ret (Value.int u8 (pos 1))) [] ] world)
+                      (halted (returned (Value.int u8 (pos 1))) trace))
+                  quiet
+                  (first_step (one' awake (Machine.halts _ _ refl)) (no_steps _)))))))
+
+  finishes : (cpu : Cpu Registers) (left : ℕ)
+      → let called = record begun { cpu = cpu } in
+        WholeSimulation (ptx globals the_file) the_setting called (λ exited.
+          (exit : IsExit (ptx globals the_file) the_setting its_site called exited)
+          × Alone globals the_setting parts double_entry (in_range (Thread.element_of globals its_launch 8)) (Writes exited exit.result) exited.cpu)
+      → cpu.bytes ≡ start.bytes
+      → RunsIn globals the_file left cpu ended
+      → MayEnd P' (main_call 104) (returned (Value.int u8 (pos 1))) []
+  finishes cpu left whole same_bytes runs =
+      elim (follow_whole globals the_file the_setting (plainly c i v globals context)
+          (IsQuiet globals the_file the_setting [ context_block c context ] fine)
+          (keeps globals the_file the_setting [ context_block c context ] fine) ended done.has_ended whole left runs before.world
+          matches) [
+        | inr bad ↦ absurd (proved.never_faults v small_v [] (whole_run bad))
+        | inl arrived ↦
+          let (exit, writes) = arrived.goal in
+          let (there, later, written, more) =
+            follow_alone globals the_setting parts double_entry done.has_ended writes arrived.left arrived.runs in
+          whole_run (steps_then arrived.steps (
+              then_yes arrived.next.thread exit.result arrived.later exit.is_returning
+                (is_stored arrived.next exit.result there later written more) arrived.matches.nobody_sleeps
+                arrived.matches.no_events))
+      ]
+    where
+      matches : Same (record begun { cpu = cpu }) before.world
+      matches = record {
+        same_memory = before.same_memory;
+        nobody_sleeps = before.nobody_sleeps;
+        no_events = before.no_events;
+        sees_all = before.sees_all;
+        inv = (5, refl, is_quiet c i v context small_c few small_v above below done.is_launched.context_is_aligned product);
+        has_bytes = subst⁻¹ HasBytes same_bytes done.is_launched.are_bytes;
+      }
+
+  is_a_run : MayEnd P' (main_call 104) (returned (Value.int u8 (pos 1))) []
+  is_a_run =
+      let (count, runs) = run in
+      let thread = runs_thread c v globals it start done.is_launched done.has_work callers in
+      let (cpu, left, (same_bytes, _, whole), more) =
+        follow_alone globals the_setting parts double_entry done.has_ended (thread.computes done.has_work) count runs in
+      finishes cpu left whole same_bytes more
+
+pub is_a_run_of : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsARun c globals it start ended
+is_a_run_of c globals it start ended proved it_did = is_a_run c globals it start ended proved it_did
+
+-- **The thread's element holds the context times its index.**
+pub is_right : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) → IsRight c globals it start ended
+is_right c globals it start ended proved it_did =
+    follows c globals it start ended (small_v c globals it start ended proved it_did) (is_a_run_of c globals it start ended)
+      proved it_did
+
+-- ## With E67
+
+-- What launch/double proves of the program's runs, in the words that both share, is what `IsProved` asks.
+pub is_proved : (c i : ℕ) → GivesTheContract c i → NeverFaults c i → IsProved c i
+is_proved c i gives never = record { gives_the_contract = gives; never_faults = never }

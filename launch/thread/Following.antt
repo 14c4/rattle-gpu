@@ -1,0 +1,619 @@
+-- Following what is proved of a thread along one run of it. `Reaches` says how MIR keeps up, however the code goes. Here the code goes one way, and MIR's
+-- moves are gathered as steps of the MIR machine, in which this thread is the only one.
+--
+-- Nothing here is about `double`. A program says with `Keeps` that its thread leaves MIR's memory well-formed and makes no request but plain ones.
+
+mod Following where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleDenotation.Operations use Builtin, call, on_memory, plain
+use RattleDenotation.Program as Mir
+from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Cache use no_updates
+from RattleFunction.Operations use
+    Finds, HasFaulted, IsAtomic, IsLocal, IsRoutine, at_builtin, perform_local, resumed, touched_after
+from RattleFunction.Processor use Access, Cpu, Rights, Routine, Setting, in_cache, overflow, panic, program_in, reads, updates, writes
+from RattleFunction.Proofs.Compose use WholeSimulation
+from RattleFunction.Simulation use
+    Reaches, State, aborts, after_step, arrives, assumes, by_atomic, by_cache, by_finding, by_instruction, by_memory, by_routine, by_step, faults,
+    is_cache_word, is_word_of, panics
+from RattleInstances.Program use or_instance
+use RattleInstances.Thread as Instances
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.MemoryOp use
+    MemoryAnswer, MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack, free_thread_local, load, map_pages,
+    store, unmap_pages
+from RattleLanguage.Options use any, bind
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Callee
+use RattleMachine.History as History
+from RattleMachine.History use History, collide, learn, record_access, sees_conflicts
+use RattleMachine.Machine as Machine
+from RattleMachine.Machine use Step, Steps, ending, faulted, first_step, halted, no_steps, running
+use RattleMachine.Thread as Threads
+from RattleMachine.Thread use Caller, Computation, Thread, ThreadStep, at_node
+from RattleDenotation.Platform use Event
+from RattleMachine.World use Sleeper, World, perform_plain, plain_access, refusals
+from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
+from RattleMemory.Result use Result, done, impossible, require, undefined, ◌>>=◌, ◌>>◌
+from RattlePtx.Abi use bytes_in
+from RattlePtx.Machine use
+    File, Globals, GoesOn, IsSafe, Registers, Runs, Unknown, address_in, execute, fetched, get, jumped, ptx, target_in
+from RattlePtx.Statement use Part
+use RattlePtx.Syntax as Syntax
+from RattlePtx.Syntax use
+    Function, Instruction, pred, add_u128, address_of_frame, address_of_global, begin_call, binary, binary_constant,
+    binary_f64, bra, bra_if, bra_unless, call, check_local, convert, declare_answer, declare_argument, end_call,
+    fma_f64, global_to_generic, integer_to_f64, label, ld, ld_param, local_to_generic, mad_lo_u32, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, read_block, read_block_size, read_thread, ret,
+    saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, sqrt_f64, st, st_param, sub_from_u32, trap
+from RattlePtx.Thread use Alone, arrives as gets_there, moves, with_entry
+from RattleTrees.Node use choose, fault, op, ret
+from RattleTrees.Tree use root
+from native.Bool use eqb
+from native.Decide use dec_lt
+from native.List use get_elem?, length
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Steps of the MIR machine
+pub steps_then : {P : Mir.Program} {a b c : Machine.State} → Steps P a b → Steps P b c → Steps P a c
+steps_then (no_steps _) rest = rest
+steps_then (first_step one more) rest = first_step one (steps_then more rest)
+
+-- ## Memory holds bytes
+abbrev pub HasBytes : (ℕ → ℕ) → Type 0
+HasBytes bytes = (address : ℕ) → bytes address < 256
+
+jumps_keep : (to : Option ℕ) (cpu : Cpu Registers) → HasBytes cpu.bytes → HasBytes (jumped to cpu).bytes
+jumps_keep (some _) _ all = all
+jumps_keep none _ all = all
+
+-- Whatever an instruction does, memory still holds bytes.
+pub keeps_bytes : (globals : Globals) (file : File) (unknown : Unknown) (instruction : Instruction) (cpu : Cpu Registers)
+    → HasBytes cpu.bytes
+    → HasBytes (execute globals file unknown instruction cpu).bytes
+keeps_bytes _ _ _ (st item from place offset) cpu all = λ address.
+    stored_is_byte address (in_range (range (address_in place offset cpu.registers.now) (bytes_in item)) address)
+  where
+    stored_is_byte : (address : ℕ) (b : Bool) → {number : ℕ} → cond b (number % 256) (cpu.bytes address) < 256
+    stored_is_byte _ true {number} = mod-lt number omega
+    stored_is_byte address false = all address
+keeps_bytes _ file _ (bra n) cpu all = jumps_keep (target_in file cpu.registers.now.own n) _ all
+keeps_bytes _ file _ (bra_if test n) cpu all = by_test (eqb (get pred test cpu.registers.now) 1)
+  where
+    by_test : (b : Bool) → HasBytes (cond b (jumped (target_in file cpu.registers.now.own n) (record cpu { registers.now.pc = suc cpu.registers.now.pc })) (record cpu { registers.now.pc = suc cpu.registers.now.pc })).bytes
+    by_test true = jumps_keep (target_in file cpu.registers.now.own n) _ all
+    by_test false = all
+keeps_bytes _ file _ (bra_unless test n) cpu all = by_test (eqb (get pred test cpu.registers.now) 1)
+  where
+    by_test : (b : Bool) → HasBytes (cond b (record cpu { registers.now.pc = suc cpu.registers.now.pc }) (jumped (target_in file cpu.registers.now.own n) (record cpu { registers.now.pc = suc cpu.registers.now.pc }))).bytes
+    by_test true = all
+    by_test false = jumps_keep (target_in file cpu.registers.now.own n) _ all
+keeps_bytes _ _ _ (ld_param _ _ _ _) _ all = all
+keeps_bytes _ _ _ (ld _ _ _ _) _ all = all
+keeps_bytes _ _ _ (address_of_frame _) _ all = all
+keeps_bytes _ _ _ (local_to_generic _ _) _ all = all
+keeps_bytes _ _ _ (mov _ _ _) _ all = all
+keeps_bytes _ _ _ (mov_constant _ _ _) _ all = all
+keeps_bytes _ _ _ (binary _ _ _ _) _ all = all
+keeps_bytes _ _ _ (binary_constant _ _ _ _) _ all = all
+keeps_bytes _ _ _ (convert _ _ _ _) _ all = all
+keeps_bytes _ _ _ (binary_f64 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (sqrt_f64 _ _) _ all = all
+keeps_bytes _ _ _ (fma_f64 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (mov_b64_f64 _ _) _ all = all
+keeps_bytes _ _ _ (mov_f64_b64 _ _) _ all = all
+keeps_bytes _ _ _ (integer_to_f64 _ _ _) _ all = all
+keeps_bytes _ _ _ (saturate_f64 _ _ _) _ all = all
+keeps_bytes _ _ _ (address_of_global _ _) _ all = all
+keeps_bytes _ _ _ (global_to_generic _ _) _ all = all
+keeps_bytes _ _ _ (mad_lo_u64 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (mad_lo_u64_of _ _ _ _) _ all = all
+keeps_bytes _ _ _ (mad_lo_u32 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (read_thread _) _ all = all
+keeps_bytes _ _ _ (read_block _) _ all = all
+keeps_bytes _ _ _ (read_block_size _) _ all = all
+keeps_bytes _ _ _ (sub_from_u32 _ _ _) _ all = all
+keeps_bytes _ _ _ (add_u128 _ _ _ _ _ _) _ all = all
+keeps_bytes _ _ _ (setp_eq_b32 _ _ _) _ all = all
+keeps_bytes _ _ _ (selp_1_0 _ _) _ all = all
+keeps_bytes _ _ _ (selp_0 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (selp_1 _ _ _) _ all = all
+keeps_bytes _ _ _ (selp_b64 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (st_param _ _ _ _) _ all = all
+keeps_bytes _ _ _ begin_call _ all = all
+keeps_bytes _ _ _ end_call _ all = all
+keeps_bytes _ _ _ (declare_argument _ _) _ all = all
+keeps_bytes _ _ _ (declare_answer _) _ all = all
+keeps_bytes _ _ _ (call _ _ _) _ all = all
+keeps_bytes _ _ _ ret _ all = all
+keeps_bytes _ _ _ trap _ all = all
+keeps_bytes _ _ _ (check_local _ _) _ all = all
+keeps_bytes _ _ _ (label _) _ all = all
+
+-- ## A run of so many instructions
+mod _ (globals : Globals) (file : File) where
+  abbrev pub OneGoes : (before after : Cpu Registers) → Type 0
+  OneGoes before after =
+      (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
+      × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after)
+      × GoesOn globals file instruction after.registers
+
+  pub data RunsIn : (count : ℕ) → (first last : Cpu Registers) → Type 0 where
+    is_there : {cpu : Cpu Registers} → RunsIn zero cpu cpu
+    goes : {count : ℕ} {first next last : Cpu Registers}
+        → OneGoes first next → RunsIn count next last → RunsIn (suc count) first last
+
+  abbrev pub HasEnded : Cpu Registers → Type 0
+  HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched file cpu.registers.now ≡ some ret)
+
+  mod _ (setting : Setting) where
+    abbrev pub Now : Type 0
+    Now = State (ptx globals file)
+
+    -- ## What is asked of the program
+    -- The image has only functions, and none of them specialized.
+    pub record IsPlain : Type 0 where
+      pub has_no_instances : (callee : Callee) → setting.image.instance callee ≡ []
+      pub has_no_panic : setting.image.entry panic ≡ none
+      pub has_no_overflow : setting.image.entry overflow ≡ none
+      pub has_no_routine : {o : Builtin} {routine : Routine} {arguments : List RattleLanguage.Value.Value}
+          → IsRoutine o routine arguments → setting.image.entry routine ≡ none
+      pub has_no_cache : setting.image.cache_words ≡ range 0 0
+      pub has_no_tables : setting.image.table_space ≡ range 0 0
+      pub is_x86_64 : setting.program.declarations.target ≡ x86_64
+
+    -- `Inv` holds of the thread and of memory as it goes on.
+    pub record Keeps (Inv : Thread → Memory → Type 0) : Type 0 where
+      pub is_valid : {thread : Thread} {memory : Memory} {bytes : ℕ → ℕ}
+          → Inv thread memory → ((address : ℕ) → bytes address < 256) → IsWellFormed setting memory bytes
+      pub by_itself : {before after : Thread} {memory : Memory}
+          → Instances.ThreadStep (program_in setting) before after → Inv before memory → Inv after memory
+      pub by_access : {o : MemoryOp} {next : MemoryAnswer o → Computation} {callers : List Caller} {memory after : Memory}
+          (choice : MemoryChoice o) (answer : MemoryAnswer o)
+          → IsLocal setting memory o choice
+          → perform_local memory o choice 0 ≡ done (answer, after)
+          → Inv (at_builtin (on_memory o) next callers) memory
+          → Inv (resumed (next answer) callers) after
+      pub finds_nothing : {thread : Thread} {memory : Memory} {address : ℕ} {next : RattleLanguage.Value.Pointer → Thread}
+          → Inv thread memory → Finds setting thread address next → ⊥
+      pub has_no_atomics : {thread : Thread} {memory : Memory} {access : RattleFunction.Processor.Access}
+          → Inv thread memory → IsAtomic setting memory thread access → ⊥
+
+-- ## One thread never races
+abbrev pub SeesAll : History → Type 0
+SeesAll history = (n : ℕ) → n < length history.accesses → history.views 0 n ≡ true
+
+sees : (view : ℕ → Bool) (new : History.Access) (first : ℕ) (accesses : List History.Access)
+    → ((n : ℕ) → n < length accesses → view (first + n) ≡ true)
+    → sees_conflicts view new first accesses ≡ true
+sees _ _ _ [] _ = refl
+sees view new first (old ∷ rest) all =
+    let here : view first ≡ true = subst (λ n. view n ≡ true) omega (all 0 omega) in
+    let later : sees_conflicts view new (first + 1) rest ≡ true =
+      sees view new (first + 1) rest λ n small. subst (λ m. view m ≡ true) omega (all (suc n) omega) in
+    grind only (here, later)
+
+length_snoc : {A : Type 0} (xs : List A) (x : A) → length (xs ++ [ x ]) ≡ suc (length xs)
+length_snoc [] _ = refl
+length_snoc (_ ∷ xs) x = ap suc (length_snoc xs x)
+
+abbrev added : History.Access → History → History
+added new history = learn 0 (eqb (length history.accesses)) (record history {
+  accesses = history.accesses ++ [ new ];
+  messages = λ other. cond (new.writes && collide other new.location) [] (history.messages other);
+})
+
+records : (new : History.Access) (history : History)
+    → SeesAll history
+    → (after : History) × (record_access 0 new history ≡ done after) × SeesAll after
+records new history all =
+    (_, ap (λ it. require it >> done (added new history)) (sees (history.views 0) new 0 history.accesses λ n small.
+        subst (λ m. history.views 0 m ≡ true) omega (all n small)), λ n small.
+      let size : length (history.accesses ++ [ new ]) ≡ suc (length history.accesses) = length_snoc history.accesses new in
+      by_number n (dec_lt n (length history.accesses)) (subst (λ m. n < m) size small))
+  where
+    by_number : (n : ℕ) → Dec (n < length history.accesses) → n < suc (length history.accesses)
+        → (added new history).views 0 n ≡ true
+    by_number n (yes old) _ = grind only (all n old)
+    by_number n (no not_old) small = grind only (not_old, small)
+
+-- ## A plain access of the only thread
+-- What the machine finds, after a plain operation that MIR defines.
+pub record Performed (o : MemoryOp) (choice : MemoryChoice o) (before : World) (answer : MemoryAnswer o)
+    (memory : Memory) : Type 0 where
+  pub after : World
+  pub is_done : perform_plain x86_64 0 o choice before ≡ done (answer, after)
+  pub same_memory : after.memory ≡ memory
+  pub same_sleepers : after.sleepers ≡ before.sleepers
+  pub same_trace : after.trace ≡ refusals o answer before.trace
+  pub sees_all : SeesAll after.history
+
+abbrev with_history : (o : MemoryOp) → World → MemoryAnswer o × Memory → Result History → Result (MemoryAnswer o × World)
+with_history o before result history =
+    history >>= λ it. done (result.0,
+      record before { memory = result.1; history = it; trace = refusals o result.0 before.trace })
+
+abbrev recorded : History → Option History.Access → Result History
+recorded history (some new) = record_access 0 new history
+recorded history none = done history
+
+pub performs_plain : (o : MemoryOp) (choice : MemoryChoice o) (before : World) (answer : MemoryAnswer o) (memory : Memory)
+    → perform_memory x86_64 o choice before.memory ≡ done (answer, memory)
+    → SeesAll before.history
+    → Performed o choice before answer memory
+performs_plain o choice before answer memory went all = by_access (plain_access o answer) refl
+  where
+    unfolds : perform_plain x86_64 0 o choice before
+        ≡ with_history o before (answer, memory) (recorded before.history (plain_access o answer))
+    unfolds = ap (λ (it : Result (MemoryAnswer o × Memory)).
+        it >>= λ result. with_history o before result (recorded before.history (plain_access o result.0))) went
+
+    by_access : (found : Option History.Access) → plain_access o answer ≡ found → Performed o choice before answer memory
+    by_access none same = record {
+      after = _;
+      is_done = unfolds ∙ ap (λ it. with_history o before (answer, memory) (recorded before.history it)) same;
+      same_memory = refl;
+      same_sleepers = refl;
+      same_trace = refl;
+      sees_all = all;
+    }
+    by_access (some new) same =
+        let (history, is_recorded, later) = records new before.history all in
+        record {
+          after = _;
+          is_done =
+              unfolds
+              ∙ ap (λ it. with_history o before (answer, memory) (recorded before.history it)) same
+              ∙ ap (with_history o before (answer, memory)) is_recorded;
+          same_memory = refl;
+          same_sleepers = refl;
+          same_trace = refl;
+          sees_all = later;
+        }
+
+fails_plain : (o : MemoryOp) (choice : MemoryChoice o) (before : World)
+    → perform_memory x86_64 o choice before.memory ≡ undefined
+    → perform_plain x86_64 0 o choice before ≡ undefined
+fails_plain o choice before went = ap (λ (it : Result (MemoryAnswer o × Memory)). it >>= λ result.
+    with_history o before result (recorded before.history (plain_access o result.0))) went
+
+-- With nothing skipped, the thread's own operations are the machine's. None of them can be refused.
+same_operation : (memory : Memory) (o : MemoryOp) (choice : MemoryChoice o)
+    → perform_local memory o choice 0 ≡ perform_memory x86_64 o choice memory
+same_operation memory (allocate_stack size align) address =
+    ap (perform_memory x86_64 (allocate_stack size align) address) (append-nil memory)
+same_operation _ (load _ _ _) _ = refl
+same_operation _ (store _ _ _ _) _ = refl
+same_operation _ (free_stack _ _) _ = refl
+same_operation _ (free_thread_local _ _) _ = refl
+same_operation _ (map_pages _) _ = refl
+same_operation _ (unmap_pages _ _) _ = refl
+same_operation _ (expose _) _ = refl
+same_operation _ (find_exposed _) _ = refl
+same_operation _ (find_static _) _ = refl
+
+no_refusal : (setting : Setting) (memory : Memory) (o : MemoryOp) (choice : MemoryChoice o) (answer : MemoryAnswer o)
+    (trace : List Event)
+    → IsLocal setting memory o choice
+    → refusals o answer trace ≡ trace
+no_refusal _ _ (map_pages _) _ _ _ never = absurd never
+no_refusal _ _ (allocate_stack _ _) _ _ _ _ = refl
+no_refusal _ _ (load _ _ _) _ _ _ _ = refl
+no_refusal _ _ (store _ _ _ _) _ _ _ _ = refl
+no_refusal _ _ (free_stack _ _) _ _ _ _ = refl
+no_refusal _ _ (free_thread_local _ _) _ _ _ _ = refl
+no_refusal _ _ (unmap_pages _ _) _ _ _ _ = refl
+no_refusal _ _ (expose _) _ _ _ _ = refl
+no_refusal _ _ (find_exposed _) _ _ _ _ = refl
+no_refusal _ _ (find_static _) _ _ _ _ = refl
+
+mod _ (globals : Globals) (file : File) (last : Cpu Registers) (ended : HasEnded globals file last) where
+  -- No instruction may run from where the thread has ended.
+  pub cannot_run : {rights : Rights} → Runs file rights last → ⊥
+  cannot_run safe =
+      let is_fetched : fetched file last.registers.now ≡ some safe.instruction =
+        ap (λ found. bind found λ f. get_elem? f.body last.registers.now.pc) safe.is_own ∙ safe.is_next in
+      let is_ret : safe.instruction ≡ Syntax.ret = some-injective _ _ (sym is_fetched ∙ ended.1) in
+      let (caller, rest, waits) = subst (λ it. IsSafe file safe.f it last) is_ret safe.is_safe in
+      absurd (cc only (waits, ended.0))
+
+-- ## Following what is proved, up to its goal
+
+mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain globals file setting)
+    (Inv : Thread → Memory → Type 0) (keeps : Keeps globals file setting Inv) (last : Cpu Registers)
+    (ended : HasEnded globals file last) where
+  -- MIR's machine, with this thread alone in it, and with the memory that the simulation speaks of
+  pub record Matches (now : Now globals file setting) (world : World) : Type 0 where
+    pub same_memory : world.memory ≡ now.memory
+    pub nobody_sleeps : world.sleepers ≡ []
+    pub no_events : world.trace ≡ []
+    pub sees_all : SeesAll world.history
+    pub inv : Inv now.thread now.memory
+    pub has_bytes : HasBytes now.cpu.bytes
+
+  abbrev pub MayFault : Now globals file setting → World → Type 0
+  MayFault now world = Steps setting.program (running [ now.thread ] world) (halted faulted [])
+
+  -- The code gets to where the goal holds, with fewer instructions left, and MIR's steps get there too.
+  pub record Arrives {ℓ} (Goal : Now globals file setting → Type ℓ) (now : Now globals file setting) (count : ℕ) (world : World)
+      : Type ℓ where
+    pub next : Now globals file setting
+    pub left : ℕ
+    pub goal : Goal next
+    pub counts : left + next.instructions ≡ count + now.instructions
+    pub runs : RunsIn globals file left next.cpu last
+    pub later : World
+    pub matches : Matches next later
+    pub steps : Steps setting.program (running [ now.thread ] world) (running [ next.thread ] later)
+
+  -- A step of MIR and then the rest
+  mod _ {ℓ} {Goal : Now globals file setting → Type ℓ} {now next : Now globals file setting} {count : ℕ} {world later : World} where
+    and_then : Step setting.program (running [ now.thread ] world) (running [ next.thread ] later)
+        → count + next.instructions ≡ count + now.instructions
+        → Arrives Goal next count later ⊎ MayFault next later
+        → Arrives Goal now count world ⊎ MayFault now world
+    and_then one same (inl there) = inl (record {
+      next = there.next;
+      left = there.left;
+      goal = there.goal;
+      counts = there.counts ∙ same;
+      runs = there.runs;
+      later = there.later;
+      matches = there.matches;
+      steps = first_step one there.steps;
+    })
+    and_then one _ (inr bad) = inr (first_step one bad)
+
+  -- The only thread takes a step
+  takes : {thread : Thread} {world : World} {after : Machine.State}
+      → world.sleepers ≡ []
+      → Machine.StepBy setting.program [ thread ] world 0 thread after
+      → Step setting.program (running [ thread ] world) after
+  takes {thread} {world} awake step =
+      Machine.schedules [ thread ] world 0 thread refl
+        (ap (any λ (it : Sleeper). eqb it.thread 0) awake) step
+
+  -- Without instances, a thread's step is MIR's own.
+  as_mir : {before after : Thread}
+      → Instances.ThreadStep (program_in setting) before after
+      → ThreadStep setting.program before after
+  as_mir (Instances.chooses arity next callers choice) = Threads.chooses arity next callers choice
+  as_mir (Instances.reserves room next callers) = Threads.reserves room next callers
+  as_mir (Instances.calls (call callee arguments result) next callers) =
+      subst⁻¹
+        (λ all. ThreadStep setting.program
+            (at_node (op (inr (call callee arguments result)) next) callers)
+            (at_node (root (or_instance (program_in setting) all (call callee arguments result))) (next ∷ callers)))
+        (plainly.has_no_instances callee)
+        (Threads.calls (call callee arguments result) next callers)
+  as_mir (Instances.returns value caller callers) = Threads.returns value caller callers
+
+  has_faulted : (thread : Thread) → HasFaulted thread → ending 0 thread ≡ some faulted
+  has_faulted (at_node fault _) _ = refl
+  has_faulted (at_node (ret _) _) never = absurd never
+  has_faulted (at_node (choose _ _) _) never = absurd never
+  has_faulted (at_node (op _ _) _) never = absurd never
+
+  no_words : (access : Access) → is_cache_word setting.image access ≡ true → ⊥
+  no_words access is_word =
+      never access (
+        subst (λ (words : Range). is_word_of words access || is_word_of (range 0 0) access ≡ true) plainly.has_no_cache
+          (subst (λ (tables : Range). is_word_of setting.image.cache_words access || is_word_of tables access ≡ true)
+            plainly.has_no_tables is_word))
+    where
+      never : (access : Access) → is_word_of (range 0 0) access || is_word_of (range 0 0) access ≡ true → ⊥
+      never (writes _) wrong = absurd (cc only wrong)
+      never (reads word) wrong = grind only wrong
+      never (updates word) wrong = grind only wrong
+
+  never_cached : (address : ℕ) → in_cache setting.image address ≡ true → ⊥
+  never_cached address is_in =
+      never (
+        subst (λ (words : Range). in_range words address || in_range (range 0 0) address ≡ true) plainly.has_no_cache
+          (subst (λ (tables : Range). in_range setting.image.cache_words address || in_range tables address ≡ true)
+            plainly.has_no_tables is_in))
+    where
+      never : in_range (range 0 0) address || in_range (range 0 0) address ≡ true → ⊥
+      never wrong = grind only wrong
+
+  pub follow : {Goal : Now globals file setting → Type 0} {now : Now globals file setting}
+      → Reaches (ptx globals file) setting Goal now
+      → (count : ℕ) → RunsIn globals file count now.cpu last
+      → (world : World) → Matches now world
+      → Arrives Goal now count world ⊎ MayFault now world
+  follow {now} (arrives goal) count runs world matches = inl (record {
+    next = now;
+    left = count;
+    goal = goal;
+    counts = refl;
+    runs = runs;
+    later = world;
+    matches = matches;
+    steps = no_steps _;
+  })
+  follow {now} (faults bad) _ _ world matches =
+      inr (
+        subst (λ trace. Steps setting.program (running [ now.thread ] world) (halted faulted trace)) matches.no_events (
+          first_step (takes matches.nobody_sleeps (Machine.halts now.thread faulted (has_faulted now.thread bad)))
+            (no_steps _)))
+  follow (panics is_at _) _ _ _ _ = absurd (none-ne-some _ (sym plainly.has_no_panic ∙ is_at))
+  follow (aborts is_at _) _ _ _ _ = absurd (none-ne-some _ (sym plainly.has_no_overflow ∙ is_at))
+  follow (assumes next) count runs world matches =
+      follow (next (keeps.is_valid matches.inv matches.has_bytes, no_updates, λ address is_in. absurd (never_cached address is_in))) count runs world matches
+  follow (by_instruction safe next) zero is_there world matches = absurd (cannot_run globals file _ ended safe)
+  follow {now} (by_instruction safe next) (suc count) (goes one rest) world matches =
+      elim (follow (next _ one) count rest world (record {
+        same_memory = matches.same_memory;
+        nobody_sleeps = matches.nobody_sleeps;
+        no_events = matches.no_events;
+        sees_all = matches.sees_all;
+        inv = matches.inv;
+        has_bytes =
+            let (instruction, _, unknown, went, _) = one in
+            subst (λ (it : Cpu Registers). HasBytes it.bytes) went
+              (keeps_bytes globals file unknown instruction now.cpu matches.has_bytes);
+      })) [
+        | inl there ↦ inl (record {
+          next = there.next;
+          left = there.left;
+          goal = there.goal;
+          counts = omega there.counts;
+          runs = there.runs;
+          later = there.later;
+          matches = there.matches;
+          steps = there.steps;
+        })
+        | inr bad ↦ inr bad
+      ]
+  follow (by_cache {access} depth is_word _ _ _ _) _ _ _ _ = absurd (no_words access is_word)
+  follow {now} (by_step {thread} move next) count runs world matches =
+      and_then (takes matches.nobody_sleeps (Machine.moves (as_mir move))) refl
+        (follow next count runs world (record {
+          same_memory = matches.same_memory;
+          nobody_sleeps = matches.nobody_sleeps;
+          no_events = matches.no_events;
+          sees_all = matches.sees_all;
+          inv = keeps.by_itself move matches.inv;
+          has_bytes = matches.has_bytes;
+        }))
+  follow {Goal} {now} (by_memory {o} {next = after_it} {callers} is_at choice is_local possible next) count runs world matches =
+      by_result (perform_local now.memory o choice 0) refl
+        λ answer memory found later. follow (next 0 answer memory found) count runs later
+    where
+      before : Thread
+      before = at_builtin (on_memory o) after_it callers
+
+      for_world : {result : Result (MemoryAnswer o × Memory)}
+          → perform_local now.memory o choice 0 ≡ result
+          → perform_memory x86_64 o choice world.memory ≡ result
+      for_world found =
+          ap (perform_memory x86_64 o choice) matches.same_memory ∙ sym (same_operation now.memory o choice) ∙ found
+
+      after_step_of : MemoryAnswer o → Memory → Now globals file setting
+      after_step_of answer memory = record (after_step (ptx globals file) setting now (resumed (after_it answer) callers) memory) {
+        touched = touched_after (plain_access o answer) now.touched;
+      }
+
+      by_result : (result : Result (MemoryAnswer o × Memory))
+          → perform_local now.memory o choice 0 ≡ result
+          → ((answer : MemoryAnswer o) (memory : Memory)
+              → perform_local now.memory o choice 0 ≡ done (answer, memory)
+              → (later : World) → Matches (after_step_of answer memory) later
+              → Arrives Goal (after_step_of answer memory) count later ⊎ MayFault (after_step_of answer memory) later)
+          → Arrives Goal now count world ⊎ MayFault now world
+      by_result impossible found _ = absurd (possible 0 found)
+      by_result undefined found _ =
+          let violated : Step setting.program (running [ before ] world) (halted faulted world.trace) =
+            takes matches.nobody_sleeps
+              (Machine.violates (plain o) after_it callers choice
+                (subst⁻¹ (λ target. perform_plain target 0 o choice world ≡ undefined) plainly.is_x86_64
+                  (fails_plain o choice world (for_world found)))) in
+          let here : Step setting.program (running [ now.thread ] world) (halted faulted world.trace) =
+            subst⁻¹ (λ it. Step setting.program (running [ it ] world) (halted faulted world.trace)) is_at violated in
+          inr (first_step
+              (subst (λ trace. Step setting.program (running [ now.thread ] world) (halted faulted trace)) matches.no_events here)
+              (no_steps _))
+      by_result (done (answer, memory)) found rest =
+          let went = performs_plain o choice world answer memory (for_world found) matches.sees_all in
+          let performed : Step setting.program (running [ before ] world) (running [ resumed (after_it answer) callers ] went.after) =
+            takes matches.nobody_sleeps
+              (Machine.performs (plain o) after_it callers choice answer went.after
+                (subst⁻¹ (λ target. perform_plain target 0 o choice world ≡ done (answer, went.after)) plainly.is_x86_64
+                  went.is_done)) in
+          let here : Step setting.program (running [ now.thread ] world) (running [ resumed (after_it answer) callers ] went.after) =
+            subst⁻¹
+              (λ it. Step setting.program (running [ it ] world) (running [ resumed (after_it answer) callers ] went.after))
+              is_at performed in
+          and_then here refl
+            (rest answer memory found went.after (record {
+              same_memory = went.same_memory;
+              nobody_sleeps = went.same_sleepers ∙ matches.nobody_sleeps;
+              no_events =
+                  went.same_trace ∙ no_refusal setting now.memory o choice answer world.trace is_local ∙ matches.no_events;
+              sees_all = went.sees_all;
+              inv = keeps.by_access choice answer is_local found (subst (λ it. Inv it now.memory) is_at matches.inv);
+              has_bytes = matches.has_bytes;
+            }))
+  follow (by_finding finds _ _) _ _ _ matches = absurd (keeps.finds_nothing matches.inv finds)
+  follow (by_atomic is_atomic _ _ _) _ _ _ matches = absurd (keeps.has_no_atomics matches.inv is_atomic)
+  follow (by_routine _ is_routine is_call _) _ _ _ _ =
+      absurd (none-ne-some _ (sym (plainly.has_no_routine is_routine) ∙ is_call.is_at))
+
+  -- A whole simulation, by induction on how many instructions are left. Each round takes at least one.
+  mod _ {Done : Now globals file setting → Type 0} {start : Now globals file setting}
+      (whole : WholeSimulation (ptx globals file) setting start Done) where
+    -- What `follow_whole` says for so many instructions at most
+    abbrev Follows : ℕ → Type 0
+    Follows fuel =
+        (now : Now globals file setting) → whole.Invariant now
+        → (count : ℕ) → count ≤ fuel
+        → RunsIn globals file count now.cpu last
+        → (world : World) → Matches now world
+        → Arrives Done now count world ⊎ MayFault now world
+
+    one_round : (now : Now globals file setting) → whole.Invariant now
+        → (count : ℕ) → RunsIn globals file count now.cpu last
+        → (world : World) → Matches now world
+        → ((fewer : ℕ) → fewer < count → Follows fewer)
+        → Arrives Done now count world ⊎ MayFault now world
+    one_round now holds count runs world matches again =
+        elim (follow (whole.is_kept now holds) count runs world matches) [
+          | inr bad ↦ inr bad
+          | inl there ↦ elim there.goal [
+            | inl is_done ↦ inl (record {
+              next = there.next;
+              left = there.left;
+              goal = is_done;
+              counts = there.counts;
+              runs = there.runs;
+              later = there.later;
+              matches = there.matches;
+              steps = there.steps;
+            })
+            | inr (moved, still) ↦
+              elim (again there.left (omega (there.counts, moved.1)) there.next still there.left omega there.runs there.later
+                  there.matches) [
+                | inr bad ↦ inr (steps_then there.steps bad)
+                | inl further ↦ inl (record {
+                  next = further.next;
+                  left = further.left;
+                  goal = further.goal;
+                  counts = further.counts ∙ there.counts;
+                  runs = further.runs;
+                  later = further.later;
+                  matches = further.matches;
+                  steps = steps_then there.steps further.steps;
+                })
+              ]
+          ]
+        ]
+
+    follows : (fuel : ℕ) → Follows fuel
+    follows zero now holds count few runs world matches =
+        one_round now holds count runs world matches λ fewer small. absurd omega
+    follows (suc fuel) now holds count few runs world matches =
+        one_round now holds count runs world matches
+          λ fewer small next still left few_left. follows fuel next still left omega
+
+    pub follow_whole : (count : ℕ) → RunsIn globals file count start.cpu last
+        → (world : World) → Matches start world
+        → Arrives Done start count world ⊎ MayFault start world
+    follow_whole count = follows count start whole.at_start count omega
+
+-- What the code does by itself, with nothing of MIR's
+pub follow_alone {ℓ} : (globals : Globals) (setting : Setting) (parts : List Part) (entry : Function) {may_write : (address : ℕ) → Bool}
+    {Goal : Cpu Registers → Type ℓ} {cpu last : Cpu Registers}
+    → HasEnded globals (with_entry parts entry) last
+    → Alone globals setting parts entry may_write Goal cpu
+    → (count : ℕ) → RunsIn globals (with_entry parts entry) count cpu last
+    → (there : Cpu Registers) × (left : ℕ) × Goal there × RunsIn globals (with_entry parts entry) left there last
+follow_alone _ _ _ _ _ (gets_there goal) count runs = (_, count, goal, runs)
+follow_alone globals _ parts entry ended (moves safe _) zero is_there =
+    absurd (cannot_run globals (with_entry parts entry) _ ended safe)
+follow_alone globals setting parts entry ended (moves _ next) (suc count) (goes one rest) =
+    follow_alone globals setting parts entry ended (next _ one) count rest
