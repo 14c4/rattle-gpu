@@ -45,6 +45,7 @@ assumption about ptxas, the driver and the GPU.
 |---|---|---|---|
 | [C24](#c24-the-pixel-kernel) | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** The `.entry` and the launch aren't covered | **proven**, under the assumptions below | E30 to E58, `scripts/check.sh` |
 | [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory for which the MIR is defined | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
+| [C34](#c34-the-entry) | **Each thread that starts at the `.entry` of those forty-five kernels computes the result for its index**, stores it in its own element of the array and changes nothing else, or ends if there is none to compute | **proven** for one thread, under the assumptions below | E64, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
 | [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E62, `scripts/check.sh` |
@@ -145,9 +146,27 @@ It agrees with the simulator (C21). The five with tables and `drawn` also rest o
 
 On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65), and not each instruction.
 
-That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function isn't covered. AnTT is rattleup's unofficial build.
+That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function is C34. AnTT is rattleup's unofficial build.
 
 Evidence: E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh`.
+
+### C34. The entry
+
+**Each thread that starts at the `.entry` of one of the forty-five kernels of C20 does its part of the launch.** Its index is `%ctaid.x * %ntid.x + %tid.x` in 32 bits. If that isn't below the launch's count, the thread ends and has changed nothing. Else it calls the kernel with the context and the index, which goes as C20 says. When the kernel has returned, the thread writes the bytes that MIR would store for the result to its own element of the array, and nothing anywhere else, and ends.
+
+`refinement/src/Thread.antt` is the exact statement. rattle-ptx wrote each proof, and doesn't have to be trusted for it.
+
+**Status:** **proven** in AnTT with no axioms, on what C20 rests on. It also assumes:
+
+- **of the driver,** what `Starts` lists: the thread begins at the entry's first instruction with the launch's parameters and nothing on its stack, and finds memory as MIR has it;
+- **of the launch,** that the array is aligned for a result and ends below 2⁶⁴;
+- **of the GPU,** that `%ctaid.x`, `%ntid.x` and `%tid.x` stay the same while a thread runs.
+
+**Not covered:** that each index has one thread, and that threads don't disturb each other. Both are about the launch (M6).
+
+On hardware the entries have been tested in launches of up to 1,024 results for these kernels (C9).
+
+Evidence: E61, E62, E64, E65, `scripts/check.sh`.
 
 ### C22. What the checker accepts
 
@@ -251,7 +270,7 @@ Evidence: E44, E47, E53, E56, `scripts/gpu_test.sh`.
 
 What the proofs with calls in loops take of a GPU: `mov.u32` from `%tid.x` gives some number, the same each time, and `mad.lo.u32` the low 32 bits of the product and sum. The proofs show that the zero that rattle-ptx makes of these is one for every number, and that adding it changes nothing.
 
-**Status:** **Assumed**, from the PTX ISA 9.5. Nothing is assumed of which number it is. The ray tracer, `called`, `filled`, `sliced`, `given`, `moved` and `joined`, whose loops have this zero, gave the CPU's bytes on a GPU (C9). That it keeps ptxas from sharing a loop's counter between threads is C23, and no proof says it.
+**Status:** **Assumed**, from the PTX ISA 9.5. These proofs assume nothing of which number it is. The entry's do (C34). The ray tracer, `called`, `filled`, `sliced`, `given`, `moved` and `joined`, whose loops have this zero, gave the CPU's bytes on a GPU (C9). That it keeps ptxas from sharing a loop's counter between threads is C23, and no proof says it.
 
 Evidence: E27, E49, E52, E56, E59, `scripts/gpu_test.sh`.
 

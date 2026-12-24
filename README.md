@@ -70,7 +70,8 @@ For the ray tracer:
 | The launch, which starts a thread for each pixel | open |
 | It gives the CPU's bytes on a real GPU | tested, on an RTX 4080 SUPER |
 
-45 small kernels have the same kind of proof, and 49 others and an image filter are tested without one.
+45 small kernels have the same kind of proof, and one for their `.entry` too. 49 others and an image filter are
+tested without a proof.
 
 The proofs cover every scene and pixel for which the MIR is defined. They use no axioms, and rest on these assumptions:
 

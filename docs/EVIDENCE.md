@@ -2288,8 +2288,8 @@ file (`calls_there` in `src/Code.antt`). `Refines` says what it said.
 | `src/EntryExample.antt`: a thread that meets all that the theorem assumes, with 30 results and with 21 | it writes 164 to its element and nothing beside it, and with 21 ends after 10 instructions |
 | The example with 165 | AnTT refuses it |
 
-**For each kernel's own file** rattle-ptx now writes an `entry_theorem` too, and `tests/refinement/run.py` checks it, and that it is lost with each of six wrong entries while the functions' theorem stays. That needs the MIR that the Rattle compiler writes, so CI checks it, and
-`docs/CLAIMS.md` has the claim once it has.
+**For each kernel's own file** rattle-ptx now writes an `entry_theorem` too, and `tests/refinement/run.py` checks it, and that it is lost with each of six wrong entries while the functions' theorem stays. That needs the MIR that the Rattle compiler writes, so CI checked it, at `0fd917e`:
+GREEN, with an `entry_theorem` for each of the 45 kernels, and none for 6 wrong entries of each. Two earlier runs were red. The test took AnTT's notes for errors, and the proofs were right.
 
 **What this doesn't show.** It is about one thread. That each index has exactly one, and that threads leave each other's memory alone, is about the launch (M6). It rests on what the driver has to see to, which `Starts` lists, and on the model of PTX. AnTT was built from upstream's source here, as in E62.
 

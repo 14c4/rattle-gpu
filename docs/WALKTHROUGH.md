@@ -44,7 +44,7 @@ comments added:
 ```
 
 After it, the file has a `.entry`. It works out the thread's index, calls this function and stores the result. The entry has
-no proof yet.
+[a proof of its own](../refinement/README.md#the-entry), which `rattle-ptx` writes into the same file.
 
 ## 3. The proof
 
