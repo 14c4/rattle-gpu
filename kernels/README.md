@@ -17,7 +17,7 @@ which the proofs came to cover them.
 
 | Folder | Kernels | What it tests |
 |---|---|---|
-| `double/` | `double` | One product. The best one to read first |
+| `double/` | `double` | One product. [The walkthrough](../docs/WALKTHROUGH.md) follows it from source to proof |
 | `integers/` | `add`, `shift`, `line`, `mask`, `half` | Unsigned integers of 32 and 64 bits |
 | `structs/` | `mirror` | Structs in registers |
 | `calls/` | `walk` | Functions that call others |
