@@ -1,0 +1,59 @@
+-- The MIR of a program that calls `double` once, and of `double` itself.
+
+mod Code where
+from RattleLanguage.Syntax use
+    Function, Static, Ty, assign, binary, bool, call, cast, cond, constant, copy, deref, eq, function, int, load, mul,
+    non_null, operand, raw_pointer, return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit,
+    usize, ◌⨾◌ as ◌⨟◌
+from Prim.Native.Nat use ℕ
+from std.Bool use false
+from std.List use [], ◌∷◌
+
+-- The compiler's number for `double`.
+abbrev pub double_id : ℕ
+double_id = 17656777228011576677
+
+-- `double`, as the compiler has it. `Launch` compares the two.
+abbrev pub double-mir : Function
+double-mir = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ non_null, int u32 ];
+  result = int u64;
+  variables = [ int u64, int u64, int u64, int u32, non_null, non_null, usize, int u32, unit,
+      raw_pointer, non_null, non_null ];
+  body =
+      assign 5 (load (deref (copy 0) (int u32)))
+      ⨟ assign 3 (cast (int u32) (int u64) (copy 5))
+      ⨟ assign 4 (cast (int u32) (int u64) (copy 1))
+      ⨟ assign 2 (binary (mul strict) (int u64) (copy 3) (copy 4))
+      ⨟ return (copy 2)
+      ⨟ skip;
+}
+
+-- static CONTEXT: u32 = c;    It is all that the program has in memory, as a thread on the GPU finds it.
+abbrev pub a_number : (id n : ℕ) (ty : Ty) → Static
+a_number id n ty = record {
+  id = id;
+  terms = [];
+  type = ty;
+  initial = scalar_constant ty n;
+  writable = false;
+}
+
+-- fn main() -> u8 { (double(&CONTEXT, i) == v) as u8 }
+abbrev pub main-mir : (i v : ℕ) → Function
+main-mir i v = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool ];
+  body =
+      assign 0 (static_pointer 101)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function double_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (operand (constant (Ty.int u64) v))
+      ⨟ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨟ cond (copy 4) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}

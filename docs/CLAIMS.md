@@ -73,6 +73,7 @@ assumption about ptxas, the driver and the GPU.
 | P2 | A caller's contract about a `&Scene` (not `repr(C)`, owns a `Vec`) is proven from an import that takes the scene as numbers and slices, and the program gets a verdict. An import that takes `&Scene` itself passes the theorem step, and the verdict refuses it, with `repr(C)` too | shown | E4, `experiments/axioms.sh` |
 | P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4, `experiments/axioms.sh` |
 | P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open**. The import can't take `&Scene` (P2) | — |
+| P7 | If a run of `double`'s MIR gives `v` for a context and an index, `v` meets the contract that Rattle proves of it. The premise is the goal that the compiler proves. Nothing here is about PTX or a launch | **proven** for `double` | E67, `launch/check.py` |
 
 ## Facts about the target
 

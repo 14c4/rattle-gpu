@@ -89,6 +89,7 @@ CLAIMS.md.
 - [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
 - [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
+- [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
 
 ## E1. The pixel kernel's MIR
 
@@ -2374,3 +2375,37 @@ that MIR stores. AnTT tests that the pieces are all of the struct's numbers, eac
 **The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
 
 Rerun: `scripts/check.sh`
+
+## E67. From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
+
+**The contract that Rattle proves of `double` holds of what its MIR really gives, and AnTT checks that with upstream as it is.** This was the doubt about M6: upstream's theorem about runs covers only a program's `main`, and says nothing directly of a kernel that a GPU calls.
+
+**The route.** A small program calls `double` once. Its only memory is the context, in a static that nothing writes. Its `main` gives 1 if the result equals `v`, and its contract says that `v` is then what `double`'s contract asks for. Upstream's own linker joins `main`'s proof with what the compiler
+proves of `double`. The theorem is for every context and index below 2^32 and every `v` below 2^64, so any result that a thread gives has its program. `launch/README.md` has the details.
+
+From `launch/double/proofs/Launch.antt`:
+
+```
+pub gives_the_contract : DoubleIsProved
+    → (trace : List Event)
+    → MayEnd the_program (main_call 104) (returned (Value.int u8 (pos 1))) trace
+    → v ≡ c * i
+```
+
+`DoubleIsProved` is the goal that the compiler proves for `double`, by its own name. `never_faults` says that no run does anything undefined.
+
+| Test | Result |
+|---|---|
+| The compiler's step that proves `double`, with these proofs in the crate | accepted, with no axioms |
+| The program's MIR of `double` | equal to the compiler's |
+| Two runs of the program in AnTT, for a context of 2 and index 21 | it gives 1 for 42, and 0 for 43 |
+| Another claim, another `main` (twice), a claim about 0, other MIR, another body, an axiom, a contract that says nothing | each is refused, at the changed part |
+| A `Vec` whose header, allocator and elements can be read for good (`launch/scene`) | it can be shared as `&Vec` needs. With a wrong length in its header it is refused |
+
+**What this doesn't show.**
+- Nothing here is about PTX or a launch. That a thread's steps (C34) are a run of this program is open.
+- The compiler's goal is a premise. The compiler proves it in the same step, but doesn't let a proof in the crate name that proof. For the ray tracer, all of its crates' theorems would be premises.
+- The ray tracer's scene has two `Vec`s. The table's last row is the step for one of them. No program with the scene in it has been made.
+- This is the step that proves a crate. No verdict covers the small program, since the compiler doesn't make it.
+
+Rerun: `python3 launch/check.py out/launch`, in the environment of `scripts/setup.sh`. Half a minute
