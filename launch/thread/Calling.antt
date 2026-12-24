@@ -17,8 +17,8 @@ from RattleLanguage.Bytes use in_range
 from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, find_exposed
 from RattleLanguage.Options use any, bind, only_if
 from RattleLanguage.Syntax use
-    Arms, Body, Function, FunctionId, Intrinsic, Rvalue, Statement, StaticId, arm, assign, block, intrinsic, loop, otherwise, skip, switch,
-    with_storage, with_witness, ◌⨾◌
+    Arms, Body, Function, FunctionId, Intrinsic, Rvalue, Statement, StaticId, VectorOp, arm, assign, block, each_lane, intrinsic,
+    loop, otherwise, skip, switch, vector, with_storage, with_witness, ◌⨾◌
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Types use Concrete
 from RattleLanguage.Value use BlockId, Value
@@ -134,9 +134,15 @@ abbrev pub is_quiet_rvalue : Rvalue → Bool
 is_quiet_rvalue (intrinsic own _) = is_quiet_intrinsic own
 is_quiet_rvalue _ = true
 
+-- One operation on vectors does what an expression does, in each lane.
+abbrev pub is_quiet_vector : VectorOp → Bool
+is_quiet_vector (each_lane rvalue) = is_quiet_rvalue rvalue
+is_quiet_vector _ = true
+
 abbrev mutual
   pub is_quiet_statement : Statement → Bool
   is_quiet_statement (assign _ rvalue) = is_quiet_rvalue rvalue
+  is_quiet_statement (vector _ operation) = is_quiet_vector operation
   is_quiet_statement (with_storage _ _ body) = is_quiet body
   is_quiet_statement (with_witness _ _ _ _ body) = is_quiet body
   is_quiet_statement (Statement.cond _ on_true on_false) = is_quiet on_true && is_quiet on_false

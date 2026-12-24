@@ -1,0 +1,358 @@
+-- The rest of the third claim's proof: what a tree of MIR may ask for, however it goes on, and that a quiet function's tree asks for nothing but what is plain.
+-- A tree may be infinite, as a loop's is, so this goes by how many of its nodes are looked at.
+
+mod Trees where
+from LaunchThread.Asking use AreFine, IsFinePlan, and_these, fine_begin, fine_bind, fine_end, fine_plan, fine_rvalue, fine_store, is_allowed, is_fine,
+    no_more, plan_bind
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Calling use AsksForNothing, IsPlainAt, IsQuietProgram, Leads, answers, are_quiet, is_there, moves, is_quiet, is_quiet_intrinsic, is_quiet_rvalue, is_quiet_statement
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleDenotation.Constants use Held, by_static, by_table
+from RattleDenotation.Context use Action, Context, as_number, as_usize
+from RattleDenotation.Bulk use Transfer, bulk_transfer, comparing, finally, loading, storing, transfer_of
+from RattleDenotation.Denotation use
+    aborting, choose_nans, denotation, exiting, finish_with, load_constant, normally, or_fault, reserving, returning, run_action, run_actions, run_arms, run_body,
+    run_rvalue, run_statement, run_transfer, with_terms
+from RattleDenotation.Expressions use Locals, begin_storage, end_storage, evaluate, holds_of, load_from, read, store_action
+from RattleDenotation.Operations use Builtin, BuiltinAnswer, Call, Invocation, Op, Request, Room, abort, atomic, call, end_of_scope, fence, for_frame, for_tables,
+    on_memory, on_world, reserve
+from RattleDenotation.Program use tree_for
+from RattleDenotation.Tables use builds_tables
+from RattleDenotation.Vectors use becomes_bytes
+from RattleFunction.Processor use Setting, program_in
+from RattleInstances.Program use enter, or_instance, own_tree, picked
+use RattleInstances.Thread as Instances
+from RattleLanguage.Bytes use Bytes, overlap, range
+from RattleLanguage.MemoryOp use find_exposed, find_static, load
+from RattleLanguage.Options use bind, only_if, traverse
+from RattleLanguage.Syntax use
+    AbortKind, Arms, Body, BulkOp, Function, FunctionId, Intrinsic, Local, Rvalue, Statement, Ty, arm, assign, block, bulk, compare_bytes, copy_bytes, copy_nonoverlapping,
+    exit, fetch, fill_bytes, intrinsic, label, local_types, loop, otherwise, read_constant, return, skip, store, switch, u8, unreachable, vector, with_storage,
+    with_witness, ◌⨾◌
+from RattleLanguage.Target use Target
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, Value, has_nan, ptr
+from RattleMachine.Thread use Caller, Computation, Thread, at_node
+from RattleTrees.Node use Arity, Choice, Node, choose, fault, fin, graft, map_children, op, ret, ω, ◌⊕◌
+from RattleTrees.Proofs.Tree use again, fault-bind, iterate_unfold, pure-bind, root-bind, root-node
+from RattleTrees.Tree use Tree, iterate, node, pure, root, trigger, ◌>>=◌
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use subst, subst⁻¹, ◌≡◌, refl
+
+abbrev pub MirTree : Type 0 → Type 0
+MirTree A = Tree (Op ⊕ Call) A
+
+-- Within so many nodes, whatever is answered, it asks only for what is allowed.
+abbrev pub AsksWell : {A : Type 0} → ℕ → Node (Op ⊕ Call) A (MirTree A) → Type 0
+AsksWell zero _ = Unit
+AsksWell (suc _) (ret _) = Unit
+AsksWell (suc _) fault = Unit
+AsksWell (suc n) (choose _ next) = (choice : _) → AsksWell n (root (next choice))
+AsksWell (suc n) (op (inr _) next) = (answer : _) → AsksWell n (root (next answer))
+AsksWell (suc n) (op (inl o) next) = (is_allowed o ≡ true) × ((answer : _) → AsksWell n (root (next answer)))
+
+pub record Plainly {A : Type 0} (tree : MirTree A) : Type 0 where
+  pub all : (n : ℕ) → AsksWell n (root tree)
+
+-- ## One tree after another
+
+mod _ {A B : Type 0} (next : A → MirTree B) where
+  after_node : (n : ℕ) (first : Node (Op ⊕ Call) A (MirTree A))
+      → AsksWell n first
+      → ((m : ℕ) → m ≤ n → (a : A) → AsksWell m (root (next a)))
+      → AsksWell n (graft (λ a. root (next a)) (λ rest. rest >>= next) first)
+  after_node zero _ _ _ = tt
+  after_node (suc n) (ret a) _ rest = rest (suc n) omega a
+  after_node (suc _) fault _ _ = tt
+  after_node (suc n) (choose _ go) each rest = λ choice.
+      subst⁻¹ (AsksWell n) (root-bind (go choice) next) (after_node n (root (go choice)) (each choice) λ m small. rest m omega)
+  after_node (suc n) (op (inr _) go) each rest = λ answer.
+      subst⁻¹ (AsksWell n) (root-bind (go answer) next) (after_node n (root (go answer)) (each answer) λ m small. rest m omega)
+  after_node (suc n) (op (inl _) go) (allowed, each) rest = (allowed, λ answer.
+      subst⁻¹ (AsksWell n) (root-bind (go answer) next) (after_node n (root (go answer)) (each answer) λ m small. rest m omega))
+
+  pub plain_bind : (tree : MirTree A) → Plainly tree → ((a : A) → Plainly (next a)) → Plainly (tree >>= next)
+  plain_bind tree plain each = record {
+    all = λ n. subst⁻¹ (AsksWell n) (root-bind tree next) (after_node n (root tree) (plain.all n) λ m _ a. (each a).all m);
+  }
+
+-- A loop: each round takes a node, so there are fewer left for the next.
+mod _ {A B : Type 0} (body : A → MirTree (A ⊎ B)) (each : (a : A) → Plainly (body a)) where
+  going_on : (fuel : ℕ) → ((n : ℕ) → n ≤ fuel → (a : A) → AsksWell n (root (iterate body a)))
+      → (m : ℕ) → m ≤ suc fuel → (result : A ⊎ B) → AsksWell m (root (again body result))
+  going_on _ _ zero _ _ = tt
+  going_on _ later (suc m) fewer (inl next) = subst⁻¹ (AsksWell (suc m)) (root-node _) λ _. later m omega next
+  going_on _ _ (suc m) _ (inr done) = subst⁻¹ (AsksWell (suc m)) (root-node (ret done)) tt
+
+  round : (fuel n : ℕ) → n ≤ fuel → (a : A) → AsksWell n (root (iterate body a))
+  round _ zero _ _ = tt
+  round zero (suc _) never _ = absurd omega
+  round (suc fuel) (suc n) small a =
+      subst⁻¹ (λ tree. AsksWell (suc n) (root tree)) (iterate_unfold body a) (
+        subst⁻¹ (AsksWell (suc n)) (root-bind (body a) (again body)) (
+          after_node (again body) (suc n) (root (body a)) ((each a).all (suc n)) λ m fewer. going_on fuel (round fuel) m omega))
+
+  pub plain_iterate : (a : A) → Plainly (iterate body a)
+  plain_iterate a = record { all = λ n. round n n omega a }
+
+-- ## Single nodes
+
+plain_node : {A : Type 0} (first : Node (Op ⊕ Call) A (MirTree A)) → ((n : ℕ) → AsksWell n first) → Plainly (node first)
+plain_node first each = record { all = λ n. subst⁻¹ (AsksWell n) (root-node first) (each n) }
+
+pub plain_pure : {A : Type 0} (a : A) → Plainly (pure a)
+plain_pure a = plain_node (ret a) (elim [ zero ↦ tt | suc _ ↦ tt ])
+
+pub plain_fault : {A : Type 0} → Plainly {A = A} (node fault)
+plain_fault = plain_node fault (elim [ zero ↦ tt | suc _ ↦ tt ])
+
+pub plain_or_fault : {A : Type 0} (found : Option A) → Plainly (or_fault found)
+plain_or_fault (some a) = plain_pure a
+plain_or_fault none = plain_fault
+
+pub plain_cond : {A : Type 0} (b : Bool) (one other : MirTree A) → Plainly one → Plainly other → Plainly (cond b one other)
+plain_cond true _ _ its _ = its
+plain_cond false _ _ _ its = its
+
+pub plain_builtin : {A : Type 0} (o : Builtin) (next : BuiltinAnswer o → MirTree A) → is_allowed o ≡ true → ((answer : BuiltinAnswer o) → Plainly (next answer))
+    → Plainly (node (op (inl o) next))
+plain_builtin o next allowed each = plain_node (op (inl o) next) (elim [ zero ↦ tt | suc n ↦ (allowed, λ answer. (each answer).all n) ])
+
+pub plain_abort : {A : Type 0} (kind : AbortKind) → Plainly {A = A} (aborting kind)
+plain_abort kind = plain_builtin (abort kind) absurd refl λ never. absurd never
+
+pub plain_reserving : {A : Type 0} (needed : Bool) (room : Room) (next : MirTree A) → Plainly next → Plainly (reserving needed room next)
+plain_reserving true room next plain = plain_builtin (reserve room) (λ _. next) refl λ _. plain
+plain_reserving false _ _ plain = plain
+
+pub plain_call : (invocation : Invocation) → Plainly (trigger (inr invocation))
+plain_call invocation = plain_node (op (inr invocation) pure) (elim [ zero ↦ tt | suc n ↦ λ answer. (plain_pure answer).all n ])
+
+pub plain_choice : {A : Type 0} (arity : Arity) (next : Choice arity → MirTree A) → ((choice : Choice arity) → Plainly (next choice)) → Plainly (node (choose arity next))
+plain_choice arity next each = plain_node (choose arity next) (elim [ zero ↦ tt | suc n ↦ λ choice. (each choice).all n ])
+
+pub plain_action : (action : Option Action) → is_fine action ≡ true → Plainly (run_action action)
+plain_action none _ = plain_fault
+plain_action (some (ret value)) _ = plain_pure value
+plain_action (some fault) _ = plain_fault
+plain_action (some (choose arity next)) _ = plain_choice arity _ λ choice. plain_or_fault (next choice)
+plain_action (some (op (inl o) next)) allowed = plain_builtin o _ allowed λ answer. plain_or_fault (next answer)
+plain_action (some (op (inr invocation) next)) _ =
+    plain_node _ (elim [ zero ↦ tt | suc n ↦ λ answer. (plain_or_fault (next answer)).all n ])
+
+plain_actions : (actions : List (Option Action)) → AreFine actions → Plainly (run_actions actions)
+plain_actions [] _ = plain_pure []
+plain_actions (first ∷ rest) (and_these fine others) =
+    plain_bind _ (run_action first) (plain_action first fine) λ value.
+      plain_bind _ (run_actions rest) (plain_actions rest others) λ values. plain_pure (value ∷ values)
+
+-- ## The parts of a statement
+
+plain_nans : (value : Option Value) → Plainly (choose_nans value)
+plain_nans value = plain_cond (holds_of value has_nan) _ _ (plain_choice ω pure plain_pure) (plain_pure 0)
+
+-- An intrinsic that is quiet is no `fetch`, so it is one action.
+plain_rvalue : (target : Target) (rvalue : Rvalue) (action : Option Action) → is_quiet_rvalue rvalue ≡ true → is_fine action ≡ true
+    → Plainly (run_rvalue target rvalue action)
+plain_rvalue target (intrinsic name sources) action quiet fine = by_name name quiet
+  where
+    by_name : (name : Intrinsic) → is_quiet_intrinsic name ≡ true → Plainly (run_rvalue target (intrinsic name sources) action)
+    by_name (fetch _ _ _) never = absurd (false≢true never)
+    by_name _ _ = plain_action action fine
+plain_rvalue _ _ action _ fine = plain_action action fine
+
+abbrev IsFineTransfer : Transfer → Type 0
+IsFineTransfer (loading _ _ next) = (bytes : Bytes) → IsFineTransfer (next bytes)
+IsFineTransfer (finally action) = is_fine action ≡ true
+
+plain_transfer : (transfer : Transfer) → IsFineTransfer transfer → Plainly (run_transfer transfer)
+plain_transfer (loading from size next) fine =
+    plain_builtin (on_memory (load from size 1)) (λ bytes. run_transfer (next bytes)) refl λ bytes. plain_transfer (next bytes) (fine bytes)
+plain_transfer (finally action) fine = plain_action action fine
+
+-- What comes after something that may be missing, with where it is from
+plain_found : {A B : Type 0} (found : Option A) (next : A → MirTree B) → ((a : A) → found ≡ some a → Plainly (next a))
+    → Plainly (or_fault found >>= next)
+plain_found (some a) next each = subst⁻¹ Plainly (pure-bind a next) (each a refl)
+plain_found none next _ = subst⁻¹ Plainly (fault-bind next) plain_fault
+
+abbrev IsFineFound : Option Transfer → Type 0
+IsFineFound (some transfer) = IsFineTransfer transfer
+IsFineFound none = Unit
+
+found_bind : {A : Type 0} (found : Option A) (next : A → Option Transfer) → ((a : A) → IsFineFound (next a)) → IsFineFound (bind found next)
+found_bind (some a) _ each = each a
+found_bind none _ _ = tt
+
+fine_comparing : (size : ℕ) (left right : Bytes) → is_fine (comparing size left right) ≡ true
+fine_comparing size left right = search (fine_bind)
+
+fine_transfer : (operation : BulkOp) (to : Pointer) (value : Value) (size : ℕ) → IsFineFound (transfer_of operation to value size)
+fine_transfer copy_bytes to (ptr from) size = λ _. refl
+fine_transfer copy_nonoverlapping to (ptr from) size = by_test (not (overlap (range to.address size) (range from.address size)))
+  where
+    by_test : (b : Bool) → IsFineFound (only_if b (loading from size (storing to size)))
+    by_test true = λ _. refl
+    by_test false = tt
+fine_transfer fill_bytes to value size = found_bind (as_number u8 value) _ λ _. refl
+fine_transfer compare_bytes left (ptr right) size = λ a b. fine_comparing size a b
+fine_transfer _ _ _ _ = tt
+
+fine_bulk : (context : Context) (operation : BulkOp) (values : List Value) → IsFineFound (bulk_transfer context operation values)
+fine_bulk context operation (ptr first ∷ second ∷ size ∷ []) = found_bind (as_usize context size) _ (fine_transfer operation first second)
+fine_bulk _ _ _ = tt
+
+plain_constant : (context : Context) (ty : Ty) (held : Held) → Plainly (load_constant context ty held)
+plain_constant context ty (by_table n) = plain_pure _
+plain_constant context ty (by_static id) =
+    plain_bind _ _ (plain_builtin (on_memory (find_static id)) pure refl plain_pure)
+      λ pointer. plain_action (load_from context ty pointer) grind_qf
+
+plain_finish : (context : Context) (types : List Ty) (locals : Locals) (target : Local) (value : Value)
+    → Plainly (finish_with context types locals target value)
+plain_finish _ _ _ _ _ = plain_or_fault _
+
+-- ## Statements
+
+mutual
+  plain_statement : (context : Context) (types : List Ty) (statement : Statement) (locals : Locals)
+      → is_quiet_statement statement ≡ true → Plainly (run_statement context types statement locals)
+  plain_statement context types (assign target rvalue) locals quiet =
+      plain_bind _ _ (plain_rvalue context.declarations.target rvalue (evaluate context locals rvalue) quiet (fine_rvalue context locals rvalue quiet))
+        (plain_finish context types locals target)
+  plain_statement context types (store place source) locals _ =
+      plain_bind _ _ (plain_nans (read context locals source)) λ nans.
+        plain_bind _ _ (plain_action (store_action context locals place source nans) (fine_store context locals place source nans)) λ _. plain_pure _
+  plain_statement context types (vector target operation) locals quiet =
+      plain_bind _ _ (plain_nans (bind (becomes_bytes operation) (read context locals))) λ nans.
+        plain_found _ _ λ plan is_it.
+          plain_bind _ _ (plain_actions plan.lanes (
+            subst IsFinePlan is_it (plan_bind (get_elem? types target) _ λ ty. fine_plan context locals ty nans operation quiet))) λ lanes. plain_finish context types locals target _
+  plain_statement context types (bulk target operation sources) locals _ =
+      plain_found _ _ λ transfer is_it.
+        plain_bind _ _ (plain_transfer transfer (
+          subst IsFineFound is_it (found_bind (traverse (read context locals) sources) _ (fine_bulk context operation)))) (plain_finish context types locals target)
+  plain_statement context types (Statement.call target name arguments) locals _ =
+      plain_bind _ _ (plain_cond _ _ _ (plain_abort _) (plain_or_fault _)) λ callee.
+        plain_bind _ _ (plain_or_fault _) λ values.
+          plain_bind _ _ (plain_or_fault _) λ result.
+            plain_bind _ _ (plain_call _) (plain_finish context types locals target)
+  plain_statement context types (read_constant target source trait index) locals _ =
+      plain_bind _ _ (plain_cond _ _ _ (plain_abort _) (plain_or_fault _)) λ witness.
+        plain_bind _ _ (plain_or_fault _) λ held.
+          plain_bind _ _ (plain_or_fault _) λ ty.
+            plain_bind _ _ (plain_constant context ty held) (plain_finish context types locals target)
+  plain_statement context types (with_storage target ty body) locals quiet =
+      plain_bind _ _ (plain_action (begin_storage context ty) (fine_begin context ty)) λ pointer.
+        plain_bind _ _ (plain_or_fault _) λ inner.
+          plain_bind _ _ (plain_body context types body inner quiet) λ flow.
+            plain_bind _ _ (plain_action (end_storage context ty pointer) (fine_end context ty pointer)) λ _. plain_pure _
+  plain_statement context types (with_witness table trait terms variables body) locals quiet =
+      plain_bind _ _ (plain_or_fault _) λ witness.
+        plain_reserving true for_tables _ (
+          plain_cond _ _ _
+            (plain_reserving true _ _ (
+              plain_bind _ _ (plain_body (with_terms context witness terms) (types ++ variables) body locals quiet) λ flow.
+                plain_reserving true end_of_scope _ (plain_pure _)))
+            (plain_abort _))
+  plain_statement context types (Statement.cond condition on_true on_false) locals quiet =
+      plain_bind _ _ (plain_or_fault _) λ holds.
+        plain_cond holds _ _ (plain_body context types on_true locals (left_of quiet)) (plain_body context types on_false locals (right_of (is_quiet on_true) quiet))
+  plain_statement context types (switch source arms) locals quiet =
+      plain_bind _ _ (plain_or_fault _) λ bits. plain_arms context types arms bits locals quiet
+  plain_statement context types (block body) locals quiet =
+      plain_bind _ _ (plain_body context types body locals quiet) λ flow. plain_pure _
+  plain_statement context types (loop body) locals quiet =
+      plain_iterate _ (λ current. plain_bind _ _ (plain_body context types body current quiet) λ flow. plain_pure _) locals
+  plain_statement context types (exit depth) locals _ = plain_pure _
+  plain_statement context types (return source) locals _ = plain_or_fault _
+  plain_statement context types (label _) locals _ = plain_pure _
+  plain_statement context types (Statement.abort kind) locals _ = plain_abort kind
+  plain_statement context types unreachable locals _ = plain_fault
+
+  plain_body : (context : Context) (types : List Ty) (body : Body) (locals : Locals)
+      → is_quiet body ≡ true → Plainly (run_body context types body locals)
+  plain_body context types skip locals _ = plain_pure _
+  plain_body context types (first ⨾ rest) locals quiet =
+      plain_bind _ _ (plain_reserving _ for_tables _ (plain_statement context types first locals (left_of quiet))) (elim [
+        | normally locals ↦ plain_body context types rest locals (right_of (is_quiet_statement first) quiet)
+        | exiting depth locals ↦ plain_pure _
+        | returning value ↦ plain_pure _
+      ])
+
+  plain_arms : (context : Context) (types : List Ty) (arms : Arms) (bits : ℕ) (locals : Locals)
+      → are_quiet arms ≡ true → Plainly (run_arms context types arms bits locals)
+  plain_arms context types (arm keys body rest) bits locals quiet =
+      plain_cond _ _ _ (plain_body context types body locals (left_of quiet)) (plain_arms context types rest bits locals (right_of (is_quiet body) quiet))
+  plain_arms context types (otherwise body) bits locals quiet = plain_body context types body locals quiet
+
+-- ## Functions and threads
+
+plain_function : (declarations : Declarations) (f : Function) (generic_args : List Concrete) (arguments : List Value) (result : Concrete)
+    → is_quiet f.body ≡ true → Plainly (denotation declarations f generic_args arguments result)
+plain_function declarations f generic_args arguments result quiet =
+    plain_reserving true for_frame _ (plain_reserving (builds_tables f) for_tables _ (
+      plain_bind _ _ (plain_or_fault _) λ context.
+        plain_cond _ _ _
+          (plain_bind _ _ (plain_or_fault _) λ _.
+            plain_bind _ _ (plain_or_fault _) λ locals.
+              plain_bind _ _ (plain_body context (local_types f) f.body locals quiet) λ flow. plain_or_fault _)
+          (plain_abort _)))
+
+mod _ (setting : Setting) (quiet : IsQuietProgram setting) where
+  plain_tree : (invocation : Invocation) → Plainly (own_tree (program_in setting) invocation)
+  plain_tree (call callee arguments result) = by_function (setting.program.functions callee.id) refl
+    where
+      by_function : (found : Option Function) → setting.program.functions callee.id ≡ found
+          → Plainly (tree_for setting.program found (call callee arguments result))
+      by_function (some f) found =
+          plain_function setting.program.declarations f callee.generic_args arguments result (quiet.are_all_quiet callee.id f found)
+      by_function none _ =
+          plain_reserving true for_frame _ (subst⁻¹ Plainly (quiet.has_no_foreign_code callee.id arguments result) plain_fault)
+
+  plain_enter : (invocation : Invocation) → Plainly (enter (program_in setting) invocation)
+  plain_enter (call callee arguments result) = by_instances (setting.image.instance callee)
+    where
+      by_instances : (all : List FunctionId) → Plainly (or_instance (program_in setting) all (call callee arguments result))
+      by_instances [] = plain_tree (call callee arguments result)
+      by_instances (first ∷ rest) =
+          plain_choice ω _ λ choice. plain_tree (call (picked callee (first ∷ rest) choice) arguments result)
+
+  -- All callers are quiet too, whatever they are given.
+  data AllPlain : List Caller → Type 0 where
+    nobody : AllPlain []
+    and_caller : {caller : Caller} {callers : List Caller} → ((value : Value) → Plainly (caller value)) → AllPlain callers → AllPlain (caller ∷ callers)
+
+  abbrev IsQuietThread : Thread → Type 0
+  IsQuietThread (at_node first callers) = ((n : ℕ) → AsksWell n first) × AllPlain callers
+
+  steps_quietly : {before after : Thread} → Instances.ThreadStep (program_in setting) before after → IsQuietThread before → IsQuietThread after
+  steps_quietly (Instances.chooses _ _ _ choice) (each, callers) = (λ n. each (suc n) choice, callers)
+  steps_quietly (Instances.reserves _ _ _) (each, callers) = (λ n. (each (suc n)).1 tt, callers)
+  steps_quietly (Instances.calls invocation next _) (each, callers) =
+      ((plain_enter invocation).all, and_caller (λ value. record { all = λ n. each (suc n) value }) callers)
+  steps_quietly (Instances.returns value _ _) (_, and_caller caller callers) = ((caller value).all, callers)
+
+  is_plain_at : (thread : Thread) → IsQuietThread thread → IsPlainAt thread
+  is_plain_at (at_node (op (inl o) _) _) (each, _) = by_request o (each 1).0
+    where
+      by_request : (o : Builtin) {next : BuiltinAnswer o → Computation} {callers : List Caller} → is_allowed o ≡ true → IsPlainAt (at_node (op (inl o) next) callers)
+      by_request (on_world (atomic _ _ _ _)) never = absurd (false≢true never)
+      by_request (on_world fence) never = absurd (false≢true never)
+      by_request (on_world (Request.plain (find_exposed _))) never = absurd (false≢true never)
+      by_request _ _ = tt
+  is_plain_at _ _ = tt
+
+  stays_quiet : {first last : Thread} → Leads setting first last → IsQuietThread first → IsQuietThread last
+  stays_quiet is_there quietly = quietly
+  stays_quiet (moves step more) quietly = stays_quiet more (steps_quietly step quietly)
+  stays_quiet (answers answer more) (each, callers) = stays_quiet more (λ n. (each (suc n)).1 answer, callers)
+
+pub asks_for_nothing : (setting : Setting) → AsksForNothing setting
+asks_for_nothing setting quiet invocation later lead =
+    is_plain_at setting quiet later (
+      stays_quiet setting quiet lead (elim [ zero ↦ tt | suc n ↦ λ answer. (plain_pure answer).all n ], nobody))
