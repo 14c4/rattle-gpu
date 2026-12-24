@@ -72,7 +72,10 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Blocks.antt`, `Kept.antt` | the proof of the first two: what one operation does to memory, and where it reads and writes |
 | `thread/Asking.antt`, `Trees.antt` | the proof of the third: what each statement of MIR may ask for, and what a whole tree of them may |
 | `thread/CallingExample.antt` | a small kernel with a call and two blocks that meets all that they assume, and what they say of it |
-| `thread/check.py` | checks all of it, and that thirty-four changed versions are refused |
+| `thread/Starting.antt` | **for any kernel:** how a thread starts when its context is a static of Rattle's program. `IsLaunched` is what the driver sees to. **The claim isn't proved yet** |
+| `thread/Reaching.antt` | **for any kernel:** what `main` does up to the kernel's call, as steps of MIR's machine |
+| `thread/StartingExample.antt` | a thread of a small kernel, for which what the claim says is shown, and handed to the theorem behind C34 |
+| `thread/check.py` | checks all of it, and that thirty-nine changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
@@ -98,6 +101,7 @@ It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
+| `thread/` | the real kernel's program, and a scene in memory as `Starting` asks, with the kernel's own types and tables, and `main` and `ask` up to the call. `thread/check.py` checks it, and refuses seven changed versions |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -171,6 +175,25 @@ They assume that memory is well-formed at the start, that everything in it that 
 
 `thread/CallingExample.antt` tries them on `outer` of `refinement/src/Example.antt`, which keeps its index in a block and calls `line`, which has a block of its own. Its MIR is run up to the moment when both are there.
 What the first claim says of memory then is also shown without it.
+
+### How a thread of the ray tracer starts
+
+`thread/Starting.antt` states it, for any kernel, **for the project's owner to review**. No proof has begun.
+
+- **`IsLaunched` will be assumed by the final theorem,** as what the driver and `launcher/pixel_launch.c` see to. It says nothing of structs. The scene in memory is `initial_memory` of Rattle's own program: a block for each static, where the driver put it, with the bytes that Rattle's layout gives. So no layout is written by hand in what is trusted.
+- **`OneCall` and `HasCalled` are closed facts of the program,** to be shown once: it has the kernel's functions, types and tables, its statics are only read, and `main` gets to the kernel's call.
+- **`HasStarted` is what follows:** all that C34, `Following.antt` and `Calling.antt` ask of a start.
+
+`ask` calls the kernel before anything else, so no block is on the stack then, and memory is the five statics.
+
+`ray_tracer/thread/Example.antt` has the scene of `one_call/proofs/Example.antt` in memory, with the bytes as the C structs of `launcher/pixel_launch.c` give them. AnTT finds that Rattle's layout has the same, for all 172 bytes of the scene and the 2,728 of the tables.
+**One thing is in the way of the proof:** the proof that rattle-ptx writes says that the file has an entry for one of its functions, and keeps to itself which. It has to say that this is `pixel_kernel`.
+
+```bash
+python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/launch_thread out/pixel_thread
+```
+
+It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/statics.py`.
 
 ### What stays assumed
 

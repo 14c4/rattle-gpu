@@ -1,0 +1,381 @@
+-- The scene of one_call/proofs/Example.antt, a ball and a block, in memory for a thread of this kernel, with its own types and tables. Its index is 3, and the program
+-- asks about gray.
+
+mod Example where
+use decoding
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Calling use IsQuietProgram, is_quiet
+from LaunchThread.Main use Node', after_call, after_room, after_static
+use LaunchThread.Reaching as Reaching
+from LaunchThread.Starting use HasCalled, HoldsStatics, OneCall
+from PixelThread.Bits use a_scene, gray, main-mir
+from PixelThread.Program use ask_id, ask_mir, color, kernel_for, kernel_id, program
+from PixelThread.Given use kernel_bytes
+from PixelThread.Tables use tables
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Agree, Encodes, block_is, has_byte, is_real
+from RattleDenotation.Operations use Invocation, call, for_frame, for_tables, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Syntax use Function, Static, Ty, skip, u32, u8
+from RattleLanguage.Types use scalar
+from RattleTrees.Node use op
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, pure, root
+from RattleLanguage.Bytes use Range, end_of, in_range, range
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Byte, Pointer, byte, int, no_provenance, ptr, to_block, to_c_function, to_function, to_table, uninit
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Block, Memory, perform_memory, pointer_into
+from RattleMemory.Result use done
+from RattlePtx.Machine use Globals, generic_address, same_name
+from RattlePtx.Statement use Part, Table, decode
+use RattlePtx.Syntax as Ptx
+from native.Bool use all_below, eqb, leb, ltb, of_all_below
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Where the driver put each: the things, the throws of noise, the scene, and the two tables
+abbrev place_of : ℕ → ℕ
+place_of id =
+    cond (eqb id 201) 1048576 (cond (eqb id 202) 1048832 (cond (eqb id 203) 1049088 (cond (eqb id 15866877614435849560) 1052672 1049600)))
+
+abbrev placement : Placement x86_64
+placement = record {
+  of_static = place_of;
+  of_nans = λ _. 0;
+  of_function = λ _ _. (1, omega);
+  of_table = λ _ _. (1, omega);
+}
+
+abbrev first : Memory
+first = elim (initial_memory (program a_scene 3 gray) placement) [ done memory ↦ memory | _ ↦ [] ]
+
+it_loads : initial_memory (program a_scene 3 gray) placement ≡ done first
+unfolding decoding
+it_loads = refl
+
+-- ## The bytes, as `struct thing` and `struct scene` of launcher/pixel_launch.c have them
+
+abbrev things_bytes : List ℕ
+things_bytes = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 128, 128, 128, 0, 128, 128, 128, 0,
+  1, 0, 100, 0, 0, 0, 255, 255, 200, 0, 10, 0, 3, 0, 128, 128, 128, 255, 128, 128, 128, 0
+]
+
+abbrev noise_bytes : List ℕ
+noise_bytes = [
+  1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0,
+  9, 0, 10, 0, 11, 0, 12, 0, 13, 0, 14, 0, 15, 0, 255, 255
+]
+
+-- A pointer to the things, their count twice, the sun, the sky, the camera, the sizes, and the same for the noise
+abbrev scene_bytes : List ℕ
+scene_bytes = [
+  0, 0, 16, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 64, 0, 64, 0, 2, 128, 128, 128, 0, 128, 128, 128, 0, 0, 0, 0, 0, 0, 96, 0, 224,
+  0, 32, 0, 192, 0, 64, 0, 0, 0, 0, 0, 0, 0, 192, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0,
+  0, 1, 16, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
+]
+
+abbrev table_bytes : ℕ → List ℕ
+table_bytes n = elim (get_elem? tables n) [ some table ↦ table.bytes | none ↦ [] ]
+
+abbrev bytes : (address : ℕ) → ℕ
+bytes address =
+    cond (ltb address 1048832) (get_or things_bytes (address - 1048576) 0) (
+      cond (ltb address 1049088) (get_or noise_bytes (address - 1048832) 0) (
+        cond (ltb address 1049600) (get_or scene_bytes (address - 1049088) 0) (
+          cond (ltb address 1052672) (get_or (table_bytes 1) (address - 1049600) 0) (get_or (table_bytes 0) (address - 1052672) 0))))
+
+-- Whether a number stands for a byte of MIR
+abbrev stands_for : Byte → ℕ → Bool
+stands_for uninit _ = true
+stands_for (byte n no_provenance) actual = eqb actual n
+stands_for (byte n (to_block id)) actual = eqb actual n && ltb id 5
+stands_for _ _ = false
+
+abbrev all_there : (id size : ℕ) → Bool
+all_there id size = elim (get_elem? first id) [
+  | some block ↦ eqb block.addresses.size size && all_below size λ i. stands_for (block.contents (block.addresses.start + i)) (bytes (block.addresses.start + i))
+  | none ↦ false
+]
+
+things_there : all_there 0 44 ≡ true
+unfolding decoding
+things_there = refl
+
+noise_there : all_there 1 32 ≡ true
+unfolding decoding
+noise_there = refl
+
+scene_there : all_there 2 96 ≡ true
+unfolding decoding
+scene_there = refl
+
+halves_there : all_there 3 168 ≡ true
+unfolding decoding
+halves_there = refl
+
+sines_there : all_there 4 2560 ≡ true
+unfolding decoding
+sines_there = refl
+
+-- ## So memory holds the program's statics
+
+-- The pointers in the scene lead to blocks that all threads see.
+are_real : (id : ℕ) → id < 5 → block_is is_real first id ≡ true
+unfolding decoding
+are_real = elim [
+  | zero ↦ λ _. refl
+  | suc zero ↦ λ _. refl
+  | suc (suc zero) ↦ λ _. refl
+  | suc (suc (suc zero)) ↦ λ _. refl
+  | suc (suc (suc (suc zero))) ↦ λ _. refl
+  | suc (suc (suc (suc (suc _)))) ↦ λ never. absurd omega
+]
+
+stands : (it : Byte) (actual : ℕ) → stands_for it actual ≡ true → Encodes (λ _. Unit {0}) first it actual
+stands uninit _ _ = tt
+stands (byte n no_provenance) actual same = (grind only same, tt)
+stands (byte n (to_block id)) actual same = (grind only same, are_real id (grind only same))
+stands (byte _ (to_function _ _)) _ never = absurd (false≢true never)
+stands (byte _ (to_c_function _ _)) _ never = absurd (false≢true never)
+stands (byte _ (to_table _ _)) _ never = absurd (false≢true never)
+
+all_agree : (id size : ℕ) → all_there id size ≡ true → (block : Block) → get_elem? first id ≡ some block
+    → (address : ℕ) → in_range block.addresses address ≡ true
+    → Encodes (λ _. Unit {0}) first (block.contents address) (bytes address)
+all_agree id size there block found address inside =
+    let test : Block → Bool = λ block. eqb block.addresses.size size
+      && all_below size λ i. stands_for (block.contents (block.addresses.start + i)) (bytes (block.addresses.start + i)) in
+    let its : test block ≡ true = subst (λ it. elim it [ some block ↦ test block | none ↦ false ] ≡ true) found there in
+    let is_size : block.addresses.size ≡ size = grind only (left_of {a = eqb block.addresses.size size} its) in
+    let at = address - block.addresses.start in
+    let same : block.addresses.start + at ≡ address = grind only inside in
+    subst (λ it. Encodes (λ _. Unit {0}) first (block.contents it) (bytes it)) same (
+      stands (block.contents (block.addresses.start + at)) (bytes (block.addresses.start + at)) (
+        of_all_below size _ (right_of (eqb block.addresses.size size) its) at (grind only (inside, is_size))))
+
+nothing_more : (more : ℕ) → get_elem? first (suc (suc (suc (suc (suc more))))) ≡ none
+unfolding decoding
+nothing_more _ = refl
+
+within : (block : Block) (address : ℕ) → has_byte address block ≡ true → in_range block.addresses address ≡ true
+within block address has = grind_qf only has
+
+has_bytes : Agree (λ _. Unit {0}) first bytes
+has_bytes zero block address found has = all_agree 0 44 things_there block found address (within block address has)
+has_bytes (suc zero) block address found has = all_agree 1 32 noise_there block found address (within block address has)
+has_bytes (suc (suc zero)) block address found has = all_agree 2 96 scene_there block found address (within block address has)
+has_bytes (suc (suc (suc zero))) block address found has = all_agree 3 168 halves_there block found address (within block address has)
+has_bytes (suc (suc (suc (suc zero)))) block address found has = all_agree 4 2560 sines_there block found address (within block address has)
+has_bytes (suc (suc (suc (suc (suc more))))) block address found has = absurd (none-ne-some block (sym (nothing_more more) ∙ found))
+
+-- What holds of the five blocks holds of whichever is found.
+each_block : (P : Block → Type 0) → ((id : ℕ) → id < 5 → (block : Block) → get_elem? first id ≡ some block → P block)
+    → (id : ℕ) (block : Block) → get_elem? first id ≡ some block → P block
+each_block P few zero block = few 0 omega block
+each_block P few (suc zero) block = few 1 omega block
+each_block P few (suc (suc zero)) block = few 2 omega block
+each_block P few (suc (suc (suc zero))) block = few 3 omega block
+each_block P few (suc (suc (suc (suc zero)))) block = few 4 omega block
+each_block P few (suc (suc (suc (suc (suc more))))) block = λ found. absurd (none-ne-some block (sym (nothing_more more) ∙ found))
+
+-- They lie one after another, below the stacks.
+is_low : Block → Bool
+is_low block = leb 1048576 block.addresses.start && leb (end_of block.addresses) 1060000
+
+are_low : (id : ℕ) → id < 5 → block_is is_low first id ≡ true
+unfolding decoding is_low
+are_low = elim [
+  | zero ↦ λ _. refl
+  | suc zero ↦ λ _. refl
+  | suc (suc zero) ↦ λ _. refl
+  | suc (suc (suc zero)) ↦ λ _. refl
+  | suc (suc (suc (suc zero))) ↦ λ _. refl
+  | suc (suc (suc (suc (suc _)))) ↦ λ never. absurd omega
+]
+
+low : (id : ℕ) (block : Block) → get_elem? first id ≡ some block → (1048576 ≤ block.addresses.start) × (end_of block.addresses ≤ 1060000)
+unfolding is_low
+low = each_block (λ block. (1048576 ≤ block.addresses.start) × (end_of block.addresses ≤ 1060000)) λ id few block found.
+    let its : is_low block ≡ true = subst (λ it. elim it [ some block ↦ is_low block | none ↦ false ] ≡ true) found (are_low id few) in
+    (grind only its, grind only its)
+
+-- Thread 3 of block 0
+abbrev globals : Globals
+globals = record {
+  address = λ name. cond (same_name name "s_f_core__num__elementary__tables__sine__SINES__promoted_0_0") 1052672 1049600;
+  generic = λ address. address;
+  generic_local = λ address. address;
+  is_local = λ _. false;
+  stack = range 2097152 16384;
+  thread = 3;
+  block = 0;
+  block_size = 128;
+}
+
+-- **Memory holds this scene and the kernel's tables as `Starting` asks**, whatever the kernel's code is.
+holds : (parts : List Part) (entry : Ptx.Function) (kernel : Part)
+    → HoldsStatics (kernel_for parts tables entry kernel) (program a_scene 3 gray) placement globals first bytes
+holds _ _ _ = record {
+  loads = it_loads;
+  has_bytes = has_bytes;
+  are_mapped = λ id block found. (omega (low id block found).0, omega (low id block found).1);
+  are_apart = λ id block address found inside.
+      let its = low id block found in
+      let below : address < 1060000 = grind only (inside, its.1) in
+      grind only below;
+  has_tables = elim [
+    | zero ↦ λ table same. subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
+    | suc zero ↦ λ table same. subst (λ (it : Table). generic_address globals it.name ≡ place_of it.id) (some-injective _ table same) refl
+    | suc (suc _) ↦ λ table never. absurd (none-ne-some table never)
+  ];
+}
+
+-- ## `main` and `ask`, up to the kernel's call
+
+abbrev its : Program
+its = program a_scene 3 gray
+
+abbrev scene_pointer : Pointer
+scene_pointer = pointer_into 2 1049088
+
+-- `main` reserves its frame, finds the scene, and calls `ask`.
+abbrev one : Node'
+one = root (enter its (main_call 204))
+
+abbrev two : Node'
+two = after_room one
+
+abbrev three : Node'
+three = after_static two scene_pointer
+
+abbrev asks : Invocation
+asks =
+    call (record { id = ask_id; generic_args = [] })
+      [ ptr scene_pointer, int u32 (pos 3), int u8 (pos 128), int u8 (pos 128), int u8 (pos 128) ]
+      (scalar (Ty.int u8))
+
+one_is : one ≡ op (inl (reserve for_frame)) λ _. node two
+unfolding decoding
+one_is = simp (root-node, node-bind) refl
+
+two_is : two ≡ op (inl (on_world (plain (find_static 203)))) λ pointer. node (after_static two pointer)
+unfolding decoding
+two_is = simp (root-node, node-bind) refl
+
+three_is : three ≡ op (inr asks) (after_call three)
+unfolding decoding
+three_is = simp (root-node, node-bind) refl
+
+-- `ask` reserves its frame, and room for its types, and calls the kernel first of all.
+abbrev four : Node'
+four = root (enter its asks)
+
+abbrev five : Node'
+five = after_room four
+
+abbrev six : Node'
+six = after_room five
+
+abbrev kernels : Invocation
+kernels = call (record { id = kernel_id; generic_args = [] }) [ ptr scene_pointer, int u32 (pos 3) ] color
+
+four_is : four ≡ op (inl (reserve for_frame)) λ _. node five
+unfolding decoding
+four_is = simp (root-node, node-bind) refl
+
+five_is : five ≡ op (inl (reserve for_tables)) λ _. node six
+unfolding decoding
+five_is = simp (root-node, node-bind) refl
+
+six_is : six ≡ op (inr kernels) (after_call six)
+unfolding decoding
+six_is = simp (root-node, node-bind) refl
+
+abbrev get_or_none : Option Function → Function
+get_or_none (some f) = f
+get_or_none none = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.unit;
+  variables = [];
+  body = skip;
+}
+
+abbrev its_part : Ptx.Function → Part
+its_part code = record { id = kernel_id; generic_args = []; mir = get_or_none (decode kernel_bytes); code = code }
+
+finds_scene : perform_memory x86_64 (find_static 203) tt first ≡ done (scene_pointer, first)
+unfolding decoding
+finds_scene = refl
+
+-- **`main` gets to the kernel's call**, with the scene and the index 3, and memory is as it was.
+has_called : (parts : List Part) (entry code : Ptx.Function)
+    → HasCalled (kernel_for parts tables entry (its_part code)) its 204 placement 2 3 first
+has_called parts entry code =
+    Reaching.has_called (kernel_for parts tables entry (its_part code)) its 204 placement 2 3 first
+      [ after_call six, after_call three, pure ] refl (
+        Reaching.calls (
+          Reaching.as_well one_is (
+            Reaching.reserves (
+              Reaching.as_well (root-node _ ∙ two_is) (
+                Reaching.finds scene_pointer finds_scene (
+                  Reaching.as_well (root-node _ ∙ three_is) (
+                    Reaching.calls (
+                      Reaching.as_well four_is (
+                        Reaching.reserves (
+                          Reaching.as_well (root-node _ ∙ five_is) (
+                            Reaching.reserves (
+                              Reaching.as_well (root-node _ ∙ six_is) (Reaching.calls Reaching.is_there)))))))))))))
+
+-- ## What is asked of the program, but for the kernel's functions, which the verdict has
+
+kernel_is_quiet : elim (decode kernel_bytes) [ some f ↦ is_quiet f.body | none ↦ true ] ≡ true
+unfolding decoding
+kernel_is_quiet = refl
+
+is_quiet_program : IsQuietProgram its
+is_quiet_program = record {
+  are_all_quiet = λ id f same. by_id (eqb id 204) (eqb id ask_id) (eqb id kernel_id) f same;
+  has_no_foreign_code = λ _ _ _. refl;
+}
+  where
+    kernel_is : (f : Function) → decode kernel_bytes ≡ some f → is_quiet f.body ≡ true
+    kernel_is f same = subst (λ it. elim it [ some f ↦ is_quiet f.body | none ↦ true ] ≡ true) same kernel_is_quiet
+
+    by_id : (a b c : Bool) (f : Function)
+        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (cond c (decode kernel_bytes) none)) ≡ some f → is_quiet f.body ≡ true
+    by_id true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+    by_id false false true f same = kernel_is f same
+    by_id false false false f never = absurd (none-ne-some f never)
+
+one_call : (entry code : Ptx.Function) → OneCall (kernel_for [] tables entry (its_part code)) its 2
+unfolding decoding
+one_call _ _ = record {
+  has_functions = λ _ part never. absurd (none-ne-some part never);
+  has_types = λ _ _ same. same;
+  has_depth = omega;
+  is_x86_64 = refl;
+  are_read_only = elim [
+    | zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc zero) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc (suc zero)) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc (suc (suc zero))) ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc (suc (suc (suc _)))) ↦ λ static never. absurd (none-ne-some static never)
+  ];
+  is_quiet = is_quiet_program;
+  has_context = refl;
+  gives = λ _ _. refl;
+  has_layout = λ _ _. refl;
+}

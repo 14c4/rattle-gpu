@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Checks launch/ray_tracer/thread: how a thread of the ray tracer's kernel starts, tried on the scene of one_call/proofs/Example.antt (M6, step 4).
+
+usage: check.py REFINEMENT_DIR STATICS_DIR THREAD_DIR OUT_DIR
+
+  - REFINEMENT_DIR is out/refinement, which scripts/check.sh leaves
+  - STATICS_DIR is what launch/ray_tracer/statics.py left
+  - THREAD_DIR is what launch/thread/check.py left
+
+Three modules are made here, so that nothing is written twice: `Bits`, the scene as numbers and its statics, out of one_call/proofs; `Given`, the MIR of `ask`
+and what the program declares, from the verdict; and `Tables`, out of the proof that rattle-ptx wrote. About 20 seconds.
+"""
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import sys
+
+sys.dont_write_bytecode = True
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
+import run as refinement
+
+FILES = ["Program", "Example"]
+# What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
+BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
+                    "noise_constant"),
+        ("Whole", "Lists Parts"), ("Scene", "header_constant vec_constant"), ("Whole", "scene_constant"),
+        ("Numbers", "parts_of Sixteen things_static noise_static scene_terms scene_static"), ("Launch", "main-mir"),
+        ("Loads", "PointFits ColorFits ShapeFits ThingFits Each SceneFits"), ("Example", "at_point gray a_scene")]
+# What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
+WRONG = [
+    ("the ball has another radius in memory", "Example", "0, 32, 0, 0, 0, 0, 128, 128, 128, 0,", "0, 33, 0, 0, 0, 0, 128, 128, 128, 0,", "in `things_there`"),
+    ("the scene leads elsewhere for its noise", "Example", "0, 1, 16, 0, 0, 0, 0, 0,", "0, 2, 16, 0, 0, 0, 0, 0,", "in `scene_there`"),
+    ("the names of the two tables are exchanged", "Example", '"s_f_core__num__elementary__tables__sine__SINES__promoted_0_0"', '"s_f_core__num__elementary__quarter_turns__TWO_OVER_PI__promoted_0_1"', "in `holds`"),
+    ("the scene is on the thread's stack", "Example", "stack = range 2097152 16384;", "stack = range 1049088 16384;", "in `holds`"),
+    ("two statics are in one place", "Example", "(cond (eqb id 202) 1048832", "(cond (eqb id 202) 1048576", "in `it_loads`"),
+    ("the kernel is called for another index", "Example", "[ ptr scene_pointer, int u32 (pos 3) ] color", "[ ptr scene_pointer, int u32 (pos 4) ] color", "in `six_is`"),
+    ("`ask` compares the parts in another order", "Program", "(extract (copy 6) 0 1)", "(extract (copy 6) 0 2)", "in `is_ask`"),
+]
+
+
+def bits(mir):
+    """The definitions, word for word but for the ids that the compiler's own modules name."""
+    taken = []
+    for file, names in BITS:
+        with open(f"{root}/launch/ray_tracer/one_call/proofs/{file}.antt") as opened:
+            paragraphs = opened.read().split("\n\n")
+        for name in names.split():
+            found = [one for one in paragraphs if re.search(rf"^(?:abbrev )?(?:pub )?(?:record |data )?{re.escape(name)} [:(]", one, re.M)]
+            assert len(found) == 1, (file, name, len(found))
+            taken.append(re.sub(r"^abbrev (?!pub )", "abbrev pub ", found[0], flags=re.M))
+    text = "\n\n".join(taken)
+    ids = {"alloc_types.vec-Vec-head.id": mir.declarations["alloc::vec::Vec"][0], "alloc_types.vec-Header-head.id": mir.declarations["alloc::vec::Header"][0],
+           "ask.ask-contract.id": mir.functions["ask::ask"][0]}
+    for name, number in ids.items():
+        text = text.replace(name, str(number))
+    return """-- Made by check.py out of launch/ray_tracer/one_call/proofs.
+
+mod Bits where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from RattleLanguage.Syntax use
+    Constant, Constants, Function, Static, StaticId, Term, Ty, aggregate_constant, assign, call, constant, copy, function, i16, impl_term, named_term,
+    next_constant, no_constants, non_null, operand, return, scalar_constant, skip, static_constant, static_pointer, type_term, u16, u32, u8,
+    ◌⨾◌ as ◌⨟◌
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+""" + text + "\n"
+
+
+def given(mir):
+    def bytes_of(data):
+        return f"[ {', '.join(map(str, data))} ]"
+
+    return f"""-- Made by check.py from the verdict of launch/ray_tracer/one_call.
+
+mod Given where
+from Prim.Native.Nat use ℕ
+from std.List use List, [], ◌∷◌
+
+abbrev pub ask_bytes : List ℕ
+ask_bytes = {bytes_of(mir.functions["ask::ask"][1])}
+
+abbrev pub kernel_bytes : List ℕ
+kernel_bytes = {bytes_of(mir.functions["plain_gpu::pixel_kernel"][1])}
+
+-- What the program declares, by its ids: types, statics and more
+abbrev pub declared : List (ℕ × List ℕ)
+declared = [ {', '.join(f'({id}, {bytes_of(data)})' for id, data in mir.declarations.values())} ]
+"""
+
+
+def tables(path):
+    with open(path) as file:
+        text = file.read()
+    start = text.index("abbrev pub tables : List Table")
+    return "-- Made by check.py out of the proof that rattle-ptx wrote of the kernel.\n\nmod Tables where\nfrom RattlePtx.Statement use Table\nfrom std.List use List, [], ◌∷◌\n\n" \
+        + text[start:text.index("\n\n", start)] + "\n"
+
+
+def opened(path):
+    """The definitions that decoding MIR opens, and where they are, as rattle-ptx's own proofs have them"""
+    with open(path) as file:
+        text = file.read()
+    start = text.index("unfolding", text.index("pub theorem"))
+    return "".join(re.findall(r"^use Rattle\.mir\.specs\..+\n", text, re.M)), text[start:text.index("theorem =", start)].rstrip()
+
+
+def check(out, name, made, changed="", old="", new=""):
+    folder = f"{out}/{name}"
+    os.makedirs(f"{folder}/src")
+    with open(f"{refined}/double/antt-project.json") as file:
+        mounts = json.load(file)["mounts"]
+    refinement.project(folder, "PixelThread", {**mounts, "LaunchThread": f"{thread}/right"})
+    modules, unfolding = opened(f"{refined}/double/src/Lib.antt")
+    for module in FILES:
+        with open(f"{here}/{module}.antt") as file:
+            text = file.read()
+        if module == changed:
+            assert text.count(old) == 1, (old, text.count(old))
+            text = text.replace(old, new)
+        # `unfolding decoding` stands for all that opens a file of MIR.
+        with open(f"{folder}/src/{module}.antt", "w") as file:
+            file.write(text.replace("use decoding\n", modules).replace("unfolding decoding", unfolding))
+    for module, text in made.items():
+        with open(f"{folder}/src/{module}.antt", "w") as file:
+            file.write(text)
+    with open(f"{folder}/src/Lib.antt", "w") as file:
+        file.write("mod PixelThread where\n\n" + "".join(f"pub mod {module}\n" for module in [*made, *FILES]))
+    return refinement.antt(f"{folder}/src", f"{thread}/cache")
+
+
+def main():
+    global refined, thread
+    if len(sys.argv) != 5:
+        sys.exit(__doc__)
+    refined, statics, thread, out = (os.path.abspath(path) for path in sys.argv[1:])
+    shutil.rmtree(out, ignore_errors=True)
+    mir = refinement.Mir(f"{statics}/lent/one_call.mir")
+    made = {"Bits": bits(mir), "Given": given(mir), "Tables": tables(f"{refined}/pixel_kernel/src/Lib.antt")}
+    code, report = check(out, "right", made)
+    fine = refinement.accepted(code, report, "PixelThread")
+    print("  a thread of the ray tracer's kernel, on the scene of the example, starts as `Starting` asks: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", made, *WRONG[k][1:4]), range(len(WRONG)))):
+            right = code == 1 and about in report and ": Scope: " not in report
+            fine = fine and right
+            print(f"  refused, {what}: " + ("ok" if right else f"WRONG\n{report[:3000]}"))
+    print("ALL PASS" if fine else "FAILED")
+    sys.exit(not fine)
+
+
+if __name__ == "__main__":
+    main()

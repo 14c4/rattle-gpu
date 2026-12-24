@@ -1,0 +1,111 @@
+-- The program for one call of the ray tracer's kernel, and what `Starting` takes of the kernel.
+
+mod Program where
+use decoding
+from PixelThread.Bits use ColorBits, SceneBits, main-mir, noise_static, scene_static, things_static
+from PixelThread.Given use ask_bytes, declared, kernel_bytes
+from Prim.Native.Nat use ℕ
+from LaunchThread.Starting use Kernel
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use
+    FunctionId, Function, Statement, Static, StaticId, Ty, assign, binary, block, constant, copy, eq, exit, extract, function, named_term, non_null,
+    operand, raw_pointer, return, skip, u32, u8, ◌⨾◌
+from std.Path use refl, ◌≡◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, instance_of, no_args
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Layout.Scalars use int_layout
+from RattlePtx.Statement use Part, Table, decode, decode_static, decode_types
+use RattlePtx.Syntax as Ptx
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The compiler's numbers for `ask`, `pixel_kernel`, and the two tables, 2 / π and the sines
+abbrev pub ask_id : FunctionId
+ask_id = 10662535494731012165
+
+abbrev pub kernel_id : FunctionId
+kernel_id = 17777328673001290396
+
+abbrev pub table_ids : List StaticId
+table_ids = [ 16365006328240479391, 15866877614435849560 ]
+
+abbrev listed : List StaticId → List Static
+listed [] = []
+listed (id ∷ rest) = elim (decode_static declared id) [ some static ↦ static ∷ listed rest | none ↦ listed rest ]
+
+abbrev pub declarations : Declarations
+declarations = record {
+  target = x86_64;
+  limits = record { max_type_depth = 128 };
+  types = decode_types declared;
+  impls = λ _. none;
+  any_trait = 0;
+  thread_locals = λ _. none;
+}
+
+-- struct Color { red: u8, green: u8, blue: u8 }
+abbrev pub color : Concrete
+color = instance_of 14024677664106194320 no_args
+
+-- `ask`, as the compiler has it: it calls the kernel, and compares each part of the color with what it was given.
+abbrev pub ask_mir : Function
+ask_mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term 14024677664106194320 [] ] };
+  parameters = [ non_null, Ty.int u32, Ty.int u8, Ty.int u8, Ty.int u8 ];
+  result = Ty.int u8;
+  variables = [ Ty.int u8, Ty.generic 0, Ty.bool, Ty.bool, Ty.bool, Ty.int u8, Ty.int u8, Ty.int u8, non_null, non_null, Ty.usize, Ty.int u32,
+      Ty.unit, raw_pointer, non_null, non_null ];
+  body =
+      Statement.call 6 (function kernel_id []) [ copy 0, copy 1 ]
+      ⨾ block (
+        block (
+          assign 10 (extract (copy 6) 0 0)
+          ⨾ assign 7 (binary eq (Ty.int u8) (copy 10) (copy 2))
+          ⨾ Statement.cond (copy 7) skip (exit 0 ⨾ skip)
+          ⨾ assign 11 (extract (copy 6) 0 1)
+          ⨾ assign 8 (binary eq (Ty.int u8) (copy 11) (copy 3))
+          ⨾ Statement.cond (copy 8) skip (exit 0 ⨾ skip)
+          ⨾ assign 12 (extract (copy 6) 0 2)
+          ⨾ assign 9 (binary eq (Ty.int u8) (copy 12) (copy 4))
+          ⨾ Statement.cond (copy 9) skip (exit 0 ⨾ skip)
+          ⨾ assign 5 (operand (constant (Ty.int u8) 1))
+          ⨾ exit 1
+          ⨾ skip)
+        ⨾ assign 5 (operand (constant (Ty.int u8) 0))
+        ⨾ skip)
+      ⨾ return (copy 5)
+      ⨾ skip;
+}
+
+pub is_ask : decode ask_bytes ≡ some ask_mir
+unfolding decoding
+is_ask = refl
+
+-- `main` asks whether the kernel gives this color for this index. Of the functions only these three matter up to the kernel's call.
+abbrev pub program : SceneBits → (at : ℕ) → ColorBits → Program
+program s at wanted = record {
+  declarations = declarations;
+  functions = λ id.
+      cond (eqb id 204) (some (main-mir at wanted)) (
+        cond (eqb id ask_id) (some ask_mir) (cond (eqb id kernel_id) (decode kernel_bytes) none));
+  statics = [ things_static s.things, noise_static s.noise, scene_static s ] ++ listed table_ids;
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+}
+
+-- What `Starting` takes of the kernel. Its functions, its entry and their code are those of rattle-ptx's proof.
+abbrev pub kernel_for : (parts : List Part) (tables : List Table) (entry : Ptx.Function) (kernel : Part) → Kernel
+kernel_for parts tables entry kernel = record {
+  parts = parts;
+  tables = tables;
+  types = decode_types declared;
+  entry = entry;
+  kernel = kernel;
+  result = color;
+  layout = elim (layout_of declarations color) [ some layout ↦ layout | none ↦ int_layout x86_64 u8 ];
+  context = 203;
+}

@@ -3,28 +3,21 @@
 -- thread is shown without the claim.
 
 mod StartingExample where
-from LaunchThread.Calling use IsQuietProgram, Leads, is_quiet, plain_from_there
-from LaunchThread.Following use HasBytes, performs_plain
+from LaunchThread.Calling use IsQuietProgram, is_quiet, plain_from_there
+from LaunchThread.Following use HasBytes
 from LaunchThread.Starting use HasCalled, HasStarted, HoldsStatics, IsKernel, IsLaunched, Kernel, OneCall, begun, its_launch, setting_of, site_of
 from LaunchThread.Blocks use left_of, right_of
 from LaunchThread.Statement use Launch
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-use LaunchThread.Calling as Calling
+use LaunchThread.Reaching as Reaching
 from LaunchThread.Main use Node', after_call, after_room, after_static
 from LaunchThread.Trees use asks_for_nothing
 from RattleDenotation.Operations use Builtin, Invocation, call, for_frame, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Guarantee use main_call
-use RattleInstances.Thread as Instances
 from RattleIntegers.Integer use pos
 from RattleLanguage.MemoryOp use find_static
-from RattleLanguage.Options use any
-from RattleMachine.History use empty_history
-use RattleMachine.Machine as Machine
-from RattleMachine.Machine use Step, Steps, first_step, no_steps, running
-use RattleMachine.Thread as Threads
-from RattleMachine.Thread use Caller, Thread, at_node
-from RattleMachine.World use Sleeper, World
+from RattleMachine.Thread use Caller
 from RattleFunction.Agreement use Encodes, IsWellFormed, block_is, has_byte, is_own, is_real, shadow
 from RattleFunction.Operations use IsRoutine, calls_system, calls_system_with_six, maps, remaps, spawns, unmaps, waits, wakes
 from RattleFunction.Processor use Cpu, Routine, Setting
@@ -41,7 +34,7 @@ from RattleMemory.Memory use Block, Memory, has_address, holds_static, is_stack,
 from RattleMemory.Result use done
 use RattlePtx.Example as Example
 from RattlePtx.Entry use a_number, entry_of, numbers_suit, runs_entry
-from RattlePtx.Machine use Globals, Registers, generic_address
+from RattlePtx.Machine use Registers, generic_address
 from RattlePtx.Abi use Cells, nothing, stored
 from RattlePtx.Checker use find_part
 from RattlePtx.Statement use Contains, Part, Table, callee_of
@@ -54,11 +47,11 @@ from RattleTrees.Tree use node, pure, root
 from native.Bool use eqb, ltb
 from native.Decide use ℕ_discrete
 from native.List use get_elem?, get_or
-from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Option use Option, none, none-ne-some, some, some-injective
-from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 nowhere : Block
 nowhere = new_block (static 0) (range 0 0) λ _. uninit
@@ -305,54 +298,18 @@ three_is = simp (root-node, node-bind) refl
 abbrev waiting : List Caller
 waiting = [ after_call three, pure ]
 
-abbrev at_first : World
-at_first = record { memory = first; history = empty_history; sleepers = []; trace = [] }
-
 abbrev the_setting : Setting
 the_setting = setting_of kernel program placement Example.globals
 
--- One step of the only thread
-goes : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
-    → Machine.StepBy program [ thread ] world 0 thread after → Step program (running [ thread ] world) after
-goes {thread} {world} awake step =
-    Machine.schedules [ thread ] world 0 thread refl (ap (any λ (it : Sleeper). eqb it.thread 0) awake) step
-
-goes_from : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
-    → n ≡ m → Steps program (running [ at_node m callers ] world) last → Steps program (running [ at_node n callers ] world) last
-goes_from {callers} {world} {last} same = subst⁻¹ (λ it. Steps program (running [ at_node it callers ] world) last) same
-
-leads_from : {n m : Node'} {callers : List Caller} {last : Thread} (globals : Globals)
-    → n ≡ m → Leads (setting_of kernel program placement globals) (at_node m callers) last
-    → Leads (setting_of kernel program placement globals) (at_node n callers) last
-leads_from {callers} {last} globals same = subst⁻¹ (λ it. Leads (setting_of kernel program placement globals) (at_node it callers) last) same
-
 has_called : HasCalled kernel program 204 placement 0 21 first
 has_called =
-    let found = performs_plain (find_static 101) tt at_first (pointer_into 0 8192) first refl λ n never. absurd omega in
-    record {
-      callers = waiting;
-      world = found.after;
-      steps =
-          first_step (goes refl (Machine.moves (Threads.calls (main_call 204) pure []))) (
-            goes_from one_is (
-              first_step (goes refl (Machine.moves (Threads.reserves _ _ [ pure ]))) (
-                goes_from (root-node _ ∙ two_is) (
-                  first_step (goes refl (Machine.performs (plain (find_static 101)) _ [ pure ] tt _ found.after found.is_done)) (
-                    goes_from (root-node _ ∙ three_is) (
-                      first_step (goes found.same_sleepers (Machine.moves (Threads.calls the_call _ [ pure ]))) (no_steps _)))))));
-      leads = λ globals.
-          Calling.moves (Instances.calls (main_call 204) pure []) (
-            leads_from globals one_is (
-              Calling.moves (Instances.reserves _ _ [ pure ]) (
-                leads_from globals (root-node _ ∙ two_is) (
-                  Calling.answers (pointer_into 0 8192) (
-                    leads_from globals (root-node _ ∙ three_is) (
-                      Calling.moves (Instances.calls the_call _ [ pure ]) Calling.is_there))))));
-      same_memory = found.same_memory;
-      nobody_sleeps = found.same_sleepers;
-      no_events = found.same_trace;
-      sees_all = found.sees_all;
-    }
+    Reaching.has_called kernel program 204 placement 0 21 first waiting refl (
+      Reaching.calls (
+        Reaching.as_well one_is (
+          Reaching.reserves (
+            Reaching.as_well (root-node _ ∙ two_is) (
+              Reaching.finds (pointer_into 0 8192) refl (
+                Reaching.as_well (root-node _ ∙ three_is) (Reaching.calls Reaching.is_there)))))))
 
 -- ## What the claim says of this thread, without the claim
 

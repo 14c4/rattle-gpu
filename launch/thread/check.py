@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample"]
+           "CallingExample", "Starting", "Reaching", "StartingExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -72,6 +72,11 @@ keeps_memory setting globals file first start ready = its_keeps setting first st
      """axiom pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
     → KeepsMemory setting globals file first start""",
      "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Kept.keeps_memory`"),
+    ("memory holds another context", "StartingExample", "(scalar_constant (Ty.int u32) 2)", "(scalar_constant (Ty.int u32) 3)", "in `holds`"),
+    ("the table is where its name doesn't lead", "StartingExample", "cond (eqb id 9) 16384 8192", "cond (eqb id 9) 16400 8192", "in `holds`"),
+    ("the context is on the thread's stack", "StartingExample", "cond (eqb id 9) 16384 8192", "cond (eqb id 9) 16384 65536", "in `holds`"),
+    ("the program calls the kernel for another index", "StartingExample", "(operand (constant (Ty.int u32) 21))", "(operand (constant (Ty.int u32) 22))", "in `three_is`"),
+    ("the context can be written", "StartingExample", "(scalar_constant (Ty.int u32) 1) no_constants));\n  writable = false;", "(scalar_constant (Ty.int u32) 1) no_constants));\n  writable = true;", "in `one_call`"),
 ]
 
 
