@@ -1,0 +1,315 @@
+-- Many threads together, from what each does alone. Nothing here is about one kernel.
+--
+-- Alone means: from where it starts, in the memory of that moment, with no other thread. Say that each thread, wherever its run alone stops, may go on, and
+-- that it then reads and writes only its own places. Say that no two threads write in one place, and none reads where another writes. Then in every order
+-- of the launch each thread is where it would be alone: it has the same registers, the same stack, and the same bytes in its own places.
+
+mod Together where
+from LaunchThread.Following use RunsIn, is_there as begun, one_after
+from LaunchThread.Model use Grid, HasEnded, RunsTo, State, Step, after_thread, goes, is_there, seen_by, threads_in
+from LaunchThread.Touching use AgreeOnReads, DoesTheSame, does_the_same, is_written, runs_too
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use Access, Cpu, plain, reads, updates, writes
+from RattleLanguage.Bytes use end_of, in_range
+from RattleLanguage.Options use bind
+from RattlePtx.Machine use File, GoesOn, Permits, Registers, Runs, access_of, execute, fetched
+from RattlePtx.Syntax use Instruction, ret
+from native.Bool use eqb
+from native.Decide use ℕ_discrete
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (file : File) (grid : Grid) (first : State) (may_read owns : (who address : ℕ) → Bool) where
+  abbrev on_stack : (who address : ℕ) → Bool
+  on_stack who address = in_range (grid.globals who).stack address
+
+  -- A thread writes its stack, and what it owns of shared memory.
+  abbrev pub may_write : (who address : ℕ) → Bool
+  may_write who address = on_stack who address || owns who address
+
+  abbrev pub GoesOnFrom : Cpu Registers → Type 0
+  GoesOnFrom cpu = HasEnded file grid cpu → ⊥
+
+  -- So many instructions of one thread alone
+  abbrev pub Alone : (who count : ℕ) → Cpu Registers → Type 0
+  Alone who count cpu = RunsIn (grid.globals who) file GoesOnFrom count (seen_by file grid first who) cpu
+
+  -- **What a kernel has to show, of each thread alone.** Where a run stops, the thread has ended, or its next instruction is defined and keeps to its places.
+  abbrev pub EachIsFine : Type 0
+  EachIsFine =
+      (who : ℕ) → who < threads_in grid
+      → (count : ℕ) (cpu : Cpu Registers) → Alone who count cpu
+      → HasEnded file grid cpu ⊎ Runs file (plain (may_read who) (may_write who)) cpu
+
+  -- **And of the places.** Each has one owner, and what a thread reads outside its stack nobody owns.
+  pub record AreApart : Type 0 where
+    pub one_owner : (who other address : ℕ) → who < threads_in grid → other < threads_in grid
+        → owns who address ≡ true → owns other address ≡ true → who ≡ other
+    pub reads_free : (who other address : ℕ) → who < threads_in grid → other < threads_in grid
+        → may_read who address ≡ true → on_stack who address ≡ false → owns other address ≡ false
+
+  -- ## What stays true
+
+  -- The thread is where it would be alone.
+  pub record IsAsAlone (now : State) (who : ℕ) : Type 0 where
+    pub count : ℕ
+    pub alone : Cpu Registers
+    pub runs : Alone who count alone
+    pub same_registers : alone.registers ≡ now.registers who
+    pub same_stack : (address : ℕ) → on_stack who address ≡ true → alone.bytes address ≡ now.stacks who address
+    pub same_own : (address : ℕ) → on_stack who address ≡ false → owns who address ≡ true
+        → alone.bytes address ≡ now.shared address
+    pub same_rest : (address : ℕ) → on_stack who address ≡ false → owns who address ≡ false
+        → alone.bytes address ≡ first.shared address
+
+  pub record AllAreAsAlone (now : State) : Type 0 where
+    pub each : (who : ℕ) → who < threads_in grid → IsAsAlone now who
+    pub nothing_else : (address : ℕ)
+        → ((who : ℕ) → who < threads_in grid → owns who address ≡ false)
+        → now.shared address ≡ first.shared address
+
+  at_first : AllAreAsAlone first
+  at_first = record {
+    each = λ who _. record {
+      count = 0;
+      alone = seen_by file grid first who;
+      runs = begun;
+      same_registers = refl;
+      same_stack = λ address on. ap (λ b. cond b (first.stacks who address) (first.shared address)) on;
+      same_own = λ address off _. ap (λ b. cond b (first.stacks who address) (first.shared address)) off;
+      same_rest = λ address off _. ap (λ b. cond b (first.stacks who address) (first.shared address)) off;
+    };
+    nothing_else = λ _ _. refl;
+  }
+
+  mod _ (fine : EachIsFine) (apart : AreApart) where
+    -- ## One step of one thread
+
+    mod _ {before after : State} (all : AllAreAsAlone before) (step : Step file grid before after) where
+      abbrev who : ℕ
+      who = step.who
+
+      abbrev its : IsAsAlone before who
+      its = all.each who step.is_thread
+
+      abbrev registers : Registers
+      registers = before.registers who
+
+      abbrev seen : Cpu Registers
+      seen = seen_by file grid before who
+
+      -- The thread alone, with the registers that it has in the launch
+      abbrev alone : Cpu Registers
+      alone = record { registers = registers; bytes = its.alone.bytes }
+
+      same_alone : its.alone ≡ alone
+      same_alone = λ i. record { registers = its.same_registers i; bytes = its.alone.bytes }
+
+      runs : Alone who its.count alone
+      runs = subst (Alone who its.count) same_alone its.runs
+
+      safe : Runs file (plain (may_read who) (may_write who)) alone
+      safe = elim (fine who step.is_thread its.count alone runs) [
+        | inl ended ↦ absurd (step.goes_on ended)
+        | inr it ↦ it
+      ]
+
+      abbrev instruction : Instruction
+      instruction = step.instruction
+
+      same_instruction : safe.instruction ≡ instruction
+      same_instruction =
+          some-injective _ _ (
+            sym (ap (λ found. bind found λ f. get_elem? f.body registers.now.pc) safe.is_own ∙ safe.is_next) ∙ step.is_next)
+
+      abbrev access : Option Access
+      access = access_of instruction alone
+
+      permitted : Permits (plain (may_read who) (may_write who)) access
+      permitted =
+          subst (λ it. Permits (plain (may_read who) (may_write who)) (access_of it alone)) same_instruction safe.is_permitted
+
+      nobody_owns : (address : ℕ) → may_read who address ≡ true → on_stack who address ≡ false
+          → (other : ℕ) → other < threads_in grid → owns other address ≡ false
+      nobody_owns address may off other is_thread =
+          apart.reads_free who other address step.is_thread is_thread may off
+
+      seen_on : (address : ℕ) → on_stack who address ≡ true → seen.bytes address ≡ before.stacks who address
+      seen_on address on = ap (λ b. cond b (before.stacks who address) (before.shared address)) on
+
+      seen_off : (address : ℕ) → on_stack who address ≡ false → seen.bytes address ≡ before.shared address
+      seen_off address off = ap (λ b. cond b (before.stacks who address) (before.shared address)) off
+
+      -- What it may read is the same for both.
+      reads_same : (address : ℕ) → may_read who address ≡ true → alone.bytes address ≡ seen.bytes address
+      reads_same address may = by_place (on_stack who address) refl
+        where
+          by_place : (b : Bool) → on_stack who address ≡ b → alone.bytes address ≡ seen.bytes address
+          by_place true on = its.same_stack address on ∙ sym (seen_on address on)
+          by_place false off =
+              its.same_rest address off (nobody_owns address may off who step.is_thread)
+              ∙ sym (all.nothing_else address (nobody_owns address may off))
+              ∙ sym (seen_off address off)
+
+      agree : (it : Option Access) → Permits (plain (may_read who) (may_write who)) it → AgreeOnReads it alone.bytes seen.bytes
+      agree (some (reads part)) allowed = λ i less. reads_same (part.start + i) (allowed i less)
+      agree (some (writes _)) _ = tt
+      agree (some (updates _)) _ = tt
+      agree none _ = tt
+
+      -- What it writes is its own.
+      within : (it : Option Access) → Permits (plain (may_read who) (may_write who)) it
+          → (address : ℕ) → is_written it address ≡ true → may_write who address ≡ true
+      within (some (writes part)) allowed address inside =
+          let bounds : (part.start ≤ address) × (address < end_of part) = grind only inside in
+          subst (λ it. may_write who it ≡ true) omega (allowed (address - part.start) omega)
+      within (some (reads _)) _ _ never = absurd (false≢true never)
+      within (some (updates _)) _ _ never = absurd (false≢true never)
+      within none _ _ never = absurd (false≢true never)
+
+      abbrev both : DoesTheSame (grid.globals who) file step.unknown instruction registers alone.bytes seen.bytes
+      both =
+          does_the_same (grid.globals who) file step.unknown instruction registers alone.bytes seen.bytes
+            (agree access permitted)
+
+      abbrev alone_after : Cpu Registers
+      alone_after = execute (grid.globals who) file step.unknown instruction alone
+
+      abbrev sees : Cpu Registers
+      sees = execute (grid.globals who) file step.unknown instruction seen
+
+      goes_too : Alone who (suc its.count) alone_after
+      goes_too =
+          one_after (grid.globals who) file runs step.goes_on
+            (instruction, step.is_next, step.unknown, refl,
+              subst⁻¹ (GoesOn (grid.globals who) file instruction) both.same_registers
+                (subst⁻¹ (λ (it : Cpu Registers). GoesOn (grid.globals who) file instruction it.registers) step.is_done
+                  step.has_room))
+
+      -- Where the two saw the same, they still do.
+      still_same : (address : ℕ) → alone.bytes address ≡ seen.bytes address → alone_after.bytes address ≡ sees.bytes address
+      still_same address same = by_test (is_written access address) refl
+        where
+          by_test : (b : Bool) → is_written access address ≡ b → alone_after.bytes address ≡ sees.bytes address
+          by_test true written = both.same_written address written
+          by_test false not_written =
+              both.keeps_one address not_written ∙ same ∙ sym (both.keeps_other address not_written)
+
+      -- What isn't its own it leaves as it is.
+      not_mine : (address : ℕ) → may_write who address ≡ false → is_written access address ≡ false
+      not_mine address mine = by_test (is_written access address) refl
+        where
+          by_test : (b : Bool) → is_written access address ≡ b → is_written access address ≡ false
+          by_test false not_written = not_written
+          by_test true written = absurd (false≢true (sym mine ∙ within access permitted address written))
+
+      abbrev next : State
+      next = after_thread file grid before who sees
+
+      shared_off : (address : ℕ) → on_stack who address ≡ false → next.shared address ≡ sees.bytes address
+      shared_off address off = ap (λ b. cond b (before.shared address) (sees.bytes address)) off
+
+      -- Shared memory changes only where this thread owns it.
+      shared_same : (address : ℕ) → owns who address ≡ false → next.shared address ≡ before.shared address
+      shared_same address free = by_place (on_stack who address) refl
+        where
+          by_place : (b : Bool) → on_stack who address ≡ b → next.shared address ≡ before.shared address
+          by_place true on = ap (λ b. cond b (before.shared address) (sees.bytes address)) on
+          by_place false off =
+              shared_off address off ∙ both.keeps_other address (not_mine address (cc only (off, free))) ∙ seen_off address off
+
+      own_next : IsAsAlone next who
+      own_next = record {
+        count = suc its.count;
+        alone = alone_after;
+        runs = goes_too;
+        same_registers =
+            both.same_registers ∙ sym (ap (λ b. cond b sees.registers (before.registers who)) itself);
+        same_stack = λ address on.
+            still_same address (its.same_stack address on ∙ sym (seen_on address on)) ∙ sym (stack_on address on);
+        same_own = λ address off mine.
+            still_same address (its.same_own address off mine ∙ sym (seen_off address off)) ∙ sym (shared_off address off);
+        same_rest = λ address off free.
+            both.keeps_one address (not_mine address (cc only (off, free))) ∙ its.same_rest address off free;
+      }
+        where
+          itself : eqb who who ≡ true
+          itself = grind
+
+          stack_on : (address : ℕ) → on_stack who address ≡ true → next.stacks who address ≡ sees.bytes address
+          stack_on address on =
+              ap (λ b. cond b own_stack (before.stacks who) address) itself
+              ∙ ap (λ b. cond b (sees.bytes address) (before.stacks who address)) on
+            where
+              own_stack : (address : ℕ) → ℕ
+              own_stack address = cond (on_stack who address) (sees.bytes address) (before.stacks who address)
+
+      other_next : (other : ℕ) → other < threads_in grid → (other ≡ who → ⊥) → IsAsAlone next other
+      other_next other is_thread differs =
+          let theirs = all.each other is_thread in
+          record {
+            count = theirs.count;
+            alone = theirs.alone;
+            runs = theirs.runs;
+            same_registers = theirs.same_registers ∙ sym (ap (λ b. cond b sees.registers (before.registers other)) apart_from);
+            same_stack = λ address on. theirs.same_stack address on ∙ sym (ap (λ b. cond b mine_now (before.stacks other) address) apart_from);
+            same_own = λ address off mine.
+                theirs.same_own address off mine ∙ sym (shared_same address (not_both address mine));
+            same_rest = theirs.same_rest;
+          }
+        where
+          mine_now : (address : ℕ) → ℕ
+          mine_now address = cond (on_stack who address) (sees.bytes address) (before.stacks who address)
+
+          apart_from : eqb other who ≡ false
+          apart_from = grind only differs
+
+          not_both : (address : ℕ) → owns other address ≡ true → owns who address ≡ false
+          not_both address mine = by_test (owns who address) refl
+            where
+              by_test : (b : Bool) → owns who address ≡ b → owns who address ≡ false
+              by_test false free = free
+              by_test true its = absurd (differs (apart.one_owner other who address is_thread step.is_thread mine its))
+
+      step_keeps : AllAreAsAlone next
+      step_keeps = record {
+        each = λ other is_thread. elim (ℕ_discrete other who) [
+          | yes same ↦ subst⁻¹ (IsAsAlone next) same own_next
+          | no differs ↦ other_next other is_thread differs
+        ];
+        nothing_else = λ address free.
+            shared_same address (free who step.is_thread) ∙ all.nothing_else address free;
+      }
+
+      after_is : next ≡ after
+      after_is = ap (after_thread file grid before who) step.is_done ∙ step.is_after
+
+      pub step_leaves : AllAreAsAlone after
+      step_leaves = subst AllAreAsAlone after_is step_keeps
+
+    -- ## The whole run
+
+    all_the_way : {from now : State} → RunsTo file grid from now → AllAreAsAlone from → AllAreAsAlone now
+    all_the_way is_there all = all
+    all_the_way (goes step rest) all = all_the_way rest (step_leaves all step)
+
+    -- **In any order, each thread is where it would be alone.**
+    pub all_as_alone : {now : State} → RunsTo file grid first now → AllAreAsAlone now
+    all_as_alone run = all_the_way run at_first
+
+    -- So in the launch too each thread has ended, or its next instruction is defined and keeps to its places.
+    pub each_is_fine : {now : State} → RunsTo file grid first now
+        → (who : ℕ) → who < threads_in grid
+        → HasEnded file grid (seen_by file grid now who)
+          ⊎ Runs file (plain (may_read who) (may_write who)) (seen_by file grid now who)
+    each_is_fine {now} run who is_thread =
+        let it = (all_as_alone run).each who is_thread in
+        elim (fine who is_thread it.count it.alone it.runs) [
+          | inl ended ↦
+            inl (subst (λ (r : Registers). (r.callers ≡ []) × (fetched file r.now ≡ some ret)) it.same_registers ended)
+          | inr safe ↦ inr (runs_too it.same_registers safe)
+        ]

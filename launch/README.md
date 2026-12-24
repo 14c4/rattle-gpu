@@ -31,7 +31,7 @@ The context is in read-only memory, as a thread on the GPU finds it.
 | `runs/Runs.antt` | two runs of the program: 1 for the right result, and 0 for another |
 | `scene/` | a `Vec` can be shared from memory that is only read, the first step for the ray tracer's scene |
 | `check.py` | checks all of this, and that nine changed versions are refused |
-| `thread/` | [the next part](#a-thread-of-double): what one PTX thread stores, for `double` |
+| `thread/` | [the next part](#a-thread-of-double-and-a-launch): what one PTX thread stores, and a whole launch, for `double` |
 
 `gives_the_contract` starts from the compiler's goal for `double`, `goals.double`, word for word. The compiler proves that goal in the same step in which it
 checks this file. It doesn't let a file in `proofs/` name its proof, so the goal is a premise here.
@@ -45,23 +45,30 @@ python3 launch/check.py out/launch
 
 It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `scripts/check.sh`.
 
-## A thread of `double`
+## A thread of `double`, and a launch
 
-`thread/` goes from the PTX to those runs (E73): if a thread of `double.ptx` that the driver started has ended, its element holds the context times its index.
+`thread/` goes from the PTX to those runs (E73): if a thread of `double.ptx` that the driver started has ended, its element holds the context times its index. Then it goes from one thread to all of them (E74): when a whole launch has ended,
+in whatever order its threads went, each element holds that, and nothing else in shared memory has changed.
 
 | File | What it has |
 |---|---|
 | `thread/Statement.antt` | the claim, and all that it assumes |
 | `thread/Example.antt` | a thread that meets all of that, with its whole run |
-| `thread/Following.antt` | for any kernel: what is proved of a thread (C34) is followed along one run of it, and MIR's moves are gathered as a run of MIR's machine. `Keeps` is what a program has to show for that |
-| `thread/Quiet.antt` | `Keeps`, for a thread that calls nothing and only loads |
+| `thread/Following.antt` | **for any kernel:** what is proved of a thread (C34) is followed along one run of it, and MIR's moves are gathered as a run of MIR's machine. `Keeps` and `Stays` are what a program has to show for that |
+| `thread/Quiet.antt` | `Keeps` and `Stays`, for a thread that calls nothing and only loads |
 | `thread/Memory.antt`, `Main.antt`, `Double.antt` | what the program for one call does in MIR, before and after the kernel's code runs, and in it |
 | `thread/Start.antt` | the thread meets what C34 asks, with that program on MIR's side |
 | `thread/Ending.antt` | nothing changes after the end, and the result is the number in the element |
+| `thread/Ready.antt` | all of that put together, for a thread before it starts |
 | `thread/Theorem.antt` | `is_a_run_of` and `is_right`, the claim |
-| `thread/Model.antt`, `Launches.antt` | what step 3 is to prove of a whole launch, **not proved yet** |
+| `thread/Model.antt` | **for any kernel:** the model of a launch: threads whose instructions go in any order, shared memory, and a stack for each |
+| `thread/Launches.antt` | the two claims about a launch of `double`, and all that they assume |
+| `thread/Touching.antt` | **for any kernel:** an instruction depends only on the registers and the bytes that it reads, and changes only those that it writes |
+| `thread/Together.antt` | **for any kernel:** if each thread alone may always go on and keeps to its places, and the places are apart, each thread of a launch is where it would be alone |
+| `thread/Entering.antt` | **for any kernel** with an entry of C34's: each thread alone may always go on, and keeps to its places |
+| `thread/LaunchTheorem.antt` | `gives_all` and `is_fine`, the two claims |
 | `thread/LaunchExample.antt` | a launch of four threads, in turns, that meets all that step 3 assumes, with its whole run |
-| `thread/check.py` | checks all of it, and that seventeen changed versions are refused |
+| `thread/check.py` | checks all of it, and that twenty-four changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
@@ -99,7 +106,7 @@ It takes 20 seconds and ends with `ALL PASS`. It also checks that six changed ve
 
 ## What is left
 
-Steps 1 and 2 are done (E69, E73), and step 3 is next. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+Steps 1 to 3 are done, 2 and 3 for `double` (E69, E73, E74), and step 4 is next. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
 ### Four findings
@@ -124,20 +131,21 @@ The risky parts come first. At each **stop**, report before going on.
 
 1. **Finish the link.** Done (E69): `Final.alone`, for every scene that fits, with the kernel's tables and the scene's three as the only statics.
 2. **From a thread to a run, on `double` first.** Done for `double` (E73). This was the biggest risk. The lemma: if a PTX thread that `RunsThread` covers ends, some run of the MIR program ends with the value that it stored.
-   - It goes as planned, by [`thread/`](#a-thread-of-double). None of it needed a change upstream or in `Thread.antt`.
+   - It goes as planned, by [`thread/`](#a-thread-of-double-and-a-launch). None of it needed a change upstream or in `Thread.antt`.
    - **What `pixel_kernel` needs beyond it** is `Keeps` for a thread that calls functions and has blocks on its stack: that MIR's memory stays well-formed through each call, store and stack block, and that no function of the program makes an atomic access or looks for an exposed pointer. `Quiet.antt` is only for a thread that loads. Also the start with the scene's three statics and two tables in memory, and a result that is a struct.
    - By induction on upstream's `Reaches` (`compiler/backend/refinement/function/src/Simulation.antt`). Our own proofs use only `by_instruction`, `by_step`, `by_memory`, `assumes` and `faults`. The other cases have to be ruled out, or answered with "no other thread changed anything". `never_faults` rules out `faults`.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
    - Upstream's `compiler/backend/refinement/threads/src/Theorem.antt` proves the like for a Linux process. It wants every function of the program implemented, so it can't be used whole. Its lemmas on a thread's own memory accesses may help.
-3. **The launch model and its lemma.** Blocks of 128 threads over shared memory, in any order, each thread with a stack of its own. Write the statement first, **for the project's owner to review**.
-   - `thread/Launches.antt` has it, for `double`: `GivesAll`, what comes out, and `IsFine`, that no thread traps or touches what another writes. `thread/Model.antt` is the model. No proof has begun.
+3. **The launch model and its lemma.** Done for `double` (E74). Blocks of 128 threads over shared memory, in any order, each thread with a stack of its own.
+   - `thread/Launches.antt` has it, for `double`: `GivesAll`, what comes out, and `IsFine`, that no thread traps or touches what another writes. `thread/Model.antt` is the model. The project's owner reviewed both before the proof.
+   - `Touching`, `Together` and `Entering` say nothing of `double`. **What `pixel_kernel` needs beyond them** is what step 2 lists, with `Stays` beside `Keeps`: where it reads, and that it writes nothing of MIR's memory but blocks on its own stack.
    - Each index below the count has exactly one thread. M5's `no_wrap` gives that.
    - Threads don't disturb each other. A thread may write only its own stack, or what MIR wrote (`is_writable`), and all that MIR has in shared memory is read-only. The store at the end goes to the thread's own element.
 4. **Join them,** for `double` and then for the ray tracer. The numbers that `launch_pixels` gets stand for the scene in memory (`scene_of` against `SceneBits`), and the conclusion is `specs.Launched` itself.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E74 to E79 are free for the steps that are left.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E75 to E79 are free for the steps that are left.
 
 ### What stays assumed
 
@@ -145,6 +153,8 @@ Of the driver and the GPU, even when M6 is done:
 - It starts each thread once, with the right parameters and thread numbers, and returns 0 only when all have ended.
 - When it starts, memory holds the scene's bytes and the tables. The array is aligned, writable and apart from both.
 - Each thread has enough stack, and nobody else writes to it.
+- **The context and the stacks lie from 4096 up to 4096 below 2^47.** Upstream's model of memory asks that. Nobody has checked where a real driver puts them.
+- **A GPU behaves like `thread/Model.antt` when no thread touches what another writes.** In the model an instruction is done at once and each thread sees what it stored, which PTX doesn't promise. That no thread touches what another writes is proved for `double` (`is_fine`), and that this is enough is assumed.
 - ptxas and the hardware do what the PTX model says, `launcher/pixel_launch.c` does its part, and other programs leave this memory alone.
 
 ### What M5 and M8 give

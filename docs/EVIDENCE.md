@@ -98,6 +98,7 @@ CLAIMS.md.
 - [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
 - [E69](#e69-the-runs-of-the-ray-tracers-program-one-that-gives-1-shows-a-color-that-the-contract-allows-m6-step-1). The runs of the ray tracer's program: one that gives 1 shows a color that the contract allows (M6, step 1)
 - [E73](#e73-what-one-thread-of-double-stores-m6-step-2). What one thread of `double` stores (M6, step 2)
+- [E74](#e74-what-a-whole-launch-of-double-leaves-in-memory-m6-step-3). What a whole launch of `double` leaves in memory (M6, step 3)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2648,6 +2649,50 @@ This file isn't about `double`. The run's result is then the number that the thr
 - That the premises hold, in one theorem. The compiler proves E67's, and AnTT this, in two checks that share the file with the words. E67's own premise is the compiler's goal for `double`.
 
 Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`. 10 seconds. `python3 launch/check.py out/launch` for the premises, half a minute
+
+## E74. What a whole launch of `double` leaves in memory (M6, step 3)
+
+**For `double`, the step from one thread to a launch works.** When all threads of a launch have ended, in whatever order their instructions went, each element of the array holds the context times its index, and nothing else in shared memory has changed. On the way no thread traps, and none touches what
+another writes. AnTT checks both claims, on no axioms. Nothing upstream or in `refinement/` was changed, and the claims and the model are those that the project's owner reviewed.
+
+From `launch/thread/`, with `IsALaunch` for what the driver sees to and `AllProved` for what E67 proves of each index:
+
+```
+GivesAll = AllProved → IsALaunch c grid it first
+    → (last : State) → RunsTo the_file grid first last → AllHaveEnded the_file grid last
+    → ((index : ℕ) → index < it.count → number_at 8 last.shared (it.results + index * 8) ≡ c * index)
+      × ((address : ℕ) → in_range (array_of it) address ≡ false → last.shared address ≡ first.shared address)
+IsFine = AllProved → IsALaunch c grid it first
+    → (now : State) → RunsTo the_file grid first now → (who : ℕ) → who < threads_in grid
+    → HasEnded the_file grid (seen_by the_file grid now who)
+      ⊎ Runs the_file (plain (may_read grid it who) (may_write grid it who)) (seen_by the_file grid now who)
+
+pub gives_all : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → GivesAll c grid it first
+pub is_fine : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → IsFine c grid it first
+```
+
+**How it goes.** The first three parts are for any kernel.
+1. An instruction depends only on the thread's registers and the bytes that it reads, and changes only the bytes that it writes (`Touching.antt`).
+2. Say that each thread alone, wherever its run stops, has ended or may go on, and keeps to its places, and that no thread's own places are another's or read by another. Then in any order each thread is where it would be alone (`Together.antt`). This is by induction on the run of the launch.
+3. A thread that starts at an entry of C34's does so (`Entering.antt`). For this `Following.antt` also covers runs that stop on the way, and `Stays` is what a kernel has to show of where it reads and writes.
+4. For `double` the places are the context, the thread's stack, and its element. Each index has one thread, since there are at most 2^32. What a thread leaves alone is E73.
+
+| Test (`launch/thread/check.py`) | Result |
+|---|---|
+| the claims, their proofs and the example | accepted, no axioms, no holes. `antt check --no-cache` too |
+| a launch of 4 threads in 2 blocks for 3 results, that meets all assumptions | its run of 103 instructions, in turns, leaves 0, 2 and 4 |
+| the example with another result, two threads of one number, too few threads, the array on the stacks, or one round fewer | refused, each at the changed place |
+| another product in the claim, a thread that may not read the context or may not write its element | refused |
+| nothing says that the array is apart from the context, or from the stacks; twice as many threads; a thread that goes on after its end | refused, where the proof needs it |
+| an axiom | refused |
+
+**What this doesn't show.**
+- **That a GPU keeps to the model.** An instruction is done at once there, and seen by all. PTX promises less. `is_fine` shows that no thread touches what another writes, and that this is enough on a GPU is assumed.
+- That the threads end, or that the driver starts them as assumed. That it returns 0 only when all have ended stays assumed.
+- That addresses lie below 2^47, as in E73.
+- **Anything of `pixel_kernel`.** The three general parts apply to it, but `Keeps` and `Stays` have to be shown for calls, stores and blocks on the stack, and the start with the scene in memory.
+
+Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`. 15 seconds
 
 ## E80. The random programs, made ready for a GPU (M8)
 

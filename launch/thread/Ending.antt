@@ -110,20 +110,20 @@ idles globals {before} {after} nobody idle (instruction, is_next, unknown, went,
     by_instruction trap _ _ went = enough went
     by_instruction _ _ never _ = absurd (false≢true never)
 
-pub rests : (globals : Globals) {count : ℕ} {first last : Cpu Registers}
+pub rests : (globals : Globals) {Live : Cpu Registers → Type 0} {count : ℕ} {first last : Cpu Registers}
     → first.registers.callers ≡ []
     → is_idle (fetched the_file first.registers.now) ≡ true
-    → RunsIn globals the_file count first last
+    → RunsIn globals the_file Live count first last
     → last.bytes ≡ first.bytes
 rests globals _ _ is_there = refl
-rests globals nobody idle (goes one rest) =
+rests globals nobody idle (goes _ one rest) =
     let (same, still, idle_too) = idles globals nobody idle one in
     rests globals still idle_too rest ∙ same
 
-pub still_bytes : (globals : Globals) {count : ℕ} {first last : Cpu Registers}
-    → RunsIn globals the_file count first last → HasBytes first.bytes → HasBytes last.bytes
+pub still_bytes : (globals : Globals) {Live : Cpu Registers → Type 0} {count : ℕ} {first last : Cpu Registers}
+    → RunsIn globals the_file Live count first last → HasBytes first.bytes → HasBytes last.bytes
 still_bytes globals is_there all = all
-still_bytes globals {first} (goes (instruction, _, unknown, went, _) rest) all =
+still_bytes globals {first} (goes _ (instruction, _, unknown, went, _) rest) all =
     still_bytes globals rest
       (subst (λ (it : Cpu Registers). HasBytes it.bytes) went
         (keeps_bytes globals the_file unknown instruction first all))

@@ -1,17 +1,18 @@
 -- Following what is proved of a thread along one run of it. `Reaches` says how MIR keeps up, however the code goes. Here the code goes one way, and MIR's
 -- moves are gathered as steps of the MIR machine, in which this thread is the only one.
 --
--- Nothing here is about `double`. A program says with `Keeps` that its thread leaves MIR's memory well-formed and makes no request but plain ones.
+-- Nothing here is about `double`. A program says with `Keeps` that its thread leaves MIR's memory well-formed and makes no request but plain ones, and with
+-- `Stays` where the thread may read and write. A run needn't be whole: where it stops, the next instruction is defined, and keeps to those places.
 
 mod Following where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌
 from RattleDenotation.Operations use Builtin, call, on_memory, plain
 use RattleDenotation.Program as Mir
-from RattleFunction.Agreement use IsWellFormed
+from RattleFunction.Agreement use IsWellFormed, has_byte
 from RattleFunction.Cache use no_updates
 from RattleFunction.Operations use
-    Finds, HasFaulted, IsAtomic, IsLocal, IsRoutine, at_builtin, perform_local, resumed, touched_after
-from RattleFunction.Processor use Access, Cpu, Rights, Routine, Setting, in_cache, overflow, panic, program_in, reads, updates, writes
+    Finds, HasFaulted, IsAtomic, IsLocal, IsRoutine, at_builtin, is_readable, is_writable, perform_local, resumed, touched_after
+from RattleFunction.Processor use Access, Cpu, Rights, Routine, Setting, in_cache, overflow, plain as rights, panic, program_in, reads, updates, writes
 from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use
     Reaches, State, aborts, after_step, arrives, assumes, by_atomic, by_cache, by_finding, by_instruction, by_memory, by_routine, by_step, faults,
@@ -22,7 +23,7 @@ from RattleLanguage.Bytes use Range, in_range, range
 from RattleLanguage.MemoryOp use
     MemoryAnswer, MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack, free_thread_local, load, map_pages,
     store, unmap_pages
-from RattleLanguage.Options use any, bind
+from RattleLanguage.Options use any, bind, is_some
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use Callee
 use RattleMachine.History as History
@@ -33,11 +34,11 @@ use RattleMachine.Thread as Threads
 from RattleMachine.Thread use Caller, Computation, Thread, ThreadStep, at_node
 from RattleDenotation.Platform use Event
 from RattleMachine.World use Sleeper, World, perform_plain, plain_access, refusals
-from RattleMemory.Memory use Memory, MemoryChoice, perform_memory
+from RattleMemory.Memory use Block, Memory, MemoryChoice, perform_memory
 from RattleMemory.Result use Result, done, impossible, require, undefined, ◌>>=◌, ◌>>◌
 from RattlePtx.Abi use bytes_in
 from RattlePtx.Machine use
-    File, Globals, GoesOn, IsSafe, Registers, Runs, Unknown, address_in, execute, fetched, get, jumped, ptx, target_in
+    File, Globals, GoesOn, IsSafe, Permits, Registers, Runs, Unknown, access_of, address_in, execute, fetched, get, jumped, ptx, target_in
 from RattlePtx.Statement use Part
 use RattlePtx.Syntax as Syntax
 from RattlePtx.Syntax use
@@ -53,7 +54,7 @@ from native.Bool use eqb
 from native.Decide use dec_lt
 from native.List use get_elem?, length
 from native.Nat use mod-lt
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -143,10 +144,16 @@ mod _ (globals : Globals) (file : File) where
       × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after)
       × GoesOn globals file instruction after.registers
 
-  pub data RunsIn : (count : ℕ) → (first last : Cpu Registers) → Type 0 where
-    is_there : {cpu : Cpu Registers} → RunsIn zero cpu cpu
+  -- `Live` is what is asked of the thread before each instruction.
+  pub data RunsIn (Live : Cpu Registers → Type 0) : (count : ℕ) → (first last : Cpu Registers) → Type 0 where
+    is_there : {cpu : Cpu Registers} → RunsIn Live zero cpu cpu
     goes : {count : ℕ} {first next last : Cpu Registers}
-        → OneGoes first next → RunsIn count next last → RunsIn (suc count) first last
+        → Live first → OneGoes first next → RunsIn Live count next last → RunsIn Live (suc count) first last
+
+  pub one_after : {Live : Cpu Registers → Type 0} {count : ℕ} {first next last : Cpu Registers}
+      → RunsIn Live count first next → Live next → OneGoes next last → RunsIn Live (suc count) first last
+  one_after is_there live one = goes live one is_there
+  one_after (goes live one rest) still next = goes live one (one_after rest still next)
 
   abbrev pub HasEnded : Cpu Registers → Type 0
   HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched file cpu.registers.now ≡ some ret)
@@ -183,6 +190,21 @@ mod _ (globals : Globals) (file : File) where
           → Inv thread memory → Finds setting thread address next → ⊥
       pub has_no_atomics : {thread : Thread} {memory : Memory} {access : RattleFunction.Processor.Access}
           → Inv thread memory → IsAtomic setting memory thread access → ⊥
+
+    -- The thread reads only here, and writes only there. That is asked of the stack, of MIR's memory, and of what MIR writes.
+    pub record Stays (Inv : Thread → Memory → Type 0) (may_read may_write : (address : ℕ) → Bool) : Type 0 where
+      pub on_stack : (address : ℕ) → in_range setting.stack address ≡ true
+          → (may_read address ≡ true) × (may_write address ≡ true)
+      pub in_memory : {thread : Thread} {memory : Memory}
+          → Inv thread memory → (address : ℕ) → any (has_byte address) memory ≡ true → may_read address ≡ true
+      pub by_writing : {o : MemoryOp} {next : MemoryAnswer o → Computation} {callers : List Caller} {memory after : Memory}
+          (choice : MemoryChoice o) (answer : MemoryAnswer o)
+          → perform_local memory o choice 0 ≡ done (answer, after)
+          → Inv (at_builtin (on_memory o) next callers) memory
+          → (new : History.Access) → plain_access o answer ≡ some new
+          → (address : ℕ) → new.writes && in_range new.location.addresses address ≡ true
+          → may_write address ≡ true
+      pub has_no_image : (address : ℕ) → setting.image.bytes address ≡ none
 
 -- ## One thread never races
 abbrev pub SeesAll : History → Type 0
@@ -324,9 +346,36 @@ mod _ (globals : Globals) (file : File) (last : Cpu Registers) (ended : HasEnded
 
 -- ## Following what is proved, up to its goal
 
-mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain globals file setting)
-    (Inv : Thread → Memory → Type 0) (keeps : Keeps globals file setting Inv) (last : Cpu Registers)
-    (ended : HasEnded globals file last) where
+-- Rights may be wider.
+abbrev Wider : (narrow wide : (address : ℕ) → Bool) → Type 0
+Wider narrow wide = (address : ℕ) → narrow address ≡ true → wide address ≡ true
+
+permits : (access : Option Access) {a b : (address : ℕ) → Bool} {c d : (address : ℕ) → Bool}
+    → Wider a c → Wider b d → Permits (rights a b) access → Permits (rights c d) access
+permits none _ _ _ = tt
+permits (some (reads _)) more _ all = λ i less. more _ (all i less)
+permits (some (writes _)) _ more all = λ i less. more _ (all i less)
+permits (some (updates _)) _ _ never = absurd never
+
+pub with_more : {file : File} {cpu : Cpu Registers} {a b : (address : ℕ) → Bool} {c d : (address : ℕ) → Bool}
+    → Wider a c → Wider b d → Runs file (rights a b) cpu → Runs file (rights c d) cpu
+with_more {cpu} more_reads more_writes safe = record {
+  f = safe.f;
+  is_own = safe.is_own;
+  instruction = safe.instruction;
+  is_next = safe.is_next;
+  is_declared = safe.is_declared;
+  is_safe = safe.is_safe;
+  is_permitted = permits (access_of safe.instruction cpu) more_reads more_writes safe.is_permitted;
+}
+
+abbrev pub wrote : List History.Access → (address : ℕ) → Bool
+wrote touched address = any (λ (it : History.Access). it.writes && in_range it.location.addresses address) touched
+
+mod _ (globals : Globals) (file : File) (Live : Cpu Registers → Type 0) (setting : Setting)
+    (plainly : IsPlain globals file setting) (Inv : Thread → Memory → Type 0) (keeps : Keeps globals file setting Inv)
+    (may_read may_write : (address : ℕ) → Bool) (stays : Stays globals file setting Inv may_read may_write)
+    (last : Cpu Registers) where
   -- MIR's machine, with this thread alone in it, and with the memory that the simulation speaks of
   pub record Matches (now : Now globals file setting) (world : World) : Type 0 where
     pub same_memory : world.memory ≡ now.memory
@@ -335,9 +384,16 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
     pub sees_all : SeesAll world.history
     pub inv : Inv now.thread now.memory
     pub has_bytes : HasBytes now.cpu.bytes
+    pub wrote_inside : (address : ℕ)
+        → wrote now.touched address ≡ true
+        → may_write address ≡ true
 
   abbrev pub MayFault : Now globals file setting → World → Type 0
   MayFault now world = Steps setting.program (running [ now.thread ] world) (halted faulted [])
+
+  -- Or MIR faults, or the run stops before that, where the thread may go on.
+  abbrev pub OrElse : Now globals file setting → World → Type 0
+  OrElse now world = MayFault now world ⊎ Runs file (rights may_read may_write) last
 
   -- The code gets to where the goal holds, with fewer instructions left, and MIR's steps get there too.
   pub record Arrives {ℓ} (Goal : Now globals file setting → Type ℓ) (now : Now globals file setting) (count : ℕ) (world : World)
@@ -346,7 +402,7 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
     pub left : ℕ
     pub goal : Goal next
     pub counts : left + next.instructions ≡ count + now.instructions
-    pub runs : RunsIn globals file left next.cpu last
+    pub runs : RunsIn globals file Live left next.cpu last
     pub later : World
     pub matches : Matches next later
     pub steps : Steps setting.program (running [ now.thread ] world) (running [ next.thread ] later)
@@ -355,8 +411,8 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
   mod _ {ℓ} {Goal : Now globals file setting → Type ℓ} {now next : Now globals file setting} {count : ℕ} {world later : World} where
     and_then : Step setting.program (running [ now.thread ] world) (running [ next.thread ] later)
         → count + next.instructions ≡ count + now.instructions
-        → Arrives Goal next count later ⊎ MayFault next later
-        → Arrives Goal now count world ⊎ MayFault now world
+        → Arrives Goal next count later ⊎ OrElse next later
+        → Arrives Goal now count world ⊎ OrElse now world
     and_then one same (inl there) = inl (record {
       next = there.next;
       left = there.left;
@@ -367,7 +423,8 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
       matches = there.matches;
       steps = first_step one there.steps;
     })
-    and_then one _ (inr bad) = inr (first_step one bad)
+    and_then one _ (inr (inl bad)) = inr (inl (first_step one bad))
+    and_then _ _ (inr (inr stops)) = inr (inr stops)
 
   -- The only thread takes a step
   takes : {thread : Thread} {world : World} {after : Machine.State}
@@ -421,11 +478,62 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
       never : in_range (range 0 0) address || in_range (range 0 0) address ≡ true → ⊥
       never wrong = grind only wrong
 
+  left_of : {a b : Bool} → a && b ≡ true → a ≡ true
+  left_of {a = true} _ = refl
+  left_of {a = false} never = never
+
+  right_of : (a : Bool) {b : Bool} → a && b ≡ true → b ≡ true
+  right_of true its = its
+  right_of false never = absurd (false≢true never)
+
+  and_false : (a : Bool) → a && false ≡ false
+  and_false true = refl
+  and_false false = refl
+
+  either : {a b c : Bool} → (a ≡ true → c ≡ true) → (b ≡ true → c ≡ true) → a || b ≡ true → c ≡ true
+  either {a = true} one _ _ = one refl
+  either {a = false} _ other its = other its
+
+  -- What upstream lets the code read and write lies in those places.
+  reads_inside : (now : Now globals file setting) (world : World) → Matches now world
+      → Wider
+          (λ address.
+            is_readable setting now.memory now.touched address
+            || in_cache setting.image address && false)
+          may_read
+  reads_inside now world matches address =
+      either
+        (either
+          (either (either (λ private. (stays.on_stack address (left_of private)).0) λ touched. in_mir (left_of touched))
+            λ constant. in_mir (some_have_it now.memory constant))
+          λ in_image. absurd (false≢true (sym (ap is_some (stays.has_no_image address)) ∙ in_image)))
+        λ cached. absurd (false≢true (sym (and_false (in_cache setting.image address)) ∙ cached))
+    where
+      in_mir : any (has_byte address) now.memory ≡ true → may_read address ≡ true
+      in_mir = stays.in_memory matches.inv address
+
+      some_have_it : (memory : Memory)
+          → any (λ (block : Block). has_byte address block && not block.writable) memory ≡ true
+          → any (has_byte address) memory ≡ true
+      some_have_it [] = λ never. never
+      some_have_it (block ∷ rest) =
+          by_first (has_byte address block) (not block.writable) (some_have_it rest)
+        where
+          by_first : (has other : Bool) {a b : Bool} → (a ≡ true → b ≡ true) → (has && other) || a ≡ true → has || b ≡ true
+          by_first true _ _ _ = refl
+          by_first false _ more its = more its
+
+  writes_inside : (now : Now globals file setting) (world : World) → Matches now world
+      → Wider (is_writable setting now.memory now.touched) may_write
+  writes_inside now world matches address =
+      either (λ private. (stays.on_stack address (left_of private)).1)
+        λ again. matches.wrote_inside address (right_of (any (has_byte address) now.memory) again)
+
   pub follow : {Goal : Now globals file setting → Type 0} {now : Now globals file setting}
       → Reaches (ptx globals file) setting Goal now
-      → (count : ℕ) → RunsIn globals file count now.cpu last
+      → (count : ℕ) → RunsIn globals file Live count now.cpu last
       → (world : World) → Matches now world
-      → Arrives Goal now count world ⊎ MayFault now world
+      → Arrives Goal now count world ⊎ OrElse now world
   follow {now} (arrives goal) count runs world matches = inl (record {
     next = now;
     left = count;
@@ -437,16 +545,17 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
     steps = no_steps _;
   })
   follow {now} (faults bad) _ _ world matches =
-      inr (
+      inr (inl (
         subst (λ trace. Steps setting.program (running [ now.thread ] world) (halted faulted trace)) matches.no_events (
           first_step (takes matches.nobody_sleeps (Machine.halts now.thread faulted (has_faulted now.thread bad)))
-            (no_steps _)))
+            (no_steps _))))
   follow (panics is_at _) _ _ _ _ = absurd (none-ne-some _ (sym plainly.has_no_panic ∙ is_at))
   follow (aborts is_at _) _ _ _ _ = absurd (none-ne-some _ (sym plainly.has_no_overflow ∙ is_at))
   follow (assumes next) count runs world matches =
       follow (next (keeps.is_valid matches.inv matches.has_bytes, no_updates, λ address is_in. absurd (never_cached address is_in))) count runs world matches
-  follow (by_instruction safe next) zero is_there world matches = absurd (cannot_run globals file _ ended safe)
-  follow {now} (by_instruction safe next) (suc count) (goes one rest) world matches =
+  follow {now} (by_instruction safe next) zero is_there world matches =
+      inr (inr (with_more (reads_inside now world matches) (writes_inside now world matches) safe))
+  follow {now} (by_instruction safe next) (suc count) (goes _ one rest) world matches =
       elim (follow (next _ one) count rest world (record {
         same_memory = matches.same_memory;
         nobody_sleeps = matches.nobody_sleeps;
@@ -457,6 +566,7 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
             let (instruction, _, unknown, went, _) = one in
             subst (λ (it : Cpu Registers). HasBytes it.bytes) went
               (keeps_bytes globals file unknown instruction now.cpu matches.has_bytes);
+        wrote_inside = matches.wrote_inside;
       })) [
         | inl there ↦ inl (record {
           next = there.next;
@@ -480,6 +590,7 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
           sees_all = matches.sees_all;
           inv = keeps.by_itself move matches.inv;
           has_bytes = matches.has_bytes;
+          wrote_inside = matches.wrote_inside;
         }))
   follow {Goal} {now} (by_memory {o} {next = after_it} {callers} is_at choice is_local possible next) count runs world matches =
       by_result (perform_local now.memory o choice 0) refl
@@ -504,8 +615,8 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
           → ((answer : MemoryAnswer o) (memory : Memory)
               → perform_local now.memory o choice 0 ≡ done (answer, memory)
               → (later : World) → Matches (after_step_of answer memory) later
-              → Arrives Goal (after_step_of answer memory) count later ⊎ MayFault (after_step_of answer memory) later)
-          → Arrives Goal now count world ⊎ MayFault now world
+              → Arrives Goal (after_step_of answer memory) count later ⊎ OrElse (after_step_of answer memory) later)
+          → Arrives Goal now count world ⊎ OrElse now world
       by_result impossible found _ = absurd (possible 0 found)
       by_result undefined found _ =
           let violated : Step setting.program (running [ before ] world) (halted faulted world.trace) =
@@ -515,9 +626,9 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
                   (fails_plain o choice world (for_world found)))) in
           let here : Step setting.program (running [ now.thread ] world) (halted faulted world.trace) =
             subst⁻¹ (λ it. Step setting.program (running [ it ] world) (halted faulted world.trace)) is_at violated in
-          inr (first_step
+          inr (inl (first_step
               (subst (λ trace. Step setting.program (running [ now.thread ] world) (halted faulted trace)) matches.no_events here)
-              (no_steps _))
+              (no_steps _)))
       by_result (done (answer, memory)) found rest =
           let went = performs_plain o choice world answer memory (for_world found) matches.sees_all in
           let performed : Step setting.program (running [ before ] world) (running [ resumed (after_it answer) callers ] went.after) =
@@ -538,7 +649,17 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
               sees_all = went.sees_all;
               inv = keeps.by_access choice answer is_local found (subst (λ it. Inv it now.memory) is_at matches.inv);
               has_bytes = matches.has_bytes;
+              wrote_inside = after_writing (plain_access o answer) refl;
             }))
+        where
+          at_it : Inv before now.memory
+          at_it = subst (λ it. Inv it now.memory) is_at matches.inv
+
+          after_writing : (new : Option History.Access) → plain_access o answer ≡ new
+              → (address : ℕ) → wrote (touched_after new now.touched) address ≡ true → may_write address ≡ true
+          after_writing none _ address its = matches.wrote_inside address its
+          after_writing (some new) same address its =
+              either (stays.by_writing choice answer found at_it new same address) (matches.wrote_inside address) its
   follow (by_finding finds _ _) _ _ _ matches = absurd (keeps.finds_nothing matches.inv finds)
   follow (by_atomic is_atomic _ _ _) _ _ _ matches = absurd (keeps.has_no_atomics matches.inv is_atomic)
   follow (by_routine _ is_routine is_call _) _ _ _ _ =
@@ -552,15 +673,15 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
     Follows fuel =
         (now : Now globals file setting) → whole.Invariant now
         → (count : ℕ) → count ≤ fuel
-        → RunsIn globals file count now.cpu last
+        → RunsIn globals file Live count now.cpu last
         → (world : World) → Matches now world
-        → Arrives Done now count world ⊎ MayFault now world
+        → Arrives Done now count world ⊎ OrElse now world
 
     one_round : (now : Now globals file setting) → whole.Invariant now
-        → (count : ℕ) → RunsIn globals file count now.cpu last
+        → (count : ℕ) → RunsIn globals file Live count now.cpu last
         → (world : World) → Matches now world
         → ((fewer : ℕ) → fewer < count → Follows fewer)
-        → Arrives Done now count world ⊎ MayFault now world
+        → Arrives Done now count world ⊎ OrElse now world
     one_round now holds count runs world matches again =
         elim (follow (whole.is_kept now holds) count runs world matches) [
           | inr bad ↦ inr bad
@@ -578,7 +699,8 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
             | inr (moved, still) ↦
               elim (again there.left (omega (there.counts, moved.1)) there.next still there.left omega there.runs there.later
                   there.matches) [
-                | inr bad ↦ inr (steps_then there.steps bad)
+                | inr (inl bad) ↦ inr (inl (steps_then there.steps bad))
+                | inr (inr stops) ↦ inr (inr stops)
                 | inl further ↦ inl (record {
                   next = further.next;
                   left = further.left;
@@ -600,20 +722,20 @@ mod _ (globals : Globals) (file : File) (setting : Setting) (plainly : IsPlain g
         one_round now holds count runs world matches
           λ fewer small next still left few_left. follows fuel next still left omega
 
-    pub follow_whole : (count : ℕ) → RunsIn globals file count start.cpu last
+    pub follow_whole : (count : ℕ) → RunsIn globals file Live count start.cpu last
         → (world : World) → Matches start world
-        → Arrives Done start count world ⊎ MayFault start world
+        → Arrives Done start count world ⊎ OrElse start world
     follow_whole count = follows count start whole.at_start count omega
 
 -- What the code does by itself, with nothing of MIR's
 pub follow_alone {ℓ} : (globals : Globals) (setting : Setting) (parts : List Part) (entry : Function) {may_write : (address : ℕ) → Bool}
     {Goal : Cpu Registers → Type ℓ} {cpu last : Cpu Registers}
-    → HasEnded globals (with_entry parts entry) last
+    → {Live : Cpu Registers → Type 0}
     → Alone globals setting parts entry may_write Goal cpu
-    → (count : ℕ) → RunsIn globals (with_entry parts entry) count cpu last
-    → (there : Cpu Registers) × (left : ℕ) × Goal there × RunsIn globals (with_entry parts entry) left there last
-follow_alone _ _ _ _ _ (gets_there goal) count runs = (_, count, goal, runs)
-follow_alone globals _ parts entry ended (moves safe _) zero is_there =
-    absurd (cannot_run globals (with_entry parts entry) _ ended safe)
-follow_alone globals setting parts entry ended (moves _ next) (suc count) (goes one rest) =
-    follow_alone globals setting parts entry ended (next _ one) count rest
+    → (count : ℕ) → RunsIn globals (with_entry parts entry) Live count cpu last
+    → ((there : Cpu Registers) × (left : ℕ) × Goal there × RunsIn globals (with_entry parts entry) Live left there last)
+      ⊎ Runs (with_entry parts entry) (rights (λ _. false) may_write) last
+follow_alone _ _ _ _ (gets_there goal) count runs = inl (_, count, goal, runs)
+follow_alone _ _ _ _ (moves safe _) zero is_there = inr safe
+follow_alone globals setting parts entry (moves _ next) (suc count) (goes _ one rest) =
+    follow_alone globals setting parts entry (next _ one) count rest

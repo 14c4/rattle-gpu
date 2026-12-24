@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks launch/thread: what one thread of a launch of `double` stores (M6, step 2), with its proof, and a thread that meets all that it assumes.
-Also the claim about a whole launch (step 3), which has no proof yet, and a launch that meets all that it assumes.
+The same for a whole launch (step 3).
 
 usage: check.py REFINEMENT_DIR OUT_DIR        (REFINEMENT_DIR is out/refinement, which scripts/check.sh leaves; about 20 seconds)
 
@@ -18,7 +18,8 @@ root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Theorem", "Model", "Launches", "LaunchExample"]
+MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
+           "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -42,6 +43,18 @@ is_a_run_of c globals it start ended proved it_did = is_a_run c globals it start
     ("the array is on the stacks", "LaunchExample", "stack = range 65536 4096;", "stack = range 20480 4096;", "in `is_a_launch`"),
     ("a launch stops one round early", "LaunchExample", "last = after (rounds 13", "last = after (rounds 12", "in `all_have_ended`"),
     ("a thread may not read the context", "Launches", "(range it.context 4)", "(range it.context 3)", "in `touch_only_theirs`"),
+    ("the launch's claim is another product", "Launches", "≡ c * index)", "≡ c * index + 1)", "in `gives_all`"),
+    ("a thread may not write its element", "Launches", " || ltb who it.count && in_range (element_of it who) address", " || false", "in `is_fine"),
+    ("nothing says that the context is apart from the array", "Launches", "in_range (array_of it) (it.context + at) ≡ false",
+     "in_range (array_of it) (it.context + at) ≡ in_range (array_of it) (it.context + at)", "in `free_so`"),
+    ("nothing says that the stacks are apart from the array", "Launches", "      → in_range (grid.globals who).stack address ≡ false\n\n",
+     "      → in_range (grid.globals who).stack address ≡ in_range (grid.globals who).stack address\n\n", "in `gives`"),
+    ("there may be too many threads", "Launches", "threads_in grid ≤ 2 ^ 32", "threads_in grid ≤ 2 ^ 33", "in `index_is`"),
+    ("a thread may go on after its end", "Model", "pub goes_on : HasEnded (seen_by before who) → ⊥", "pub goes_on : HasEnded (seen_by before who) → Unit {0}", "in `safe`"),
+    ("an axiom about the launch", "LaunchTheorem", """pub is_fine : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → IsFine c grid it first
+is_fine c grid it first proved launched = fine_there c grid it first proved launched""",
+     "axiom is_fine : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → IsFine c grid it first",
+     "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.LaunchTheorem.is_fine`"),
 ]
 
 
@@ -70,7 +83,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, one that meets the assumptions, and a launch that meets those of step 3: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
