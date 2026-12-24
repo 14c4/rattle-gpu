@@ -1,0 +1,242 @@
+-- The whole scene: from the bytes of three statics that nothing writes to what `&Scene` needs.
+
+mod Whole {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.one_call.crate.proofs.Scene {𝓁} use
+    IsVecValue, KnownVec, Parts as SceneTypes, camera, camera_reader, color, color_reader, dice_name, dice_reader, global_alloc,
+    is_vec_value, reads_camera, reads_color, reads_sun, scene, scene_fields, sun, sun_reader, taken, thing, thing_reader,
+    vec_constant, at_start, vec_of, vec_type, vec_variants
+from Rattle.one_call.crate.proofs.Sharing {𝓁} use AllShare, CanShare, data_shares, vec_shares
+from Rattle.core.specs.Unsafe.Memory use IsSize
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use given
+from RattleAssertions.Shares use Share
+from RattleChecker.Goals.Constants {𝓁} use ConstantReader, data_reader, scalar_reader
+from RattleChecker.Proofs.Constants {𝓁} use ReadsAs, reads_data, reads_scalar
+from RattleDescriptions.Linking.Constant {𝓁} use Witnesses
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Syntax use Constant, StaticId, Ty, aggregate_constant, next_constant, no_constants, u16
+from RattleLanguage.Value use Pointer, Value, Values, aggregate
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, IsData, Scalar, concretes, name_at
+from RattleOwnership.Meaning {𝓁} use mean, shared
+from RattleOwnership.Model use Model, right_of, unlisted
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Place {𝓁} use points
+from RattleOwnership.References use variant
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array, fshared_places
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Values use HasVariants
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_place, points_typed
+from RattleSep.Places.Typing use is_aggregate
+from RattleSep.Typing use field_values
+from RattleTypes.Observing use observed_always
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleSpecs.Accounts use Thread
+from RattleStatements.ReadOnly {𝓁} use IsValueIn
+from RattleTypes.Builtin.Frozen {𝓁} use alive_forever, forever
+from RattleTypes.Rules.Ownership {𝓁} use shared_twice
+from RattleTyping.Holders.Data {𝓁} use IsDeclared
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.Arrays {𝓁} use IsArrayAt, look_array
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from native.List use length
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The scene
+
+-- Constants for its parts, but for the two lists.
+pub record Parts : Type 0 where
+  pub sun : Constant
+  pub sky : Constant
+  pub camera : Constant
+  pub width : Constant
+  pub height : Constant
+
+-- Each is one that a `Sun`, a `Color` and so on can be read from.
+pub record AreParts (k : Parts) : Type 0 where
+  pub sun : sun_reader.accepts k.sun ≡ true
+  pub sky : color_reader.accepts k.sky ≡ true
+  pub camera : camera_reader.accepts k.camera ≡ true
+  pub width : scalar_reader.accepts k.width ≡ true
+  pub height : scalar_reader.accepts k.height ≡ true
+
+-- The number of each static, and how long it is.
+pub record Lists : Type 0 where
+  pub things : StaticId
+  pub noise : StaticId
+  pub thing_count : ℕ
+  pub noise_count : ℕ
+
+abbrev pub scene_constant : Lists → Parts → Constant
+scene_constant l k =
+    aggregate_constant (Ty.generic 0) 0 (
+      next_constant (vec_constant (Ty.generic 1) (Ty.generic 2) (Ty.generic 3) l.things l.thing_count) (
+        next_constant k.sun (
+          next_constant k.sky (
+            next_constant k.camera (
+              next_constant k.width (
+                next_constant k.height (
+                  next_constant
+                    (vec_constant (Ty.generic 4) (Ty.generic 5) (Ty.generic 3) l.noise l.noise_count)
+                    no_constants)))))))
+
+-- What a contract sees of it.
+abbrev pub scene_model : (things noise : Model) → Parts → Model
+scene_model things noise k =
+    variant 0
+      [ things, sun_reader.read k.sun, color_reader.read k.sky, camera_reader.read k.camera,
+        scalar_reader.read k.width, scalar_reader.read k.height, noise ]
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlices⦄ (t : Thread) where
+  -- The thread, and the two arrays that the `Vec`s lead to.
+  abbrev pub Around : (first second : Assertion) → Assertion
+  Around first second = on_thread t ∗ (first ∗ second)
+
+  reads_share : {E : Witnesses} {T : Name} {r : ConstantReader} (k : Constant) (v : Value)
+      (first second : Assertion)
+      → ReadsAs {E = E} T r
+      → r.accepts k ≡ true
+      → IsValueIn E k v
+      → CanShare (Around first second) T (r.read k) v
+  reads_share k v _ _ reads fits is q p = by do
+    begin [ "G", "place" ]
+    have [ "G" ] [ "thread", "both" ] itself
+    update [ "thread", "place" ] [ "thread", "place" ] (reads.shares k v t q p fits is)
+    have [ "thread", "both" ] [ "G" ] itself
+    finish [ "G", "place" ] itself
+
+  lends : (T : Name) (m : Model) (p : Pointer)
+      → shared (Array T (length (unlisted m))) [] m p
+        ⇛ shared (Array T (length (unlisted m))) [] m p
+          ∗ given (IsArrayAt T (length (unlisted m)) p) (mean (fshared_places T [] p (unlisted m)))
+  lends T m p = by do
+    let n = length (unlisted m)
+    begin [ "array" ]
+    have [ "array" ] [ "array", "other" ] (shared_twice _ _ _ _)
+    have [] [ "alive" ] alive_forever
+    update [ "other", "alive" ] [ "slice", "alive" ] (look_array T n forever m p ⊑_static)
+    is_array ← obtain "slice" itself
+    is_slice ← obtain "slice" itself
+    finish [ "array", "slice" ] (mono itself (give is_array))
+
+  first_lends : (T : Name) (m : Model) (p : Pointer) (second : Assertion)
+      → let G = Around (shared (Array T (length (unlisted m))) [] m p) second in
+        G ⇛ G ∗ given (IsArrayAt T (length (unlisted m)) p) (mean (fshared_places T [] p (unlisted m)))
+  first_lends T m p _ = by do
+    begin [ "thread", "first", "second" ]
+    update [ "first" ] [ "first", "elements" ] (lends T m p)
+    have [ "thread", "first", "second" ] [ "G" ] itself
+    finish [ "G", "elements" ] itself
+
+  second_lends : (T : Name) (m : Model) (p : Pointer) (first : Assertion)
+      → let G = Around first (shared (Array T (length (unlisted m))) [] m p) in
+        G ⇛ G ∗ given (IsArrayAt T (length (unlisted m)) p) (mean (fshared_places T [] p (unlisted m)))
+  second_lends T m p _ = by do
+    begin [ "thread", "first", "second" ]
+    update [ "second" ] [ "second", "elements" ] (lends T m p)
+    have [ "thread", "first", "second" ] [ "G" ] itself
+    finish [ "G", "elements" ] itself
+
+  -- What both `Vec` fields need: the one whose array is `array`.
+  vec_field : (G : Assertion) (E : Witnesses) (is : KnownVec) (T : Name) (m : Model)
+      (items : StaticId) (at : Pointer) (ty header_ty alloc_ty : Ty) (v : Value)
+      → IsDeclared global_alloc
+      → ((alloc : Value) → IsValueIn E (aggregate_constant (Ty.generic 0) 0 no_constants) alloc
+        → CanShare G global_alloc.name (variant 0 []) alloc)
+      → S.machine.static_pointer items ≡ some at
+      → IsSize (length (unlisted m))
+      → G ⇛ G ∗ given (IsArrayAt T (length (unlisted m)) at) (mean (fshared_places T [] at (unlisted m)))
+      → IsValueIn E (vec_constant ty header_ty alloc_ty items (length (unlisted m))) v
+      → CanShare G (vec_of T) m v
+  vec_field G E is T m items at ty header_ty alloc_ty v _ allocator is_there is_size elements denotes q p =
+      by do
+        begin [ "G", "place" ]
+        typed ← learn [ "place" ] (points_typed _ _ _ _)
+        let n = length (unlisted m)
+        let it = is_vec_value E is T ty header_ty alloc_ty items n v typed denotes
+        let same_place = some-injective at it.buffer (sym is_there ∙ it.is_at)
+        have [ "place" ] [ "place" ] (along (points (vec_type T) q p) (sym it.is_vec))
+        update [ "G", "place" ] [ "G", "shared" ] (
+            vec_shares G is.meaning (vec_type T) T global_alloc.name m (variant 0 []) it.buffer it.alloc
+              (vec_variants E is T) (at_start E is T) is_size (allocator it.alloc it.allocator)
+              (subst
+                (λ b.
+                  G
+                  ⇛ G ∗ given (IsArrayAt T n b) (mean (fshared_places T [] b (unlisted m))))
+                same_place elements)
+              q p)
+        finish [ "G", "shared" ] itself
+
+  reads_global : (E : Witnesses) → IsDeclared global_alloc
+      → ReadsAs {E = E} global_alloc.name (data_reader [ [] ])
+  reads_global E is = reads_data [ [] ] is (λ _ _. tt) (tt, tt)
+
+  pub scene_shares : (E : Witnesses) (is : SceneTypes E) (vec : KnownVec) (is_scene : IsDeclared scene)
+      (l : Lists) (k : Parts) (things noise : Model) (things_at noise_at : Pointer) (v : Value)
+      → AreParts k
+      → S.machine.static_pointer l.things ≡ some things_at
+      → S.machine.static_pointer l.noise ≡ some noise_at
+      → (l.thing_count ≡ length (unlisted things)) × (l.noise_count ≡ length (unlisted noise))
+      → IsSize (length (unlisted things)) × IsSize (length (unlisted noise))
+      → IsValueIn E (scene_constant l k) v
+      → CanShare
+          (Around (shared (Array thing.name (length (unlisted things))) [] things things_at)
+            (shared (Array dice_name (length (unlisted noise))) [] noise noise_at))
+          scene.name
+          (scene_model things noise k)
+          v
+  scene_shares E is vec is_scene l k things noise things_at noise_at v fit things_there noise_there counts sizes
+        denotes q p = by do
+      let F1 = shared (Array thing.name (length (unlisted things))) [] things things_at
+      let F2 = shared (Array dice_name (length (unlisted noise))) [] noise noise_at
+      let G = Around F1 F2
+      begin [ "G", "place" ]
+      typed ← learn [ "place" ] (points_typed _ _ _ _)
+      is_place ← learn [ "place" ] (points_place _ _ _ _)
+      let types = concretes scene_fields
+      let it = taken {types = types} (is_aggregate is_scene.has_variants typed)
+      let d = subst (IsValueIn E (scene_constant l k)) (sym it.is_so) denotes
+      let x = it.values
+      let global_shares : (alloc : Value)
+          → IsValueIn E (aggregate_constant (Ty.generic 0) 0 no_constants) alloc
+          → CanShare G global_alloc.name (variant 0 []) alloc =
+        λ alloc fine. reads_share (aggregate_constant (Ty.generic 0) 0 no_constants) alloc F1 F2
+          (reads_global E vec.allocator) refl fine
+      let things_shares : CanShare G (vec_of thing.name) things x.0 =
+        vec_field G E vec thing.name things l.things things_at (Ty.generic 1) (Ty.generic 2)
+          (Ty.generic 3) x.0 vec.allocator global_shares things_there sizes.0 (first_lends thing.name things things_at F2)
+          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 1) (Ty.generic 2) (Ty.generic 3) l.things n) x.0) counts.0 d.1.1)
+      let noise_shares : CanShare G (vec_of dice_name) noise x.1.1.1.1.1.1.0 =
+        vec_field G E vec dice_name noise l.noise noise_at (Ty.generic 4) (Ty.generic 5)
+          (Ty.generic 3) x.1.1.1.1.1.1.0 vec.allocator global_shares noise_there sizes.1
+          (second_lends dice_name noise noise_at F1)
+          (subst (λ n. IsValueIn E (vec_constant (Ty.generic 4) (Ty.generic 5) (Ty.generic 3) l.noise n) x.1.1.1.1.1.1.0) counts.1 d.1.2.2.2.2.2.2.1)
+      let each : AllShare G scene_fields (right_of (scene_model things noise k)) (field_values types x) =
+        (things_shares,
+          (reads_share k.sun x.1.0 F1 F2 (reads_sun E is) fit.sun d.1.2.1,
+            (reads_share k.sky x.1.1.0 F1 F2 (reads_color E is) fit.sky d.1.2.2.1,
+              (reads_share k.camera x.1.1.1.0 F1 F2 (reads_camera E is) fit.camera d.1.2.2.2.1,
+                (reads_share k.width x.1.1.1.1.0 F1 F2 reads_scalar fit.width d.1.2.2.2.2.1,
+                  (reads_share k.height x.1.1.1.1.1.0 F1 F2 reads_scalar fit.height d.1.2.2.2.2.2.1,
+                    (noise_shares, tt)))))))
+      let is_data : IsData (concrete_of scene.name) scene.variants (scene_model things noise k)
+          (aggregate (concrete_of scene.name) 0 (field_values types x)) =
+        record { in_range = refl; model_is = refl; is_trimmed = refl; value_is = refl }
+      have [ "place" ] [ "place" ] (along (points (concrete_of scene.name) q p) (sym it.is_so))
+      update [ "G", "place" ] [ "G", "shared" ]
+          (data_shares G scene.variants is_scene.has_variants is_data each q p)
+      have [] [ "valid" ] (observed_always λ _. tt)
+      update [ "valid", "shared" ] [ "shared" ] (is_scene.closes_shared [] _ p is_place)
+      finish [ "G", "shared" ] itself

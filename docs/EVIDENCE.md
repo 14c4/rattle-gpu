@@ -90,6 +90,7 @@ CLAIMS.md.
 - [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 - [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
+- [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
 
 ## E1. The pixel kernel's MIR
 
@@ -2409,3 +2410,33 @@ pub gives_the_contract : DoubleIsProved
 - This is the step that proves a crate. No verdict covers the small program, since the compiler doesn't make it.
 
 Rerun: `python3 launch/check.py out/launch`, in the environment of `scripts/setup.sh`. Half a minute
+
+## E68. The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
+
+**The whole scene can be static data, and a program that calls the kernel on it is proved, as a crate.** E67 left open whether the scene, with its two `Vec`s, can sit in read-only memory. It can: for any number of things and any noise, `&Scene` can lead to it. It isn't linked with the crates below
+it yet, so there is no theorem about its runs. M6 is paused here.
+
+**How.** Three statics hold the scene: the things, the noise, and the `Scene` itself, whose `Vec`s point to the other two. Nothing writes them. `main` asks `ask`, a Rattle function that calls `pixel_kernel` and gives 1 if the color is a given one. The compiler proves `ask`, and AnTT checks `main`'s
+proof in the compiler's step, from the contract of `ask` and what each crate says of its types.
+
+`caller_is_proved` (`launch/ray_tracer/one_call/proofs/Launch.antt`) is upstream's `CrateIsProved` for that program. Its `main` promises: if it gives 1, the color is in `pixel ε scene lines.throws at`, the kernel's own spec. It holds for each scene, index and color with:
+- fewer than 2^31 things and as many rows of noise, each row of 16 numbers
+- an index below 2^32 and within the picture, and a color of three bytes
+
+| Test | Result |
+|---|---|
+| `ask`, proved by the compiler from the contract of `pixel_kernel` | accepted |
+| The proofs of `one_call`, in the compiler's step for that crate, without `--trial`, which refuses holes and axioms | accepted |
+| A scene of a ball and a block, 2 by 2 pixels, with one row of noise | meets the conditions above |
+| `closing`, for any crates below: the linker's checks and loading give the contract for each run | accepted, with those as premises |
+| The standard library, `optics`, `lemmas`, `plain_gpu` and `pixel_program`, proved again from upstream's source here | all passed, in 12 minutes. The proofs in upstream's archive (E63) weren't compared with these |
+| The whole files of those proofs, given to upstream's `antt-core` | passed, in 9.5 minutes |
+| The program linked with those crates, given to `antt-core` | **refused, once**, before the new term. The script gave `antt-core` the wrong version of a library module, which the verdict's files don't fit. The fix hasn't been run |
+
+**What this doesn't show.**
+- No theorem about a run of this program. The link and loading are open, and `launch/README.md` says what was tried and what is left.
+- A theorem about runs of this program, as it is, wouldn't be about a real launch. It is linked with the default heap, whose 13 statics no GPU has, and C34 asks that they are in memory. `launch/README.md` has a way out, not tested.
+- No test that has to fail has been run on it. E67 has those for `double`.
+- Nothing about PTX, a thread or a launch, as in E67.
+
+Rerun: `python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer`, after `scripts/check.sh`. 15 seconds. It covers the table's first four rows. The next two were run by hand, in a copy of upstream

@@ -1,0 +1,80 @@
+-- A scene that meets all that the theorem assumes: a ball and a block under a sky, 2 by 2 pixels, and the dice of one throw.
+
+mod Example {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.one_call.crate.proofs.Closing {𝓁} use the_program
+from Rattle.one_call.crate.proofs.Launch {𝓁} use AreSmall
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use ColorBits, PointBits, SceneBits, ball, block
+from RattleContracts.Proofs.Program {𝓁} use both_true
+from RattleDescriptions.Use {𝓁} use Host
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Syntax use Static
+from RattleMachine.Statics use Placement
+from RattleStatements.Linking.Launching {𝓁} use LoadsWithInputs, load_before
+from RattleStatements.Linking.Loading {𝓁} use HaveOwnIds
+from RattleStatements.Linking.Programs {𝓁} use KnownHost
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleContracts.Proofs.Loading {𝓁} use is_other
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev at_point : (x y z : ℕ) → PointBits
+at_point x y z = record { x = x; y = y; z = z }
+
+abbrev gray : ColorBits
+gray = record { red = 128; green = 128; blue = 128 }
+
+abbrev pub a_scene : SceneBits
+a_scene = record {
+  things = [
+    record { shape = ball (at_point 0 0 0) 8192; color = gray; gloss = 0; glow = gray },
+    record { shape = block (at_point 100 0 65535) (at_point 200 10 3); color = gray; gloss = 255; glow = gray },
+  ];
+  sun_center = at_point 0 16384 16384;
+  sun_radius = 512;
+  sun_color = gray;
+  sky = gray;
+  eye = at_point 0 0 24576;
+  corner = at_point 57344 8192 49152;
+  right = at_point 16384 0 0;
+  down = at_point 0 49152 0;
+  width = 2;
+  height = 2;
+  noise = [ [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65535 ] ];
+}
+
+pub is_small : AreSmall a_scene 3 gray
+is_small = record {
+  index = omega;
+  red = omega;
+  green = omega;
+  blue = omega;
+  things = omega;
+  noise = omega;
+  sixteen = (refl, tt);
+  is_pixel = omega;
+}
+
+-- The ids are apart, as a test.
+abbrev pub own_ids : List Static → Bool
+own_ids [] = true
+own_ids (s ∷ others) = is_other s.id others && own_ids others
+
+have_own_ids : (all : List Static) → own_ids all ≡ true → HaveOwnIds all
+have_own_ids [] _ = tt
+have_own_ids (s ∷ others) e =
+    let both = both_true (is_other s.id others) (own_ids others) e in
+    (both.0, have_own_ids others both.1)
+
+-- What is left to compute, for antt-core.
+pub loads_if : (host : Host) (known : KnownHost host) (below : List StagedCrate)
+    → let P = the_program host known below a_scene 3 gray in
+      own_ids P.statics ≡ true
+      → known.loading.fits P ≡ true
+      → ((more : List Static) (placement : Placement P.declarations.target)
+        → load_before P more placement ≡ true)
+      → LoadsWithInputs known.loading.launcher.loader P
+loads_if host known below ids fits loads =
+    let P = the_program host known below a_scene 3 gray in
+    known.loading.loads P (have_own_ids P.statics ids) fits loads

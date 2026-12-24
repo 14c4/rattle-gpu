@@ -1,0 +1,116 @@
+-- The program with the verdict's own crates below it, and what its runs show.
+
+mod Closing {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.optics.specs.May use ◌∈◌
+from Rattle.optics.specs.Picture use pixel
+from Rattle.plain_gpu.specs.Lines use lines
+from Rattle.plain_gpu.specs.Refines use ε
+from Rattle.one_call.crate.proofs.Launch {𝓁} use AreSmall, caller, imports, its_scene, staged, the_main
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use ColorBits, SceneBits
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleDescriptions.Use {𝓁} use Host, Use
+from RattleGenerated.Prelude use ThisTarget
+from RattleGuarantees.Crates use CrateCode, link
+from RattleGuarantees.Guarantee use main_call
+from RattleGuarantees.Verified use StartsWith, with_statics
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattleOwnership.Model use number_of
+from RattleOwnership.References use scalar_model
+from RattleStatements.Linking.Launching {𝓁} use LoadsWithInputs
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, all_contents
+from RattleStatements.Linking.Staged {𝓁} use AllImportsFound, AreExportedBy, IdsAreApart, StagedCrate, all_linked
+from RattleStatements.Linking.Staged.Program {0, 1, 𝓁} use HasMain, HaveTheCode, RulesAgree, staged_is_correct
+from RattleStatements.Program {𝓁} use ProgramIsCorrect
+from RattleStatements.Linking.Closing {0, 1, 𝓁} use code_of, marks_claimed
+from RattleGuarantees.Crates use all_code
+from RattleDescriptions.Linking.Starts {𝓁} use claimed_zeros, first_values
+from RattleMachine.Statics use Placement
+from RattleDescriptions.Linking.Main use main_function
+from RattleLanguage.Types use Concrete
+from RattleOwnership.Formula {𝓁} use Definition
+from RattleOwnership.Name {𝓁} use Name
+from RattleStatements.Use {𝓁} use calls_function
+from std.Bool use Bool, true
+from std.Option use Option, some
+from std.List use List, [], map, ◌∷◌
+from std.Logic use ∥∥₁_elim, ∥∥₁_prop
+from std.Path use ap
+
+mod _ (host : Host) (known : KnownHost host) (below : List StagedCrate) where
+  mod _ (s : SceneBits) (at : ℕ) (color : ColorBits) where
+    -- The scene's program, and the code of the crates below it.
+    abbrev pub the_code : List CrateCode
+    the_code = code_of (caller s at color) ∷ map (λ (one : StagedCrate). code_of one.contents) below
+
+    abbrev pub the_program : Program
+    the_program = link host.target host.limits host.system_calls the_code
+
+    mod _ (small : AreSmall s at color) where
+      abbrev pub crates : List StagedCrate
+      crates = staged s at color small ∷ below
+
+      -- What the linker checks of this list. Each is `refl`, on the side that stands here.
+      pub record Links : Type (𝓁 + 3) where
+        pub code_is : HaveTheCode host known crates (the_main s at color) the_code
+        pub main_is : HasMain host known crates (the_main s at color) 0
+        pub imports : AreExportedBy host known below (imports s at color)
+        pub apart : IdsAreApart crates
+        pub rules : RulesAgree host known crates (the_main s at color)
+
+      -- The right side of each, for antt-core, which has no elaborator to find it.
+      abbrev Values : Type 0
+      Values = List (Option (Concrete × Value))
+
+      abbrev pub code_side : CrateCode
+          × Bool
+          × (known.loading.launcher.Input → Placement host.target → Values)
+          × Values
+          × Bool
+      code_side =
+          let c = all_contents (all_linked crates) in
+          (all_code the_code, true, λ _ _. map (first_values host.target) c.statics,
+            map (claimed_zeros host.target) c.thread_locals, true)
+
+      abbrev pub main_side : List (Option Use)
+      main_side = map some [ calls_function (main_function (the_main s at color) 0) ]
+
+      abbrev pub imports_side : List (Option Use)
+      imports_side = map some (imports s at color)
+
+      abbrev pub rules_side : Option (Name → Definition) × Bool
+      rules_side =
+          marks_claimed host known.valid (all_contents (all_linked crates)) (the_main s at color)
+            known.loading
+
+    -- Everything that the theorem says of one scene, one index and one color.
+    abbrev pub IsRight : Type 1
+    IsRight =
+        AreSmall s at color
+        → LoadsWithInputs known.loading.launcher.loader the_program
+        → (input : known.loading.launcher.Input)
+        → StartsWith known.loading.launcher.loader the_program 204 input
+        → let loaded = with_statics (known.loading.launcher.loader.statics input) the_program in
+          ((trace : List Event)
+            → MayEnd loaded (main_call 204) (returned (Value.int u8 (pos 1))) trace
+            → ∥ record { red = color.red; green = color.green; blue = color.blue }
+                ∈ pixel ε (its_scene s at color) lines.throws at ∥₁)
+          × ((trace : List Event) → MayEnd loaded (main_call 204) faulted trace → ⊥)
+
+  pub closing : AllImportsFound host known below
+      → ((s : SceneBits) (at : ℕ) (color : ColorBits) (small : AreSmall s at color) → Links s at color small)
+      → (s : SceneBits) (at : ℕ) (color : ColorBits) → IsRight s at color
+  closing found links s at color small loads input starts =
+      let it = links s at color small in
+      let correct =
+        staged_is_correct host known (crates s at color small) (the_main s at color) (the_code s at color) 0
+          it.code_is it.main_is (it.imports, found) it.apart loads it.rules in
+      let every = correct.correct.given input starts in
+      (λ trace run.
+          ∥∥₁_elim (every.ends_well (returned (Value.int u8 (pos 1))) trace run) ∥∥₁_prop
+            λ it. ∣ it.3 (ap (λ v. number_of (scalar_model v)) it.2) ∣₁,
+        λ trace run. ∥∥₁_elim (every.ends_well faulted trace run) (λ a _. absurd a) λ never. never.lower)

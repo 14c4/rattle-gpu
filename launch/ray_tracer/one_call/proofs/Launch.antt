@@ -1,0 +1,373 @@
+-- A program for one call of the kernel: `main` finds a scene in read-only memory and asks whether the kernel gives one color for one pixel.
+-- `caller_is_proved` is its proof, for any scene, index and color. It imports the contract of `ask`, which the compiler proves. launch/README.md has the rest.
+
+mod Launch {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
+from RattleContracts.Steps {𝓁, 𝓁} use implementing, invoking, leaving
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDescriptions.Crate {𝓁} use AnyStatic, CanStart, Contents, CrateIsProved, no_contents
+from RattleDescriptions.Function {𝓁} use FunctionContract
+from RattleDescriptions.Linking.Crates {𝓁} use RankedFunction
+from RattleDescriptions.Linking.HostFacts {𝓁} use HasTarget, Supports, SupportsAtomicPointers
+from RattleDescriptions.Linking.Main use main_function
+from RattleDescriptions.Linking.Sorting {𝓁} use sort
+from RattleDescriptions.Program use MainContract, claim_of, without_io
+from RattleDescriptions.Use {𝓁} use Basics, Host, Use, a_static, marker_rule
+from RattleGenerated.Linking {𝓁} use by_contract
+from RattleGenerated.Tables {𝓁} use leaf
+from RattleGenerated.Rules {𝓁} use read_only_rule
+from RattleGlue.Proofs.Rules {𝓁} use proved_read_only_rule
+from RattleGlue.Linking {𝓁} use proved_read_only, proved_static, ranked
+from RattleIntegers.Integer use eqb_ℤ, negsuc, pos, ℤ
+from RattleLanguage.Syntax use
+    Function, IntTy, Static, Ty, assign, binary, bool, call, cond, constant, copy, deref, eq, function, int, load, non_null,
+    operand, return, scalar_constant, skip, static_pointer, u32, u64, u8, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value, fits, next_value, no_values
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Model use Model, nil, number, number_of, pair
+from RattleOwnership.Formula {𝓁} use fpoints
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Values use HasType, IsValidTarget, int_type, integer_of
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Scalars use typed_int
+from RattleSep.Statements.Steps {𝓁} use branching, computing, returning, rewriting, typing
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTypes.Builtin.Shared {𝓁} use look_scalar, read_close, read_open, ref_in
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
+from RattleTypes.Observing use observed_always, observed_mono, observed_possible
+from RattleSep.Obtaining use learn
+from RattleLanguage.Types use Declarations
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.ThisTarget use ThisTarget, targeting
+from RattleStatements.Goal {𝓁} use Goal, at_height, own_floor
+from RattleStatements.Linking.Crates {𝓁} use CrateProofs, crate_is_proved
+from RattleStatements.Linking.Launching {𝓁} use launch_of, no_loader
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleGuarantees.Crates use CrateCode
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Places.Typing use place_non_null
+from RattleTypes.Builtin.Frozen {𝓁} use scalar_freezes
+from RattleStatements.Proofs.Calls {𝓁} use called, declared_at, goal_contract, known_by
+from RattleStatements.Proofs.Floors {𝓁} use covers_height, may_enter_at
+from RattleSpecs.Marking {𝓁} use always
+from RattleStatements.Use {𝓁} use calls_function
+from RattleLanguage.Operators use constant_value
+from RattleLanguage.Proofs.Value use fits_iff
+use RattleLanguage.Value
+from RattleStatements.Linking.Programs {𝓁} use all_contents
+from RattleStatements.Linking.Staged {𝓁} use all_linked
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use MayEnd, faulted, returned
+from std.Logic use ∥∥₁_elim
+from native.Bool use ltb
+from std.Bool use false, true
+from RattleMachine.Statics use Placement
+from std.List use List, [], map, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use ThisTarget
+use Rattle.ask.contracts {𝓁} as ask
+use Rattle.one_call.crate.goals {𝓁} as goals
+use Rattle.alloc.types {𝓁} as alloc_types
+use Rattle.alloc.mir as alloc_mir
+use Rattle.alloc.contracts {𝓁} as alloc
+use Rattle.optics.mir as optics_mir
+use Rattle.optics.types {𝓁} as optics
+use Rattle.optics.contracts {𝓁} as optics_contracts
+from RattleDescriptions.Linking.ReadOnly {𝓁} use ReadOnly, read_only_item, read_only_type, read_only_use
+from RattleDescriptions.Use {𝓁} use mir_type
+from RattleChecker.Goals.Constants {𝓁} use on_target
+from RattleTyping.Givens {𝓁} use find_use, key_of_use, use_among
+from std.List use map, ◌++◌
+from native.List use length
+from Rattle.core.specs.Unsafe.Memory use IsSize
+from Rattle.optics.specs.May use ◌∈◌
+from Rattle.optics.specs.Picture use pixel
+from Rattle.plain_gpu.specs.Lines use lines
+from Rattle.plain_gpu.specs.Refines use ε
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use
+    ColorBits, SceneBits, Sixteen, noise_model, noise_static, parts_of, scene_static, things_model, things_static
+from Rattle.one_call.crate.proofs.Whole {𝓁} use scene_model
+from Rattle.one_call.crate.proofs.Lending {𝓁} use Listed, lends_scene
+from Rattle.one_call.crate.proofs.Scene {𝓁} use
+    Known as KnownType, KnownVec, Parts as SceneTypes, dice_name, is_camera, is_color, is_global_alloc, is_point, is_scene, is_shape,
+    is_sun, is_thing, scene, thing
+from RattleDescriptions.DataType {𝓁} use DataType, fields_use
+from RattleDescriptions.Linking.Constant {𝓁} use Witnesses
+from RattleDescriptions.Use {𝓁} use UsesHold
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.Slice {𝓁} use Array
+from RattleTyping.Holders.Data {𝓁} use IsDeclared
+from RattleDescriptions.Linking.Builtins {𝓁} use has_arrays, has_mut_slices, has_ref_slices
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleLanguage.Target use bits32, bits64
+from std.Option use some
+
+-- fn main() -> u8 { ask(&SCENE, at, red, green, blue) }
+abbrev pub main-mir : (at : ℕ) → ColorBits → Function
+main-mir at color = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u8, Ty.int u8, Ty.int u8, Ty.int u8 ];
+  body =
+      assign 0 (static_pointer 203)
+      ⨟ assign 1 (operand (constant (Ty.int u32) at))
+      ⨟ assign 2 (operand (constant (Ty.int u8) color.red))
+      ⨟ assign 3 (operand (constant (Ty.int u8) color.green))
+      ⨟ assign 4 (operand (constant (Ty.int u8) color.blue))
+      ⨟ call 5 (function ask.ask-contract.id []) [ copy 0, copy 1, copy 2, copy 3, copy 4 ]
+      ⨟ return (copy 5)
+      ⨟ skip;
+}
+
+fits_32 : (n : ℕ) → n < 2 ^ 32 → fits u32 (pos n) ≡ true
+fits_32 n small = (fits_iff u32 (pos n)).1 (omega, omega small)
+
+fits_8 : (n : ℕ) → n < 2 ^ 8 → fits u8 (pos n) ≡ true
+fits_8 n small = (fits_iff u8 (pos n)).1 (omega, omega small)
+
+in_range : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true
+in_range kind n small = grind only small
+
+is_size : ⦃D : Declarations⦄ (n : ℕ) → n < 2 ^ 31 → IsSize n
+is_size ⦃D⦄ n small =
+    elim D.target.pointer_size as (λ size. 2 * n < 256 ^ elim size [ bits32 ↦ 4 | bits64 ↦ 8 ]) [
+      | bits32 ↦ omega
+      | bits64 ↦ omega
+    ]
+
+mod _ (s : SceneBits) (at : ℕ) (color : ColorBits) where
+  abbrev pub the_statics : List Static
+  the_statics = [ things_static s.things, noise_static s.noise, scene_static s ]
+
+  abbrev own-uses : List Use
+  own-uses = [
+    calls_function ask.ask-contract,
+    mir_type alloc_types.vec-Header-head.id alloc_mir.vec-Header,
+    read_only_use (things_static s.things),
+    read_only_use (noise_static s.noise),
+    read_only_use (scene_static s),
+    a_static 201 (λ _. ReadOnly (things_static s.things)) nil,
+    a_static 202 (λ _. ReadOnly (noise_static s.noise)) nil,
+    a_static 203 (λ _. ReadOnly (scene_static s)) nil,
+  ]
+
+  abbrev main-uses : List Use
+  main-uses = own-uses ++ goals.main-uses
+
+  -- What the contract of `ask` says of a result.
+  abbrev pub its_scene : optics.Scene
+  its_scene = (optics_contracts.Scene-source (on_target x86_64)).decode (λ _. nil)
+      (scene_model (things_model s.things) (noise_model s.noise) (parts_of s))
+
+  abbrev pub the_main : MainContract {0, 1}
+  the_main = record {
+    id = 204;
+    wanted = record { is_total = false; may_panic = false; limit = none };
+    clauses = without_io λ _ status. status ≡ 1
+        → record { red = color.red; green = color.green; blue = color.blue } ∈ pixel ε its_scene lines.throws at;
+  }
+
+  abbrev pub main-contract : FunctionContract
+  main-contract = main_function the_main 0
+
+  pub record AreSmall : Type 0 where
+    pub index : at < 2 ^ 32
+    pub red : color.red < 2 ^ 8
+    pub green : color.green < 2 ^ 8
+    pub blue : color.blue < 2 ^ 8
+    pub things : length s.things < 2 ^ 31
+    pub noise : length s.noise < 2 ^ 31
+    pub sixteen : Sixteen s.noise
+    -- The index is one of the picture's.
+    pub is_pixel : at < its_scene.width * its_scene.height
+
+  mod _ (small : AreSmall) ⦃R : Resources⦄ ⦃S : Setting⦄ where
+    -- What the uses say of the scene's types and of the three statics.
+    record Seen (G : Basics) : Type (𝓁 + 2) where
+      types : (E : Witnesses) → SceneTypes ⦃B = G.runtime.builtins⦄ E
+      vec : KnownVec
+      is_scene : IsDeclared scene
+      things : Listed ⦃B = G.runtime.builtins⦄ ⦃G = G.runtime.globals⦄ (things_static s.things) (concrete_of (Array thing.name (length s.things)))
+      noise : Listed ⦃B = G.runtime.builtins⦄ ⦃G = G.runtime.globals⦄ (noise_static s.noise) (concrete_of (Array dice_name (length s.noise)))
+      scene : Listed ⦃B = G.runtime.builtins⦄ ⦃G = G.runtime.globals⦄ (scene_static s) (concrete_of scene.name)
+
+    scene_seen : (G : Basics) (callees : ℕ) → UsesHold G callees main-uses → Seen G
+    scene_seen G callees uses =
+        let instance builtins = G.runtime.builtins in
+        let has = λ (one : Use) (e : find_use (key_of_use one) main-uses ≡ some one).
+          use_among G callees main-uses uses one e in
+        let about : (T : DataType)
+            → find_use (key_of_use (mir_type T.head.id T.mir)) main-uses ≡ some (mir_type T.head.id T.mir)
+            → find_use (key_of_use (fields_use T)) main-uses ≡ some (fields_use T)
+            → KnownType T =
+          λ T a b. (has (mir_type T.head.id T.mir) a, has (fields_use T) b) in
+        let alloc_is = is_global_alloc (about (alloc.alloc-Global-type alloc_mir.alloc-Global) refl refl) in
+        record {
+          types = λ E. record {
+            point = is_point (about (optics_contracts.Point-type optics_mir.Point) refl refl);
+            color = is_color (about (optics_contracts.Color-type optics_mir.Color) refl refl);
+            shape = is_shape (about (optics_contracts.Shape-type optics_mir.Shape) refl refl);
+            thing = is_thing (about (optics_contracts.Thing-type optics_mir.Thing) refl refl);
+            sun = is_sun (about (optics_contracts.Sun-type optics_mir.Sun) refl refl);
+            camera = is_camera (about (optics_contracts.Camera-type optics_mir.Camera) refl refl);
+          };
+          vec = record {
+            meaning = has alloc.vec-Vec-ownership refl;
+            outer = (has (mir_type alloc_types.vec-Vec-head.id alloc_mir.vec-Vec) refl).lower;
+            inner = (has (mir_type alloc_types.vec-Header-head.id alloc_mir.vec-Header) refl).lower;
+            allocator = alloc_is;
+          };
+          is_scene = is_scene (about (optics_contracts.Scene-type optics_mir.Scene) refl refl);
+          things = record {
+            is_there = record { listed = (has (a_static 201 (λ _. ReadOnly (things_static s.things)) nil) refl).found };
+            defines = has (read_only_use (things_static s.things)) refl;
+            typed = refl;
+          };
+          noise = record {
+            is_there = record { listed = (has (a_static 202 (λ _. ReadOnly (noise_static s.noise)) nil) refl).found };
+            defines = has (read_only_use (noise_static s.noise)) refl;
+            typed = refl;
+          };
+          scene = record {
+            is_there = record { listed = (has (a_static 203 (λ _. ReadOnly (scene_static s)) nil) refl).found };
+            defines = has (read_only_use (scene_static s)) refl;
+            typed = refl;
+          };
+        }
+
+    main-proof : Goal main-uses (main-mir at color) main-contract none
+    main-proof G B g uses met _ =
+        let instance builtins = G.runtime.builtins in
+        let instance globals = G.runtime.globals in
+        implementing (main-mir at color) [] (goal_contract main-contract none B g)
+          (known_by G B.callees main-uses uses) refl refl
+          λ a τ t lasts offers. do
+            let ϝ = B.witnesses.during
+            let is = use_among G B.callees main-uses uses (calls_function ask.ask-contract) refl
+            let it =
+                called {is_total = B.wanted.is_total} G ask.ask-contract (record {})
+                  (at_height B ϝ B.witnesses.level 0) is tt tt
+            p ← finding_static {id = 203} {T = ReadOnly (scene_static s)} {m = nil} t
+                (record { listed = (use_among G B.callees main-uses uses (a_static 203 (λ _. ReadOnly (scene_static s)) nil) refl).found }) "scene" refl
+            computing {types = [ int_type u32 ]} {c = int_type u32}
+                {result = some (Value.int u32 (pos at))} {v = Value.int u32 (pos at)}
+                (rw (in_range u32 at small.index, fits_32 at small.index) refl) refl
+            computing {types = [ int_type u8 ]} {c = int_type u8}
+                {result = some (Value.int u8 (pos color.red))} {v = Value.int u8 (pos color.red)}
+                (rw (in_range u8 color.red small.red, fits_8 color.red small.red) refl) refl
+            computing {types = [ int_type u8 ]} {c = int_type u8}
+                {result = some (Value.int u8 (pos color.green))} {v = Value.int u8 (pos color.green)}
+                (rw (in_range u8 color.green small.green, fits_8 color.green small.green) refl) refl
+            computing {types = [ int_type u8 ]} {c = int_type u8}
+                {result = some (Value.int u8 (pos color.blue))} {v = Value.int u8 (pos color.blue)}
+                (rw (in_range u8 color.blue small.blue, fits_8 color.blue small.blue) refl) refl
+            let has = use_among G B.callees main-uses uses
+            let instance slices : HasSlices = record {
+              arrays = has has_arrays refl;
+              refs = has has_ref_slices refl;
+              muts = has has_mut_slices refl;
+            }
+            let seen = scene_seen G B.callees uses
+            update [ "thread", "scene" ] [ "thread", "context" ]
+                (lends_scene s t p seen.types seen.vec seen.is_scene seen.things seen.noise seen.scene small.sixteen
+                  (is_size _ small.things, is_size _ small.noise))
+            let may = covers_height B ϝ 1
+            _ ←
+                invoking τ t (declared_at B.wanted it)
+                  (record {
+                    ghost = (λ _. [], tt);
+                    models =
+                        pair (scene_model (things_model s.things) (noise_model s.noise) (parts_of s)) (
+                          pair (number at) (
+                            pair (number color.red) (
+                              pair (number color.green) (pair (number color.blue) nil))));
+                    values =
+                        next_value (Value.ptr p) (
+                          next_value (Value.int u32 (pos at)) (
+                            next_value (Value.int u8 (pos color.red)) (
+                              next_value (Value.int u8 (pos color.green))
+                                (next_value (Value.int u8 (pos color.blue)) no_values))));
+                  },
+                    tt)
+                  ⦃calm = may_enter_at B.wanted (own_floor B) _ t offers⦄ [ "context", "pre" ] "post"
+                  refl
+                  (⊑_meet ⊑_static lasts) (may.offers t offers) may.fold (
+                    mono
+                      (ref_in _ _ _ (Value.ptr p)
+                        ⨾ alone
+                        ⨾ mono itself (scalar_in (Ty.int u32) (Value.int u32 (pos at))
+                          ⨾ alone
+                          ⨾ mono itself (scalar_in (Ty.int u8) (Value.int u8 (pos color.red))
+                            ⨾ alone
+                            ⨾ mono itself (scalar_in (Ty.int u8) (Value.int u8 (pos color.green))
+                              ⨾ alone
+                              ⨾ mono itself (scalar_in (Ty.int u8) (Value.int u8 (pos color.blue)) ⨾ alone)))))
+                      (second _
+                        ⨾ observed_mono λ π h. (record { lower = small.is_pixel }, h.1, h.2, tt)))
+            m ← obtain "post" itself
+            have [ "post" ] [ "result", "ensures" ] itself
+            is_model ← learn [ "result" ] (scalar_out _ _ _)
+            facts ← learn [ "ensures" ] (observed_possible _)
+            returning refl
+            leaving [ "result", "ensures" ] refl
+                (choosing _ m (mono itself (observed_mono λ π h. h)))
+
+  abbrev pub caller : Contents
+  caller = record no_contents {
+    functions = [ (204, main-mir at color) ];
+    statics = map read_only_item the_statics;
+    definitions = map (λ (one : Static). (one.id, read_only_type one)) the_statics;
+    rules = map read_only_rule the_statics;
+  }
+
+  abbrev pub imports : List Use
+  imports =
+      calls_function ask.ask-contract
+      ∷ mir_type alloc_types.vec-Header-head.id alloc_mir.vec-Header
+      ∷ goals.main-uses
+
+  pub caller_is_proved : AreSmall → CrateIsProved caller imports [ calls_function main-contract ]
+  caller_is_proved small =
+      crate_is_proved _ _ _
+        (record {
+          functions =
+              [ ranked 1 main-uses (main-mir at color) (by_contract 0 main-contract none)
+                  λ R S. main-proof small ⦃R = R⦄ ⦃S = S⦄ ];
+          more_specs = [];
+          copies = [];
+          statics = map proved_read_only the_statics;
+          weakenings = [];
+          laws = [];
+          rules = map proved_read_only_rule the_statics;
+          height = 2;
+        })
+        refl
+
+  -- One crate for the linker.
+  abbrev pub staged : AreSmall → StagedCrate
+  staged small = record {
+    contents = caller;
+    imports = imports;
+    exports = leaf [ calls_function main-contract ];
+    theorem = caller_is_proved small;
+    ids = [ 201, 202, 203, 204 ];
+    has_ids = refl;
+  }

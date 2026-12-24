@@ -1,0 +1,245 @@
+-- A scene as numbers, each as its bits stand in memory, and the three statics that hold them.
+
+mod Numbers {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.alloc.types {𝓁} as alloc_types
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.one_call.crate.proofs.Scene {𝓁} use
+    camera_reader, color_reader, dice_reader, point_reader, shape_reader, sun_reader, thing_reader
+from Rattle.one_call.crate.proofs.Whole {𝓁} use AreParts, Lists, Parts, scene_constant
+from Rattle.one_call.crate.proofs.Arrays {𝓁} use list_reader
+from RattleChecker.Goals.Constants {𝓁} use
+    ConstantReader, accept_fields, constant_count, read_fields, scalar_reader
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Options use repeat
+from RattleLanguage.Syntax use
+    Constant, Constants, Static, StaticId, Term, Ty, aggregate_constant, i16, named_term, impl_term, next_constant,
+    no_constants, scalar_constant, type_term, u16, u8
+from RattleOwnership.Model use Model, listed, unlisted
+from RattleTypes.Slice.Elements {𝓁} use unlisted_listed
+from native.List use length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record PointBits : Type 0 where
+  pub x : ℕ
+  pub y : ℕ
+  pub z : ℕ
+
+pub record ColorBits : Type 0 where
+  pub red : ℕ
+  pub green : ℕ
+  pub blue : ℕ
+
+pub data ShapeBits : Type 0 where
+  ball : (center : PointBits) (radius : ℕ) → ShapeBits
+  block : (low high : PointBits) → ShapeBits
+
+pub record ThingBits : Type 0 where
+  pub shape : ShapeBits
+  pub color : ColorBits
+  pub gloss : ℕ
+  pub glow : ColorBits
+
+pub record SceneBits : Type 0 where
+  pub things : List ThingBits
+  pub sun_center : PointBits
+  pub sun_radius : ℕ
+  pub sun_color : ColorBits
+  pub sky : ColorBits
+  pub eye : PointBits
+  pub corner : PointBits
+  pub right : PointBits
+  pub down : PointBits
+  pub width : ℕ
+  pub height : ℕ
+  pub noise : List (List ℕ)
+
+abbrev all_of : {A : Type 0} → (A → Constant) → List A → Constants
+all_of _ [] = no_constants
+all_of f (one ∷ rest) = next_constant (f one) (all_of f rest)
+
+-- `at` is where a static lists the type.
+abbrev point_constant : (at : ℕ) → PointBits → Constant
+point_constant at p =
+    aggregate_constant (Ty.generic at) 0
+      (all_of (scalar_constant (Ty.int i16)) [ p.x, p.y, p.z ])
+
+abbrev color_constant : (at : ℕ) → ColorBits → Constant
+color_constant at c =
+    aggregate_constant (Ty.generic at) 0
+      (all_of (scalar_constant (Ty.int u8)) [ c.red, c.green, c.blue ])
+
+-- In the static of things: 0 Thing, 1 Shape, 2 Point, 3 Color, 4 the array.
+abbrev shape_constant : ShapeBits → Constant
+shape_constant (ball center radius) =
+    aggregate_constant (Ty.generic 1) 0 (
+      next_constant (point_constant 2 center)
+        (next_constant (scalar_constant (Ty.int i16) radius) no_constants))
+shape_constant (block low high) =
+    aggregate_constant (Ty.generic 1) 1
+      (next_constant (point_constant 2 low) (next_constant (point_constant 2 high) no_constants))
+
+abbrev thing_constant : ThingBits → Constant
+thing_constant it =
+    aggregate_constant (Ty.generic 0) 0 (
+      next_constant (shape_constant it.shape) (
+        next_constant (color_constant 3 it.color) (
+          next_constant (scalar_constant (Ty.int u8) it.gloss)
+            (next_constant (color_constant 3 it.glow) no_constants))))
+
+abbrev pub things_constant : List ThingBits → Constant
+things_constant all = aggregate_constant (Ty.generic 4) 0 (all_of thing_constant all)
+
+-- In the static of noise: 0 u16, 1 the sixteen dice of a throw, 2 all of them.
+abbrev dice_constant : List ℕ → Constant
+dice_constant all = aggregate_constant (Ty.generic 1) 0 (all_of (scalar_constant (Ty.int u16)) all)
+
+abbrev pub noise_constant : List (List ℕ) → Constant
+noise_constant all = aggregate_constant (Ty.generic 2) 0 (all_of dice_constant all)
+
+-- In the static of the scene: 0 to 5 as in `scene_constant`, then 6 Sun, 7 Color, 8 Camera, 9 Point.
+abbrev pub parts_of : SceneBits → Parts
+parts_of s = record {
+  sun =
+      aggregate_constant (Ty.generic 6) 0 (
+        next_constant (point_constant 9 s.sun_center) (
+          next_constant (scalar_constant (Ty.int i16) s.sun_radius)
+            (next_constant (color_constant 7 s.sun_color) no_constants)));
+  sky = color_constant 7 s.sky;
+  camera =
+      aggregate_constant (Ty.generic 8) 0
+        (all_of (point_constant 9) [ s.eye, s.corner, s.right, s.down ]);
+  width = scalar_constant (Ty.int u16) s.width;
+  height = scalar_constant (Ty.int u16) s.height;
+}
+
+pub parts_fit : (s : SceneBits) → AreParts (parts_of s)
+parts_fit _ = record { sun = refl; sky = refl; camera = refl; width = refl; height = refl }
+
+map_length : {A B : Type 0} (f : A → B) (all : List A) → length (map f all) ≡ length all
+map_length _ [] = refl
+map_length f (_ ∷ rest) = ap suc (map_length f rest)
+
+-- Reading a list of such constants
+mod _ {A : Type 0} (r : ConstantReader) (f : A → Constant) where
+  all_accepted : (all : List A)
+      → ((one : A) → r.accepts (f one) ≡ true)
+      → accept_fields (repeat (length all) r) (all_of f all) ≡ true
+  all_accepted [] _ = refl
+  all_accepted (one ∷ rest) each = λ i. each one i && all_accepted rest each i
+
+  all_read : (all : List A)
+      → read_fields (repeat (length all) r) (all_of f all) ≡ map (λ one. r.read (f one)) all
+  all_read [] = refl
+  all_read (one ∷ rest) = ap (λ (l : List Model). r.read (f one) ∷ l) (all_read rest)
+
+  counted : (all : List A)
+      → length all ≡ length (unlisted (listed (read_fields (repeat (length all) r) (all_of f all))))
+  counted all =
+      let l = read_fields (repeat (length all) r) (all_of f all) in
+      sym (ap length (unlisted_listed l) ∙ ap length (all_read all) ∙ map_length (λ one. r.read (f one)) all)
+
+thing_fits : (it : ThingBits) → thing_reader.accepts (thing_constant it) ≡ true
+thing_fits it = shape_fits it.shape
+  where
+    shape_fits : (shape : ShapeBits)
+        → thing_reader.accepts (thing_constant (record it { shape = shape })) ≡ true
+    shape_fits (ball _ _) = refl
+    shape_fits (block _ _) = refl
+
+pub things_fit : (all : List ThingBits)
+    → (list_reader thing_reader (length all)).accepts (things_constant all) ≡ true
+things_fit all = all_accepted thing_reader thing_constant all thing_fits
+
+abbrev pub Sixteen : List (List ℕ) → Type 0
+Sixteen [] = Unit {0}
+Sixteen (one ∷ rest) = (length one ≡ 16) × Sixteen rest
+
+dice_fit : (all : List (List ℕ)) → Sixteen all
+    → accept_fields (repeat (length all) dice_reader) (all_of dice_constant all) ≡ true
+dice_fit [] _ = refl
+dice_fit (one ∷ rest) (is, later) =
+    let first : dice_reader.accepts (dice_constant one) ≡ true =
+      subst
+        (λ n. accept_fields (repeat n scalar_reader) (all_of (scalar_constant (Ty.int u16)) one) ≡ true)
+        is (all_accepted scalar_reader (scalar_constant (Ty.int u16)) one λ _. refl) in
+    λ i. first i && dice_fit rest later i
+
+pub noise_fits : (all : List (List ℕ)) → Sixteen all
+    → (list_reader dice_reader (length all)).accepts (noise_constant all) ≡ true
+noise_fits = dice_fit
+
+abbrev pub things_model : List ThingBits → Model
+things_model all = (list_reader thing_reader (length all)).read (things_constant all)
+
+abbrev pub noise_model : List (List ℕ) → Model
+noise_model all = (list_reader dice_reader (length all)).read (noise_constant all)
+
+pub counts_things : (all : List ThingBits) → length all ≡ length (unlisted (things_model all))
+counts_things all = counted thing_reader thing_constant all
+
+pub counts_noise : (all : List (List ℕ)) → length all ≡ length (unlisted (noise_model all))
+counts_noise all = counted dice_reader dice_constant all
+
+-- ---- The three statics
+
+abbrev pub things_static : List ThingBits → Static
+things_static all = record {
+  id = 201;
+  terms =
+      [ named_term 7144981579464547345 [], named_term 10847479308768183542 [],
+        named_term 16407168405699525347 [], named_term 14024677664106194320 [],
+        type_term (Ty.array (Ty.generic 0) (length all)) ];
+  type = Ty.generic 4;
+  initial = things_constant all;
+  writable = false;
+}
+
+abbrev pub noise_static : List (List ℕ) → Static
+noise_static all = record {
+  id = 202;
+  terms =
+      [ type_term (Ty.int u16), type_term (Ty.array (Ty.generic 0) 16),
+        type_term (Ty.array (Ty.generic 1) (length all)) ];
+  type = Ty.generic 2;
+  initial = noise_constant all;
+  writable = false;
+}
+
+-- In the static of the scene: 0 Scene, 1 and 2 a `Vec` of things and its header, 3 Global, 4 and 5 the same for the noise, 6 Sun, 7 Color, 8 Camera, 9 Point, 10 Thing,
+-- 11 u16, 12 sixteen of them, and 13 the allocator's impl.
+abbrev scene_terms : List Term
+scene_terms = [
+  named_term 910893307245268141 [],
+  named_term alloc_types.vec-Vec-head.id [ 10, 3, 13 ],
+  named_term alloc_types.vec-Header-head.id [ 10 ],
+  named_term 17794180179280298603 [],
+  named_term alloc_types.vec-Vec-head.id [ 12, 3, 13 ],
+  named_term alloc_types.vec-Header-head.id [ 12 ],
+  named_term 6654135008823099067 [],
+  named_term 14024677664106194320 [],
+  named_term 12556134195359427864 [],
+  named_term 16407168405699525347 [],
+  named_term 7144981579464547345 [],
+  type_term (Ty.int u16),
+  type_term (Ty.array (Ty.generic 11) 16),
+  impl_term 1494803350192591208 [],
+]
+
+abbrev pub scene_static : SceneBits → Static
+scene_static s = record {
+  id = 203;
+  terms = scene_terms;
+  type = Ty.generic 0;
+  initial =
+      scene_constant
+        (record {
+          things = 201;
+          noise = 202;
+          thing_count = length s.things;
+          noise_count = length s.noise;
+        })
+        (parts_of s);
+  writable = false;
+}

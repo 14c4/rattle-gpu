@@ -74,6 +74,7 @@ assumption about ptxas, the driver and the GPU.
 | P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4, `experiments/axioms.sh` |
 | P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open**. The import can't take `&Scene` (P2) | — |
 | P7 | If a run of `double`'s MIR gives `v` for a context and an index, `v` meets the contract that Rattle proves of it. The premise is the goal that the compiler proves. Nothing here is about PTX or a launch | **proven** for `double` | E67, `launch/check.py` |
+| P8 | A program that calls `pixel_kernel` on a scene in read-only memory, of any size below 2^31, is a proved crate: its `main` gives 1 only for a color that the kernel's contract allows. It isn't linked with the crates below it, so this says nothing of its runs yet | **proven** as a crate. The link and loading are **open** | E68, `launch/ray_tracer/check.py` |
 
 ## Facts about the target
 
