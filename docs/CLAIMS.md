@@ -44,7 +44,7 @@ assumption about ptxas, the driver and the GPU.
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | [C24](#c24-the-pixel-kernel) | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** The `.entry` and the launch aren't covered | **proven**, under the assumptions below | E30 to E58, `scripts/check.sh` |
-| [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
+| [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory for which the MIR is defined | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
 | [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E51, `scripts/check.sh` |
@@ -103,7 +103,7 @@ Evidence: E12, E16, E27.
 
 **Status:** shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory.
 
-The last run covers the PTX in `golden/` as it is now (E59). An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
+The last run (E59) covers the PTX in `golden/` as it is now, but for each file's first line, a comment that has changed since. An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
 
 Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, `scripts/gpu_test.sh`.
 
