@@ -23,6 +23,7 @@ from RattleIntegers.Integer use
     eqb_ℤ, floor_div, leb_ℤ, ltb_ℤ, modulo, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use Range, end_of, in_range, range
 from RattleLanguage.Floats use some_nan
+from RattleLanguage.Layout use layout_of
 from RattleLanguage.Operators use clamp
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use IntTy, u32, unit
@@ -42,9 +43,10 @@ from RattlePtx.Syntax use
     integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
     local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
     mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
-    pred, read_thread, real, register_for, register_of, rem, result_of, ret, retval, saturate_f64,
-    saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64,
-    st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
+    pred, read_block, read_block_size, read_thread, real, register_for, register_of, rem, result_of,
+    ret, retval, saturate_f64, saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64,
+    setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
+    width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -111,13 +113,17 @@ put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64)
 put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64) }
 
 -- Where the driver has put the file's `.global` variables. They stay there. An address in the `.global` space may be another
--- number than the generic address of the same place, which `ld` takes, and nothing is assumed of how the two go together.
+-- number than the generic address of the same place, which `ld` takes, and nothing is assumed of how the two go together. And which thread
+-- of the launch this is. Its numbers never change.
 pub record Globals : Type 0 where
   pub address : (name : String) → ℕ  -- in the `.global` space
   pub generic : (address : ℕ) → ℕ  -- the generic one for it
   pub generic_local : (address : ℕ) → ℕ  -- the generic one for an address in the `.local` space
   pub stack : Range  -- the thread's stack, in generic addresses
   pub is_local : (address : ℕ) → Bool  -- what `isspacep.local` says of a generic address. Nothing is assumed of it
+  pub thread : ℕ  -- the thread's number in its block
+  pub block : ℕ  -- its block's number in the launch
+  pub block_size : ℕ  -- how many threads each block has
 
 -- The generic address of a variable, which `mov.u64` and then `cvta.global.u64` give.
 abbrev pub generic_address : Globals → (name : String) → ℕ
@@ -282,7 +288,6 @@ passes_nothing = record { arguments = λ _. undeclared; answered = undeclared; r
 -- What the model leaves open at each instruction. A proof has to hold for any.
 pub record Unknown : Type 0 where
   pub window : Window  -- what a callee's registers hold when it starts
-  pub thread : ℕ  -- the number that `%tid.x` gives. It may be another each time, which a GPU's isn't
   pub nan : ℕ  -- which NaN an operation of floats gives, if it gives one, or which number the conversion of a NaN does
 
 -- A callee starts with its arguments, and with registers that hold anything, which `unknown` stands for.
@@ -413,8 +418,10 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
         (get b32 left cpu.registers.now * get b32 right cpu.registers.now
           + get b32 addend cpu.registers.now)
         cpu
-  -- mov.u32 of %tid.x
-  effect (read_thread to) cpu = into b32 to unknown.thread cpu
+  -- mov.u32 of %tid.x, of %ctaid.x and of %ntid.x
+  effect (read_thread to) cpu = into b32 to globals.thread cpu
+  effect (read_block to) cpu = into b32 to globals.block cpu
+  effect (read_block_size to) cpu = into b32 to globals.block_size cpu
   -- sub.u32
   effect (sub_from_u32 to n right) cpu =
       into b32 to (apply (arithmetic sub u32) n (get b32 right cpu.registers.now)) cpu
@@ -580,6 +587,8 @@ is_declared f (mad_lo_u32 to left right addend) =
     && has_register f b32 right
     && has_register f b32 addend
 is_declared f (read_thread to) = has_register f b32 to
+is_declared f (read_block to) = has_register f b32 to
+is_declared f (read_block_size to) = has_register f b32 to
 is_declared f (sub_from_u32 to n right) =
     has_register f b32 to && ltb n (2 ^ 32) && has_register f b32 right
 is_declared f (add_u128 low high a b c d) =
@@ -726,6 +735,11 @@ Answers encoding declarations cells (some kind) type value =
     Represents encoding declarations cells kind type value
 Answers _ _ _ none type value = (type ≡ scalar unit) × (value ≡ Value.unit)
 
+-- MIR tests that a result has its function's type, which means that the type's layout has bytes for it.
+abbrev pub HasType : Declarations → Concrete → Value → Type 0
+HasType declarations type value =
+    is_some (bind (layout_of declarations type) λ layout. layout.encode 0 value) ≡ true
+
 -- ## The processor
 
 -- Generic code finds its witness tables in upstream's cache. rattle-ptx has none.
@@ -781,6 +795,7 @@ ptx globals file = record {
     | function _ type _ ↦ λ _ start result cpu.
         (f : Function) × (cells : Cells) × (get_elem? file start.registers.now.own ≡ some f)
         × Answers encoding (declarations_in setting) cells f.result type result
+        × HasType (declarations_in setting) type result
         × (cpu.registers ≡ returned_to start.registers.callers cells start.registers)
     | _ ↦ λ _ _ _ _. ⊥
   ];

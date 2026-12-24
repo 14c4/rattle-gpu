@@ -112,6 +112,8 @@ INSTRUCTIONS.update({
     "mad_lo_u64_of # # # #": ("mad.lo.u64 %rd{0}, %rd{1}, %rd{2}, %rd{3};", "D d d d"),
     "mad_lo_u32 # # # #": ("mad.lo.u32 %r{0}, %r{1}, %r{2}, %r{3};", "R r r r"),
     "read_thread #": ("mov.u32 %r{0}, %tid.x;", "R"),
+    "read_block #": ("mov.u32 %r{0}, %ctaid.x;", "R"),
+    "read_block_size #": ("mov.u32 %r{0}, %ntid.x;", "R"),
     "binary mul_hi_u64 # # #": ("mul.hi.u64 %rd{0}, %rd{1}, %rd{2};", "D d d"),
     "add_u128 # # # # # #": ("add.cc.u64 %rd{0}, %rd{2}, %rd{3};\n    addc.u64 %rd{1}, %rd{4}, %rd{5};", "D D d d d d"),
     "sub_from_u32 # # #": ("sub.u32 %r{0}, {1}, %r{2};", "R c32 r"),

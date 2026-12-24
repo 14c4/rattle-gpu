@@ -1,0 +1,237 @@
+-- What `Thread` asks of a thread's start can be met, so the theorem about the entry isn't true for lack of threads. This is a launch of 30 results of `outer`
+-- from `Example`, in blocks of 8 threads, and thread 5 of block 2 in it. Its index is 21. It calls `outer` with that, which calls `line`, and writes 164 to
+-- its element of the array, 20480 + 21 * 8. In a launch of 21 results it does nothing.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from RattleDenotation.Operations use call
+from RattleFunction.Frames use call_frame
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, program_in
+from RattleFunction.Simulation use State
+from RattleIeee.Float use binary64
+from RattleInstances.Program use enter
+from RattleLanguage.Bytes use range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Ty, TypeDefinition, TypeId, default_repr, i32, non_null, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, instance_of, no_args, scalar
+from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Entry use Result, a_number, a_struct, entry_of, has_pieces, numbers_suit, runs_entry
+from RattlePtx.Example use
+    byte_at, caller, contains, context, declared, globals, hints, is_an_entry, memory, outer_code,
+    outer_mir, parts, setting, site, tables
+from RattlePtx.Machine use Registers, Unknown, execute, number_at, ptx
+from RattlePtx.Statement use Part
+from RattlePtx.Syntax use
+    Function, Item, b32, b64, block, digits, field, integer, mov_constant, ret, retval, st_param,
+    trap
+from RattlePtx.Thread use
+    HasEnded, IsSite, Launch, RunsThread, Starts, element_of, index_of, with_entry
+from native.List use get_elem?, get_or, length
+from std.Bool use false, true
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+abbrev kernel : Part
+kernel = record { id = 8; generic_args = []; mir = outer_mir; code = outer_code }
+
+abbrev entry : Function
+entry = entry_of "example" "outer" (a_number b64)
+
+abbrev launch : (count : ℕ) → Launch
+launch count = record { context = context; results = 20480; count = count }
+
+is_index : index_of globals ≡ 21
+is_index = refl
+
+is_element : element_of globals (launch 30) 8 ≡ range 20648 8
+is_element = refl
+
+abbrev given : (count : ℕ) → ℕ → Cells
+given _ zero = stored (integer u64) 0 8192 nothing
+given _ (suc zero) = stored (integer u64) 0 20480 nothing
+given count (suc (suc zero)) = stored (integer u32) 0 count nothing
+given _ (suc (suc (suc _))) = nothing
+
+abbrev start : (count : ℕ) → State (ptx globals (with_entry parts entry))
+start count = record {
+  thread =
+      resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+        site.callers;
+  memory = memory;
+  frames = [ call_frame ];
+  touched = [];
+  steps = 0;
+  cpu = record {
+    registers = record {
+      now = record caller { own = 2; pc = 0; parameters = given count; frame = range 0 0 };
+      callers = [];
+    };
+    bytes = byte_at;
+  };
+  tables = tt;
+  instructions = 0;
+}
+
+starts :
+    (count : ℕ) → count < 100 → Starts globals setting parts entry (launch count) site (start count)
+starts count small = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  are_numbers = (omega, omega small);
+  has_entered = refl;
+  has_frame = refl;
+  in_sync = is_an_entry.is_call.in_sync;
+  is_public = refl;
+  same_stack = refl;
+  stack_is_free = λ address on_stack. grind only on_stack;
+  owns_nothing = elim [ zero ↦ refl | suc zero ↦ refl | suc (suc _) ↦ refl ];
+}
+
+is_a_site : (count : ℕ) → IsSite setting globals (launch count) (get_or parts 0 kernel) site
+is_a_site _ = record { is_kernel = refl; has_arguments = refl; has_type = refl }
+
+-- So the theorem says something of this thread, in both launches.
+runs : (count : ℕ)
+    → count < 100
+    → RunsThread globals setting parts entry
+        (launch count)
+        site
+        (int_layout x86_64 u64)
+        (start count)
+runs count small =
+    runs_entry declared tables parts hints refl setting contains "example" "outer" (a_number b64) 0
+      kernel refl refl refl refl (scalar non_null) refl refl (launch count) site
+      (int_layout x86_64 u64) (is_a_site count) refl
+      (numbers_suit setting (scalar (Ty.int u64)) b64 refl) refl (omega small) (start count)
+      (starts count small)
+
+-- ## By running it
+
+-- A call's frame is above those of the calls around it.
+abbrev after : (steps : ℕ) → Cpu Registers → Cpu Registers
+after zero cpu = cpu
+after (suc steps) cpu =
+    let file = with_entry parts entry in
+    let own = get_or file cpu.registers.now.own entry in
+    let fresh : Unknown = record {
+      window = record caller { frame = range (2048 + 16 * length cpu.registers.callers) 16 };
+      nan = 0;
+    } in
+    after steps (execute globals file fresh (get_or own.body cpu.registers.now.pc trap) cpu)
+
+-- The 18 instructions up to the kernel, the 45 of `Example`, and 4 more.
+abbrev last : Cpu Registers
+last = after 67 (start 30).cpu
+
+ends : HasEnded globals setting parts entry last
+ends = (refl, refl)
+
+writes_164 : number_at 8 last.bytes 20648 ≡ 164
+writes_164 = refl
+
+-- The elements beside it are as they were, and so is the scene.
+nothing_else :
+    (number_at 8 last.bytes 20640 ≡ 0)
+    × (number_at 8 last.bytes 20656 ≡ 0)
+    × (number_at 8 last.bytes 8192 ≡ number_at 8 byte_at 8192)
+nothing_else = (refl, refl, refl)
+
+-- With 21 results there is none for index 21, and the thread ends after 10 instructions.
+ends_at_once :
+    HasEnded globals setting parts entry (after 10 (start 21).cpu)
+    × ((after 10 (start 21).cpu).bytes ≡ byte_at)
+ends_at_once = ((refl, refl), refl)
+
+-- ## Structs
+
+-- struct Color { red: u8, green: u8, blue: u8 }, which the ray tracer gives; struct Hit { is_hit: bool, distance: u32, color: Color }, which has padding;
+-- struct Point { x: f64, y: f64 }; struct Change { by: i32 }; and an enum.
+abbrev variants : List (List (List Ty))
+variants = [
+  [ [ Ty.int u8, Ty.int u8, Ty.int u8 ] ],
+  [ [ Ty.bool, Ty.int u32, Ty.named 0 ] ],
+  [ [ Ty.float binary64, Ty.float binary64 ] ],
+  [ [ Ty.int i32 ] ],
+  [ [], [ Ty.int u32 ] ],
+]
+
+abbrev structs : TypeId → Option TypeDefinition
+structs id = bind (get_elem? variants id) λ own. some (record {
+  generics = record { parameter_count = 0; terms = [] };
+  variants = own;
+  repr = default_repr;
+  hides_niche = false;
+})
+
+abbrev named : TypeId → Concrete
+named id = instance_of id no_args
+
+abbrev color : List (Item × ℕ)
+color = [ (integer u8, 0), (integer u8, 1), (integer u8, 2) ]
+
+takes_a_color : has_pieces structs 1 3 color (named 0) ≡ true
+takes_a_color = refl
+
+takes_padding :
+    has_pieces structs 4 12
+      [ (integer u8, 0), (integer u32, 4), (integer u8, 8), (integer u8, 9), (integer u8, 10) ]
+      (named 1)
+    ≡ true
+takes_padding = refl
+
+-- But no entry that leaves a number out, moves one twice or takes another size for the struct. Nor is there one yet for an `f64` or an `i32` in a struct, or for an enum.
+takes_nothing_else :
+    (has_pieces structs 1 3 [ (integer u8, 0), (integer u8, 1) ] (named 0) ≡ false)
+    × (has_pieces structs 1 3 [ (integer u8, 0), (integer u8, 1), (integer u8, 1) ] (named 0)
+        ≡ false)
+    × (has_pieces structs 1 4 color (named 0) ≡ false)
+    × (has_pieces structs 8 16 [ (integer u64, 0), (integer u64, 8) ] (named 2) ≡ false)
+    × (has_pieces structs 4 4 [ (integer u32, 0) ] (named 3) ≡ false)
+    × (has_pieces structs 4 8 [ (integer u32, 0), (integer u32, 4) ] (named 4) ≡ false)
+takes_nothing_else = (refl, refl, refl, refl, refl, refl)
+
+-- The entry of a kernel that gives a `Hit`, here one that only stores numbers. It runs as above, up to its `ret`.
+abbrev hits : Function
+hits = record outer_code {
+  name = "hits";
+  result = some (block 4 12);
+  frame = 0;
+  body = [ mov_constant b32 0 (digits 1), st_param (integer u8) 0 retval (field 0),
+      mov_constant b32 0 (digits 305419896), st_param (integer u32) 0 retval (field 4),
+      mov_constant b32 0 (digits 7), st_param (integer u8) 0 retval (field 8),
+      mov_constant b32 0 (digits 8), st_param (integer u8) 0 retval (field 9),
+      mov_constant b32 0 (digits 9), st_param (integer u8) 0 retval (field 10), ret ];
+}
+
+abbrev hit : Result
+hit =
+    a_struct 4 12
+      [ (integer u8, 0), (integer u32, 4), (integer u8, 8), (integer u8, 9), (integer u8, 10) ]
+
+abbrev runs_to : (steps : ℕ) → Cpu Registers → Cpu Registers
+runs_to zero cpu = cpu
+runs_to (suc steps) cpu =
+    let file = [ hits, hits, entry_of "example" "hits" hit ] in
+    let own = get_or file cpu.registers.now.own hits in
+    let fresh : Unknown = record { window = record caller { frame = range 2048 0 }; nan = 0 } in
+    runs_to steps (execute globals file fresh (get_or own.body cpu.registers.now.pc trap) cpu)
+
+-- 18 instructions before the kernel's 11, and 12 after them. The struct is at 20480 + 21 * 12.
+abbrev at_end : Cpu Registers
+at_end = runs_to 41 (start 30).cpu
+
+stores_a_hit :
+    (at_end.registers.now.own ≡ 2)
+    × (get_elem? (entry_of "example" "hits" hit).body at_end.registers.now.pc ≡ some ret)
+    × (map at_end.bytes
+          [ 20731, 20732, 20733, 20736, 20737, 20738, 20739, 20740, 20741, 20742, 20743 ]
+        ≡ [ 0, 1, 0, 120, 86, 52, 18, 7, 8, 9, 0 ])
+stores_a_hit = (refl, refl, refl)

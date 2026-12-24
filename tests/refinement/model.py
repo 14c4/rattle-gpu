@@ -122,7 +122,9 @@ MUTANTS = [
     ("`mad.lo.u32` forgets its addend", "+ get b32 addend cpu.registers.now)", "+ 0 * get b32 addend cpu.registers.now)"),
     ("`mad.lo.u32` gives the high half", "(get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now)",
      "((get b32 left cpu.registers.now * get b32 right cpu.registers.now\n          + get b32 addend cpu.registers.now) / 2 ^ 32)"),
-    ("every thread has the number 0", "into b32 to unknown.thread cpu", "into b32 to (0 * unknown.thread) cpu"),
+    ("every thread has the number 0", "into b32 to globals.thread cpu", "into b32 to (0 * globals.thread) cpu"),
+    ("a thread's block has the thread's number", "into b32 to globals.block cpu", "into b32 to globals.thread cpu"),
+    ("a block has as many threads as there are before it", "into b32 to globals.block_size cpu", "into b32 to globals.block cpu"),
     ("a thread's number goes to the register before", "effect (read_thread to) cpu = into b32 to", "effect (read_thread to) cpu = into b32 (to - 1)"),
     ("a constant less a register is turned around", "(apply (arithmetic sub u32) n (get b32 right cpu.registers.now))", "(apply (arithmetic sub u32) (get b32 right cpu.registers.now) n)"),
     ("a choice of two registers is upside down", "(cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)", "(cond (eqb (get pred test cpu.registers.now) 0) (get b64 one cpu.registers.now)"),
@@ -387,7 +389,7 @@ class Function:
         if self.frame:
             self.frame_address()
         may = [key for key in INSTRUCTIONS if key.split()[0] in ("ld", "st", "local_to_generic", "mov", "mov_constant", "binary_constant", "selp_1_0", "mov_b64_f64", "mov_f64_b64", "address_of_global",
-                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32", "read_thread") or key in COMPUTING]
+                                                                         "global_to_generic", "mad_lo_u64", "sub_from_u32", "read_thread", "read_block", "read_block_size") or key in COMPUTING]
         self.labels, self.depth = 0, 0
         self.some(rng.randrange(10, 26), may, callees)
         for width, spot in self.parts(self.result):
@@ -695,6 +697,8 @@ class Sample:
         NaN, any other takes its place, as the model allows."""
         rows, ran, touched, stack = [], [], [], []
         self.nans, self.kinds = [], []
+        # The thread's number, its block's and the block's size: `%tid.x`, `%ctaid.x` and `%ntid.x`, for the whole run.
+        self.numbers = [self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)]) for _ in range(3)]
         self.frames, self.frame_sizes = [], []
         read, write, run = machine.memory.read, machine.memory.write, machine.run
         own = {function.name: (i, function) for i, function in enumerate(self.functions)}
@@ -721,13 +725,11 @@ class Sample:
         def watch(pc, regs, params):
             # Before an instruction, so after the last one. That is a call before a function's first.
             index, function = own[stack[-1]]
-            regs["%tid.x"] = self.rng.choice([0, 1, self.rng.randrange(128), self.rng.getrandbits(32)])  # the model takes any number each time
+            regs["%tid.x"], regs["%ctaid.x"], regs["%ntid.x"] = self.numbers
             at, pc = pc, places[stack[-1]][pc]
             if at and places[stack[-1]][at - 1] == pc:
                 return  # between the two halves of a sum, or of a check
             if ran:
-                if ran[-1].startswith("read_thread"):
-                    self.nans.append(regs[f"%r{self.last[1][0]}"])
                 if ran[-1].split()[0] in CALCULATIONS:
                     self.watch_nan(ran[-1], regs)
                 elif "compare" in ran[-1]:
@@ -844,7 +846,7 @@ class Sample:
 unfolding {self.name}
 {self.name}_is_written = refl
 
-{self.name}_agrees : steps {len(rows) + 5} {asked} {nans} {later} globals {self.name}
+{self.name}_agrees : steps {len(rows) + 5} {asked} {nans} {later} (numbered {' '.join(map(str, self.numbers))} globals) {self.name}
       (start [ {given} ] ({frames[0]}) {self.at} [ {', '.join(map(str, self.memory))} ])
     ≡ [ {lists} ]
 unfolding {self.name} globals
@@ -894,7 +896,7 @@ def check(folder, mounts, cache, cases, edits=()):
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("out")
-    options.add_argument("--seed", type=int, default=15)
+    options.add_argument("--seed", type=int, default=17)
     options.add_argument("--count", type=int, default=400)
     options.add_argument("--no-mutants", action="store_true")
     options = options.parse_args()
@@ -925,7 +927,7 @@ from RattleLanguage.Bytes use range
 from RattleLanguage.Syntax use {', '.join(TYPES)}
 from RattlePtx.Syntax use b32, b64, f64, {', '.join(names)}
 from RattlePtx.Text use function
-from RattlePtxSamples.Samples use placed, start, steps
+from RattlePtxSamples.Samples use numbered, placed, start, steps
 from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Option use none, some
