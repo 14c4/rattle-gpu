@@ -86,8 +86,6 @@ assumption about ptxas, the driver and the GPU.
 ## Not claimed
 
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
-- Novelty as research. A MIR-to-PTX backend under a trusted compiler is engineering. See ROADMAP.md, "Research
-  directions", for what would be new.
 
 ## Full statements
 

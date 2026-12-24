@@ -104,7 +104,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (research, begun: E20, E23)
+### M8. Level 2: translation validation (all functions done, the `.entry` is open)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
@@ -114,22 +114,6 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   function (step 4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
-
-## Research directions
-
-What would count as new, in order of feasibility:
-
-1. **Translation validation from MIR to PTX for map kernels (M8).** No end-to-end verified GPU compilation exists.
-   A per-kernel proof against a hardware-validated PTX semantics would be a contribution at a verification
-   venue (CPP, ITP, CAV).
-2. **A proven ray tracer that is fast on a GPU (M5 + M7).** Proven against a physics spec, in f32, competitive
-   with production GPU ray tracing. Strong as a demonstration once M8 backs it.
-3. **Barriers, shared memory and atomics in Rattle's logic.** Where GPU verification research lives
-   (GPUVerify, Faial, VerCors, PTX's memory model). Large.
-4. **The cost of verification on GPUs**: measured performance of proven kernels against unverified ones.
-
-Not new on their own: compiling a Rust-like IR to PTX (rust-gpu, Rust-CUDA, Slang), simulating PTX
-(GPGPU-Sim), and the PTX ABI rules. Levels 0 and 1 are engineering that makes the research possible.
 
 ## Beyond map kernels
 

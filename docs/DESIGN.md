@@ -47,11 +47,16 @@ Reductions, shared memory, barriers and atomics come later ([ROADMAP.md](ROADMAP
 
 ## 3. Architecture
 
-```
- kernel crate (.rt) ── rattle mir ──► .rtm ──┐
- Rattle's library  ── rattle mir ──► .rtm ──┼─► rattle-ptx ──► kernel.ptx ──► driver JIT (ptxas) ──► GPU
-                                            │                       ▲
- host program ── Rattle build ──────────────┘          libcuda: cuModuleLoadData, cuLaunchKernel
+```mermaid
+flowchart TD
+    crate["Kernel crate and<br>Rattle's library (.rt)"] -->|rattle mir| rtm["MIR of each crate (.rtm)"]
+    program["Whole program with<br>the kernel, proved"] -->|rattle verdict --mir| verdict["MIR that the<br>verdict covers"]
+    rtm --> compiler["rattle-ptx"]
+    verdict --> compiler
+    compiler --> ptx["kernel.ptx"]
+    ptx --> jit["Driver's JIT (ptxas)"]
+    host["Host program"] -->|"libcuda: cuModuleLoadData,<br>cuLaunchKernel"| jit
+    jit --> gpu["GPU"]
 ```
 
 rattle-ptx takes MIR from either of two places:
@@ -348,5 +353,5 @@ the arbiter.
   `Target.antt`, `compiler/backend/README.md`, `compiler/backend/refinement/README.md` and `function/README.md`,
   `compiler/backend/abi/ffi/README.md`, and `skills/rattle` and `skills/antt` at the repository's root.
 - rattle-wasm: `src/compiler.rs`, `driver.rs`, `rvalue.rs`, `statement.rs`, `call.rs`, `parts.rs`.
-- Prior work: Lustig et al., "A Formal Analysis of the NVIDIA PTX Memory Consistency Model" (ASPLOS 2019);
+- Related work: Lustig et al., "A Formal Analysis of the NVIDIA PTX Memory Consistency Model" (ASPLOS 2019);
   "CUDA au Coq"; ROCetta; TensorLean; GPUVerify; Faial; VerCors; CompCert and translation validation.
