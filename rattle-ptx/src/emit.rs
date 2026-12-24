@@ -663,7 +663,7 @@ impl<'p> Compiler<'p> {
         }
         let entry_text = self.entry(root, entry)?;
         let mut out = String::new();
-        out.push_str("// Written by rattle-ptx from Rattle MIR. Unverified: no theorem covers it.\n");
+        out.push_str("// Written by rattle-ptx from Rattle MIR. Proofs cover functions, not the whole file: see docs/CLAIMS.md.\n");
         // Turing, the oldest architecture with HMM. The driver compiles it for newer ones too.
         out.push_str(".version 8.5\n.target sm_75\n.address_size 64\n\n");
         let mut index = 0;

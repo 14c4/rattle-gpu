@@ -1,0 +1,15 @@
+# Tests
+
+`scripts/check.sh` runs all of these, in this order. Each script's head has its usage.
+
+| Folder | What it checks |
+|---|---|
+| `trig/` | `f64::sin_cos` of large angles, which take 128-bit paths that the ray tracer never reaches |
+| `kernels/` | The compiler, one feature at a time: the CPU, Rattle's interpreter and the simulated PTX have to agree. Also that kernels that panic or write shared memory trap (`panics.rs`, `writes.rs`), and that rattle-ptx refuses what it can't do (`refused.rs`) |
+| `launcher/` | `gpu_run` and `gpu_test.sh`, on a fake CUDA driver |
+| `proved/` | rattle-ptx on the MIR that Rattle's verdict covers, for the ray tracer and for [`kernels/`](../kernels/README.md). A wrong kernel gets no verdict |
+| `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
+
+`scene_dump/` isn't a test. It writes the scenes in `golden/`.
+
+What each layer can and can't catch is in [docs/DESIGN.md](../docs/DESIGN.md#7-testing-strategy).

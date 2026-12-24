@@ -47,11 +47,16 @@ Reductions, shared memory, barriers and atomics come later ([ROADMAP.md](ROADMAP
 
 ## 3. Architecture
 
-```
- kernel crate (.rt) ── rattle mir ──► .rtm ──┐
- Rattle's library  ── rattle mir ──► .rtm ──┼─► rattle-ptx ──► kernel.ptx ──► driver JIT (ptxas) ──► GPU
-                                            │                       ▲
- host program ── Rattle build ──────────────┘          libcuda: cuModuleLoadData, cuLaunchKernel
+```mermaid
+flowchart TD
+    crate["Kernel crate and<br>Rattle's library (.rt)"] -->|rattle mir| rtm["MIR of each crate (.rtm)"]
+    program["Whole program with<br>the kernel, proved"] -->|rattle verdict --mir| verdict["MIR that the<br>verdict covers"]
+    rtm --> compiler["rattle-ptx"]
+    verdict --> compiler
+    compiler --> ptx["kernel.ptx"]
+    ptx --> jit["Driver's JIT (ptxas)"]
+    host["Host program"] -->|"libcuda: cuModuleLoadData,<br>cuLaunchKernel"| jit
+    jit --> gpu["GPU"]
 ```
 
 rattle-ptx takes MIR from either of two places:
@@ -214,7 +219,7 @@ import. How the real scene is passed that way, and what the kernel then takes as
 | ptxas shares no loop counter between threads | its machine code, through `tools/uniform.py` | `scripts/check.sh` |
 | Every generated function runs in some test | `tools/coverage.py` | by hand |
 | The compiled MIR is the proved MIR | a verdict, and the PTX of both kinds of MIR | `tests/proved`, in `scripts/check.sh` |
-| The PTX of thirty-two small kernels and of 76 functions of the pixel kernel does what its MIR says, for every input | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
+| The PTX of the small kernels in `kernels/` and of all 88 functions of the pixel kernel does what its MIR says, for every input for which the MIR is defined | proofs in AnTT that rattle-ptx writes, under a PTX semantics that is assumed | `tests/refinement/run.py`, in `scripts/check.sh` |
 | The proof's PTX semantics is the simulator's | random functions that call each other, step by step, in AnTT and in `tools/ptxsim.py` | `tests/refinement/model.py`, in `scripts/check.sh` |
 | Unchanged output | `golden/pixel.ptx` | `scripts/check.sh` |
 
@@ -228,30 +233,16 @@ the arbiter.
 
 ## 8. The proofs that rattle-ptx writes
 
-`refinement/` proves upstream's `Implements` for each `.func`, and joins those that call each other. Its README says what that means and what is trusted. The choices
-behind it:
+`refinement/` proves upstream's `Implements` for each `.func`, and joins those that call each other. Its
+[README](../refinement/README.md) says what that means and what is trusted. These are the choices behind it.
+
+### 8.1 The approach
 
 - **PTX is a `Processor`.** `Implements` takes the processor as a parameter, so PTX goes where upstream puts x86. A
   function's registers, parameters and result belong to its call, and `ret` gives the caller its own back.
 - **A function is proved without its callees.** At a call, the proof shows that the callee starts as its own proof expects, and takes its
   return from there. Upstream's `functions_compose` joins the functions. So callees need no order, a recursion needs nothing more, and a function's
   check needs only the types of its callees' parameters.
-- **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
-- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
-- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says: its own blocks and those of its callers are as they were, and where its pointers lead there may be other numbers.
-- **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
-  has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
-  need no arithmetic on bytes.
-- **A new call's registers hold anything.** The model takes them from a window that nothing is known of, so no proof can rest on what a
-  register held before.
-- **A NaN may be any NaN.** PTX doesn't say which one an operation gives, so the model leaves it open, as it does a new call's registers.
-  Assuming one fixed NaN would be another claim about hardware, for nothing.
-- **Both sides use upstream's IEEE 754.** So no proof is about rounding. The price is that a mistake there can't be found by a proof, only by the
-  tests against Python's floats and a GPU.
-- **A float's result may only be moved in its own statement.** Two runs of one operation may give two NaNs, so an expression no longer
-  says what a register holds. Each statement starts afresh from the registers, and there every bit is known again.
-- **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
-  `trap` have no meaning in the model, so the proof has to rule them out.
 - **The files are tied by AnTT.** It prints the instructions and compares them with the `.ptx` file's text, and decodes
   the MIR's bytes with upstream's own reference. So no tool that translates either file has to be trusted.
 - **A checker that is proved once, and no proof script for each function.** A script would have to follow each change
@@ -259,8 +250,40 @@ behind it:
   computation: it takes well under a second, and a yes is a proof.
 - **The checker compares expressions, not instructions.** It works out what each register holds, so moves,
   temporaries and where constants are loaded don't matter. rattle-ptx gives it only the registers of each local.
-- **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
-  such as a field with no size, is `unknown`, and then nothing is claimed of it.
+- **A local's value is known only through its register.** The proof never says which number a register holds, only that
+  register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
+- **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR
+  faults and nothing is left to prove. So the checker doesn't look for overflow.
+- **What PTX leaves undefined can't be run.** A misaligned load, a division by zero, a register that isn't declared and a
+  `trap` have no meaning in the model, so the proof has to rule them out.
+
+### 8.2 Calls
+
+- **Memory may change at every call.** What a caller knows afterwards is what upstream's `MayBecome` says: its own blocks and those of its callers are as they were, and where its pointers lead there may be other numbers.
+- **A `.param` variable holds numbers at offsets, not bytes.** A load has to find a number of its own width that was stored at that offset, and that nothing
+  has overlapped since. Any other load would give something on a GPU, but here it can't be run. rattle-ptx writes no such load, and the proofs
+  need no arithmetic on bytes.
+- **A new call's registers hold anything.** The model takes them from a window that nothing is known of, so no proof can rest on what a
+  register held before.
+
+### 8.3 Control flow
+
+- **What follows a join is checked once, and proved once.** The checker says where in the code each arm of an `if` goes on. The two have to agree, and the rest is
+  looked at from there. That works because it knows nothing from one statement to the next but that each local's registers hold its value, which is the same on every path. If it carried
+  more, such as what an arm had computed, it would have to follow each path by itself, and its time would double with each `if`. A trial of that took 7 s for 20 of them, and past AnTT's limit for 24.
+- **What is left to do is data.** After a body come the rests of the bodies around it. The proof keeps them as a list, with the checker's answer for each (`Onward` in `Sound.antt`). A function that was called may run for
+  long in between, and the proof takes the list up again when it returns.
+- **Every path has to return.** MIR is undefined where a body runs off its end, so the theorem would hold and say nothing. The checker refuses that.
+- **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
+- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
+- **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
+
+### 8.4 Integers
+
+- **Registers have the types of MIR's scalars.** A small integer in a 32-bit register is its value modulo 2³², so the sign matters, and
+  the width alone doesn't say which numbers may be there. The checker compares each register's type with its local's.
+- **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
+  complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 - **A `u128` is two `u64`s.** The ABI, the checker and the proof take its low and its high half as two scalars, each with its own register and its own place in a
   `.param` variable. So every lemma about a `u64` serves for them. Arithmetic on both halves at once has its own lemmas (`Wide.antt`), and each says the same: if the registers hold the halves of the operands, they hold those of
   MIR's result afterwards. An `i128` is the same with an `i64` as its high half, and only inside a function, since the ABI here has none.
@@ -271,21 +294,26 @@ behind it:
   PTX ISA says and the model has. The lemma holds for every amount below 128, so an amount needn't be a constant. MIR leaves larger ones undefined.
 - **`|` on `bool` is `or.b32` of two registers.** Each holds 0 or 1, as the ABI and every comparison leave it, so there are four cases, and the proof looks at each. `&` and `^` would go the same way. No
   function of the pixel kernel has them on `bool`, so the checker still refuses those.
-- **What follows a join is checked once, and proved once.** The checker says where in the code each arm of an `if` goes on. The two have to agree, and the rest is
-  looked at from there. That works because it knows nothing from one statement to the next but that each local's registers hold its value, which is the same on every path. If it carried
-  more, such as what an arm had computed, it would have to follow each path by itself, and its time would double with each `if`. A trial of that took 7 s for 20 of them, and past AnTT's limit for 24.
-- **What is left to do is data.** After a body come the rests of the bodies around it. The proof keeps them as a list, with the checker's answer for each (`Onward` in `Sound.antt`). A function that was called may run for
-  long in between, and the proof takes the list up again when it returns.
-- **Every path has to return.** MIR is undefined where a body runs off its end, so the theorem would hold and say nothing. The checker refuses that.
+
+### 8.5 Floats
+
+- **A NaN may be any NaN.** PTX doesn't say which one an operation gives, so the model leaves it open, as it does a new call's registers.
+  Assuming one fixed NaN would be another claim about hardware, for nothing.
+- **Both sides use upstream's IEEE 754.** So no proof is about rounding. The price is that a mistake there can't be found by a proof, only by the
+  tests against Python's floats and a GPU.
+- **A float's result may only be moved in its own statement.** Two runs of one operation may give two NaNs, so an expression no longer
+  says what a register holds. Each statement starts afresh from the registers, and there every bit is known again.
+
+### 8.6 Types and structs
+
 - **Types are computed, not described.** The checker runs upstream's own layout functions on the types that the file
   declares. One lemma says that whatever they give there, they give in every program that has those declarations. So
   generic and nested structs need no proof of their own.
-- **A local's value is known only through its register.** The proof never says which number a register holds, only that
-  register and local agree. So no number of a function shows up in a proof, and one theorem serves all of them.
-- **What MIR leaves undefined is free.** If a local has no value, or one of the wrong type, or a sum overflows, MIR
-  faults and nothing is left to prove. So the checker doesn't look for overflow.
-- **Registers have the types of MIR's scalars.** A small integer in a 32-bit register is its value modulo 2³², so the sign matters, and
-  the width alone doesn't say which numbers may be there. The checker compares each register's type with its local's.
+- **A struct in registers is a tree of expressions,** one for each scalar, so a struct in a struct needs nothing new. A part with no register,
+  such as a field with no size, is `unknown`, and then nothing is claimed of it.
+
+### 8.7 Tables and addresses
+
 - **A table is a name and a static.** The PTX names a `.global` where MIR names a static, so the theorem needs to know that the two are
   at one address. It assumes that, for each table that the functions read (`has_tables` in `Statement.antt`). Upstream already
   has a place for a static's address, and its agreement between the two memories says what is there. So a load from a table is proved
@@ -298,21 +326,24 @@ behind it:
   takes. On a GPU the two may be the same number. The model says nothing of that, and only has a name for each.
 - **An element's address is computed modulo 2⁶⁴.** MIR's addresses have no end, and a pointer can't hold one that is too large. So MIR is undefined
   there, or both have the same address.
+
+### 8.8 Frames and stores
+
 - **A frame overlaps no other, and that is all that is said.** Upstream's x86 has a callee's frame below its caller's. ptxas puts most of them above (E44). So upstream's proofs about frames are copied and changed (`Room.antt`), and a callee may write to all of the stack but the frames of the calls under way. In
   return, a call that finds no room can't be run in the model, and that every call finds some is assumed.
 - **The frame's address is a local that MIR doesn't have.** rattle-ptx keeps it in one register for the whole function. The checker gives that register to a local after MIR's last one, so the rule that a statement disturbs no other local covers it.
+- **A block's place is found, not given.** The checker reads the offset from the first `add.u64` to the frame's address, and then looks whether the block is aligned, fits, and overlaps no block that is open. So rattle-ptx may use a place again, and the proof doesn't have to say where anything is.
 - **MIR stores first, and then the code.** MIR's store is one step, and the code's are several. In between, the two memories differ, but nothing looks. The proof takes the code's stores together, and then the memories agree again.
 - **A store writes only registers that were ready when the statement began.** So nothing has to be known of the order of loads, computing and stores. rattle-ptx puts a constant into a register within the statement, so a store of a constant is refused. No function that has a proof has one.
 - **A load of a whole struct needs its target.** Any other assignment is checked by what MIR says alone. Here the registers of the local say which numbers there are and where each goes, so the checker works from those, and compares each with the struct's layout.
-- **A block's place is found, not given.** The checker reads the offset from the first `add.u64` to the frame's address, and then looks whether the block is aligned, fits, and overlaps no block that is open. So rattle-ptx may use a place again, and the proof doesn't have to say where anything is.
+- **A failed check for the stack ends the theorem.** The code traps there, and MIR goes on, so no proof can have both. The other way would be to prove that each such pointer leads to the stack, which MIR's memory doesn't say. The checker takes the check only right before the store that it guards, so no other `trap` can hide behind this.
+
+### 8.9 Enums and arrays
+
 - **An enum in the frame is known by its bytes.** A struct in registers has an expression for each number. An enum has no fixed ones, so a proof keeps that the bytes at its place are some that MIR would store for the value. So it doesn't need to know which variant there is, and a copy is right whatever is in it.
 - **An enum crosses a call as bytes, a struct as numbers.** That is what rattle-ptx does, so `Abi.antt` says it. Which of the two a type does depends on its layout alone, and the checker works it out by upstream's definitions.
 - **A copy loads and stores by turns.** The rule for stores wants every number ready beforehand, and an enum can have more than there are registers for. So copies have a rule of their own: one load, one store, and nothing in between that a local has. The proof shows that a store never changes what is still to be loaded.
-- **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
 - **An array is a struct with many fields of one type.** Upstream lays it out so, and so do the checker and its proof. A function with an array of 16 numbers gets 16 loads and 16 stores for each copy, and the checker looks at each.
-- **A failed check for the stack ends the theorem.** The code traps there, and MIR goes on, so no proof can have both. The other way would be to prove that each such pointer leads to the stack, which MIR's memory doesn't say. The checker takes the check only right before the store that it guards, so no other `trap` can hide behind this.
-- **One rule for all integers.** The PTX model computes in whole numbers and takes the result modulo the width, by upstream's definitions of two's
-  complement. So a new width or sign needs no new lemma. A wrapping sum of a small integer is two instructions, and the checker knows them as one.
 
 ## 9. References
 
@@ -322,5 +353,5 @@ behind it:
   `Target.antt`, `compiler/backend/README.md`, `compiler/backend/refinement/README.md` and `function/README.md`,
   `compiler/backend/abi/ffi/README.md`, and `skills/rattle` and `skills/antt` at the repository's root.
 - rattle-wasm: `src/compiler.rs`, `driver.rs`, `rvalue.rs`, `statement.rs`, `call.rs`, `parts.rs`.
-- Prior work: Lustig et al., "A Formal Analysis of the NVIDIA PTX Memory Consistency Model" (ASPLOS 2019);
+- Related work: Lustig et al., "A Formal Analysis of the NVIDIA PTX Memory Consistency Model" (ASPLOS 2019);
   "CUDA au Coq"; ROCetta; TensorLean; GPUVerify; Faial; VerCors; CompCert and translation validation.

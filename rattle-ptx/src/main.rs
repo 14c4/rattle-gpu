@@ -3,8 +3,8 @@
 // The function is the body of a map kernel: `fn(context: &C, index: u32) -> T`. The PTX module
 // gets an entry that runs it for every index below `n` and stores each result in `out[index]`.
 //
-// Unverified: no theorem covers this program. But for a simple kernel, --proof writes an AnTT file with the
-// PTX, which proves that function if AnTT accepts it. See refinement/README.md, docs/DESIGN.md and docs/ROADMAP.md.
+// No theorem covers this program itself. In place of that, --proof writes an AnTT file with the PTX, which proves that
+// the kernel's function and all that it calls do what their MIR says, if AnTT accepts it. See refinement/README.md.
 // The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
 
 mod emit;

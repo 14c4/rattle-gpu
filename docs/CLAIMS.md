@@ -8,6 +8,9 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 - **assumed**: relied on, and not yet tested.
 - **open**: not done.
 
+Where a claim needs more than a line, its table has a short form, and the number links to the full statement below. The
+full statement is the one that counts.
+
 ## rattle-ptx and the pixel kernel
 
 | # | Claim | Status | Evidence |
@@ -18,10 +21,10 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
-| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E60), and in CI on every push | E8, E60 |
-| C8 | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading PTX ISA 9.5, not proven. The two cases that it leaves open, `div` and `rem` of negative numbers, round toward zero on an RTX 4080 SUPER for the inputs of `signed_division`. It runs one thread at a time, so it can't show what goes wrong between threads, and that has happened (E27) | E12, E16, E27 |
-| C9 | **An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and all 49 small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the 45 kernels whose PTX is proved (C20), for 1,024 indices and one context each | shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory. The last run covers the PTX in `golden/` as it is now (E59). An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27) | E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, `scripts/gpu_test.sh` |
-| C10 | The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel | shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with an unofficial build of the compiler, whose SHA-256 is the one that five people report from their own bootstraps (E60). That the file holds the verdict's MIR is trusted, as upstream says | E19, `scripts/check.sh` |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI on every push | E8, E63 |
+| [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
+| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 49 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E59, `scripts/gpu_test.sh` |
+| [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
 | C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Each program outside E10, E13 to E15 and E17 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). The functions of C20 and C24 are proved | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
@@ -31,22 +34,37 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
 | C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
-| C20 | **The PTX of forty-five small kernels does what their MIR says**: `kernels/double`, the five of `kernels/integers`, `mirror` of `kernels/structs`, whose structs are in registers, `walk` of `kernels/calls`, `blend` and `slope` of `kernels/floats`, which compute with `f64`, `narrow` and `signed` of `kernels/numbers`, `rounded`, `clamped` and `ordered` of `kernels/conversions`, `looked_up` and `entered` of `kernels/tables`, `carried`, `added` and `shifted` of `kernels/wide`, which pass `u128`s through calls, add, multiply and shift them, `sorted`, `graded` and `limited` of `kernels/branches`, `kept`, `nested`, `copied` and `ignored` of `kernels/frames`, which keep structs in memory, and `divisor`, `halved`, `rounds`, `stored` and `called` of `kernels/loops`, `asked`, `enclosed`, `picked`, `loaded`, `moved` and `joined` of `kernels/enums`, `filled`, `drawn`, `sliced` and `given` of `kernels/arrays`, and `folded`, `layered` and `traded` of `kernels/recursion`, whose functions call themselves or each other, each with all that it calls. A call of each goes as the MIR in its verdict's file allows, through all that it calls and until it returns, for all arguments and memory. rattle-ptx wrote each proof, and doesn't have to be trusted for it | **proven** in AnTT with no axioms, under the PTX semantics of `refinement/src/Machine.antt`, which is assumed of ptxas, the driver and the GPU. It agrees with the simulator (C21). The five with tables and `drawn` also rest on C27, `added` and `shifted` on C29, and `kept`, `nested`, `copied`, `ignored`, `stored`, `called`, `layered`, `traded` and those with enums or arrays on C30, `called`, `filled`, `sliced`, `given`, `moved` and `joined` on C31, the six with enums on C32, and `filled` on C33. On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59), and not each instruction. That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function isn't covered. AnTT is rattleup's unofficial build | E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh` |
-| C21 | The PTX semantics that C20 assumes does what `tools/ptxsim.py` does, for each of its instructions, on 400 random programs of up to three functions that branch, store, have frames, give something or nothing and call each other, and 116 broken versions of it don't. Frames are put below their caller's, above it and elsewhere, and sometimes where the model has no room, and then both stop. Integers are often at the ends of their range, and conversions get NaNs and values out of range. For each operation of floats these reach NaNs, infinities, zeros and subnormals, with any NaN in place of the simulator's (a root is never subnormal) | shown. Both are this project's models, so a misreading that they share would pass. Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction | E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, `scripts/check.sh` |
-| C22 | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR, calls among them included, and with nothing assumed of a callee | **proven** in AnTT with no axioms, under the same assumptions as C20. It accepts only integers up to 64 bits, `u128`s with `+`, `*` and shifts, `i128`s inside a function, `bool` with `\|`, `f64`s, pointers, structs of them in registers, loads of one of these, elements of arrays, constant tables, calls by name, `if`s, blocks, loops, returns, memory in a frame, stores of what is in registers, loads of whole structs, enums in a frame of which at most two variants have a number, `switch`, whole arrays of scalars in a frame, those as slices and, but for floats, as a call's answer, and loads and moves of whole values there, and values made of others there: no `f32` or other 128-bit arithmetic. A NaN may come out as any other. Functions may call themselves and each other. What it refuses may still be right | E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh` |
-| C24 | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** So a call of `pixel_kernel` goes as its MIR allows, through all that it calls and until it returns, for every scene and index for which the MIR is defined, under what the next column names. Rattle's verdict says that it is where the kernel's contract is met. Among them are `Vec3`'s `dot`, `add`, `sub`, `mul`, `div`, `unit` and `mirrored`, `sqrt` and `mul_add`, `small_sin` and `small_cos`, `split_at`, `point`, `color`, `develop`, `sine::mark` and `quarter_turns::word`, which read tables, and `quarter_turns::digits` and `quarter_turns::part`, which give and take a `u128`, and `slab`, `nonzero` and `double::to_bits`, which have an `if`, and `max` and `min`, which also have `\|` on `bool`, and `turns_of`, `reduce_large` and `reduce`, which have 128-bit arithmetic or call what does, `split_further`, which has a frame, `sin_cos` with all that it needs, `Iter`'s `drop`, which has no result, `chord`, `hit_block`, `hit_ball` and `hit`, which say what a ray meets, `Iter::next`, `dice::shifted`, which has a loop, `first_hit`, which finds the nearest thing that a ray meets, `sunlight`, `radiance`, which calls itself, `sample`, which gives one of the 289 samples of a pixel, and `pixel`, which takes their mean. `golden/pixel_proofs.txt` has all of them | **proven**, as C20. The text is that of `golden/pixel.ptx`, and the MIR that of the ray tracer's verdict (C10). **Not covered:** the `.entry`, which picks the index, passes the scene and stores the color, and the launch around it. And no single theorem joins this to Rattle's proof of the contract (C10), which is about the same MIR. `pixel_kernel` leads to all the others, so it rests on all of this: that the tables are where the proof has them, with their bytes (C27, nineteen functions), 128-bit arithmetic (C29, ten), frames and stores, and that every call finds room on the stack, with what ptxas adds (C30), the number of the thread (C31, seven), the instructions that enums need (C32, ten functions), and that each check for the stack passes (C33, eight). For the four that lead to `radiance`, itself among them, the stack matters more (C30). A NaN may be another than the CPU's | E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E50, E51, E55, E57, E58, `scripts/check.sh` |
-| C25 | A GPU's `add`, `sub`, `mul`, `div`, `sqrt` and `fma` with `.rn.f64` follow IEEE 754, subnormals included, up to which NaN they give, and its moves, loads and calls keep every bit of an `f64`. The proofs with floats rest on it | **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs | E32, E33, `scripts/gpu_test.sh` |
-| C26 | A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it | **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one | E34, E35, `scripts/gpu_test.sh` |
-| C27 | For each table that a proved function reads, the address that a GPU gives for its name, by `mov.u64` and `cvta.global.u64`, is where the proof has MIR's static, and the driver has put the bytes of the file's `.global` there. `mad.lo.u64` gives the low 64 bits of the product and sum | **Shown on one GPU** (C9) for the seven tables of `table_edges`, each element of them, and the three of `kernels/tables`, and `mad.lo.u64` for the inputs of `index_edges`. **Assumed** for all other tables, inputs and GPUs. The proofs with tables rest on it. The theorem says the first as `has_tables` in `refinement/src/Statement.antt`, and the second is part of what it asks of memory when a call starts. The ray tracer's bytes on a GPU, which depend on both of its tables, were right (C9) | E36, E37, E38, `scripts/gpu_test.sh` |
-| C28 | The `.global` of each table that a proved function reads has the bytes, the size and the alignment of MIR's static, in upstream's own semantics of constants. No thread may write that static. The table's name is a PTX name and stands in no other `.global` of the file, and no name or static is listed twice. So rattle-ptx isn't trusted for a table's numbers, nor for which table is which | **proven** in AnTT with no axioms, for the two tables of the pixel kernel, 2,560 and 168 bytes, the three of `kernels/tables`, and those that `limited`, `added` and `shifted` read. It covers the text of the `.ptx` file. What ptxas and the driver make of it is C27 | E37, `scripts/check.sh` |
-| C29 | A GPU's `mul.hi.u64`, `mad.lo.u64` of three registers, `sub.u32` from a constant and `selp.b64` do what the PTX ISA says, and `add.cc.u64` with the `addc.u64` on the next line adds 128 bits. The proofs of E43 rest on it | **Shown on one GPU** (C9) for the inputs of `wide_edges` and `wide_shift_edges`, as whole kernels. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. `wide_edges` runs sums and products on 4,096 pairs of edge values, and `wide_shift_edges` every shift amount on 32 numbers. They gave the CPU's bytes on a GPU (E47) and in the simulator. `wide_integers` and `sines`, which have such sums and products too, gave the CPU's bytes on one (E40), for 64 and 16 inputs | E43, E47, `scripts/gpu_test.sh` |
-| C30 | What the proofs with frames and stores take of a GPU: `st`, `mov.u64` of `__frame` and `cvta.local.u64` do what the PTX ISA says. A call's frame is inside of the thread's stack and overlaps none of a call that is still under way, and its generic address is a multiple of 16. Every call finds such a place. For one that doesn't, the theorem says nothing from there on. The model counts only the frame that the PTX declares, and not what ptxas adds to it, so the stack also has to be large enough for that. **With recursion this matters more:** the theorem gives no limit for the depth, and where only what ptxas adds overflows, it says that the code goes on, and a GPU may not. When the first proved function is called, MIR has nothing on the stack outside of the frames of the calls under way | **Shown on one GPU** (C9) for the calls of `frames_apart` and `frames_in_recursion`: no frame overlapped another's, and each was at a multiple of 16. **Assumed** for all other calls and GPUs, and all the rest of it. The ISA says only that `.local` variables are on the stack, and gives their alignment only in the `.local` space. In ptxas 12.9's machine code for `golden/pixel.ptx`, frames are above their caller's and apart from it, by reading some of it. The `.entry` has no such memory, by reading rattle-ptx. `kept`, `nested`, `copied` and `ignored` gave the CPU's bytes on a GPU, and so did `folded`, `layered` and `traded`, whose functions are up to eight calls deep. **For `radiance`, by counting and not proved:** its contract allows 4 bounces, so 5 of its calls at once. Its frame is 192 bytes in the PTX, and 536 with what ptxas 12.9 adds for sm_89, so the five take 2,680 of the 16,384 bytes that `launcher/gpu_run.c` gives each thread, and the calls around and inside of them come on top. The ray tracer gave the CPU's bytes on one (C9), and most of its functions have frames or call what does | E44, E47, E53, E56, `scripts/gpu_test.sh` |
-| C31 | What the proofs with calls in loops take of a GPU: `mov.u32` from `%tid.x` gives some number, and `mad.lo.u32` the low 32 bits of the product and sum. The proofs show that the zero that rattle-ptx makes of these is one for every number, and that adding it changes nothing | **Assumed**, from the PTX ISA 9.5. Nothing is assumed of which number it is. The ray tracer, `called`, `filled`, `sliced`, `given`, `moved` and `joined`, whose loops have this zero, gave the CPU's bytes on a GPU (C9). That it keeps ptxas from sharing a loop's counter between threads is C23, and no proof says it | E27, E49, E52, E56, E59, `scripts/gpu_test.sh` |
-| C32 | What the proofs with enums take of a GPU, and of the `.entry`: `selp.b32` gives 1 or its register, `setp.eq.b32` compares all bits, and `@%p bra` jumps if the predicate holds. An enum that the first proved function takes or gives crosses as the bytes that it has in memory, in numbers as large as its alignment (`Abi.antt`). Between proved functions that is proved on both sides | **Assumed**, from the PTX ISA 9.5. The simulator agrees (C21). The `.entry` passes no enum in any kernel here, so nothing rests on the second part yet. The six kernels of `kernels/enums`, and the ray tracer, which has all of this, gave the CPU's bytes on a GPU (C9) | E50, E52, E56, `scripts/gpu_test.sh` |
-| C33 | What the proofs with a store through any pointer take of a GPU: each `isspacep.local` before such a store says yes. If one says no, the code traps where MIR would store, and the theorem says nothing from there on | **Shown on one GPU** (C9) for `filled`, at 1,024 indices: it would have trapped otherwise. **Assumed** for all else, and no proof rests on which addresses pass. Rattle's proof of the kernel doesn't rule it out either. The simulator agrees on what the check does (C21), and no kernel in `golden/` that ought to go on has trapped on a GPU (C9) | E51, E52, `scripts/gpu_test.sh` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
-## The proof side
+## The proofs from MIR to PTX
+
+AnTT accepts the proofs with no axioms. They hold under the PTX semantics of `refinement/src/Machine.antt`, which is an
+assumption about ptxas, the driver and the GPU.
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| [C24](#c24-the-pixel-kernel) | **The PTX of all 88 functions of the pixel kernel does what their proved MIR says.** The `.entry` and the launch aren't covered | **proven**, under the assumptions below | E30 to E58, `scripts/check.sh` |
+| [C20](#c20-the-proved-small-kernels) | **The PTX of forty-five small kernels does what their MIR says**, for all arguments and memory for which the MIR is defined | **proven**, under the assumptions below | E20 to E58, `scripts/check.sh` |
+| [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
+| [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
+| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E51, `scripts/check.sh` |
+
+## What the proofs assume of a GPU
+
+"Tested" is on one GPU, the RTX 4080 SUPER of C9.
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| [C25](#c25-floats) | `f64` arithmetic follows IEEE 754 | shown for the inputs tested, else assumed | E32, E33 |
+| [C26](#c26-integers-comparisons-and-conversions) | Integer operations, `f64` comparisons and conversions do what the PTX ISA says | shown for the inputs tested, else assumed | E34, E35 |
+| [C27](#c27-tables-on-the-gpu) | A table's name gives its address, and the driver has put the table's bytes there | shown for the tables tested, else assumed | E36 to E38 |
+| [C29](#c29-128-bit-arithmetic) | The instructions of 128-bit arithmetic do what the PTX ISA says | shown for the inputs tested, else assumed | E43, E47 |
+| [C30](#c30-frames-and-the-stack) | Frames overlap no other and are aligned, and every call finds room on the stack | the first two shown for the calls tested, else assumed. The room is assumed | E44, E47, E53, E56 |
+| [C31](#c31-the-threads-number) | `%tid.x` gives some number, and `mad.lo.u32` the low 32 bits | assumed | E27, E49, E52, E56, E59 |
+| [C32](#c32-enums) | The instructions that enums need do what the PTX ISA says | assumed | E50, E52, E56 |
+| [C33](#c33-checks-for-the-stack) | Each check that a pointer leads to the stack says yes | shown for `filled`, else assumed | E51, E52 |
+
+## The launch, as Rattle sees it
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
@@ -68,5 +86,187 @@ commit message or a write-up, cites a row here, and a row changes only with evid
 ## Not claimed
 
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
-- Novelty as research. A MIR-to-PTX backend under a trusted compiler is engineering. See ROADMAP.md, "Research
-  directions", for what would be new.
+
+## Full statements
+
+### C8. The simulator
+
+`tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it.
+
+**Status:** shown by reading PTX ISA 9.5, not proven. The two cases that it leaves open, `div` and `rem` of negative numbers, round toward zero on an RTX 4080 SUPER for the inputs of `signed_division`. It runs one thread at a time, so it can't show what goes wrong between threads, and that has happened (E27).
+
+Evidence: E12, E16, E27.
+
+### C9. The GPU runs
+
+**An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and all 49 small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the 45 kernels whose PTX is proved (C20), for 1,024 indices and one context each.
+
+**Status:** shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory.
+
+The last run (E59) covers the PTX in `golden/` as it is now, but for each file's first line, a comment that has changed since. An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
+
+Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, `scripts/gpu_test.sh`.
+
+### C10. The MIR is the proved one
+
+The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel.
+
+**Status:** shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with an unofficial build of the compiler, whose SHA-256 is the one that five people report from their own bootstraps (E63). That the file holds the verdict's MIR is trusted, as upstream says.
+
+Evidence: E19, `scripts/check.sh`.
+
+### C24. The pixel kernel
+
+**The PTX of all 88 functions of the pixel kernel does what their proved MIR says.**
+
+So a call of `pixel_kernel` goes as its MIR allows, through all that it calls and until it returns, for every scene and index for which the MIR is defined, under what the status below names. Rattle's verdict says that it is where the kernel's contract is met.
+
+Among them are `Vec3`'s `dot`, `add`, `sub`, `mul`, `div`, `unit` and `mirrored`, `sqrt` and `mul_add`, `small_sin` and `small_cos`, `split_at`, `point`, `color`, `develop`, `sine::mark` and `quarter_turns::word`, which read tables, and `quarter_turns::digits` and `quarter_turns::part`, which give and take a `u128`, and `slab`, `nonzero` and `double::to_bits`, which have an `if`, and `max` and `min`, which also have `|` on `bool`, and `turns_of`, `reduce_large` and `reduce`, which have 128-bit arithmetic or call what does, `split_further`, which has a frame, `sin_cos` with all that it needs, `Iter`'s `drop`, which has no result, `chord`, `hit_block`, `hit_ball` and `hit`, which say what a ray meets, `Iter::next`, `dice::shifted`, which has a loop, `first_hit`, which finds the nearest thing that a ray meets, `sunlight`, `radiance`, which calls itself, `sample`, which gives one of the 289 samples of a pixel, and `pixel`, which takes their mean.
+
+`golden/pixel_proofs.txt` has all of them.
+
+**Status:** **proven**, as C20. The text is that of `golden/pixel.ptx`, and the MIR that of the ray tracer's verdict (C10).
+
+**Not covered:** the `.entry`, which picks the index, passes the scene and stores the color, and the launch around it. And no single theorem joins this to Rattle's proof of the contract (C10), which is about the same MIR.
+
+`pixel_kernel` leads to all the others, so it rests on all of this: that the tables are where the proof has them, with their bytes (C27, nineteen functions), 128-bit arithmetic (C29, ten), frames and stores, and that every call finds room on the stack, with what ptxas adds (C30), the number of the thread (C31, seven), the instructions that enums need (C32, ten functions), and that each check for the stack passes (C33, eight). For the four that lead to `radiance`, itself among them, the stack matters more (C30). A NaN may be another than the CPU's.
+
+Evidence: E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E50, E51, E55, E57, E58, `scripts/check.sh`.
+
+### C20. The proved small kernels
+
+**The PTX of forty-five small kernels does what their MIR says**: `kernels/double`, the five of `kernels/integers`, `mirror` of `kernels/structs`, whose structs are in registers, `walk` of `kernels/calls`, `blend` and `slope` of `kernels/floats`, which compute with `f64`, `narrow` and `signed` of `kernels/numbers`, `rounded`, `clamped` and `ordered` of `kernels/conversions`, `looked_up` and `entered` of `kernels/tables`, `carried`, `added` and `shifted` of `kernels/wide`, which pass `u128`s through calls, add, multiply and shift them, `sorted`, `graded` and `limited` of `kernels/branches`, `kept`, `nested`, `copied` and `ignored` of `kernels/frames`, which keep structs in memory, and `divisor`, `halved`, `rounds`, `stored` and `called` of `kernels/loops`, `asked`, `enclosed`, `picked`, `loaded`, `moved` and `joined` of `kernels/enums`, `filled`, `drawn`, `sliced` and `given` of `kernels/arrays`, and `folded`, `layered` and `traded` of `kernels/recursion`, whose functions call themselves or each other, each with all that it calls.
+
+A call of each goes as the MIR in its verdict's file allows, through all that it calls and until it returns, for all arguments and memory. rattle-ptx wrote each proof, and doesn't have to be trusted for it.
+
+**Status:** **proven** in AnTT with no axioms, under the PTX semantics of `refinement/src/Machine.antt`, which is assumed of ptxas, the driver and the GPU.
+
+It agrees with the simulator (C21). The five with tables and `drawn` also rest on C27, `added` and `shifted` on C29, and `kept`, `nested`, `copied`, `ignored`, `stored`, `called`, `layered`, `traded` and those with enums or arrays on C30, `called`, `filled`, `sliced`, `given`, `moved` and `joined` on C31, the six with enums on C32, and `filled` on C33.
+
+On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59), and not each instruction.
+
+That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function isn't covered. AnTT was rattleup's unofficial build up to E60, and is built from upstream's source since (E63).
+
+Evidence: E20, E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh`.
+
+### C22. What the checker accepts
+
+Any set of PTX functions that the checker of `refinement/` accepts implements its MIR, calls among them included, and with nothing assumed of a callee.
+
+**Status:** **proven** in AnTT with no axioms, under the same assumptions as C20.
+
+It accepts only integers up to 64 bits, `u128`s with `+`, `*` and shifts, `i128`s inside a function, `bool` with `|`, `f64`s, pointers, structs of them in registers, loads of one of these, elements of arrays, constant tables, calls by name, `if`s, blocks, loops, returns, memory in a frame, stores of what is in registers, loads of whole structs, enums in a frame of which at most two variants have a number, `switch`, whole arrays of scalars in a frame, those as slices and, but for floats, as a call's answer, and loads and moves of whole values there, and values made of others there: no `f32` or other 128-bit arithmetic.
+
+A NaN may come out as any other. Functions may call themselves and each other.
+
+What it refuses may still be right.
+
+Evidence: E23, E29, E30, E32, E34, E36, E39, E41, E42, E43, E44, E45, E46, E48, E49, E50, E51, E53, E54, E55, E57, E58, `scripts/check.sh`.
+
+### C28. The tables in the file
+
+The `.global` of each table that a proved function reads has the bytes, the size and the alignment of MIR's static, in upstream's own semantics of constants. No thread may write that static. The table's name is a PTX name and stands in no other `.global` of the file, and no name or static is listed twice. So rattle-ptx isn't trusted for a table's numbers, nor for which table is which.
+
+**Status:** **proven** in AnTT with no axioms, for the two tables of the pixel kernel, 2,560 and 168 bytes, the three of `kernels/tables`, and those that `limited`, `added` and `shifted` read. It covers the text of the `.ptx` file. What ptxas and the driver make of it is C27.
+
+Evidence: E37, `scripts/check.sh`.
+
+### C21. The model against the simulator
+
+The PTX semantics that C20 assumes does what `tools/ptxsim.py` does, for each of its instructions, on 400 random programs of up to three functions that branch, store, have frames, give something or nothing and call each other, and 116 broken versions of it don't.
+
+Frames are put below their caller's, above it and elsewhere, and sometimes where the model has no room, and then both stop. Integers are often at the ends of their range, and conversions get NaNs and values out of range.
+
+For each operation of floats these reach NaNs, infinities, zeros and subnormals, with any NaN in place of the simulator's (a root is never subnormal).
+
+**Status:** shown. Both are this project's models, so a misreading that they share would pass.
+
+Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction.
+
+Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, `scripts/check.sh`.
+
+### C25. Floats
+
+A GPU's `add`, `sub`, `mul`, `div`, `sqrt` and `fma` with `.rn.f64` follow IEEE 754, subnormals included, up to which NaN they give, and its moves, loads and calls keep every bit of an `f64`. The proofs with floats rest on it.
+
+**Status:** **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs.
+
+Evidence: E32, E33, `scripts/gpu_test.sh`.
+
+### C26. Integers, comparisons and conversions
+
+A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it.
+
+**Status:** **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one.
+
+Evidence: E34, E35, `scripts/gpu_test.sh`.
+
+### C27. Tables on the GPU
+
+For each table that a proved function reads, the address that a GPU gives for its name, by `mov.u64` and `cvta.global.u64`, is where the proof has MIR's static, and the driver has put the bytes of the file's `.global` there. `mad.lo.u64` gives the low 64 bits of the product and sum.
+
+**Status:** **Shown on one GPU** (C9) for the seven tables of `table_edges`, each element of them, and the three of `kernels/tables`, and `mad.lo.u64` for the inputs of `index_edges`. **Assumed** for all other tables, inputs and GPUs.
+
+The proofs with tables rest on it. The theorem says the first as `has_tables` in `refinement/src/Statement.antt`, and the second is part of what it asks of memory when a call starts.
+
+The ray tracer's bytes on a GPU, which depend on both of its tables, were right (C9).
+
+Evidence: E36, E37, E38, `scripts/gpu_test.sh`.
+
+### C29. 128-bit arithmetic
+
+A GPU's `mul.hi.u64`, `mad.lo.u64` of three registers, `sub.u32` from a constant and `selp.b64` do what the PTX ISA says, and `add.cc.u64` with the `addc.u64` on the next line adds 128 bits. The proofs of E43 rest on it.
+
+**Status:** **Shown on one GPU** (C9) for the inputs of `wide_edges` and `wide_shift_edges`, as whole kernels. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5.
+
+`wide_edges` runs sums and products on 4,096 pairs of edge values, and `wide_shift_edges` every shift amount on 32 numbers. They gave the CPU's bytes on a GPU (E47) and in the simulator. `wide_integers` and `sines`, which have such sums and products too, gave the CPU's bytes on one (E40), for 64 and 16 inputs.
+
+Evidence: E43, E47, `scripts/gpu_test.sh`.
+
+### C30. Frames and the stack
+
+What the proofs with frames and stores take of a GPU: `st`, `mov.u64` of `__frame` and `cvta.local.u64` do what the PTX ISA says.
+
+A call's frame is inside of the thread's stack and overlaps none of a call that is still under way, and its generic address is a multiple of 16.
+
+Every call finds such a place. For one that doesn't, the theorem says nothing from there on. The model counts only the frame that the PTX declares, and not what ptxas adds to it, so the stack also has to be large enough for that.
+
+**With recursion this matters more:** the theorem gives no limit for the depth, and where only what ptxas adds overflows, it says that the code goes on, and a GPU may not.
+
+When the first proved function is called, MIR has nothing on the stack outside of the frames of the calls under way.
+
+**Status:** **Shown on one GPU** (C9) for the calls of `frames_apart` and `frames_in_recursion`: no frame overlapped another's, and each was at a multiple of 16. **Assumed** for all other calls and GPUs, and all the rest of it.
+
+The ISA says only that `.local` variables are on the stack, and gives their alignment only in the `.local` space. In ptxas 12.9's machine code for `golden/pixel.ptx`, frames are above their caller's and apart from it, by reading some of it. The `.entry` has no such memory, by reading rattle-ptx.
+
+`kept`, `nested`, `copied` and `ignored` gave the CPU's bytes on a GPU, and so did `folded`, `layered` and `traded`, whose functions are up to eight calls deep.
+
+**For `radiance`, by counting and not proved:** its contract allows 4 bounces, so 5 of its calls at once. Its frame is 192 bytes in the PTX, and 536 with what ptxas 12.9 adds for sm_89, so the five take 2,680 of the 16,384 bytes that `launcher/gpu_run.c` gives each thread, and the calls around and inside of them come on top.
+
+The ray tracer gave the CPU's bytes on one (C9), and most of its functions have frames or call what does.
+
+Evidence: E44, E47, E53, E56, `scripts/gpu_test.sh`.
+
+### C31. The thread's number
+
+What the proofs with calls in loops take of a GPU: `mov.u32` from `%tid.x` gives some number, and `mad.lo.u32` the low 32 bits of the product and sum. The proofs show that the zero that rattle-ptx makes of these is one for every number, and that adding it changes nothing.
+
+**Status:** **Assumed**, from the PTX ISA 9.5. Nothing is assumed of which number it is. The ray tracer, `called`, `filled`, `sliced`, `given`, `moved` and `joined`, whose loops have this zero, gave the CPU's bytes on a GPU (C9). That it keeps ptxas from sharing a loop's counter between threads is C23, and no proof says it.
+
+Evidence: E27, E49, E52, E56, E59, `scripts/gpu_test.sh`.
+
+### C32. Enums
+
+What the proofs with enums take of a GPU, and of the `.entry`: `selp.b32` gives 1 or its register, `setp.eq.b32` compares all bits, and `@%p bra` jumps if the predicate holds. An enum that the first proved function takes or gives crosses as the bytes that it has in memory, in numbers as large as its alignment (`Abi.antt`). Between proved functions that is proved on both sides.
+
+**Status:** **Assumed**, from the PTX ISA 9.5. The simulator agrees (C21). The `.entry` passes no enum in any kernel here, so nothing rests on the second part yet. The six kernels of `kernels/enums`, and the ray tracer, which has all of this, gave the CPU's bytes on a GPU (C9).
+
+Evidence: E50, E52, E56, `scripts/gpu_test.sh`.
+
+### C33. Checks for the stack
+
+What the proofs with a store through any pointer take of a GPU: each `isspacep.local` before such a store says yes. If one says no, the code traps where MIR would store, and the theorem says nothing from there on.
+
+**Status:** **Shown on one GPU** (C9) for `filled`, at 1,024 indices: it would have trapped otherwise. **Assumed** for all else, and no proof rests on which addresses pass. Rattle's proof of the kernel doesn't rule it out either. The simulator agrees on what the check does (C21), and no kernel in `golden/` that ought to go on has trapped on a GPU (C9).
+
+Evidence: E51, E52, `scripts/gpu_test.sh`.

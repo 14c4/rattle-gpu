@@ -33,6 +33,12 @@ jobs:
         run: |
           if [ "${{ inputs.full }}" = "true" ]; then scripts/check.sh --full; else scripts/check.sh; fi
 
+      # docs/WALKTHROUGH.md quotes what this prints.
+      - name: Demo
+        run: |
+          python3.13 tools/demo.py
+          python3.13 tools/demo.py --proof
+
       - name: Keep the outputs
         if: always()
         uses: actions/upload-artifact@v4

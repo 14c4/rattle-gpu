@@ -2,7 +2,9 @@
 
 rattle-gpu compiles proven [Rattle](https://github.com/anthropics/rattle) kernels to NVIDIA PTX and checks
 them byte for byte against the CPU. Progress is measured on the **trust ladder** in `docs/ROADMAP.md`.
-Today the project is at Level 0: Rattle proves the kernel's MIR, and everything from rattle-ptx down is trusted.
+Today the project is at Level 0, with most of Level 2 done: Rattle proves the kernel's MIR, and AnTT checks a proof that the PTX
+does what that MIR says, for all 88 functions of the pixel kernel. The `.entry` around it, the launch, ptxas, the driver and
+the GPU are trusted.
 
 ## Scope
 
@@ -16,10 +18,10 @@ Today the project is at Level 0: Rattle proves the kernel's MIR, and everything 
 
 1. Take a milestone from `docs/ROADMAP.md`. Its completion criterion is the target.
 2. Read the doc for the task (table below), then change the code.
-3. Run `scripts/check.sh` until it prints GREEN. Before calling a backend change done, run `--full`. Use
+3. Run `scripts/check.sh` until it prints GREEN (about 30 minutes on 4 cores). Before calling a backend change done, run `--full`. Use
    `--update-golden` only when changed PTX is the intended effect, and give the reason in the commit message.
-4. Record each new result in `docs/EVIDENCE.md` (what ran, the output, the rerun command) and its status in
-   `docs/CLAIMS.md`.
+4. Record each new result in `docs/EVIDENCE.md` (what ran, the output, the rerun command, and a line in its index) and its
+   status in `docs/CLAIMS.md`: the table's row, and the full statement below if it has one.
 
 The work is done when check is GREEN and `docs/CLAIMS.md` states exactly what the evidence shows.
 
@@ -41,6 +43,7 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 | Planning, scoping, choosing next work | `docs/ROADMAP.md` |
 | The Level 2 proofs, or making rattle-ptx's `--proof` cover more | `refinement/README.md` |
 | Reporting status | `docs/CLAIMS.md` |
+| Adding a small kernel, or a file to `golden/` | `kernels/README.md`, `golden/README.md` |
 
 ## Facts the code doesn't state
 
@@ -56,4 +59,4 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
   a few pixels, in parallel.
 - **`golden/` is committed reference output**; `build/` and `out/` are generated.
 - **The Rattle compiler from `scripts/setup.sh` is an unofficial build,** pinned by the SHA-256 that independent
-  bootstraps give (E60). For results that matter, bootstrap upstream from source.
+  bootstraps give (E63). For results that matter, bootstrap upstream from source.

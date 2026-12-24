@@ -1,10 +1,6 @@
 # Roadmap
 
-## Goal
-
-Run proven Rattle kernels on GPUs, with a precise and shrinking statement of what is trusted. The first target
-is NVIDIA through PTX, and the first kernel is the pixel function of upstream's verified ray tracer, whose
-contract places every pixel in a picture that converges to the rendering equation.
+Run proven Rattle kernels on GPUs, with a precise and shrinking statement of what is trusted.
 
 ## The trust ladder
 
@@ -19,37 +15,51 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0**, with the kernels run on one GPU (CLAIMS.md, C9). Forty-five small kernels and all 88 functions of the pixel kernel have a Level 2 proof (C20, C24). The `.entry` around them has none, and neither has the launch.
+**Current level: 0.** Levels build on each other, and Level 1's launch lemma isn't there yet. The work so far went to Level 2
+first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). The
+`.entry` around them has none, and neither has the launch.
 
 ## Milestones
 
-Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md.
+Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md. The numbers are names,
+not a sequence.
 
-### Order of work
+| Milestone | Status |
+|---|---|
+| M1. First light on the GPU | done (E16, E18) |
+| M2. Compile from proven MIR | done (E19) |
+| M3. Smaller frames | done (E25 to E28) |
+| M4. A test suite beyond one kernel | begun, in pieces |
+| M5. The proven GPU ray tracer | open |
+| M6. Level 1 | open, needs M5 |
+| M7. Fast | open, needs M5's host program to be timed in |
+| M8. Level 2: translation validation | **all functions done, the `.entry` is next** |
 
-The numbers are names, not a sequence. After M2 there are two tracks. **Proof** is M8, and **demo** is M5 and then M6.
-We are on the proof track. The order:
+### What comes next
 
-| Step | Work | Why there |
-|---|---|---|
-| 1 | M8, batch 6: rattle-ptx writes the proof, for functions with no branches and only integers | **Done, E23.** Such functions need nothing by hand now |
-| 2 | M3 | **Done, E26 to E28.** It changed how frames are laid out, so it came before any proof about them |
-| 3 | M8: structs in registers | **Done, E29 and E30.** A local that is a small struct has one register for each scalar since M3, and 59 of the pixel kernel's 88 functions take or return a struct. Calls need it first |
-| 4 | M8: calls | **Done, E30.** 51 of the 88 functions call another. Memory writes and recursion fit in later without redoing them (`refinement/README.md`) |
-| 5 | M8: floats | **`f64` arithmetic done, E32 and E33.** 66 of the 88 functions have floats. 40 have no other kind of instruction, and 38 of those have a proof |
-| 6 | M8, step 1a: integers and float conversions that follow the same pattern | **Done, E34 and E35.** 8-bit, 16-bit and signed integers, more operations on 32 and 64 bits, float comparisons, and conversions between integers and floats. 52 within reach, and 50 of those have a proof |
-| 7 | M8, step 1b: constant tables, then 128-bit values | **Done, E36, E37 and E39.** Tables brought five functions: `SINES`, `TWO_OVER_PI`, `sine::row`, `sine::mark` and `quarter_turns::word`. 128-bit values brought two: `quarter_turns::digits` returns a `u128` and `quarter_turns::part` takes one, and neither computes with it. 58 were within reach, and **57 have a proof**: `Iter`'s `drop` has no result, which the PTX model doesn't have. Overflow checks are left out, since no function of the pixel kernel has one |
-| 8 | M8, step 2: branches, and 128-bit arithmetic with them | **Branches done, E41.** They brought five functions: `aim`, `nonzero`, `slab`, `reduce_small` and `double::to_bits`, so 62 had a proof. **`\|` on `bool` done, E42.** It brought `max` and `min`, so 64 had one. **128-bit arithmetic done, E43.** It brought `turns_of`, `reduce_large` and `reduce`, so **67 have a proof**. The 68th that was within reach is `Iter`'s `drop`. It has no result, which the PTX model doesn't have, and no step has that yet |
-| 9 | M8, step 3a: `.local` frames, stores with them, and enums | **Done, E44 to E46, E50 and E51.** Frames, stores, loads of whole structs, a function with no result, enums and `switch` brought 80, and `Iter::next` came with `shifted`. Its code traps if its caller's pointer isn't to the stack. The model has no step after such a check that fails, so the theorem says nothing from there on, and a `trap` anywhere else stays forbidden |
-| 10 | M8, step 3b: loops and recursion | **Done, E48, E49, E51, E53 to E55, E57 and E58. All 88 functions have a proof.** Loops came first, E48 and E49, with calls in them too, and `shifted`, E51, with whole arrays in the frame. So 82 had a proof. Recursion works, E53, in small kernels, and so do loads of whole values into the frame and moves there, E54. Building one from others there, E55, brought `first_hit`, `sunlight` and `radiance`, so 85 had one. An array's length from its type, E57, brought `sample`, so 86 had one. An array as a call's answer, E58, brought `pixel` and `pixel_kernel` |
-| 11 | M8, step 4: the `.entry` around the function | |
-| 12 | M4: the recorded pass rate | Depends on none of the others. Done in pieces during the steps before |
-| 13 | M5 | Needs only M2, so the switch to the demo track is possible at any point, as when a step shows that the proofs don't scale |
-| 14 | M6 | Needs M5, whose axioms it replaces |
-| 15 | M7 | Last. Its new kernel needs a proof of its own, and M5's host program to be timed in |
+After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are on the proof track. The order:
 
-"Within reach" is an upper bound: functions whose instructions, and those of all that they call, are covered. The checker may still say no to
-one. The names 1a to 4 are M8's own steps after `f64`.
+1. **M8, step 4: the `.entry` around the function.**
+2. M4: the recorded pass rate. It depends on none of the others.
+3. M5. It needs only M2, so the switch to the demo track is possible at any point.
+4. M6. It needs M5, whose axioms it replaces.
+5. M7. It comes last: its new kernel needs a proof of its own.
+
+### How M8 got here
+
+The proofs grew one kind of instruction at a time. The last column counts the pixel kernel's functions with a proof.
+
+| Step | What it added | Evidence | Of 88 |
+|---|---|---|---|
+| Batch 6 | rattle-ptx writes the proof itself, for integers without branches | E23 | |
+| | Structs in registers, and calls | E29, E30 | 8 |
+| | `f64` arithmetic | E32 | 38 |
+| 1a | The other integers up to 64 bits, comparisons, conversions | E34 | 50 |
+| 1b | Constant tables, and 128-bit values | E36, E37, E39 | 57 |
+| 2 | Branches, `\|` on `bool`, 128-bit arithmetic | E41 to E43 | 67 |
+| 3a | Frames, stores, whole structs, functions with no result, enums, `switch` | E44 to E46, E50 | 80 |
+| 3b | Loops, recursion, whole arrays | E48, E49, E51, E53 to E55, E57, E58 | **88** |
+| 4 | The `.entry` | | |
 
 ### M1. First light on the GPU (done, E16 and E18)
 - `scripts/gpu_test.sh`: the small kernels, the image filter, then the ray tracer at 64×48 and 320×240.
@@ -94,31 +104,16 @@ one. The names 1a to 4 are M8's own steps after `f64`.
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (research, begun: E20, E23)
+### M8. Level 2: translation validation (all functions done, the `.entry` is open)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for functions with integers up to 64 bits, `u128` with sums, products and shifts, `f64`, constant tables, and structs in `.local` memory with stores and loads of them, enums, `switch`, arrays, loops, recursion, and with all that they call. Forty-five small kernels have
-  one, and all 88 functions of the pixel kernel (`refinement/`). What it needs beyond that is the entry around the function (4).
+- So far: rattle-ptx writes the proof for every function of the pixel kernel and for 45 small kernels.
+  [refinement/README.md](../refinement/README.md) says what the proofs cover. What is missing is the `.entry` around the
+  function (step 4).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
-
-## Research directions
-
-What would count as new, in order of feasibility:
-
-1. **Translation validation from MIR to PTX for map kernels (M8).** No end-to-end verified GPU compilation exists.
-   A per-kernel proof against a hardware-validated PTX semantics would be a contribution at a verification
-   venue (CPP, ITP, CAV).
-2. **A proven ray tracer that is fast on a GPU (M5 + M7).** Proven against a physics spec, in f32, competitive
-   with production GPU ray tracing. Strong as a demonstration once M8 backs it.
-3. **Barriers, shared memory and atomics in Rattle's logic.** Where GPU verification research lives
-   (GPUVerify, Faial, VerCors, PTX's memory model). Large.
-4. **The cost of verification on GPUs**: measured performance of proven kernels against unverified ones.
-
-Not new on their own: compiling a Rust-like IR to PTX (rust-gpu, Rust-CUDA, Slang), simulating PTX
-(GPGPU-Sim), and the PTX ABI rules. Levels 0 and 1 are engineering that makes the research possible.
 
 ## Beyond map kernels
 
@@ -133,7 +128,7 @@ re-proven error bounds), then AMD (the route to Level 3).
 | The simulator and rattle-ptx share misreadings of the PTX ISA | M1 makes the GPU the arbiter; M8's semantics is validated on hardware |
 | ptxas shares registers between threads that have come apart (E27), which no proof about one thread rules out | `tools/uniform.py` on the machine code, and the GPU run. M8's PTX semantics assumes that this doesn't happen |
 | Upstream is unmaintained, and its compiler crates are not a stable API | Pin `3237c1496`; keep the MIR reader small |
-| Building and proving with a compiler that someone else bootstrapped | `scripts/setup.sh` takes only the bytes that five people report from their own bootstraps (E60). Bootstrap upstream from source before claiming results that matter |
+| Building and proving with a compiler that someone else bootstrapped | `scripts/setup.sh` takes only the bytes that five people report from their own bootstraps (E63). Bootstrap upstream from source before claiming results that matter |
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |
 | The stack overflows with recursion | `cuCtxSetLimit`, measured with `ptxas -v`; M3; removing recursion in M7 |
 | f64 is slow on consumer GPUs | M7 |
