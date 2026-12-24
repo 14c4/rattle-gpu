@@ -10,9 +10,9 @@ which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLA
 has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
 
 - To see what is claimed: [What a proof says](#what-a-proof-says), and [What it doesn't say](#what-it-doesnt-say)
-- To check it for yourself: [What is trusted](#what-is-trusted), which is five files
+- To check it for yourself: [What is trusted](#what-is-trusted), which is six files
 - How it works: [the checker](#how-it-works), [floats and NaN](#floats-and-nan), [branches](#branches), [128-bit integers](#128-bit-integers),
-  [frames and stores](#frames-and-stores), [enums and `switch`](#enums-and-switch), [tables](#tables), [recursion](#recursion)
+  [frames and stores](#frames-and-stores), [enums and `switch`](#enums-and-switch), [tables](#tables), [the entry](#the-entry), [recursion](#recursion)
 - To extend it: [What it covers](#what-it-covers), and [Working on it](#working-on-it), which says what each file proves
 
 ## What a proof says
@@ -169,7 +169,7 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these five files, about 1,980 lines:
+Read these six files, about 2,200 lines:
 
 | File | What it says |
 |---|---|
@@ -178,6 +178,7 @@ Read these five files, about 1,980 lines:
 | `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits, and a `u128` is two `u64`, the low half first. An enum is the bytes that it has in memory. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
 | `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program and of the tables' addresses (`Contains`) |
+| `src/Thread.antt` | The same for the `.entry`: what one thread of a launch does, and what the driver has to see to. Only the `entry_theorem` rests on it |
 
 For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on NVIDIA's site. It assumes that:
 
@@ -222,7 +223,8 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Nothing of what comes after a check for the stack that fails. The code traps there.
 - Nothing of whether the stack is large enough (see "Recursion"). A call whose frame finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
-- Nothing of the `.entry` around the function: how a launch picks the index, calls the function and stores the result.
+- For a kernel that doesn't give one number, nothing of the `.entry` around it: how a thread picks the index, calls the function and stores the result.
+- Nothing of the launch: that each index has one thread, and that threads don't disturb each other.
 - Nothing of any other function. The pixel kernel has none, but rattle-ptx is still trusted for those of other kernels.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
@@ -230,18 +232,27 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
   and a reader puts them together.
 
-## The entry, which has no proof yet
+## The entry
 
-`src/Thread.antt` is a draft of what will be proved of a kernel's `.entry` (ROADMAP.md, M8, step 4). It is a definition, and nothing is proved of it, so no claim rests on it. It says of one thread:
+A launch runs a kernel's `.entry` in each thread. `src/Thread.antt` says what that has to do, and `src/Entry.antt` proves it. For one thread:
 
 - its index is `%ctaid.x * %ntid.x + %tid.x`, in 32 bits;
 - if that isn't below the launch's count, it ends, and has written nothing;
-- else it reaches the kernel's first instruction with the context and the index, and memory as it was. From there `Refines` goes on. When the kernel has returned, the thread writes the bytes that MIR would store for the
+- else it reaches the kernel's first instruction with the context and the index, and memory as it was. From there the theorem about the functions goes on. When the kernel has returned, the thread writes the bytes that MIR would store for the
   result to its own element of the array, and nothing anywhere else, and ends;
-- on the way it does nothing that PTX leaves undefined, and reads no memory by itself.
+- on the way the entry does nothing that PTX leaves undefined, and reads no memory by itself.
 
-It assumes of the driver what `Starts` lists: where the thread begins, its parameters, that memory is as MIR has it, and a stack with nothing on it. It asks that the array is aligned and ends below 2⁶⁴. That each index
-has one thread, and that threads don't disturb each other, is about the launch, and isn't in it.
+**There is no checker for it.** rattle-ptx writes the same entry for every kernel, but for two names and how the result is moved. So `entry_of` in `src/Entry.antt` is that template, its instructions are run once in the proof, for any numbers, and for
+a kernel AnTT only compares the text. A small test (`accepts_entry`) sees that the function that it calls takes a pointer and a `u32`, and gives a number of the right width.
+
+**It covers kernels that give one number:** an integer of 32 or 64 bits, or an `f64` of either type. rattle-ptx writes the `entry_theorem` for those, which has the functions' theorem in it. The ray tracer's kernel gives a struct of three bytes,
+and has none yet.
+
+**What it assumes** is what `Starts` lists, of the driver: where the thread begins, its parameters, that memory is as MIR has it, and a stack with nothing on it. It asks that the array is aligned and ends below 2⁶⁴, and that MIR calls the kernel
+for a result of the kernel's own type. That each index has one thread, and that threads don't disturb each other, is about the launch, and isn't in it.
+
+`src/EntryExample.antt` has a thread that meets all of this, so the theorem isn't true for lack of threads: thread 5 of block 2, in blocks of 8, in a launch of 30 results. It computes index 21, and AnTT, running the PTX, finds 164 in its element
+and the elements beside it as they were. In a launch of 21 results the same thread ends after 10 instructions.
 
 ## Recursion
 
@@ -267,7 +278,6 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 
 | File | What it proves |
 |---|---|
-| `src/Thread.antt` | Nothing yet. A draft of the statement about the `.entry` |
 | `src/Names.antt` | Whether two names are the same, by AnTT's own comparison of texts |
 | `src/Checker.antt` | Nothing. It is the test |
 | `src/Integers.antt` | Two's complement: what a register holds for an integer of each type, and what each operation makes of it |
@@ -290,3 +300,5 @@ folder, format with `antt fmt src/*.antt`, and copy the files back.
 | `src/Sound.antt` | The two side by side, from a call's start or a callee's return to the next call or the function's own return |
 | `src/Accepted.antt` | The theorem for one function, and then for all of them together |
 | `src/Proved.antt` | The step from the checker's yes to `Refines`, which rattle-ptx's files use |
+| `src/Entry.antt` | What the `.entry` does, for every kernel that gives one number, and the step to `RunsKernel` |
+| `src/Example.antt`, `src/EntryExample.antt` | That what the theorems assume can be met |

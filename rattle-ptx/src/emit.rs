@@ -536,8 +536,9 @@ impl<'p> Compiler<'p> {
     }
 
     /// The AnTT file that proves each function of this name, and all that it calls, once `module` has compiled them. It
-    /// is an error if one of them has an instruction that the model of PTX doesn't have.
-    pub fn proof(&self, path: &str) -> Lower<String> {
+    /// is an error if one of them has an instruction that the model of PTX doesn't have. `entry` is the name of the entry that
+    /// calls it, or empty. That gets a proof too, if the function gives one number of 32 or 64 bits.
+    pub fn proof(&self, path: &str, entry: &str) -> Lower<String> {
         if self.unsupported_count() > 0 {
             return no("some of it is refused");
         }
@@ -550,6 +551,17 @@ impl<'p> Compiler<'p> {
         if order.is_empty() {
             return no("the kernel doesn't call it");
         }
+        let kernel = &self.insts[order[0]];
+        let width = match self.scalar(kernel.result_ty) {
+            Ok(Scalar::Int(int)) => match int.width() {
+                32 => "b32",
+                64 => "b64",
+                _ => "",
+            },
+            Ok(Scalar::Float(_)) => if kernel.result.kind == Kind::F64 { "f64" } else { "" },
+            _ => "",
+        };
+        let around = if entry.is_empty() || width.is_empty() { None } else { Some((entry, kernel.name.as_str(), width)) };
         let mut paths: Vec<String> = Vec::new();
         let mut at = 0;
         while at < order.len() {
@@ -598,7 +610,7 @@ impl<'p> Compiler<'p> {
             }
         }
         tables.sort_by_key(|table| self.static_text.iter().position(|text| text.as_str() == table.text));
-        proof::write(&parts, &tables)
+        proof::write(&parts, &tables, around)
     }
 
     /// A type as AnTT writes it, for a proof.

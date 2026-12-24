@@ -120,18 +120,25 @@ def literal(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
 
 
+def entry_in(ptx):
+    """The text of the file's entry, which is its last function."""
+    return ptx[ptx.index(".visible .entry "):]
+
+
 def write_files(folder, ptx, texts, functions, types):
     """The files, as a module. The texts of the tables and functions cut the PTX in pieces."""
     def bytes_of(items):
         return "[ " + ", ".join(f"({id}, [ {', '.join(map(str, data))} ])" for id, data in items) + " ]" if items else "[]"
 
-    others, end = [], 0
-    for text in texts:
-        # A changed file doesn't have the text that the proof has, and then it doesn't matter where it is cut.
-        at = max(ptx.find(text, end), end)
-        others.append(ptx[end:at])
-        end = min(at + len(text), len(ptx))
-    others.append(ptx[end:])
+    def between(texts):
+        others, end = [], 0
+        for text in texts:
+            # A changed file doesn't have the text that the proof has, and then it doesn't matter where it is cut.
+            at = max(ptx.find(text, end), end)
+            others.append(ptx[end:at])
+            end = min(at + len(text), len(ptx))
+        return others + [ptx[end:]]
+
     os.makedirs(f"{folder}/src")
     with open(f"{folder}/src/Lib.antt", "w") as file:
         file.write(f"""-- Written by tests/refinement/run.py from a .ptx file and a file of MIR.
@@ -145,7 +152,11 @@ ptx = {literal(ptx)}
 
 -- What is before, between and after the tables and functions in it.
 abbrev pub others : List String
-others = [ {', '.join(map(literal, others))} ]
+others = [ {', '.join(map(literal, between(texts)))} ]
+
+-- And what is around those and the entry.
+abbrev pub others_too : List String
+others_too = [ {', '.join(map(literal, between(texts + [entry_in(ptx)])))} ]
 
 -- MIR's functions, by their ids.
 abbrev pub functions : List (ℕ × List ℕ)
@@ -367,7 +378,7 @@ class Proof:
     """A proof that rattle-ptx wrote, of one function and all that it calls."""
 
     def __init__(self, proved, name, mir, ptx):
-        self.name = name
+        self.name, self.mir_file = name, mir
         mir = Mir(f"{proved}/{mir}.mir")
         # `Contains` assumes this of the program.
         with open(f"{root}/refinement/src/Statement.antt") as file:
@@ -1171,6 +1182,20 @@ is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k i
 """, len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
+def changed_entries(ptx):
+    """The file with something wrong in its entry: what, and the file."""
+    entry = entry_in(ptx)
+    size = re.search(r"mad\.lo\.u64 %rd4, %rd3, (\d+), %rd2;", entry)[1]
+    for what, old, new in (("that takes its block's size for its number", "%ctaid.x", "%ntid.x"),
+                           ("that also computes a result past the last", "setp.ge.u32", "setp.gt.u32"),
+                           ("without the test for that", "    @%p1 bra $L0;\n", ""),
+                           ("whose results overlap", f"%rd3, {size},", f"%rd3, {int(size) // 2},"),
+                           ("that gives the kernel its thread's number", "[a1], %r5", "[a1], %r4"),
+                           ("that stores to the array's start", "[%rd4]", "[%rd2]")):
+        assert entry.count(old) == 1, (old, entry)
+        yield what, ptx.replace(entry, entry.replace(old, new))
+
+
 def check(proof, out, cache, broken=None):
     """Every check of one proof. Gives lines to print, and how many are wrong. `broken` is what `claims` gives, if that is there already."""
     said, bad = [], 0
@@ -1186,6 +1211,19 @@ def check(proof, out, cache, broken=None):
     code, report = antt(f"{folder}/src", cache)
     calls = "" if len(texts) == 1 else f", with the {len(texts) - 1} that it calls" if proof.first else f", {len(texts)} functions in all"
     say(f"the PTX does what its MIR says{calls}, by the proof that rattle-ptx wrote", accepted(code, report, "Proof"), report)
+
+    # The small kernels are proved with their entry, all of which give one number. Another entry has no theorem, and the functions keep theirs.
+    small = proof.mir_file.split("/")[0] != "pixel"
+    if ("entry_theorem" in proof.text) != small:
+        say("a theorem for its entry" if small else "no theorem for an entry", False)
+    if small:
+        said[-1] += ", and each thread of a launch stores what it gives"
+        wrong = [(what, other) for what, other in changed_entries(proof.ptx) if other != proof.ptx]
+        for number, (what, other) in enumerate(wrong):
+            code, report = antt(f"{proof.lay_out(f'{out}/{proof.name}_entry_{number}', other)}/src", cache)
+            if code != 1 or "TypeMismatch: in `entry_theorem`" not in report or "in `theorem`" in report:
+                say(f"an entry {what}: refused, and only that", False, report)
+        say(f"no theorem for {len(wrong)} other entries, as {', '.join(what for what, _ in wrong)}", len(wrong) == 6)
 
     # A changed file with the proof as it is: a digit of the last function's text, or the last byte of its MIR.
     start = proof.ptx.index(texts[-1])

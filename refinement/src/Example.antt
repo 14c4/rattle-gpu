@@ -56,7 +56,7 @@ from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use refl, subst, sym, ◌≡◌
 
 -- struct Line { slope: u32, start: u32 }
-abbrev declared : TypeId → Option TypeDefinition
+abbrev pub declared : TypeId → Option TypeDefinition
 declared _ = some (record {
   generics = record { parameter_count = 0; terms = [] };
   variants = [ [ Syntax.int u32, Syntax.int u32 ] ];
@@ -90,7 +90,7 @@ mir = record {
       ⨾ skip;
 }
 
-abbrev code : Function
+abbrev pub code : Function
 code = record {
   name = "line";
   result = some (word b64);
@@ -119,7 +119,7 @@ places = [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer
     single (a_pointer, 16), single (an_integer u64, 17), single (a_pointer, 15) ]
 
 -- const TABLE: &[u64; 2] = &[7, 100], whose static has the number 9.
-abbrev outer_mir : Syntax.Function
+abbrev pub outer_mir : Syntax.Function
 outer_mir = record {
   generics = record { parameter_count = 0; terms = [] };
   parameters = [ non_null, Syntax.int u32 ];
@@ -146,7 +146,7 @@ outer_mir = record {
       ⨾ skip;
 }
 
-abbrev outer_code : Function
+abbrev pub outer_code : Function
 outer_code = record {
   name = "outer";
   result = some (word b64);
@@ -170,20 +170,20 @@ outer_code = record {
       binary (arithmetic add u64) 12 7 11, st_param (integer u64) 12 retval whole, ret ];
 }
 
-abbrev parts : List Part
+abbrev pub parts : List Part
 parts = [
   record { id = 8; generic_args = []; mir = outer_mir; code = outer_code },
   record { id = 7; generic_args = []; mir = mir; code = code },
 ]
 
-abbrev hints : List Places
+abbrev pub hints : List Places
 hints = [ [ single (a_pointer, 1), single (an_integer u32, 0), single (an_integer u64, 2),
       single (a_pointer, 3), single (an_integer u64, 4), single (an_integer u64, 5),
       single (an_integer u64, 7), single (a_pointer, 10), single (an_integer u32, 1),
       single (an_integer u64, 11), single (an_integer u64, 12), single (a_pointer, 9) ],
     places ]
 
-abbrev tables : List Table
+abbrev pub tables : List Table
 tables = [
   record {
     name = "table";
@@ -194,20 +194,20 @@ tables = [
 ]
 
 -- The table is at 16384. In the `.global` space that is 4096.
-abbrev globals : Globals
+abbrev pub globals : Globals
 globals = record {
   address = λ _. 4096;
   generic = λ address. address + 12288;
   generic_local = λ address. address + 65536;
   is_local = λ _. false;
   stack = range 65536 4096;
-  thread = 0;
-  block = 0;
-  block_size = 1;
+  thread = 5;
+  block = 2;
+  block_size = 8;
 }
 
 -- A program with these two functions, whose numbers are 8 and 7.
-abbrev setting : Setting
+abbrev pub setting : Setting
 setting = record {
   program = record {
     declarations = record {
@@ -240,7 +240,7 @@ setting = record {
   thread_pointer = 0;
 }
 
-contains : Contains setting globals parts tables declared
+pub contains : Contains setting globals parts tables declared
 contains = record {
   has_functions = elim [
     | zero ↦ λ part same.
@@ -277,7 +277,7 @@ contains = record {
 }
 
 -- Memory holds the slope, 2, at address 8192, and then the start, 1. The table has 7 and 100.
-abbrev byte_at : (address : ℕ) → ℕ
+abbrev pub byte_at : (address : ℕ) → ℕ
 byte_at address =
     cond (eqb address 8192) 2
       (cond (eqb address 8196) 1 (cond (eqb address 16384) 7 (cond (eqb address 16392) 100 0)))
@@ -291,13 +291,13 @@ table =
       writable = false;
     }
 
-abbrev memory : Memory
+abbrev pub memory : Memory
 memory = [ block, table ]
 
-abbrev context : Pointer
+abbrev pub context : Pointer
 context = pointer_into 0 8192
 
-abbrev site : CallSite
+abbrev pub site : CallSite
 site = record {
   callee = record { id = 8; generic_args = [] };
   arguments = [ ptr context, int u32 (pos 21) ];
@@ -306,7 +306,7 @@ site = record {
   callers = [ pure ];
 }
 
-abbrev caller : Window
+abbrev pub caller : Window
 caller = record {
   own = 0;
   pc = 50;

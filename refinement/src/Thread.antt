@@ -1,6 +1,6 @@
 -- What it means that a kernel's `.entry` does its part: what one thread of a launch does, from its first instruction to its end.
 --
--- Trusted, with `Statement` and what that names. **A draft: nothing is proved of it yet.**
+-- Trusted, with `Statement` and what that names. `Entry` proves it for the entries that rattle-ptx writes, if the kernel gives one number.
 --
 -- A thread works out its index. If that isn't below the launch's count, it ends, and has written nothing. Else it calls the kernel with the
 -- context and the index, which goes as MIR allows, by `Refines`. When the kernel has returned, the thread writes the result to its own
@@ -10,6 +10,7 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Prim.Native.String use String
+from RattleDenotation.Operations use call
 from RattleFunction.Agreement use Encodes, IsPublic, is_private, own_part
 from RattleFunction.Frames use call_frame
 from RattleFunction.Function use CallSite, IsEntry, IsExit
@@ -18,7 +19,6 @@ from RattleFunction.Processor use Cpu, Setting, plain, program_in
 from RattleFunction.Proofs.Compose use WholeSimulation
 from RattleFunction.Simulation use InSync, State
 from RattleInstances.Program use enter
-from RattleDenotation.Operations use call
 from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, Range, in_range, range
 from RattleLanguage.Layout use layout_of
@@ -114,10 +114,12 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Funct
     arrives : {cpu : Cpu Registers} → Goal cpu → Alone may_write Goal cpu
     moves : {cpu : Cpu Registers}
         → (ptx globals (with_entry parts entry)).MayRun setting.image
-            (plain (λ _. false) may_write) cpu
+            (plain (λ _. false) may_write)
+            cpu
         → ((after : Cpu Registers)
             → (ptx globals (with_entry parts entry)).Step setting.image
-                (plain (λ _. false) may_write) cpu after
+                (plain (λ _. false) may_write)
+                cpu after
             → Alone may_write Goal after)
         → Alone may_write Goal cpu
 
@@ -127,15 +129,16 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Funct
       (cpu.registers.callers ≡ []) × (fetched (with_entry parts entry) cpu.registers.now ≡ some ret)
 
   -- The element has the bytes that MIR would store for the result, and all else is as the kernel left it.
-  abbrev pub HasResult : (element : Range) → Layout → Value → (exited : Now) → Cpu Registers → Type 0
+  abbrev pub HasResult :
+      (element : Range) → Layout → Value → (exited : Now) → Cpu Registers → Type 0
   HasResult element layout result exited cpu =
       ((nans : ℕ) × (bytes : Bytes) × (layout.encode nans result ≡ some bytes)
         × ((at : ℕ)
-          → at < element.size
-          → Encodes (λ _. Unit) exited.memory (bytes at) (cpu.bytes (element.start + at))))
+            → at < element.size
+            → Encodes (λ _. Unit) exited.memory (bytes at) (cpu.bytes (element.start + at))))
       × ((address : ℕ)
-        → in_range element address ≡ false
-        → cpu.bytes address ≡ exited.cpu.bytes address)
+          → in_range element address ≡ false
+          → cpu.bytes address ≡ exited.cpu.bytes address)
 
   -- ## A whole thread
 
@@ -149,24 +152,22 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Funct
     -- the thread writes the result, and ends.
     pub computes :
         index_of globals < launch.count
-        → Alone (λ _. false)
+        → Alone
+            (λ _. false)
             (λ cpu.
               let called : Now = record start { cpu = cpu } in
               (cpu.bytes ≡ start.cpu.bytes)
               × IsEntry (ptx globals (with_entry parts entry)) setting site called
-              × WholeSimulation
-                  (ptx globals (with_entry parts entry))
-                  setting called
-                  λ exited.
-                    (exit : IsExit
-                          (ptx globals (with_entry parts entry)) setting site called exited)
-                    × Alone
-                        (in_range (element_of globals launch layout.size))
-                        (λ cpu.
-                          HasEnded cpu
-                          × HasResult
-                              (element_of globals launch layout.size) layout exit.result exited cpu)
-                        exited.cpu)
+              × WholeSimulation (ptx globals (with_entry parts entry)) setting called λ exited.
+                (exit : IsExit (ptx globals (with_entry parts entry)) setting site called exited)
+                × Alone
+                    (in_range (element_of globals launch layout.size))
+                    (λ cpu.
+                      HasEnded cpu
+                      × HasResult
+                          (element_of globals launch layout.size)
+                          layout exit.result exited cpu)
+                    exited.cpu)
             start.cpu
 
 -- ## The theorem
@@ -196,5 +197,4 @@ pub record RunsThreads (ptx_file : String) (declaration_bytes : List (ℕ × Lis
 pub record RunsKernel (ptx_file : String) (function_bytes declaration_bytes : List (ℕ × List ℕ))
     : Type 1 where
   pub has_functions : Refines ptx_file function_bytes declaration_bytes
-  pub has_entry :
-      RunsThreads ptx_file declaration_bytes has_functions.tables has_functions.parts
+  pub has_entry : RunsThreads ptx_file declaration_bytes has_functions.tables has_functions.parts

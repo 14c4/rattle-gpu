@@ -129,6 +129,6 @@ python3.13 tools/demo.py --proof
 ## Where to go from here
 
 - [What a proof says](../refinement/README.md#what-a-proof-says), exactly, and [what it doesn't](../refinement/README.md#what-it-doesnt-say)
-- [What is trusted](../refinement/README.md#what-is-trusted): the five files to read
+- [What is trusted](../refinement/README.md#what-is-trusted): the files to read
 - [The other small kernels](../kernels/README.md), one for each feature that the proofs cover
 - [CLAIMS.md](CLAIMS.md), for what all of this adds up to

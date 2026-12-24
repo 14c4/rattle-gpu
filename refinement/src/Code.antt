@@ -594,8 +594,7 @@ name_there (first ∷ rest) more name own same =
     by_name : (here : Bool)
         → ((n : ℕ) → find_function name rest ≡ some n → find_function name (rest ++ more) ≡ some n)
         → cond here (some 0) (bind (find_function name rest) λ n. some (suc n)) ≡ some own
-        → cond here (some 0) (bind (find_function name (rest ++ more)) λ n. some (suc n))
-          ≡ some own
+        → cond here (some 0) (bind (find_function name (rest ++ more)) λ n. some (suc n)) ≡ some own
     by_name true _ found = found
     by_name false again found =
         let (n, is_n, is_own) = bind_found (find_function name rest) (λ n. some (suc n)) found in
@@ -616,7 +615,8 @@ calls_there file more bad wanted fails own count answers next (call name given t
             ((elim found [ some at ↦ eqb at own | none ↦ false ])
               && eqb given count
               && Checker.same_answer takes answers)
-            (next rest) bad
+            (next rest)
+            bad
           ≡ wanted
         → calls bad (file ++ more) own count answers next (call name given takes ∷ rest) ≡ wanted
     by_place none _ never = absurd (fails never)

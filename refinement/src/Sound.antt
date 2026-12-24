@@ -491,9 +491,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
   mod _ (own_index : ℕ) (part : Part) (is_part : get_elem? parts own_index ≡ some part)
       (places : Places) (environment : Environment) (site : CallSite) (origin : Now)
       (starts_here : origin.cpu.registers.now.own ≡ own_index)
-      (is_entry : IsEntry (ptx globals (file_of parts ++ more_code)) setting site origin) (caller : Window)
-      (windows : List Window) (has_caller : origin.cpu.registers.callers ≡ caller ∷ windows)
-      (result_type : Concrete) (is_result : site.result_type ≡ result_type)
+      (is_entry : IsEntry (ptx globals (file_of parts ++ more_code)) setting site origin)
+      (caller : Window) (windows : List Window)
+      (has_caller : origin.cpu.registers.callers ≡ caller ∷ windows) (result_type : Concrete)
+      (is_result : site.result_type ≡ result_type)
       (has_result : concrete (Checker.context types environment) part.mir.result ≡ some result_type)
       (regions_fit : Checker.regions_fit part.code.frame
           (Checker.regions types tables parts part places environment)
@@ -534,7 +535,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         subst
           (λ (it : Function).
             HasRoom globals it origin.cpu.registers.now origin.cpu.registers.callers)
-          (some-injective f code (sym is_f ∙ ap (get_elem? (file_of parts ++ more_code)) starts_here ∙ is_own))
+          (some-injective f code
+            (sym is_f ∙ ap (get_elem? (file_of parts ++ more_code)) starts_here ∙ is_own))
           room
 
     same_stack : globals.stack ≡ setting.stack
@@ -908,7 +910,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     Entered m n after =
         (m < after.steps)
         × (n < after.instructions)
-        × (CallsThen (ptx globals (file_of parts ++ more_code)) setting Resumes after ⊎ AtHead after)
+        × (CallsThen (ptx globals (file_of parts ++ more_code)) setting Resumes after
+            ⊎ AtHead after)
 
     -- They are about to.
     abbrev pub Enters : Now → Type 0
@@ -919,7 +922,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         → Reaches (ptx globals (file_of parts ++ more_code)) setting (Entered m n) next
 
     abbrev pub Stops : Now → Type 0
-    Stops next = IsExit (ptx globals (file_of parts ++ more_code)) setting site origin next ⊎ Enters next
+    Stops next =
+        IsExit (ptx globals (file_of parts ++ more_code)) setting site origin next ⊎ Enters next
 
     abbrev pub Goes : Now → Type 0
     Goes = Reaches (ptx globals (file_of parts ++ more_code)) setting Stops
@@ -3164,7 +3168,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                           after later count
                           (subst
                             (λ it.
-                              Checker.calls refused (file_of parts ++ more_code) plan.own plan.count it
+                              Checker.calls refused (file_of parts ++ more_code) plan.own plan.count
+                                it
                                 (Checker.reaches refused code places to plan.targets
                                   (Checker.copies_over refused code places plan.puts
                                     (Checker.ends_call refused (runs_on (inside on) more)))
@@ -3172,8 +3177,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                                 after
                               ≡ wanted on)
                             plans.has_answers
-                            (Code.calls_there (file_of parts) more_code refused (wanted on) (fails on)
-                              plan.own plan.count plan.answers _ after again))
+                            (Code.calls_there (file_of parts) more_code refused (wanted on)
+                              (fails on) plan.own plan.count plan.answers _ after again))
                           (record {
                             same_own = is_there.same_own;
                             same_parameters = is_there.same_parameters;
@@ -4281,8 +4286,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         (runs_on (inside on) more)
                         code_left
                       ≡ wanted on
-                    → Code.IsHere {globals = globals} {file = file_of parts ++ more_code} {setting = setting}
-                        {Goal = Stops} own_index own_frame code is_own
+                    → Code.IsHere {globals = globals} {file = file_of parts ++ more_code}
+                        {setting = setting} {Goal = Stops} own_index own_frame code is_own
                         (at then world touched steps count window)
                         stands.0 later code_left
                     → ((local : Local) (width : Width) (m : ℕ)

@@ -1,0 +1,143 @@
+-- What `Thread` asks of a thread's start can be met, so the theorem about the entry isn't true for lack of threads. This is a launch of 30 results of `outer`
+-- from `Example`, in blocks of 8 threads, and thread 5 of block 2 in it. Its index is 21. It calls `outer` with that, which calls `line`, and writes 164 to
+-- its element of the array, 20480 + 21 * 8. In a launch of 21 results it does nothing.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from RattleDenotation.Operations use call
+from RattleFunction.Frames use call_frame
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, program_in
+from RattleFunction.Simulation use State
+from RattleInstances.Program use enter
+from RattleLanguage.Bytes use range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Syntax use non_null, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattlePtx.Abi use Cells, nothing, stored
+from RattlePtx.Entry use entry_of, runs_entry
+from RattlePtx.Example use
+    byte_at, caller, contains, context, declared, globals, hints, is_an_entry, memory, outer_code,
+    outer_mir, parts, setting, site, tables
+from RattlePtx.Machine use Registers, Unknown, execute, number_at, ptx
+from RattlePtx.Statement use Part
+from RattlePtx.Syntax use Function, b64, integer, trap
+from RattlePtx.Thread use
+    HasEnded, IsSite, Launch, RunsThread, Starts, element_of, index_of, with_entry
+from native.List use get_or, length
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev kernel : Part
+kernel = record { id = 8; generic_args = []; mir = outer_mir; code = outer_code }
+
+abbrev entry : Function
+entry = entry_of "example" "outer" b64
+
+abbrev launch : (count : ℕ) → Launch
+launch count = record { context = context; results = 20480; count = count }
+
+is_index : index_of globals ≡ 21
+is_index = refl
+
+is_element : element_of globals (launch 30) 8 ≡ range 20648 8
+is_element = refl
+
+abbrev given : (count : ℕ) → ℕ → Cells
+given _ zero = stored (integer u64) 0 8192 nothing
+given _ (suc zero) = stored (integer u64) 0 20480 nothing
+given count (suc (suc zero)) = stored (integer u32) 0 count nothing
+given _ (suc (suc (suc _))) = nothing
+
+abbrev start : (count : ℕ) → State (ptx globals (with_entry parts entry))
+start count = record {
+  thread =
+      resumed (enter (program_in setting) (call site.callee site.arguments site.result_type))
+        site.callers;
+  memory = memory;
+  frames = [ call_frame ];
+  touched = [];
+  steps = 0;
+  cpu = record {
+    registers = record {
+      now = record caller { own = 2; pc = 0; parameters = given count; frame = range 0 0 };
+      callers = [];
+    };
+    bytes = byte_at;
+  };
+  tables = tt;
+  instructions = 0;
+}
+
+starts :
+    (count : ℕ) → count < 100 → Starts globals setting parts entry (launch count) site (start count)
+starts count small = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  are_numbers = (omega, omega small);
+  has_entered = refl;
+  has_frame = refl;
+  in_sync = is_an_entry.is_call.in_sync;
+  is_public = refl;
+  same_stack = refl;
+  stack_is_free = λ address on_stack. grind only on_stack;
+  owns_nothing = elim [ zero ↦ refl | suc zero ↦ refl | suc (suc _) ↦ refl ];
+}
+
+is_a_site : (count : ℕ) → IsSite setting globals (launch count) (get_or parts 0 kernel) site
+is_a_site _ = record { is_kernel = refl; has_arguments = refl; has_type = refl }
+
+-- So the theorem says something of this thread, in both launches.
+runs : (count : ℕ)
+    → count < 100
+    → RunsThread globals setting parts entry
+        (launch count)
+        site
+        (int_layout x86_64 u64)
+        (start count)
+runs count small =
+    runs_entry declared tables parts hints refl setting contains "example" "outer" b64 0 kernel refl
+      refl refl refl (scalar non_null) refl refl (launch count) site (int_layout x86_64 u64)
+      (is_a_site count) refl refl refl (omega small) (start count) (starts count small)
+
+-- ## By running it
+
+-- A call's frame is above those of the calls around it.
+abbrev after : (steps : ℕ) → Cpu Registers → Cpu Registers
+after zero cpu = cpu
+after (suc steps) cpu =
+    let file = with_entry parts entry in
+    let own = get_or file cpu.registers.now.own entry in
+    let fresh : Unknown = record {
+      window = record caller { frame = range (2048 + 16 * length cpu.registers.callers) 16 };
+      nan = 0;
+    } in
+    after steps (execute globals file fresh (get_or own.body cpu.registers.now.pc trap) cpu)
+
+-- The 18 instructions up to the kernel, the 45 of `Example`, and 4 more.
+abbrev last : Cpu Registers
+last = after 67 (start 30).cpu
+
+ends : HasEnded globals setting parts entry last
+ends = (refl, refl)
+
+writes_164 : number_at 8 last.bytes 20648 ≡ 164
+writes_164 = refl
+
+-- The elements beside it are as they were, and so is the scene.
+nothing_else :
+    (number_at 8 last.bytes 20640 ≡ 0)
+    × (number_at 8 last.bytes 20656 ≡ 0)
+    × (number_at 8 last.bytes 8192 ≡ number_at 8 byte_at 8192)
+nothing_else = (refl, refl, refl)
+
+-- With 21 results there is none for index 21, and the thread ends after 10 instructions.
+ends_at_once :
+    HasEnded globals setting parts entry (after 10 (start 21).cpu)
+    × ((after 10 (start 21).cpu).bytes ≡ byte_at)
+ends_at_once = ((refl, refl), refl)

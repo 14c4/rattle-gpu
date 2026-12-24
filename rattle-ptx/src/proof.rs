@@ -75,6 +75,7 @@ from RattleLanguage.Types use
     a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
 from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
 from RattlePtx.Checker use halves, kept, single, struct, to_trees, unknown
+from RattlePtx.Entry use runs_kernel
 from RattlePtx.Proved use Claim, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
@@ -83,6 +84,7 @@ from RattlePtx.Syntax use
     eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
     le_f64, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, read_block, read_block_size, read_thread, real,
     rem, ret, retval, saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
+from RattlePtx.Thread use RunsKernel
 use RattlePtxFiles as Given
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
@@ -185,7 +187,9 @@ const FLOAT_OPERATIONS: [(&str, &str); 4] = [
 ];
 
 /// The file for a function and all that it calls, in the order of the .ptx file, with the tables that they read. Fails if the model of PTX has no such instruction.
-pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>) -> Result<String, String> {
+/// `entry` has the name of the entry around the first of them, that function's name in the .ptx file and the width of what it gives. The entry is a
+/// template, refinement/src/Entry.antt has it, and these three say which one it is.
+pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str, &str, &str)>) -> Result<String, String> {
     let mut out = String::from("-- Written by rattle-ptx: that the PTX of these functions does what their MIR says. See refinement/README.md.\n");
     for part in parts {
         out.push_str(format!("--   {}\n", part.path).as_str());
@@ -206,6 +210,16 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>) -> Result<String, S
     out.push_str(format!("\nabbrev pub tables : List Table\ntables = {}\n", list).as_str());
     out.push_str(THEOREM);
     out.push_str("theorem = refines Given.functions tables claims Given.others refl refl refl λ _ _. refl\n");
+    if let Some((name, callee, width)) = entry {
+        out.push_str("\n-- And that each thread of a launch computes its index, calls the kernel with it, and stores the result.\n");
+        out.push_str("pub entry_theorem : RunsKernel Given.ptx Given.functions Given.types\n");
+        if let Some((_, unfolding)) = THEOREM.split_once("Given.types\n") {
+            out.push_str(unfolding);
+        }
+        out.push_str("entry_theorem =\n    runs_kernel Given.functions Given.types tables claims");
+        out.push_str(format!(" \"{}\" \"{}\" {} Given.others Given.others_too\n", name, callee, width).as_str());
+        out.push_str("      refl refl refl refl λ _ _. refl\n");
+    }
     Ok(out)
 }
 

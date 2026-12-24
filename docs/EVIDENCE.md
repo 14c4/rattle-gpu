@@ -85,6 +85,7 @@ CLAIMS.md.
 - [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
 - [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
 - [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
+- [E63](#e63-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
 
 ## E1. The pixel kernel's MIR
 
@@ -2267,3 +2268,28 @@ The random programs come from another seed, 17 in place of 15. With 15 no progra
 declarations, as in E58. The proofs of the kernels need files that the Rattle compiler writes, so only CI has checked those.
 
 Rerun: `python3.13 tests/refinement/model.py out/model`, and `scripts/check.sh` for the rest
+
+## E63. The entry, proved for kernels that give one number (M8, step 4, the third part)
+
+**A thread of a launch does what `refinement/src/Thread.antt` says, for every kernel that gives a 32- or 64-bit integer or an `f64`.** AnTT accepts the theorem, `runs_entry` in `src/Entry.antt`, with no axioms and no holes. It takes the thread from the
+entry's first instruction to the kernel, by the functions' own theorem through the kernel, and from its return to the thread's end. All 45 small kernels give such a number, `double` among them. The ray tracer's kernel gives a struct, so it isn't covered.
+
+**How.** The entry is a template, `entry_of`, whose 23 instructions are run once in the proof, for any numbers. The functions' theorem had to hold in a file with more code after them. That took few changes, since only the search for a function by its name looks at the whole
+file (`calls_there` in `src/Code.antt`). `Refines` says what it said.
+
+**The statement changed in one place** since the draft of E62: MIR has to call the kernel for a result of the kernel's own type (`IsSite`). The draft allowed any type, and for another one the array's elements would have another size than the code's.
+
+| Test | Result |
+|---|---|
+| The whole theorem, from an empty cache | 1,776 declarations, no axioms and no holes, in 10 s |
+| `entry_of`, for the names and widths of the 45 kernels in `golden/proved` | the text of all 45 entries, character for character |
+| The same for `double`, with one of 8 mistakes in the file: another register, comparison, size, label, address, guard or store | AnTT refuses each |
+| `src/EntryExample.antt`: a thread that meets all that the theorem assumes, with 30 results and with 21 | it writes 164 to its element and nothing beside it, and with 21 ends after 10 instructions |
+| The example with 165 | AnTT refuses it |
+
+**For each kernel's own file** rattle-ptx now writes an `entry_theorem` too, and `tests/refinement/run.py` checks it, and that it is lost with each of six wrong entries while the functions' theorem stays. That needs the MIR that the Rattle compiler writes, so CI checks it, and
+`docs/CLAIMS.md` has the claim once it has.
+
+**What this doesn't show.** It is about one thread. That each index has exactly one, and that threads leave each other's memory alone, is about the launch (M6). It rests on what the driver has to see to, which `Starts` lists, and on the model of PTX. AnTT was built from upstream's source here, as in E62.
+
+Rerun: `scripts/check.sh`
