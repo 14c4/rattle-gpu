@@ -1182,6 +1182,12 @@ is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k i
 """, len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
+def loses_only(report, name):
+    """Whether AnTT refuses this declaration for its type, and no other. Its notes, which name others too, don't count."""
+    errors = re.findall(r"antt:\d+:\d+: ([A-Z]\w+): in `(\w+)`", report)
+    return errors == [("TypeMismatch", name)] and re.search(r"library `Proof`: .*? admitted, 1 not[, ]", report) is not None
+
+
 def changed_entries(ptx):
     """The file with something wrong in its entry: what, and the file."""
     entry = entry_in(ptx)
@@ -1221,7 +1227,7 @@ def check(proof, out, cache, broken=None):
         wrong = [(what, other) for what, other in changed_entries(proof.ptx) if other != proof.ptx]
         for number, (what, other) in enumerate(wrong):
             code, report = antt(f"{proof.lay_out(f'{out}/{proof.name}_entry_{number}', other)}/src", cache)
-            if code != 1 or "TypeMismatch: in `entry_theorem`" not in report or "in `theorem`" in report:
+            if code != 1 or not loses_only(report, "entry_theorem"):
                 say(f"an entry {what}: refused, and only that", False, report)
         say(f"no theorem for {len(wrong)} other entries, as {', '.join(what for what, _ in wrong)}", len(wrong) == 6)
 
