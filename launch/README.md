@@ -51,7 +51,9 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 | Part | What it has |
 |---|---|
 | `ask/` | `ask(&scene, at, red, green, blue)`, in Rattle: 1 if the kernel gives that color. The compiler proves its contract from the kernel's |
-| `one_call/src` | a program that calls `ask`, only so that the compiler states what `main` may use |
+| `one_call/src` | a program that calls `ask` on a scene that it is lent, only so that the compiler states what `main` may use. Its allocator has no state and refuses each request |
+| `one_call/proofs/Refusing.antt`, `Replacing.antt` | that allocator, and other bodies for the methods of `Global`, which use no static |
+| `one_call/proofs/Statics.antt` | a host for a thread on a GPU, as `double` has it, and what a program's statics are |
 | `one_call/proofs/Sharing.antt`, `Arrays.antt` | structs, `Vec`s and arrays in memory that is only read can be shared |
 | `one_call/proofs/Scene.antt`, `Whole.antt` | the same for the scene and each of its parts |
 | `one_call/proofs/Numbers.antt`, `Lending.antt` | a scene as numbers, the three statics that hold it, and what a thread gets from them |
@@ -59,8 +61,8 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `sc
 | `one_call/proofs/Closing.antt` | `closing`: if the linker's checks and loading hold, a run that gives 1 shows a color that the contract allows, and no run does anything undefined |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `statics/`, `statics.py` | the program with an allocator that refuses each request, and the statics that its verdict still has |
-| `unfinished/` | the last step's scripts, Bazel rules and commands. AnTT hasn't accepted what they lead to |
+| `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
+| `unfinished/` | the scripts, Bazel rules and commands for the link. `antt-core` accepts the crates without a heap, and not yet a theorem about runs |
 
 ```bash
 source ~/rattle-gpu-env/env.sh
@@ -71,13 +73,12 @@ It takes 15 seconds and ends with `ALL PASS`. So does `statics.py`, with the sam
 
 ## What is left
 
-M6 stopped in step 1, at its stop point: one static remains that no GPU has (finding 2). The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+M6 is in step 1. The program's crates have only statics that a GPU has (E69), and the closing theorem isn't applied to them yet. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
 ### Three findings
 
-1. **Why the last link step failed.** `unfinished/closure.py` also collected the library's `typing` caches, which the run that passed didn't have. `Rattle-os-crate-link`, from the verdict's cache, imports `Rattle-os-crate-slice`. That module is in both caches with
-   different contents, and `closure.py` took the library's. `antt-core` then refused `Rattle-os-crate-link.has_ids` with a `TypeMismatch`, before it came to the new term. So the attempt says nothing about that term. The files show the mix. The fix, to leave those caches out, hasn't been run.
+1. **Why the last link step failed.** `unfinished/closure.py` also collected the library's `typing` caches, which hold other versions of modules that the verdict has. Without them `antt-core` accepts all the modules that the term reaches (E69).
 2. **The heap's statics aren't on a GPU.** `Starts.in_sync` in `refinement/src/Thread.antt` asks that the GPU's memory agree with all of the MIR program's memory. The linked program has 16 statics besides the scene's: the kernel's 2 tables, 1 of `alloc`'s, and 13 that come with the default heap.
    No launch puts those 13 there, so a theorem about this program would say nothing about a real launch.
    **A refusing `#[global_allocator]` isn't enough (E69).** The `heap` crate goes, with its 12 statics and all thread locals. Besides the two tables, two statics remain:
@@ -85,25 +86,17 @@ M6 stopped in step 1, at its stop point: one static remains that no GPU has (fin
    - The allocator's own static. It has no bytes, so `in_sync` asks nothing about it.
 
    No program that calls this kernel gets rid of `LEDGER` by its own code. The scene has a `Vec<Thing>`, whose type names `impl Allocator for Global`. The verdict links that impl's four methods, though none is among the kernel's 88 functions, and each of them starts with `&LEDGER`.
-   `statics/lent.rt` never owns a scene, and its verdict takes only what it reaches of each crate. It has the same two.
-3. **Linux's loader adds three statics to each run,** for the program's arguments and environment (upstream's `logic/linux/inputs/src/Inputs.antt`). `final.py` uses that loader. `double` has a host of its own without them, `known_gpu`, which proves three facts about its target. With the refusing
-   allocator, the crates' link modules name no facts but those three, so that host should do here too. That is from a search of their text. Nobody has linked them with it.
-
-### Ways past `LEDGER`
-
-None is tested. They are for the project's owner to choose from.
-
-- **Other bodies for those four methods, by hand in AnTT.** The linker takes a function by its id and its contract. An `allocate` that gives an error keeps that contract, and doesn't need `LEDGER`. Upstream's file for `alloc` has a proof for each item, so a smaller crate could be put together from
-  the two methods of `Vec` that the kernel calls, the types, and these four. Upstream stays as it is, and so do the kernel's 88 functions. The allocator's static would go too.
-- **A launch that has the byte.** The launcher would put a 0 where the model has `LEDGER`. It's one more assumption about the launch. Step 3 also gets harder: it uses that all of MIR's shared memory is read-only, and `LEDGER` is writable.
+   **So those four have other bodies here, and then both statics are gone.** The linker takes a function by its id and its contract. `Replacing.antt` has bodies that refuse, with proofs of `alloc`'s own contracts. `unfinished/trim.py` takes upstream's `alloc` without the four, their four helpers and `LEDGER`,
+   and `antt-core` accepts what is left. Upstream isn't changed, and nor are the kernel's 88 functions.
+3. **Linux's loader adds three statics to each run,** for the program's arguments and environment (upstream's `logic/linux/inputs/src/Inputs.antt`). Without the heap no crate needs Linux, so the crates are linked on the host that `double` has, whose loader adds nothing.
 
 ### The steps
 
 The risky parts come first. At each **stop**, report before going on.
 
 1. **Finish the link.**
-   - Fix `closure.py` as above, and have `antt-core` check what `final.py` writes. Still to be accepted there: `Links`, the five checks about the new crate, for any scene.
-   - The refusing allocator is tested (finding 2). `LEDGER` has to go before the rest is worth doing. The statics have to be the kernel's tables and the scene's three.
+   - Done: the crates without a heap, with the kernel's two tables and the scene's three as their only statics (E69).
+   - Write `final.py` for the trimmed crates and the GPU's host, and have `antt-core` check it. Still to be accepted there: `Links`, the five checks about the new crate, for any scene.
    - Loading is a premise of `closing`. Run the three computations that `loads_if` in `Example.antt` leaves for one scene. Then prove that a scene of any size loads, if it fits. A list of unknown length doesn't compute, so that needs a lemma.
    - Changed versions that have to be refused: another count, the two lists exchanged, another pixel, a `main` that doesn't ask, an axiom. The ray tracer has no such tests yet.
    - **Stop.** If heap statics remain, the launch has no true starting point.

@@ -34,7 +34,7 @@ def crate(out, name, below, is_library):
     proofs = antt_files("--antt", folder, "proofs")
     run("bodies", name, [*bodies, *uses, *layouts, source])
     if not is_library:
-        return run("theorem", name, [*theorem, *uses, *promises, *proofs, "--untracked", source])
+        return run("theorem", name, [*theorem, *uses, *promises, *proofs, *antt_files("--spec", folder, "specs"), "--untracked", source])
     plain, shared = without(bodies, ("--export-output", "--output")), without(theorem, ("--output",))
     run("interface", name, [*plain, "--output", f"{stem}.rti", "--codegen-output", f"{stem}.rtc", *uses, *layouts, source])
     run("contracts", name, [*shared, "--output", f"{stem}.contracts", *uses, *promises, "--untracked", source])

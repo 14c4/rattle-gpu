@@ -170,7 +170,7 @@ mod _ (s : SceneBits) (at : ℕ) (color : ColorBits) where
   ]
 
   abbrev main-uses : List Use
-  main-uses = own-uses ++ goals.main-uses
+  main-uses = own-uses ++ goals.asks-uses
 
   -- What the contract of `ask` says of a result.
   abbrev pub its_scene : optics.Scene
@@ -342,7 +342,7 @@ mod _ (s : SceneBits) (at : ℕ) (color : ColorBits) where
   imports =
       calls_function ask.ask-contract
       ∷ mir_type alloc_types.vec-Header-head.id alloc_mir.vec-Header
-      ∷ goals.main-uses
+      ∷ goals.asks-uses
 
   pub caller_is_proved : AreSmall → CrateIsProved caller imports [ calls_function main-contract ]
   caller_is_proved small =

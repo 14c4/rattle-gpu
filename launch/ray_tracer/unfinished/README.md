@@ -1,16 +1,17 @@
 # The last step, as far as it got
 
-Nothing here is accepted by AnTT yet. [launch/README.md](../../README.md#what-is-left) has the plan, and why the one attempt failed.
+`antt-core` accepts the program's crates without a heap, and that each finds what it imports. It hasn't checked a theorem about the program's runs. [launch/README.md](../../README.md#what-is-left) has the plan.
 
 | File | What it is |
 |---|---|
-| `bazel/*/BUILD.bazel` | the rules for four crates, for a `gpu/` folder in a copy of upstream |
-| `final.py` | writes `final.core.antt`, the closing theorem applied to the verdict's crates |
+| `bazel/*/BUILD.bazel` | the rules for five crates, for a `gpu/` folder in a copy of upstream. All but the program are `sliced`, so a verdict takes only what is reached |
+| `trim.py`, `printed.py` | write `trimmed.core.antt`: the crates without what allocates, and two checks about them |
 | `closure.py` | collects the checked files that this term reaches |
+| `final.py` | **not accepted, and out of date.** It writes the closing theorem for the verdict's own crates, with the names that they had before `trim.py`. The next step is to write it for the trimmed ones |
 
-The commands below are those that ran, with two differences: the paths are variables, and `one_call` was called `prog` in Bazel. Nobody has run them under the name `one_call`. They need `scripts/setup.sh`, cargo, 25 GB of disk and 15 GB of memory.
+They need `scripts/setup.sh`, cargo, 25 GB of disk and 15 GB of memory. **Run nothing else beside step 1:** next to `scripts/check.sh` it ran out of memory, and both lost a process.
 
-## 1. Prove the library and the crates from source (12 minutes on 4 cores)
+## 1. Prove the library and the crates from source (17 minutes with one job)
 
 The toolchain that `setup.sh` installs has the library's statements without their proofs, and `antt-core` needs both. So this builds without `--define checked=take`.
 
@@ -24,22 +25,21 @@ echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $W/bazel
 
 ```bash
 cd "$W/source/rattle/gpu"
-cp -rL ../examples/ray_tracer/plain plain_gpu
+cp -rL ../examples/ray_tracer/plain plain_gpu && cp -rL ../examples/ray_tracer/optics ../examples/ray_tracer/lemmas .
 cat "$REPO/kernels/plain_gpu/pixel_kernel.rt" >> plain_gpu/src/lib.rt
 grep -rl "Rattle\.plain\." plain_gpu | xargs sed -i 's/\bRattle\.plain\./Rattle.plain_gpu./g'
-cp -r "$REPO/kernels/plain_gpu/program" pixel_program
 cp -r "$REPO/launch/ray_tracer/ask" "$REPO/launch/ray_tracer/one_call" .
 cp -r "$REPO"/launch/ray_tracer/unfinished/bazel/* .
 ```
 
 ```bash
 cd "$W/source/rattle"
-"$W/bazel" --output_user_root="$W/root" build --keep_going --lockfile_mode=off --color=no --curses=no \
+"$W/bazel" --output_user_root="$W/root" build --jobs=1 --lockfile_mode=off --color=no --curses=no \
   --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc \
-  //gpu/pixel_program //gpu/one_call
+  //gpu/one_call
 ```
 
-After a change in `one_call/proofs`, copy that folder again and repeat the last command. It takes a few seconds.
+After a change in `one_call`, copy that folder and its `BUILD.bazel` again and repeat the last command. It takes a few seconds.
 
 ## 2. Build `antt-core` (1 minute)
 
@@ -47,32 +47,18 @@ After a change in `one_call/proofs`, copy that folder again and repeat the last 
 cd "$W/source/antt" && cargo build --release --locked --package antt-core
 ```
 
-## 3. The run that passed (9.5 minutes)
+## 3. The check (1 minute)
 
-It checks the logic and every crate's proofs, with the verdict of `pixel_program`. It doesn't have `ask` or `one_call`. The library's `typing` caches aren't among its inputs. It ends with `passed`.
+It checks the logic, the 3,775 modules that the term reaches, and the term. For `Final.statics` and `Final.found` it has to say `axioms: none`, and it ends with `passed`.
 
 ```bash
-cd "$W"
+cd "$W" && source ~/rattle-gpu-env/env.sh
 B=$W/source/rattle/bazel-bin
 options=(-j 4 --step-limit 400000000000 --memory-limit 10GiB --arena-nodes 2000000000 --allow-native-ext nat,char,string
-  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac)
-caches=()
-for c in core os access heap global alloc std; do
-  for s in contracts theorem; do caches+=("$B/library/$c/$c.$s.cache"); done
-done
-for c in examples/ray_tracer/optics examples/ray_tracer/lemmas gpu/plain_gpu; do
-  for s in contracts theorem typing; do caches+=("$B/$c/${c##*/}.$s.cache"); done
-done
-source/antt/target/release/antt-core "${options[@]}" "$B/bazel/checked_linux_logic" "${caches[@]}" \
-  "$B/gpu/pixel_program/pixel_program.theorem.cache" "$B/gpu/pixel_program/pixel_program.verdict.cache"
+  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.found)
+python3 "$REPO/launch/ray_tracer/unfinished/trim.py" "$B/gpu/one_call/one_call.verdict.cache" > trimmed.core.antt
+python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need trimmed.core.antt
+source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/checked_linux_logic" need trimmed.core.antt | grep -E 'rests on|^passed'
 ```
 
-## 4. The attempt that was refused (after 1 minute)
-
-```bash
-python3 "$REPO/launch/ray_tracer/unfinished/final.py" > final.core.antt
-python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need Program Rattle-one_call-crate-proofs.Closing
-source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/checked_linux_logic" need final.core.antt
-```
-
-To try next: in `closure.py`, leave `typing` out for the seven library crates. Before that, `alloc`'s `LEDGER` has to go: see finding 2 in [launch/README.md](../../README.md#what-is-left).
+With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. For these, leave out `--show`, since what it names isn't there.

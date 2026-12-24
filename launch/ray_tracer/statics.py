@@ -3,12 +3,13 @@
 
 usage: statics.py PROVED_DIR OUT_DIR        (PROVED_DIR is out/proved/pixel, which scripts/check.sh leaves; under a minute)
 
-  - `one_call` as it is, with the default heap
-  - `one_call` with statics/allocator.rt, a global allocator that has no state and refuses each request
-  - statics/lent.rt with that allocator, where the verdict takes only what the program reaches of each crate below it (`--sliced`)
+  - statics/default.rt, which owns a scene, with the default heap
+  - the same with the allocator of `one_call`, which has no state and refuses each request
+  - `one_call`, which is only lent a scene, where the verdict takes only what it reaches of each crate below it (`--sliced`)
 
 Each gets a verdict, which refuses holes and axioms. The compiler doesn't prove statics/list.rs, which reads the verdicts.
-This ends with ALL PASS if the statics are those named here. They are more than a GPU has: launch/README.md says why.
+This ends with ALL PASS if the statics are those named here. They are more than a GPU has. unfinished/trim.py makes a program without the two
+that are too many.
 """
 import concurrent.futures
 import os
@@ -90,19 +91,24 @@ def main():
         if name.split(".")[0] in check.BELOW and os.path.isfile(f"{proved}/{name}"):
             os.symlink(f"{proved}/{name}", f"{out}/{name}")
 
-    # The two programs with the allocator.
-    here = f"{check.here}/statics"
-    with open(f"{here}/allocator.rt") as file:
-        allocator = file.read()
-    for label, place in (("refusing", f"{check.here}/one_call/src/main.rt"), ("lent", f"{here}/lent.rt")):
-        for part in ("specs", "proofs"):
-            shutil.copytree(f"{here}/{part}", f"{out}/crates/{label}/{part}")
-        os.makedirs(f"{out}/crates/{label}/src")
-        with open(place) as file:
-            text = file.read()
-        assert text.count("use optics::") == 1
+    # The two programs that own a scene.
+    with open(f"{check.here}/one_call/src/main.rt") as file:
+        text = file.read()
+    allocator = text[text.index("use core::alloc"):text.index("use optics::")]
+    with open(f"{check.here}/statics/default.rt") as file:
+        owner = file.read()
+    header = "from RattleGenerated.Prelude use ThisTarget\nmod proofs {𝓁} ⦃this_target : ThisTarget⦄ where\n\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
+    refusing = "pub mod Refusing\npub from Rattle.one_call.crate.proofs.Refusing {𝓁} use\n    " + ", ".join(
+        f"impl-Allocator-for-Refuses-{name}-by_hand" for name in ("allocate", "allocate_zeroed", "deallocate", "reallocate")) + "\n"
+    for label, source_text, proofs in (("default", owner, header), ("refusing", owner.replace("use optics::", allocator + "use optics::"), header + refusing)):
+        for part in ("src", "proofs"):
+            os.makedirs(f"{out}/crates/{label}/{part}")
         with open(f"{out}/crates/{label}/src/main.rt", "w") as file:
-            file.write(text.replace("use optics::", f"{allocator}\nuse optics::"))
+            file.write(source_text)
+        with open(f"{out}/crates/{label}/proofs/Lib.antt", "w") as file:
+            file.write(proofs)
+    shutil.copytree(f"{check.here}/one_call/specs", f"{out}/crates/refusing/specs")
+    shutil.copy(f"{check.here}/one_call/proofs/Refusing.antt", f"{out}/crates/refusing/proofs/Refusing.antt")
 
     lister(out)
     check.crate(out, "ask", check.BELOW, True)
@@ -111,9 +117,9 @@ def main():
 
     fine = True
     for label, folder, ending, right in (
-        ("default", f"{check.here}/one_call", "theorem", TABLES | HEAP | {LEDGER, "one_call::__default_allocator::HEAP"}),
+        ("default", f"{out}/crates/default", "theorem", TABLES | HEAP | {LEDGER, "one_call::__default_allocator::HEAP"}),
         ("refusing", f"{out}/crates/refusing", "theorem", TABLES | {LEDGER, "one_call::HEAP"}),
-        ("lent", f"{out}/crates/lent", "sliced", TABLES | {LEDGER, "one_call::HEAP"}),
+        ("lent", f"{check.here}/one_call", "sliced", TABLES | {LEDGER, "one_call::HEAP"}),
     ):
         found = statics(out, label, folder, ending)
         own = [name for kind, name, _ in found if kind == "static"]

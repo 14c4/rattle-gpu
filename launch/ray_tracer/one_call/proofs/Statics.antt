@@ -1,0 +1,63 @@
+-- What a program's statics are, and the host for a thread on a GPU: no system calls, and a loader that adds nothing.
+
+mod Statics {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.one_call.crate.proofs.Example {𝓁} use a_scene, is_small
+from Rattle.one_call.crate.proofs.Launch {𝓁} use staged
+from RattleDescriptions.Linking.HostFacts {𝓁} use HasTarget, Supports, SupportsAtomicPointers
+from RattleDescriptions.Use {𝓁} use Host
+from RattleGenerated.Prelude use ThisTarget
+from RattleGuarantees.Crates use all_code
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Target use x86_64
+from RattleOwnership.Values use IsValidTarget
+from RattleSpecs.ThisTarget use targeting
+from RattleStatements.Linking.Closing {0, 1, 𝓁} use code_of
+from RattleStatements.Linking.Launching {𝓁} use no_loader
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from std.List use List, [], map, ◌∷◌
+from std.Option use none
+from std.Path use refl
+
+abbrev pub gpu : Host
+gpu = record { target = x86_64; limits = record { max_type_depth = 128 }; system_calls = λ _. none }
+
+pub x86_64_is_valid : IsValidTarget x86_64
+x86_64_is_valid = record {
+  pointer_align = (3, refl);
+  int_max_align = (4, refl);
+  max_atomic_size = (3, refl);
+  page_size = (12, refl);
+  pointers_fit = omega;
+  has_futexes = omega;
+}
+
+abbrev pub known_gpu : KnownHost gpu
+known_gpu = record {
+  valid = x86_64_is_valid;
+  foreign = nothing_foreign;
+  loading = no_loader;
+  facts = [
+    record {
+      id = 0;
+      Holds = Supports;
+      proof = record { aligns_atomics = omega; aligns_pages = refl };
+    },
+    record {
+      id = 1;
+      Holds = SupportsAtomicPointers;
+      proof = record { aligned = refl; wide = omega; aligns_words = omega };
+    },
+    record { id = 3; Holds = HasTarget (targeting x86_64); proof = record { it = refl } },
+  ];
+}
+
+-- The ids of the statics in the linked code of these crates, by the linker's own functions.
+abbrev pub statics_in : List StagedCrate → List ℕ
+statics_in crates =
+    map (λ (one : Static). one.id) (all_code (map (λ (one : StagedCrate). code_of one.contents) crates)).statics
+
+-- The program for one call, about the scene of `Example`.
+abbrev pub the_caller : StagedCrate
+the_caller = staged a_scene 3 (record { red = 128; green = 128; blue = 128 }) is_small
