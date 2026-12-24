@@ -1,0 +1,153 @@
+-- What one thread of a launch of `double` leaves in its element of the array: the claim of M6's second step, with no proof.
+--
+-- Trusted, with what it names of refinement/: the model of PTX (`execute`, `GoesOn`), `index_of` and `HasEnded`. The thread runs by itself here. That others
+-- don't disturb it is the third step.
+
+mod Statement where
+from LaunchThread.Code use program
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Platform use Event
+from RattleFunction.Processor use Cpu
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use end_of, in_range
+from RattleLanguage.Syntax use u32, u64, u8
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattlePtx.Entry use a_number, entry_of
+from RattlePtx.Machine use File, Globals, GoesOn, Registers, Unknown, execute, fetched, number_at
+from RattlePtx.Syntax use
+    Function, Instruction, arithmetic, b32, b64, binary, convert, integer, ld, ld_param, mov, mul_lo, parameter, ret, retval,
+    st_param, trap, whole, word
+from RattlePtx.Thread use index_of
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ## The file
+
+-- `f_double__double_0` and the `.entry` of golden/proved/double.ptx. `Example` shows that they are its text.
+abbrev pub double_code : Function
+double_code = record {
+  name = "f_double__double_0";
+  result = some (word b64);
+  parameters = [ word b64, word b32 ];
+  frame = 0;
+  p_count = 0;
+  rs_count = 0;
+  r_count = 3;
+  rd_count = 12;
+  fd_count = 0;
+  body = [
+    ld_param (integer u64) 1 (parameter 0) whole,
+    ld_param (integer u32) 0 (parameter 1) whole,
+    ld (integer u32) 1 1 0,
+    convert u64 u32 3 1,
+    convert u64 u32 4 0,
+    binary (arithmetic mul_lo u64) 11 3 4,
+    mov b64 2 11,
+    st_param (integer u64) 2 retval whole,
+    ret,
+    trap,
+    ret,
+  ];
+}
+
+abbrev pub double_entry : Function
+double_entry = entry_of "double" "f_double__double_0" (a_number b64)
+
+abbrev pub the_file : File
+the_file = [ double_code, double_entry ]
+
+-- ## A run of the thread
+
+-- One instruction, by the model of PTX. `Unknown` is what the model leaves open, such as where a call's frame lies.
+abbrev pub Goes : Globals → (before after : Cpu Registers) → Type 0
+Goes globals before after =
+    (instruction : Instruction) × (fetched the_file before.registers.now ≡ some instruction)
+    × (unknown : Unknown) × (execute globals the_file unknown instruction before ≡ after)
+    × GoesOn globals the_file instruction after.registers
+
+-- Any number of them
+pub data RunsTo (globals : Globals) : (first last : Cpu Registers) → Type 0 where
+  is_there : {cpu : Cpu Registers} → RunsTo globals cpu cpu
+  goes : {first next last : Cpu Registers}
+      → Goes globals first next → RunsTo globals next last → RunsTo globals first last
+
+-- It is at a `ret` that nobody waits for.
+abbrev pub HasEnded : Cpu Registers → Type 0
+HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched the_file cpu.registers.now ≡ some ret)
+
+-- ## How it starts
+
+-- What the launch was given: the addresses of the context and of the array, and how many results there are.
+pub record Launch : Type 0 where
+  pub context : ℕ
+  pub results : ℕ
+  pub count : ℕ
+
+-- The driver sees to this for a launch on the context `c`.
+pub record IsLaunched (c : ℕ) (globals : Globals) (it : Launch) (start : Cpu Registers) : Type 0 where
+  -- It is at the entry's first instruction. Nobody has called it, and it has nothing on its stack.
+  pub is_at_entry : start.registers.now.own ≡ 1
+  pub is_at_first : start.registers.now.pc ≡ 0
+  pub has_no_caller : start.registers.callers ≡ []
+  pub has_no_frame : start.registers.now.frame.size ≡ 0
+  -- Its parameters are the launch's.
+  pub has_context : start.registers.now.parameters 0 0 ≡ some (integer u64, it.context)
+  pub has_results : start.registers.now.parameters 1 0 ≡ some (integer u64, it.results)
+  pub has_count : start.registers.now.parameters 2 0 ≡ some (integer u32, it.count)
+  pub few : it.count < 2 ^ 32
+  -- The four bytes at the context's address are `c`, and memory has a byte at each address.
+  pub is_context : number_at 4 start.bytes it.context ≡ c
+  pub are_bytes : (address : ℕ) → start.bytes address < 256
+  -- The context is aligned, and not on the thread's stack.
+  pub context_is_aligned : it.context % 4 ≡ 0
+  pub context_is_apart : (at : ℕ) → at < 4 → in_range globals.stack (it.context + at) ≡ false
+  -- The array is aligned, and ends below 2 ^ 64.
+  pub results_are_aligned : it.results % 8 ≡ 0
+  pub results_end : it.results + it.count * 8 < 2 ^ 64
+  -- The context and the stack lie where upstream's model of memory has room: from 4096 up to 4096 below 2 ^ 47.
+  pub context_is_mapped : (4096 ≤ it.context) × (it.context + 4100 ≤ 2 ^ 47)
+  pub stack_is_mapped : (4096 ≤ globals.stack.start) × (end_of globals.stack + 4096 ≤ 2 ^ 47)
+
+-- What it has stored in its element of the array, as a number of 64 bits
+abbrev pub stored : Globals → Launch → Cpu Registers → ℕ
+stored globals it cpu = number_at 8 cpu.bytes (it.results + index_of globals * 8)
+
+-- ## What E67 has of the program for one call, from the compiler's proof of `double`
+
+pub record IsProved (c i : ℕ) : Type 0 where
+  -- `gives_the_contract` and `never_faults` of launch/double/proofs/Launch.antt, for each `v`
+  pub gives_the_contract : (v : ℕ) → v < 2 ^ 64
+      → (trace : List Event) → MayEnd (program c i v) (main_call 104) (returned (Value.int u8 (pos 1))) trace → v ≡ c * i
+  pub never_faults : (v : ℕ) → v < 2 ^ 64
+      → (trace : List Event) → MayEnd (program c i v) (main_call 104) faulted trace → ⊥
+
+-- ## The two claims
+
+mod _ (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers) where
+  -- A thread that starts so, has a result to compute, and has ended
+  pub record IsDone : Type 0 where
+    pub is_launched : IsLaunched c globals it start
+    pub has_work : index_of globals < it.count
+    pub runs : RunsTo globals start ended
+    pub has_ended : HasEnded ended
+
+  -- The step itself: some run of the MIR program that asks about the number that this thread stored says yes.
+  abbrev pub IsARun : Type 0
+  IsARun = IsProved c (index_of globals) → IsDone
+      → MayEnd (program c (index_of globals) (stored globals it ended)) (main_call 104) (returned (Value.int u8 (pos 1))) []
+
+  -- What follows for the thread: its element holds the context times its index.
+  abbrev pub IsRight : Type 0
+  IsRight = IsProved c (index_of globals) → IsDone → stored globals it ended ≡ c * index_of globals
+
+-- The second follows from the first, since what is stored is 8 bytes. So the first is what is left to prove.
+pub follows : (c : ℕ) (globals : Globals) (it : Launch) (start ended : Cpu Registers)
+    → stored globals it ended < 2 ^ 64
+    → IsARun c globals it start ended
+    → IsRight c globals it start ended
+follows c globals it start ended small is_a_run proved done =
+    proved.gives_the_contract (stored globals it ended) small [] (is_a_run proved done)

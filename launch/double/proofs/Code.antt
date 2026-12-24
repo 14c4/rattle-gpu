@@ -1,13 +1,17 @@
 -- The MIR of a program that calls `double` once, and of `double` itself.
 
 mod Code where
+from RattleDenotation.Program use Program
+from RattleGuarantees.Crates use link
 from RattleLanguage.Syntax use
     Function, Static, Ty, assign, binary, bool, call, cast, cond, constant, copy, deref, eq, function, int, load, mul,
     non_null, operand, raw_pointer, return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit,
     usize, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use x86_64
 from Prim.Native.Nat use ℕ
 from std.Bool use false
 from std.List use [], ◌∷◌
+from std.Option use none
 
 -- The compiler's number for `double`.
 abbrev pub double_id : ℕ
@@ -57,3 +61,15 @@ main-mir i v = record {
           (return (constant (Ty.int u8) 0) ⨟ skip)
       ⨟ skip;
 }
+
+-- The program for one call: whether `double` gives `v` for the context `c` and the index `i`. A thread has no system calls.
+abbrev pub program : (c i v : ℕ) → Program
+program c i v =
+    link x86_64 (record { max_type_depth = 128 }) (λ _. none)
+      [ record {
+        types = [];
+        impls = [];
+        functions = [ (104, main-mir i v), (double_id, double-mir) ];
+        statics = [ a_number 101 c (Ty.int u32) ];
+        thread_locals = [];
+      } ]

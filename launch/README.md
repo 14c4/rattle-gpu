@@ -31,6 +31,7 @@ The context is in read-only memory, as a thread on the GPU finds it.
 | `runs/Runs.antt` | two runs of the program: 1 for the right result, and 0 for another |
 | `scene/` | a `Vec` can be shared from memory that is only read, the first step for the ray tracer's scene |
 | `check.py` | checks all of this, and that nine changed versions are refused |
+| `thread/` | what step 2 is to prove of one PTX thread, **not proved yet**, and a thread that meets all that it assumes. `thread/check.py` checks these |
 
 `gives_the_contract` starts from the compiler's goal for `double`, `goals.double`, word for word. The compiler proves that goal in the same step in which it
 checks this file. It doesn't let a file in `proofs/` name its proof, so the goal is a premise here.
@@ -99,6 +100,7 @@ The risky parts come first. At each **stop**, report before going on.
 
 1. **Finish the link.** Done (E69): `Final.alone`, for every scene that fits, with the kernel's tables and the scene's three as the only statics.
 2. **From a thread to a run, on `double` first.** This is the biggest risk. The lemma: if a PTX thread that `RunsThread` covers ends, some run of the MIR program ends with the value that it stored.
+   - `thread/Statement.antt` has the claim, for the project's owner to review: `IsARun`, and `IsRight`, which follows from it. No proof has begun.
    - By induction on upstream's `Reaches` (`compiler/backend/refinement/function/src/Simulation.antt`). Our own proofs use only `by_instruction`, `by_step`, `by_memory`, `assumes` and `faults`. The other cases have to be ruled out, or answered with "no other thread changed anything". `never_faults` rules out `faults`.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
    - Upstream's `compiler/backend/refinement/threads/src/Theorem.antt` proves the like for a Linux process. It wants every function of the program implemented, so it can't be used whole. Its lemmas on a thread's own memory accesses may help.
