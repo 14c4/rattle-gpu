@@ -7,14 +7,17 @@ from LaunchThread.Blocks use left_of, right_of
 from LaunchThread.Calling use is_quiet
 from LaunchThread.Starting use HasCalled, HasStarted, HoldsStatics, IsLaunched
 from LaunchThread.Statement use Launch
-from PixelThread.Bits use a_scene, gray, main-mir, noise_static, scene_static, things_static
+from LaunchThread.Stored use HasEnded, IsProved, Question, RunsTo, asks
+from PixelThread.Answers use stores_a_color
+from RattlePtx.Thread use index_of, with_entry
+from PixelThread.Bits use ColorBits, a_scene, gray, main-mir, noise_static, scene_static, things_static
 from PixelThread.Linked use IsLinked, color_layout, has_called, has_started, pixel
 from PixelThread.Reaches use a_color, any_program
-from PixelThread.Stores use color_at
+from PixelThread.Stores use color_at, colors
 from PixelThread.Program use ask_id, ask_mir
 from Proof use claims, entry_names, tables
 use RattlePtxFiles as Given'
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleFunction.Agreement use Agree, Encodes, block_is, has_byte, is_real
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleLanguage.Syntax use Function, FunctionId, Static, StaticId, u32, u64
@@ -40,8 +43,11 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The program: `main`, `ask`, the 88 functions and all types that rattle-ptx compiled, the scene's statics and the two tables
 
+abbrev functions_for : (index : ℕ) → ColorBits → FunctionId → Option Function
+functions_for index wanted id = cond (eqb id 204) (some (main-mir index wanted)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))
+
 abbrev functions : FunctionId → Option Function
-functions id = cond (eqb id 204) (some (main-mir 3 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))
+functions = functions_for 3 gray
 
 abbrev listed : List StaticId → List Static
 listed [] = []
@@ -296,9 +302,9 @@ tables_are_read_only zero static same = subst (λ (it : Static). it.writable ≡
 tables_are_read_only (suc zero) static same = subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
 tables_are_read_only (suc (suc _)) static never = absurd (none-ne-some static never)
 
-is_linked : IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
-    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
-is_linked = record {
+linked_for : (index : ℕ) (wanted : ColorBits) → IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) (functions_for index wanted)
+    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene index wanted
+linked_for index wanted = record {
   is_main = refl;
   is_ask = refl;
   has_functions = λ id f found. is_kept id f found (eqb id 204) (eqb id ask_id) refl refl;
@@ -319,16 +325,20 @@ is_linked = record {
 
     is_kept : (id : FunctionId) (f : Function) → decode_function Given'.functions id ≡ some f
         → (a b : Bool) → eqb id 204 ≡ a → eqb id ask_id ≡ b
-        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f
+        → cond a (some (main-mir index wanted)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f
     is_kept id f found true _ is_main _ = absurd (none-ne-some f (sym (at_id id 204 is_main ∙ no_main) ∙ found))
     is_kept id f found false true _ is_ask = absurd (none-ne-some f (sym (at_id id ask_id is_ask ∙ no_ask) ∙ found))
     is_kept id f found false false _ _ = found
 
     quiet_by : (a b : Bool) (id : FunctionId) (f : Function)
-        → cond a (some (main-mir 3 gray)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f → is_quiet f.body ≡ true
+        → cond a (some (main-mir index wanted)) (cond b (some ask_mir) (decode_function Given'.functions id)) ≡ some f → is_quiet f.body ≡ true
     quiet_by true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
     quiet_by false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
     quiet_by false false id f same = each_quiet Given'.functions are_quiet id f same
+
+abbrev is_linked : IsLinked (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
+    (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
+is_linked = linked_for 3 gray
 
 -- ## The thread, in a launch of 4 pixels whose colors go to 0x300000
 
@@ -424,3 +434,46 @@ three_bytes = ((refl, refl), (refl, refl, refl))
 
 reads_it : color_at (λ address. get_or [ 10, 20, 30 ] address 0) 0 ≡ record { red = 10; green = 20; blue = 30 }
 reads_it = refl
+
+-- ## The claim about this thread
+
+abbrev its_question : Question
+its_question = colors (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions_for table_statics (λ _. none) no_foreign_code a_scene
+
+-- The driver's part, whatever color `main` asks about
+launched_for : (wanted : ColorBits) → IsLaunched pixel (asks its_question (index_of globals) wanted) placement globals launch first start
+launched_for _ =
+    let its = is_launched in
+    record {
+      is_at_entry = its.is_at_entry;
+      is_at_first = its.is_at_first;
+      has_no_caller = its.has_no_caller;
+      has_no_frame = its.has_no_frame;
+      has_context = its.has_context;
+      has_results = its.has_results;
+      has_count = its.has_count;
+      few = its.few;
+      is_context = its.is_context;
+      are_bytes = its.are_bytes;
+      holds = record {
+        loads = its.holds.loads;
+        has_bytes = its.holds.has_bytes;
+        are_mapped = its.holds.are_mapped;
+        are_apart = its.holds.are_apart;
+        has_tables = its.holds.has_tables;
+      };
+      stack_is_mapped = its.stack_is_mapped;
+      results_are_aligned = its.results_are_aligned;
+      results_end = its.results_end;
+    }
+
+-- **Wherever this thread ends, the kernel's contract allows the color in its three bytes.** That it runs to an end is all that is taken here, and Rattle's proof.
+is_right : (ended : Cpu Registers) (Allowed : ColorBits → Type 0)
+    → IsProved its_question (index_of globals) Allowed
+    → RunsTo globals (with_entry pixel.parts pixel.entry) start ended
+    → HasEnded globals (with_entry pixel.parts pixel.entry) ended
+    → Allowed (color_at ended.bytes (3145728 + 3 * 3))
+is_right ended Allowed proved runs has_ended =
+    stores_a_color (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions_for table_statics (λ _. none) no_foreign_code a_scene
+      placement globals launch first start ended Allowed (linked_for (index_of globals)) proved
+      (record { is_launched = launched_for; has_work = omega; runs = runs; has_ended = has_ended })

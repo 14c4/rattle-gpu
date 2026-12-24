@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Answered", "StoredExample"]
+           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Answered", "StoredExample", "AnsweredExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -85,6 +85,20 @@ keeps_memory setting globals file first start ready = its_keeps setting first st
     ("it stops one instruction early", "StoredExample", "ended = after 67 start", "ended = after 66 start", "in `runs`"),
     ("its element is read somewhere else", "Stored", "stored = q.read ended.bytes (it.results + index_of globals * k.layout.size)", "stored = q.read ended.bytes (it.results + index_of globals)", "in `stores_164`"),
     ("its program asks about another answer", "StoredExample", "says_yes : root (after_call (three 164)", "says_yes : root (after_call (three 163)", "in `says_yes`"),
+    ("nothing says that the kernel's entry ends at its `ret`", "Stored", "→ ends_at_ret k.entry.body ≡ true", "→ ends_at_ret k.entry.body ≡ ends_at_ret k.entry.body", "in `stores_right`"),
+    ("nothing says that the program can't fault", "Stored", "(main_call q.main) faulted trace\n      → ⊥", "(main_call q.main) faulted trace\n      → Unit {0}", "in `is_a_run`"),
+    ("nothing says that the thread has a result to compute", "Stored", "has_work : index_of globals < it.count", "has_work : index_of globals ≡ index_of globals", "in `is_a_run`"),
+    ("nothing says that the thread has ended", "Stored", "HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched file cpu.registers.now ≡ some ret)", "HasEnded cpu = (cpu.registers.callers ≡ [])", "in `is_a_run`"),
+    ("a thread may go on after its end", "Resting", "ends_at_ret (instruction ∷ rest) = cond (is_ret instruction) (all_idle rest) (ends_at_ret rest)", "ends_at_ret (instruction ∷ rest) = cond (is_ret instruction) true (ends_at_ret rest)", "in `idle_from`"),
+    ("an axiom about what is stored", "Answered", """pub stores_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) → StoresRight k q placement globals it first start ended Allowed
+stores_right k q placement globals it first start ended Allowed has_proof is_kernel ends has_all proved done =
+    follows k q placement globals it first start ended Allowed
+      (are_bytes k q placement globals it first start ended Allowed has_proof is_kernel ends has_all proved done)
+      (is_a_run k q placement globals it first start ended Allowed has_proof is_kernel ends has_all) proved done""",
+     """axiom pub stores_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) → StoresRight k q placement globals it first start ended Allowed""",
+     "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Answered.stores_right`"),
     ("an axiom about the start", "Started", """pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
     (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
     → StartsWell k program main placement position globals it first start
@@ -122,7 +136,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread that calls and has blocks leaves MIR's memory well-formed, and keeps to its places: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread of any kernel stores an answer that the contract allows: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report

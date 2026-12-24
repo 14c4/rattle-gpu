@@ -34,7 +34,7 @@ from std.Option use Option, none, some
 from std.Path use refl, ◌≡◌
 
 -- fn main() -> u8 { (outer(&SCENE, index) == answer) as u8 }
-abbrev main_mir : (index answer : ℕ) → Function
+abbrev pub main_mir : (index answer : ℕ) → Function
 main_mir index answer = record {
   generics = record { parameter_count = 0; terms = [] };
   parameters = [];
@@ -52,7 +52,7 @@ main_mir index answer = record {
 }
 
 -- An answer is a number of 64 bits.
-abbrev question : Question
+abbrev pub question : Question
 question = record {
   Answer = ℕ;
   read = λ bytes at. number_at 8 bytes at;
@@ -102,7 +102,7 @@ go (suc steps) cpu (there, on, rest) =
     found none never = absurd (cc only never)
 
 -- 18 instructions up to the kernel, 45 in it and in `line`, and 4 more
-abbrev ended : Cpu Registers
+abbrev pub ended : Cpu Registers
 ended = after 67 start
 
 room_1 : HasRoom Example.globals outer.code (after 18 start).registers.now (after 18 start).registers.callers
@@ -150,7 +150,7 @@ launched _ =
     }
 
 -- **A thread that meets all of it**
-is_done : IsDone kernel question placement Example.globals it first start ended
+pub is_done : IsDone kernel question placement Example.globals it first start ended
 is_done = record { is_launched = launched; has_work = omega; runs = runs; has_ended = (refl, refl) }
 
 -- What the claim says of it, found by running it

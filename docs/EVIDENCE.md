@@ -101,6 +101,7 @@ CLAIMS.md.
 - [E74](#e74-what-a-whole-launch-of-double-leaves-in-memory-m6-step-3). What a whole launch of `double` leaves in memory (M6, step 3)
 - [E75](#e75-what-a-thread-of-any-kernel-keeps-to-in-mirs-memory-m6-for-step-4). What a thread of any kernel keeps to in MIR's memory (M6, for step 4)
 - [E76](#e76-how-a-thread-of-pixel_kernel-starts-m6-for-step-4). How a thread of `pixel_kernel` starts (M6, for step 4)
+- [E77](#e77-what-a-thread-of-pixel_kernel-stores-m6-for-step-4). What a thread of `pixel_kernel` stores (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2775,6 +2776,41 @@ StartsWell = IsKernel k → OneCall k program position → IsLaunched k program 
 
 Rerun, after `scripts/check.sh`: `python3 launch/thread/check.py out/refinement out/launch_thread`, half a minute, `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, half a minute, and
 `python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/launch_thread out/pixel_thread`, 10 seconds
+
+## E77. What a thread of `pixel_kernel` stores (M6, for step 4)
+
+**If a thread of the ray tracer's kernel that the driver started has ended, and its index is below the launch's count, the three bytes of its element are a color that the kernel's contract allows for that index.** That takes Rattle's proof about the program for one call, as E69 has it. AnTT checks it, on no axioms.
+Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`. The project's owner reviewed the statement before the proof.
+
+**For any kernel** (`launch/thread/Stored.antt`, proved in `Answered.antt`):
+
+```
+stored = q.read ended.bytes (it.results + index_of globals * k.layout.size)
+IsRight Allowed = IsProved q (index_of globals) Allowed → IsDone → Allowed stored
+```
+
+- The proof follows C34's theorem along the thread's own run, with the start of E76 and the memory of E75. That gives a run of the program that asks about the very answer that the thread stored. It can't fault, so it says yes, and then the contract allows the answer.
+- `RunsTo` lets a run go on after the last `ret`, since the model of PTX has a step there. `Resting.antt` shows that nothing changes then, for an entry with nothing after its `ret`. AnTT finds that of an entry by running it.
+
+**For the ray tracer** (`launch/ray_tracer/thread/Answers.antt`): `stores_a_color`, for every scene, index and color.
+- `Colors.antt`: whatever Rattle's layout of `Color` gives bytes for is a color, and its parts are those bytes, red first.
+- `Reaches.antt`: when the kernel gives the color that `main` asked about, `ask` says yes, and `main` gives that on.
+
+| Test | Result |
+|---|---|
+| the theorem for any kernel (`launch/thread/check.py`) | accepted, no axioms, no holes. With an empty cache too: 745 declarations |
+| the thread of `outer` that runs all its 67 instructions in AnTT and stores 164 | the theorem applies to it: whatever contract Rattle proves of `outer`, it allows 164 |
+| the theorem for `pixel_kernel`, on rattle-ptx's proof of all 88 functions (`launch/ray_tracer/thread/check.py`) | accepted, no axioms, no holes. With an empty cache too: 165 declarations |
+| the thread for pixel 3 of the scene of E76 | the theorem applies to it. Only its run to an end and Rattle's proof are left to assume |
+| no word that the program can't fault, that the thread has work or that it has ended; an entry that goes on after its `ret`; another place, another answer, 165, a run that is one short; an axiom | refused |
+| two parts of the color exchanged, in the claim, in the proof or in `Colors.antt`; `ask` content with two parts; the linked program for one color only | refused |
+
+**What this doesn't show.**
+- That a thread of `pixel_kernel` ends. No whole run of one is in AnTT, since it takes tens of millions of instructions. The simulator and the GPU have run them.
+- That E69's linked program is as `IsLinked` says, and that its theorem gives `IsProved` in these words. That joins the two, and is next.
+- A launch. This is one thread by itself. `Launches.antt` has the step to all threads for `double` only.
+
+Rerun, after `scripts/check.sh`: the three commands of E76
 
 ## E80. The random programs, made ready for a GPU (M8)
 

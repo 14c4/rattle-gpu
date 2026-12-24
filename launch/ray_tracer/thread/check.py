@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks launch/ray_tracer/thread: how a thread of the ray tracer's kernel starts, tried on the scene of one_call/proofs/Example.antt (M6, step 4).
+"""Checks launch/ray_tracer/thread: how a thread of the ray tracer's kernel starts and what it stores, tried on the scene of one_call/proofs/Example.antt (M6, step 4).
 
 usage: check.py REFINEMENT_DIR STATICS_DIR THREAD_DIR OUT_DIR
 
@@ -37,12 +37,15 @@ WRONG = [
     ("the names of the two tables are exchanged", "Example", '"s_f_core__num__elementary__tables__sine__SINES__promoted_0_0"', '"s_f_core__num__elementary__quarter_turns__TWO_OVER_PI__promoted_0_1"', "in `holds`"),
     ("the scene is on the thread's stack", "Example", "stack = range 2097152 16384;", "stack = range 1049088 16384;", "in `holds`"),
     ("two statics are in one place", "Example", "(cond (eqb id 202) 1048832", "(cond (eqb id 202) 1048576", "in `it_loads`"),
-    ("the program asks about another index", "Example", "(some (main-mir 3 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "(some (main-mir 2 gray)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "in `is_linked`"),
+    ("the program asks about another index", "Example", "(some (main-mir index wanted)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "(some (main-mir 2 wanted)) (cond (eqb id ask_id) (some ask_mir) (decode_function Given'.functions id))\n\n", "in `linked_for`"),
     ("the thread is at another function", "Example", "{ own = 88;", "{ own = 87;", "in `is_launched`"),
     ("`ask` compares the parts in another order", "Program", "(extract (copy 6) 0 1)", "(extract (copy 6) 0 2)", "in `is_ask`"),
     ("the entry calls another function", "Linked", 'claims) "f_plain_gpu__pixel_kernel_0" kernel_id ≡ true', 'claims) "f_plain_gpu__picture__impl_Tracer__pixel_1" kernel_id ≡ true', "in `is_pixel_kernel`"),
     ("a color is read with green and blue exchanged", "Stores", "green = bytes (at + 1); blue = bytes (at + 2)", "green = bytes (at + 2); blue = bytes (at + 1)", "in `reads_it`"),
     ("`ask` says yes if two parts are the same", "Reaches", "(cond (r && g && b) 1 0)))\n    compares", "(cond (r && g) 1 0)))\n    compares", "in `compares`"),
+    ("a color's green is taken for its blue", "Colors", "green = green.is_own.n; blue = blue.is_own.n", "green = blue.is_own.n; blue = blue.is_own.n", "in `three`"),
+    ("the kernel's color is another one", "Answers", "green = sym green i; blue = sym blue i", "green = sym blue i; blue = sym green i", "in `asks_so`"),
+    ("the linked program is only given for gray", "Stores", "((wanted : ColorBits)\n        → IsLinked", "((wanted : ColorBits) → Path ℕ wanted.red 128\n        → IsLinked", "in `stores_a_color`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 
@@ -156,7 +159,7 @@ def main():
     made = {"Bits": bits(mir), "Given": given(mir)}
     code, report = check(out, "right", made)
     fine = refinement.accepted(code, report, "PixelThread")
-    print("  a thread of the ray tracer's kernel, on the scene of the example, starts as `Starting` asks: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
+    print("  a thread of the ray tracer's kernel starts as `Starting` asks and stores a color that the contract allows, with an example: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", made, *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
