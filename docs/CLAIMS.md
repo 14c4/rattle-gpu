@@ -23,7 +23,7 @@ full statement is the one that counts.
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on two machines, and in CI on every push | E8 |
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
-| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 49 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER, for the PTX before E61 | E59, `scripts/gpu_test.sh` |
+| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 49 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
 | C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Each program outside E10, E13 to E15 and E17 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). The functions of C20 and C24 are proved | ROADMAP.md, Levels 1–2 |
@@ -103,9 +103,9 @@ Evidence: E12, E16, E27.
 
 **Status:** shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory.
 
-The last run (E59) was with the PTX in `golden/` at that time. Since then a comment has changed, and the `.entry` of each file, which now stores by a generic address (E61). The functions are the same. **No GPU has run the new entry yet.** An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
+The last run covers the PTX in `golden/` as it is now, with the simpler `.entry` (E61, E65). An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
 
-Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, `scripts/gpu_test.sh`.
+Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65, `scripts/gpu_test.sh`.
 
 ### C10. The MIR is the proved one
 
@@ -143,7 +143,7 @@ A call of each goes as the MIR in its verdict's file allows, through all that it
 
 It agrees with the simulator (C21). The five with tables and `drawn` also rest on C27, `added` and `shifted` on C29, and `kept`, `nested`, `copied`, `ignored`, `stored`, `called`, `layered`, `traded` and those with enums or arrays on C30, `called`, `filled`, `sliced`, `given`, `moved` and `joined` on C31, the six with enums on C32, and `filled` on C33.
 
-On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59), and not each instruction.
+On hardware each has been tested as a whole, for one context (E24, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65), and not each instruction.
 
 That the GPU's stack doesn't overflow is assumed (C30). The `.entry` around the function isn't covered. AnTT is rattleup's unofficial build.
 

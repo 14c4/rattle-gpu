@@ -55,6 +55,7 @@ CLAIMS.md.
 - [E52](#e52-the-thirteenth-run-on-a-gpu-all-93-tests-pass-with-loops-enums-and-arrays). The thirteenth run on a GPU: all 93 tests pass, with loops, enums and arrays
 - [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
+- [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 
 **Proofs from MIR to PTX**
 
@@ -2293,3 +2294,30 @@ file (`calls_there` in `src/Code.antt`). `Refines` says what it said.
 **What this doesn't show.** It is about one thread. That each index has exactly one, and that threads leave each other's memory alone, is about the launch (M6). It rests on what the driver has to see to, which `Starts` lists, and on the model of PTX. AnTT was built from upstream's source here, as in E62.
 
 Rerun: `scripts/check.sh`
+
+## E65. The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
+
+`scripts/gpu_test.sh` at commit `0fd917e`, on the machine of E16. The project's owner ran it. All 101 tests passed. They are those of E59, and each file in `golden/` has the entry of E61 now. The functions are the same. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-24T03:18Z
+commit  0fd917e
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  double, proved               PASS  0.000 s
+  a kernel that panics         PASS
+  a write to the context       PASS
+  ray tracer 64x48             PASS  2.804 s
+  ray tracer 320x240           PASS  15.736 s
+  ray tracer 64x48, managed    PASS  2.618 s
+
+ALL 101 PASS
+```
+
+- **The entry's stores by generic addresses work,** of 1, 4 and 8 bytes at a time, for structs and `f64`s too: every byte equals the CPU's. No entry in `golden/` stores 2 bytes.
+- **It costs next to nothing.** The ray tracer took 15.736 s at 320×240, and 15.572 s in E59. Each is one run.
+- **The index is right in each thread here,** in blocks of 128, since each result is in its place. This is a test of launches of up to 76,800 results. It doesn't show that a launch gives each index one thread in general (M6).
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
