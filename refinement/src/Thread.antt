@@ -1,0 +1,200 @@
+-- What it means that a kernel's `.entry` does its part: what one thread of a launch does, from its first instruction to its end.
+--
+-- Trusted, with `Statement` and what that names. `Entry` proves it for the entries that rattle-ptx writes, if the kernel gives one number.
+--
+-- A thread works out its index. If that isn't below the launch's count, it ends, and has written nothing. Else it calls the kernel with the
+-- context and the index, which goes as MIR allows, by `Refines`. When the kernel has returned, the thread writes the result to its own
+-- element of the array, and nothing else, and ends.
+--
+-- What other threads do meanwhile isn't said here, nor that each index has just one thread. That is about the launch.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.String use String
+from RattleDenotation.Operations use call
+from RattleFunction.Agreement use Encodes, IsPublic, is_private, own_part
+from RattleFunction.Frames use call_frame
+from RattleFunction.Function use CallSite, IsEntry, IsExit
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, Setting, plain, program_in
+from RattleFunction.Proofs.Compose use WholeSimulation
+from RattleFunction.Simulation use InSync, State
+from RattleInstances.Program use enter
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, Range, in_range, range
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, concrete_type, instantiate
+from RattleLanguage.Value use BlockId, Callee, Pointer, Value, int, ptr
+from RattlePtx.Abi use declarations_in
+from RattlePtx.Machine use File, Globals, Registers, fetched, ptx
+from RattlePtx.Statement use
+    Contains, Part, Refines, Table, callee_of, decode_types, file_of, texts_of, written
+from RattlePtx.Syntax use Function, integer, ret
+use RattlePtx.Text
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The file's functions, and then the entry.
+abbrev pub with_entry : List Part → Function → File
+with_entry parts entry = file_of parts ++ [ entry ]
+
+-- ## The launch, as one thread sees it
+
+-- The three parameters that every thread gets.
+pub record Launch : Type 0 where
+  pub context : Pointer  -- MIR's, which the kernel gets
+  pub results : ℕ  -- the address of the array for the results
+  pub count : ℕ  -- how many results there are to compute
+
+-- The thread's index: `%ctaid.x * %ntid.x + %tid.x`, in 32 bits.
+abbrev pub index_of : Globals → ℕ
+index_of globals = (globals.block * globals.block_size + globals.thread) % 2 ^ 32
+
+-- Its element of the array, for results of this size.
+abbrev pub element_of : Globals → Launch → (size : ℕ) → Range
+element_of globals launch size = range (launch.results + index_of globals * size) size
+
+-- The type of a function's result, for these generic arguments, as `parameter_types` in `Abi` has those of its parameters.
+abbrev pub result_type : Setting → Callee → Option Concrete
+result_type setting callee = bind (setting.program.functions callee.id) λ f.
+    bind (instantiate (declarations_in setting) f.generics callee.generic_args)
+      λ environment. concrete_type x86_64 environment f.result
+
+-- MIR's call of the kernel in this thread, for a result of the kernel's own type.
+pub record IsSite (setting : Setting) (globals : Globals) (launch : Launch) (kernel : Part)
+    (site : CallSite) : Type 0 where
+  pub is_kernel : site.callee ≡ callee_of kernel
+  pub has_arguments : site.arguments ≡ [ ptr launch.context, int u32 (pos (index_of globals)) ]
+  pub has_type : result_type setting site.callee ≡ some site.result_type
+
+mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Function) where
+  abbrev pub Now : Type 0
+  Now = State (ptx globals (with_entry parts entry))
+
+  -- How a thread starts. The driver sees to all of this, and MIR's side is at the start of the kernel's call.
+  pub record Starts (launch : Launch) (site : CallSite) (start : Now) : Type 0 where
+    -- It is at the entry's first instruction, and nobody has called it.
+    pub is_at_entry : start.cpu.registers.now.own ≡ length parts
+    pub is_at_first : start.cpu.registers.now.pc ≡ 0
+    pub has_no_caller : start.cpu.registers.callers ≡ []
+    pub has_no_frame : start.cpu.registers.now.frame.size ≡ 0
+    -- Its parameters are the launch's.
+    pub has_context :
+        start.cpu.registers.now.parameters 0 0 ≡ some (integer u64, launch.context.address)
+    pub has_results : start.cpu.registers.now.parameters 1 0 ≡ some (integer u64, launch.results)
+    pub has_count : start.cpu.registers.now.parameters 2 0 ≡ some (integer u32, launch.count)
+    pub are_numbers : (launch.context.address < 2 ^ 64) × (launch.count < 2 ^ 32)
+    -- MIR has just entered the kernel, and memory is the same on both sides.
+    pub has_entered :
+        start.thread ≡ resumed
+          (enter (program_in setting) (call site.callee site.arguments site.result_type))
+          site.callers
+    pub has_frame : start.frames ≡ call_frame ∷ drop 1 start.frames
+    pub in_sync : InSync (ptx globals (with_entry parts entry)) setting start
+    pub is_public : IsPublic (λ _. Unit) start.memory launch.context.provenance
+    -- The thread's stack is where the setting says, and MIR has nothing on it.
+    pub same_stack : globals.stack ≡ setting.stack
+    pub stack_is_free : (address : ℕ)
+        → in_range setting.stack address ≡ true
+        → is_private setting start.memory address ≡ true
+    pub owns_nothing : (id : BlockId) → own_part setting start.memory id ≡ none
+
+  -- ## The entry's own instructions
+
+  -- The code runs by itself, for finitely many instructions, until this holds. It reads no memory, writes only where it may, and does nothing that
+  -- PTX leaves undefined. Whatever the model leaves open, it gets there.
+  pub data Alone {ℓ} (may_write : (address : ℕ) → Bool) (Goal : Cpu Registers → Type ℓ)
+      : Cpu Registers → Type ℓ where
+    arrives : {cpu : Cpu Registers} → Goal cpu → Alone may_write Goal cpu
+    moves : {cpu : Cpu Registers}
+        → (ptx globals (with_entry parts entry)).MayRun setting.image
+            (plain (λ _. false) may_write)
+            cpu
+        → ((after : Cpu Registers)
+            → (ptx globals (with_entry parts entry)).Step setting.image
+                (plain (λ _. false) may_write)
+                cpu after
+            → Alone may_write Goal after)
+        → Alone may_write Goal cpu
+
+  -- The thread is at a `ret` that nobody waits for. That ends it.
+  abbrev pub HasEnded : Cpu Registers → Type 0
+  HasEnded cpu =
+      (cpu.registers.callers ≡ []) × (fetched (with_entry parts entry) cpu.registers.now ≡ some ret)
+
+  -- The element has the bytes that MIR would store for the result, and all else is as the kernel left it.
+  abbrev pub HasResult :
+      (element : Range) → Layout → Value → (exited : Now) → Cpu Registers → Type 0
+  HasResult element layout result exited cpu =
+      ((nans : ℕ) × (bytes : Bytes) × (layout.encode nans result ≡ some bytes)
+        × ((at : ℕ)
+            → at < element.size
+            → Encodes (λ _. Unit) exited.memory (bytes at) (cpu.bytes (element.start + at))))
+      × ((address : ℕ)
+          → in_range element address ≡ false
+          → cpu.bytes address ≡ exited.cpu.bytes address)
+
+  -- ## A whole thread
+
+  pub record RunsThread (launch : Launch) (site : CallSite) (layout : Layout) (start : Now)
+      : Type 1 where
+    -- With no result to compute it ends, and memory is as it was.
+    pub skips :
+        launch.count ≤ index_of globals
+        → Alone (λ _. false) (λ cpu. HasEnded cpu × (cpu.bytes ≡ start.cpu.bytes)) start.cpu
+    -- Else it gets to the kernel's first instruction, with memory as it was. From there the kernel goes as MIR allows, until it returns, and then
+    -- the thread writes the result, and ends.
+    pub computes :
+        index_of globals < launch.count
+        → Alone
+            (λ _. false)
+            (λ cpu.
+              let called : Now = record start { cpu = cpu } in
+              (cpu.bytes ≡ start.cpu.bytes)
+              × IsEntry (ptx globals (with_entry parts entry)) setting site called
+              × WholeSimulation (ptx globals (with_entry parts entry)) setting called λ exited.
+                (exit : IsExit (ptx globals (with_entry parts entry)) setting site called exited)
+                × Alone
+                    (in_range (element_of globals launch layout.size))
+                    (λ cpu.
+                      HasEnded cpu
+                      × HasResult
+                          (element_of globals launch layout.size)
+                          layout exit.result exited cpu)
+                    exited.cpu)
+            start.cpu
+
+-- ## The theorem
+
+-- The file has this entry, after its functions, and each thread that the driver starts at it does the above. Of the array it asks that it is aligned for a
+-- result, and that its end is an address.
+pub record RunsThreads (ptx_file : String) (declaration_bytes : List (ℕ × List ℕ))
+    (tables : List Table) (parts : List Part) : Type 1 where
+  pub entry : Function
+  pub others : List String
+  pub has_code : ptx_file ≡ written others (texts_of tables parts ++ [ Text.entry entry ])
+  -- The kernel is one of the functions.
+  pub kernel : Part
+  pub is_kernel : (index : ℕ) × (get_elem? parts index ≡ some kernel)
+  pub runs : (setting : Setting) (globals : Globals)
+      → Contains setting globals parts tables (decode_types declaration_bytes)
+      → (launch : Launch) (site : CallSite) (layout : Layout)
+      → IsSite setting globals launch kernel site
+      → layout_of (declarations_in setting) site.result_type ≡ some layout
+      → launch.results % layout.align ≡ 0
+      → launch.results + launch.count * layout.size < 2 ^ 64
+      → (start : Now globals setting parts entry)
+      → Starts globals setting parts entry launch site start
+      → RunsThread globals setting parts entry launch site layout start
+
+-- All that is proved of a kernel's file: its functions do what their MIR says, and its entry does the rest.
+pub record RunsKernel (ptx_file : String) (function_bytes declaration_bytes : List (ℕ × List ℕ))
+    : Type 1 where
+  pub has_functions : Refines ptx_file function_bytes declaration_bytes
+  pub has_entry : RunsThreads ptx_file declaration_bytes has_functions.tables has_functions.parts

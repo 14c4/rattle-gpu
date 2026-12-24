@@ -21,6 +21,7 @@ CLAIMS.md.
 - [E17](#e17-writes-to-the-context-pointers-in-dumps-and-a-second-review). Writes to the context, pointers in dumps, and a second review
 - [E25](#e25-scratch-slots-are-freed-at-the-end-of-each-statement-m3-first-step). Scratch slots are freed at the end of each statement (M3, first step)
 - [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
+- [E61](#e61-a-simpler-entry-m8-step-4-the-first-part). A simpler entry (M8, step 4, the first part)
 
 **The simulator, and tests without a GPU**
 
@@ -57,6 +58,7 @@ CLAIMS.md.
 - [E52](#e52-the-thirteenth-run-on-a-gpu-all-93-tests-pass-with-loops-enums-and-arrays). The thirteenth run on a GPU: all 93 tests pass, with loops, enums and arrays
 - [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
+- [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 
 **Proofs from MIR to PTX**
 
@@ -86,6 +88,9 @@ CLAIMS.md.
 - [E57](#e57-sample-an-arrays-length-from-its-type-m8-step-3b-the-seventh-part). `sample`: an array's length from its type (M8, step 3b, the seventh part)
 - [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
 - [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
+- [E62](#e62-the-model-and-the-statement-for-the-entry-m8-step-4-the-second-part). The model and the statement for the entry (M8, step 4, the second part)
+- [E64](#e64-the-entry-proved-for-kernels-that-give-one-number-m8-step-4-the-third-part). The entry, proved for kernels that give one number (M8, step 4, the third part)
+- [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 
 ## E1. The pixel kernel's MIR
 
@@ -2224,6 +2229,51 @@ AnTT also proves that the checker's answer in the last row is `false`. This is o
 
 Rerun, after `scripts/check.sh`: `python3.13 tools/demo.py --proof`
 
+## E61. A simpler entry (M8, step 4, the first part)
+
+The `.entry` around each kernel has no proof yet. Before it gets one, its PTX is simpler, in rattle-ptx and in all 98 files of `golden/`. The functions are as they were.
+
+- **It stores by a generic address,** as the functions do: `st.u8 [%rd4]` in place of `cvta.to.global.u64` and `st.global.u8`. The model of PTX has `st` already. For the old code it would have needed one more assumption, of how
+  the addresses of the two spaces go together.
+- **It is written as the functions are:** `p0`, `$L0`, `[r]`, the registers in the same order, and only those that it uses. So `refinement/src/Text.antt` can print it with few additions. Of its instructions the model lacks two, the reads of
+  `%ctaid.x` and `%ntid.x`.
+
+| Test, on the new files | Result |
+|---|---|
+| ptxas 12.9, for sm_75 and sm_89, all 98 | accepted, with no warnings. The registers and stack that it reports for the pixel kernel and its functions are the same |
+| The simulator, on up to 65 indices each of the 94 small kernels | the CPU's bytes |
+| The same, with an index that isn't below `n` | ends after 10 instructions, and stores nothing |
+| The simulator, on pixels 0 and 2285 of the ray tracer, and 64 of the filter | the CPU's bytes |
+| `index_out_of_bounds` and `write_cell` | trap at 3 and at 8 of their 8 indices, as before |
+| `tools/uniform.py`, on 96 files | no loop with a call has a uniform counter |
+
+**No GPU has run it yet.** The run of E59 was with the old entry.
+
+Rerun: `scripts/check.sh`, which also has rattle-ptx write the files again and compares them. Then `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E62. The model and the statement for the entry (M8, step 4, the second part)
+
+**Nothing is proved of the entry yet.** This is what a proof needs first.
+
+**The model** has the two reads that it lacked, `mov.u32` from `%ctaid.x` and from `%ntid.x`. The numbers of a thread are now part of what stays the same while it runs (`Globals` in `refinement/src/Machine.antt`), and so is `%tid.x`,
+which could be another number each time before. The PTX ISA has them as read-only registers that are set when the thread starts. So a little more is assumed of `%tid.x` than before (C31), and a statement can say which index a thread has.
+
+**The statement** is in `refinement/src/Thread.antt`, a draft: what one thread does from the entry's first instruction to its end. `refinement/README.md` has it in words. AnTT accepts it as a definition, which says only that it makes sense.
+
+| Test | Result |
+|---|---|
+| The theorem behind the proofs, with the changed model | 1,629 declarations, no axioms and no holes |
+| `Text.entry`, on terms for the entries of `golden/proved/double.ptx` and `golden/pixel.ptx` | the text of both files, character for character |
+| The model against the simulator (E21) | the same on 400 random programs, 33,515 instructions, now with the numbers of a random thread for each |
+| Broken versions of the model | all 118 are found, two new ones among them: a thread's block has the thread's number, and a block has as many threads as there are before it |
+
+The random programs come from another seed, 17 in place of 15. With 15 no program had a `gt` of floats that holds any more, and the test asks for each such case.
+
+**With AnTT from upstream's own source.** All of this ran with AnTT built from `antt/` of upstream at `3237c1496` (`cargo build --release -p antt`, 17 minutes on 4 cores), not with rattleup's build. It accepts the theorem as it was before, too: 1,616
+declarations, as in E58. The proofs of the kernels need files that the Rattle compiler writes, so only CI has checked those.
+
+Rerun: `python3.13 tests/refinement/model.py out/model`, and `scripts/check.sh` for the rest
+
 ## E63. A fresh setup without rattleup
 
 rattleup, which `scripts/setup.sh` took the Rattle compiler and AnTT from, was gone on 2026-12-24: its two install scripts, both releases and the
@@ -2247,6 +2297,85 @@ them for AnTT. Then `scripts/check.sh` printed GREEN, with nothing in `golden/` 
 - Upstream calls `build/checked` trusted: with it, the standard library's proofs aren't checked again.
 
 Rerun: `scripts/setup.sh` on a machine without those three folders, then `scripts/check.sh`
+
+## E64. The entry, proved for kernels that give one number (M8, step 4, the third part)
+
+**A thread of a launch does what `refinement/src/Thread.antt` says, for every kernel that gives a 32- or 64-bit integer or an `f64`.** AnTT accepts the theorem, `runs_entry` in `src/Entry.antt`, with no axioms and no holes. It takes the thread from the
+entry's first instruction to the kernel, by the functions' own theorem through the kernel, and from its return to the thread's end. All 45 small kernels give such a number, `double` among them. The ray tracer's kernel gives a struct, so it isn't covered.
+
+**How.** The entry is a template, `entry_of`, whose 23 instructions are run once in the proof, for any numbers. The functions' theorem had to hold in a file with more code after them. That took few changes, since only the search for a function by its name looks at the whole
+file (`calls_there` in `src/Code.antt`). `Refines` says what it said.
+
+**The statement changed in one place** since the draft of E62: MIR has to call the kernel for a result of the kernel's own type (`IsSite`). The draft allowed any type, and for another one the array's elements would have another size than the code's.
+
+| Test | Result |
+|---|---|
+| The whole theorem, from an empty cache | 1,776 declarations, no axioms and no holes, in 10 s |
+| `entry_of`, for the names and widths of the 45 kernels in `golden/proved` | the text of all 45 entries, character for character |
+| The same for `double`, with one of 8 mistakes in the file: another register, comparison, size, label, address, guard or store | AnTT refuses each |
+| `src/EntryExample.antt`: a thread that meets all that the theorem assumes, with 30 results and with 21 | it writes 164 to its element and nothing beside it, and with 21 ends after 10 instructions |
+| The example with 165 | AnTT refuses it |
+
+**For each kernel's own file** rattle-ptx now writes an `entry_theorem` too, and `tests/refinement/run.py` checks it, and that it is lost with each of six wrong entries while the functions' theorem stays. That needs the MIR that the Rattle compiler writes, so CI checked it, at `0fd917e`:
+GREEN, with an `entry_theorem` for each of the 45 kernels, and none for 6 wrong entries of each. Two earlier runs were red. The test took AnTT's notes for errors, and the proofs were right.
+
+**What this doesn't show.** It is about one thread. That each index has exactly one, and that threads leave each other's memory alone, is about the launch (M6). It rests on what the driver has to see to, which `Starts` lists, and on the model of PTX. AnTT was built from upstream's source here, as in E62.
+
+Rerun: `scripts/check.sh`
+
+## E65. The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
+
+`scripts/gpu_test.sh` at commit `0fd917e`, on the machine of E16. The project's owner ran it. All 101 tests passed. They are those of E59, and each file in `golden/` has the entry of E61 now. The functions are the same. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-24T03:18Z
+commit  0fd917e
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  double, proved               PASS  0.000 s
+  a kernel that panics         PASS
+  a write to the context       PASS
+  ray tracer 64x48             PASS  2.804 s
+  ray tracer 320x240           PASS  15.736 s
+  ray tracer 64x48, managed    PASS  2.618 s
+
+ALL 101 PASS
+```
+
+- **The entry's stores by generic addresses work,** of 1, 4 and 8 bytes at a time, for structs and `f64`s too: every byte equals the CPU's. No entry in `golden/` stores 2 bytes.
+- **It costs next to nothing.** The ray tracer took 15.736 s at 320×240, and 15.572 s in E59. Each is one run.
+- **The index is right in each thread here,** in blocks of 128, since each result is in its place. This is a test of launches of up to 76,800 results. It doesn't show that a launch gives each index one thread in general (M6).
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E66. The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
+
+**Each thread that starts at the `.entry` of the pixel kernel does what `refinement/src/Thread.antt` says,** as in E64. The kernel gives a struct of three bytes, a color, and the entry moves it to the array one number at a time. The theorem now holds for any struct whose numbers are integers without a
+sign, `bool`s and pointers, padding and structs in it included.
+
+**How.** The template of E64 also takes a list of pieces, each a size and a place. The proof goes along that list by induction, and then uses what the functions' proof already has about stored structs (`src/Storing.antt`): the numbers from the call's answer, each stored in its place, are the bytes
+that MIR stores. AnTT tests that the pieces are all of the struct's numbers, each once and in its place (`has_pieces`). `Thread.antt` is as it was.
+
+**The functions' theorem says one thing more:** a result has its function's type (`HasType` in `src/Machine.antt`). MIR tests that before it returns, so nothing more is assumed.
+
+**The checker runs once.** Its answer, `accepted`, is a lemma of its own in each proof, and the theorems about the functions and about the entry share it.
+
+| Test | Result |
+|---|---|
+| The whole theorem, from an empty cache | 1,831 declarations, no axioms and no holes, in 9 s |
+| The proof that rattle-ptx writes for `pixel_kernel`, in CI at `4a20681` | accepted, with its `entry_theorem`: `golden/pixel.ptx`, all 88 functions and the entry |
+| The pixel kernel's entry with one of 8 mistakes: the six of E64, a number left out, a number stored twice | AnTT refuses each. Here it only compares the entry's text, since the whole proof takes minutes |
+| The 45 small kernels, whose proofs have the new form | accepted, and refused with 6 wrong entries each |
+| `src/EntryExample.antt`: the entry for a struct with padding and a struct in it, run by AnTT | the bytes of its five numbers are right. The two bytes of padding that it looks at and the one before the element are as they were |
+| Pieces that don't fit the struct: one left out, one twice, another size, and a struct with an `f64`, an `i32`, or an enum | the test says no to each |
+
+**Not covered:** a struct with a float or a signed number, an enum, an array, an `f32` and a number of 8 or 16 bits. No kernel with a proof gives one. For a struct with an `f64` the entry's PTX would have to change, since the model of the ABI doesn't let a float be read as an integer.
+
+**The PTX is the same,** so the run of E65 is of these files. This is about one thread, as E64 is.
+
+Rerun: `scripts/check.sh`
 
 ## E70. `render_gpu`, proved from two axioms (M5)
 

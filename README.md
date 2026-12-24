@@ -66,16 +66,18 @@ For the ray tracer:
 |---|---|
 | The kernel's MIR meets its contract | **proven**, by Rattle |
 | The PTX of its functions does what the MIR says | **proven**, 88 of 88 functions |
-| The `.entry` around them, which picks the pixel and stores its color | next |
+| The `.entry` around them, which picks the pixel and stores its color, does so in each thread | **proven** |
 | The launch, which starts a thread for each pixel | open |
 | It gives the CPU's bytes on a real GPU | tested, on an RTX 4080 SUPER |
 
-45 small kernels have the same kind of proof, and 49 others and an image filter are tested without one.
+45 small kernels have the same kind of proof, and one for their `.entry` too. 49 others and an image filter are
+tested without a proof.
 
 The proofs cover every scene and pixel for which the MIR is defined. They use no axioms, and rest on these assumptions:
 
 - PTX instructions do what [`Machine.antt`](refinement/src/Machine.antt) says. It follows NVIDIA's manual.
 - The GPU's stack has room for every call.
+- The driver starts each thread with the launch's parameters, and with the scene in memory.
 - Before some stores, the code checks that a pointer leads to the stack, and traps if not. The proofs assume that each check
   passes.
 

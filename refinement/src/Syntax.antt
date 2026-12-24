@@ -148,6 +148,8 @@ pub data Instruction : Type 0 where
   mad_lo_u64_of : (to left right addend : ℕ) → Instruction  -- `%rd` times `%rd`, plus `%rd`
   mad_lo_u32 : (to left right addend : ℕ) → Instruction  -- `%r` times `%r`, plus `%r`
   read_thread : (to : ℕ) → Instruction  -- the thread's number in its block, `%tid.x`, into `%r`
+  read_block : (to : ℕ) → Instruction  -- its block's number in the launch, `%ctaid.x`
+  read_block_size : (to : ℕ) → Instruction  -- how many threads a block has, `%ntid.x`
   sub_from_u32 : (to number right : ℕ) → Instruction  -- a constant less `%r`
   -- `add.cc.u64 low, a, b;` and on the next line `addc.u64 high, c, d;`. The carry is in no register, so the two are one instruction here.
   add_u128 : (low high a b c d : ℕ) → Instruction

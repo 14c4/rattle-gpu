@@ -83,9 +83,11 @@ the compiler crates `base`, `limits`, `encoding`, `mir`, `layout` and `file_head
 - **Monomorphization.** Starting from the kernel, every call `Function(id, args)` with fully known generic
   arguments becomes one PTX `.func` instance. So does a trait's method, once upstream's `Types::method` has found
   the impl's function. A table-driven (`dyn`) argument or call, or an indirect call, is refused.
-- **Entry.** `rattle-ptx --kernel PATH --entry NAME` writes `.visible .entry NAME(p_context, p_out, p_n)`, which
-  computes `i = ctaid.x * ntid.x + tid.x`, returns if `i >= n`, calls the kernel and stores the result's bytes at
-  `out + i * size`.
+- **Entry.** `rattle-ptx --kernel PATH --entry NAME` writes `.visible .entry NAME(p0, p1, p2)`: the context, the array for
+  the results and `n`. It computes `i = ctaid.x * ntid.x + tid.x`, returns if `i >= n`, calls the kernel and stores the
+  result's bytes at `p1 + i * size`. It is the same for every kernel but for the names, the size and how the result is moved,
+  and it uses the instructions of the functions, written in the same way, plus the reads of `%ctaid.x` and `%ntid.x`. So the
+  model of `refinement/` needs little more for it. Its store is the only one that leaves the stack, and has no check.
 - **Target.** The PTX says `.target sm_75`, the oldest architecture with HMM (section 5). A driver compiles PTX
   for its own GPU if that is the target or newer, and refuses it otherwise.
 - **Refusals** become `trap;` in the PTX plus a line `unsupported: FUNCTION: REASON`. rattle-ptx then exits 1,
@@ -277,7 +279,7 @@ the arbiter.
   long in between, and the proof takes the list up again when it returns.
 - **Every path has to return.** MIR is undefined where a body runs off its end, so the theorem would hold and say nothing. The checker refuses that.
 - **A loop's body is checked once.** What a proof usually has to find for a loop, its invariant, is here always the same: the locals have their registers, and the frame is as it was. So a proof stops at the loop's head and starts again from there, with what comes after the round as data, as it does at a call.
-- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
+- **The zero in a loop with a call is proved, not trusted.** The model takes any number for `%tid.x`, which stays the same for as long as the thread runs, as the PTX ISA says. The proof shows that the lowest bit of n * n + n is 0, keeps the two registers that hold it like two locals that MIR doesn't have, and goes past each addition of one.
 - **`unreachable` needs a `trap`.** MIR is undefined there, so any code would be right, and the theorem empty. rattle-ptx writes a `trap`, and the checker asks for it. So a mistake in the MIR's meaning can't hide behind one.
 
 ### 8.4 Integers

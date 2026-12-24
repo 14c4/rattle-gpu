@@ -21,7 +21,7 @@
 #include <string.h>
 
 /* sha256sum golden/pixel.ptx */
-#define PIXEL_PTX_SHA256 "f9d755978dfb1c6982e1ceaada3b39a2697e1cca02847b9c561c1b29b6cb2b0f"
+#define PIXEL_PTX_SHA256 "d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38"
 #define REFUSED 0xffffffffu
 #define BLOCK 128u         /* threads in a block, as in `threads` of gpu/specs/Lib.antt */
 #define GPU_STACK 16384u   /* bytes for each thread, as in gpu_run.c */
