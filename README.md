@@ -2,11 +2,11 @@
 
 [![check](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml)
 
-**A GPU compiler that proves its own output, one program at a time.**
+**An NVIDIA PTX backend for Rattle with translation validation in AnTT.**
 
 <img src="golden/stairs_320x240_cpu.png" width="480" alt="A staircase to an orange door in a dark blue room, with an egg and a golden ball at its foot">
 
-A ray tracer that is proven correct draws this picture. rattle-gpu compiled it for an NVIDIA GPU, where it gives the same
+A ray tracer proven correct in Rattle draws this picture. rattle-gpu compiled it for an NVIDIA GPU, where it gives the same
 bytes as on the CPU. For each of the 88 functions that compute a pixel, there is a machine-checked proof that the compiled
 code does what the verified code says.
 
