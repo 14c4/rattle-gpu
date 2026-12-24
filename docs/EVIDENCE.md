@@ -99,6 +99,7 @@ CLAIMS.md.
 - [E69](#e69-the-runs-of-the-ray-tracers-program-one-that-gives-1-shows-a-color-that-the-contract-allows-m6-step-1). The runs of the ray tracer's program: one that gives 1 shows a color that the contract allows (M6, step 1)
 - [E73](#e73-what-one-thread-of-double-stores-m6-step-2). What one thread of `double` stores (M6, step 2)
 - [E74](#e74-what-a-whole-launch-of-double-leaves-in-memory-m6-step-3). What a whole launch of `double` leaves in memory (M6, step 3)
+- [E75](#e75-what-a-thread-of-any-kernel-keeps-to-in-mirs-memory-m6-for-step-4). What a thread of any kernel keeps to in MIR's memory (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2693,6 +2694,48 @@ pub is_fine : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → IsFine c
 - **Anything of `pixel_kernel`.** The three general parts apply to it, but `Keeps` and `Stays` have to be shown for calls, stores and blocks on the stack, and the start with the scene in memory.
 
 Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`. 15 seconds
+
+## E75. What a thread of any kernel keeps to in MIR's memory (M6, for step 4)
+
+**A thread that calls functions, stores and has blocks on its stack leaves MIR's memory as `Following.antt` needs it, whatever the kernel is.** E73 had this only for a thread that calls nothing and only loads. AnTT checks it, on no axioms. Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`.
+
+From `launch/thread/`, with `IsKept` for what holds at each moment: memory is well-formed, all of it that isn't on the thread's own stack is as it was at the start, and the thread will ask only for plain accesses.
+
+```
+KeepsMemory = IsReady first start → Keeps globals file setting (IsKept first)
+StaysInside = (may_read may_write : (address : ℕ) → Bool)
+    → IsReady first start → MayTouch first may_read may_write → Stays globals file setting (IsKept first) may_read may_write
+AsksForNothing setting = IsQuietProgram setting → (invocation : Invocation) → StaysPlain setting (new_thread invocation)
+
+pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread) → KeepsMemory setting globals file first start
+pub stays_inside : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread) → StaysInside setting globals file first start
+pub asks_for_nothing : (setting : Setting) → AsksForNothing setting
+```
+
+They assume that memory is well-formed when the thread starts, that all of it that isn't on the stack is only read, that the linked file has no bytes of its own in memory, and that the program has no thread locals and no foreign code.
+
+**How it goes.** The first two look at one memory operation at a time (`Blocks.antt`, `Kept.antt`): it changes nothing, or changes one block of the thread's own, or adds one on its stack. No code is followed, so calls and loops need nothing of their own. The third goes through all of MIR's statements
+(`Asking.antt`, `Trees.antt`). A function with a loop may go on forever, so it is by how many steps are looked at.
+
+**Two mistakes came out on the way.**
+- `Stays` asked that a thread may write wherever MIR does. MIR may put a stack block in the stack's shadow, from 2^63 up, where no launch lets a thread write. It now asks this only of addresses below 2^47.
+- The third claim, as first written, was false. The test of a program's text passed a cast from an integer to a pointer that stands in each lane of a vector. It looks at those now.
+
+| Test | Result |
+|---|---|
+| the three claims and their proofs (`launch/thread/check.py`) | accepted, no axioms, no holes. So are E73 and E74 with the new `Stays`, whose claims are as they were |
+| `outer` of `refinement/src/Example.antt`, which has a block and calls `line`, which has one too | it meets all that is assumed. Where both blocks are alive, memory is as the first claim says, which is also shown without it |
+| a scene that can be written, a callee that stores another number, a callee's block on the caller's, a caller's block off the stack, a table that may not be read | refused, each at the changed place |
+| a test that passes a fence, or anything in a vector's lanes; nothing says that what isn't on the stack is only read, or that there is no foreign code; an axiom | refused, where the proof needs it, and for the axiom |
+| the 122 functions that a verdict links for the program that calls `pixel_kernel` (`launch/ray_tracer/quiet.py`) | each passes the test of its text, with its MIR decoded by AnTT |
+| the same program with the default heap, as a control | 35 of 437 functions fail, all of the heap or of `core::sync::atomic` |
+
+**What this doesn't show.**
+- **Anything of a thread of `pixel_kernel` yet.** Its start has to be shown to meet what is assumed, with the scene's three statics and the two tables in memory. Then `Following.antt` and `Entering.antt` apply.
+- That the program of `Final.alone` (E69) passes the test. It is the program above but for `alloc`'s functions that allocate, some of which have other bodies there, and those bodies weren't tested.
+
+Rerun: `python3 launch/thread/check.py out/refinement out/launch_thread`, after `scripts/check.sh`, 15 seconds. Then `python3 launch/ray_tracer/statics.py out/proved/pixel out/launch_statics`, half a minute, and
+`python3 launch/ray_tracer/quiet.py out/refinement out/launch_statics out/launch_thread out/launch_quiet`, 2 seconds
 
 ## E80. The random programs, made ready for a GPU (M8)
 

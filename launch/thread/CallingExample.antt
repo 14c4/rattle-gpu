@@ -2,14 +2,16 @@
 -- which has a block of its own. So for a while there are two, one of the caller's and one of the callee's.
 --
 -- Here is a thread at its start that meets all that `Calling` assumes, and its MIR as far as the store in `line`, with the blocks where the PTX has them.
--- `claims_say` has what the first claim says of that moment. That it is so of memory is then shown without the claim: `is_well_formed_there` and
+-- `claims_say` has what the first claim says of that moment. That it is so of memory is then shown without the claim too: `is_well_formed_there` and
 -- `same_shared_there`.
 
 mod CallingExample where
 from LaunchThread.Calling use
-    AsksForNothing, IsKept, IsQuietProgram, IsReady, KeepsMemory, MayTouch, holds_at_start, is_quiet, plain_from_there, shared_block
+    IsKept, IsQuietProgram, IsReady, MayTouch, holds_at_start, is_quiet, plain_from_there, shared_block
 use LaunchThread.Calling as Calling
-from LaunchThread.Following use HasBytes, Keeps
+from LaunchThread.Kept use keeps_memory, stays_inside
+from LaunchThread.Trees use asks_for_nothing
+from LaunchThread.Following use HasBytes, Keeps, Stays
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
 from RattleDenotation.Operations use call, on_memory
 from RattleFunction.Agreement use IsWellFormed, block_is, has_byte, is_own, is_real, is_visible, shadow
@@ -19,7 +21,7 @@ from RattleInstances.Program use enter
 use RattleInstances.Thread as Instances
 from RattleLanguage.Bytes use in_range, number_bytes, overwrite, range
 from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, store
-from RattleLanguage.Syntax use Function, StaticId, arm, assign, intrinsic, loop, otherwise, skip, switch, ◌⨾◌
+from RattleLanguage.Syntax use Function, StaticId, arm, assign, each_lane, intrinsic, loop, otherwise, skip, switch, vector, ◌⨾◌
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Target use little_endian
 from RattleLanguage.Value use BlockId, byte, no_provenance, uninit
@@ -195,19 +197,20 @@ is_constant zero block same = found_there (λ it. (it.writable ≡ false) × (is
 is_constant (suc zero) block same = found_there (λ it. (it.writable ≡ false) × (is_stack it.kind ≡ false)) same (refl, refl)
 is_constant (suc (suc _)) block never = absurd (none-ne-some block never)
 
--- The test does refuse: here is a fence in one arm of a `switch`, in a loop, and a cast from an integer to a pointer.
+-- The test does refuse: here is a fence in one arm of a `switch`, in a loop, and a cast from an integer to a pointer, also in each lane of a vector.
 refuses_others :
     (is_quiet (loop (switch (Mir.copy 0) (arm [ 1 ] skip (otherwise (assign 1 (intrinsic Mir.fence []) ⨾ skip))) ⨾ skip) ⨾ skip) ≡ false)
     × (is_quiet (assign 1 (intrinsic Mir.with_exposed_provenance [ Mir.copy 0 ]) ⨾ skip) ≡ false)
-refuses_others = (refl, refl)
+    × (is_quiet (vector 1 (each_lane (intrinsic Mir.with_exposed_provenance [ Mir.copy 0 ])) ⨾ skip) ≡ false)
+refuses_others = (refl, refl, refl)
 
--- With the third claim it meets the rest too.
-is_ready : AsksForNothing setting → IsReady setting first start
-is_ready asks_for_nothing = record {
+-- By the third claim it meets the rest too.
+is_ready : IsReady setting first start
+is_ready = record {
   starts_well = starts_well;
   is_constant = is_constant;
   starts_plain =
-      plain_from_there setting (asks_for_nothing is_a_quiet_program (call Example.site.callee Example.site.arguments Example.site.result_type))
+      plain_from_there setting (asks_for_nothing setting is_a_quiet_program (call Example.site.callee Example.site.arguments Example.site.result_type))
         (Calling.moves (Instances.calls _ _ _) Calling.is_there);
   has_no_thread_locals = λ _ _ _. refl;
 }
@@ -242,11 +245,12 @@ goes_along keeps (moves step rest) kept = goes_along keeps rest (keeps.by_itself
 goes_along keeps (performs {answer} choice is_local went rest) kept =
     goes_along keeps rest (keeps.by_access choice answer is_local went kept)
 
-claims_say : KeepsMemory setting Example.globals file first start → AsksForNothing setting
-    → (there : Thread) × IsKept setting first there both
-claims_say keeps_memory asks_for_nothing =
-    let ready = is_ready asks_for_nothing in
-    goes_along (keeps_memory ready) gets_there (holds_at_start setting first start ready)
+claims_say : (there : Thread) × IsKept setting first there both
+claims_say = goes_along (keeps_memory setting Example.globals file first start is_ready) gets_there (holds_at_start setting first start is_ready)
+
+-- The second claim, for this thread
+stays_there : Stays Example.globals file setting (IsKept setting first) may_read may_write
+stays_there = stays_inside setting Example.globals file first start may_read may_write is_ready may_touch
 
 -- What that says of memory, by looking at the four blocks
 is_well_formed_there : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting both bytes
@@ -291,7 +295,7 @@ same_shared_there (suc (suc zero)) = refl
 same_shared_there (suc (suc (suc zero))) = refl
 same_shared_there (suc (suc (suc (suc _)))) = refl
 
--- The second claim, for the two stores: both are where the thread may write.
+-- The two stores are where the thread may write.
 writes_there : (address : ℕ) → in_range (range 67588 4) address || in_range (range 67608 8) address ≡ true → may_write address ≡ true
 writes_there address inside = grind only inside
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks launch/thread: what one thread of a launch of `double` stores (M6, step 2), with its proof, and a thread that meets all that it assumes.
-The same for a whole launch (step 3), and the claims for a thread that calls and has blocks on its stack, with no proof yet, tried on a small kernel.
+The same for a whole launch (step 3), and what a thread of any kernel keeps to when it calls, stores and has
+blocks on its stack, with a small kernel for which it is used.
 
 usage: check.py REFINEMENT_DIR OUT_DIR        (REFINEMENT_DIR is out/refinement, which scripts/check.sh leaves; about 20 seconds)
 
@@ -19,7 +20,8 @@ sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
-           "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "CallingExample"]
+           "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
+           "CallingExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -60,7 +62,16 @@ is_fine c grid it first proved launched = fine_there c grid it first proved laun
     ("the callee's block is on the caller's", "CallingExample", "    performs 67608 refl refl", "    performs 67584 refl refl", "in `gets_there`"),
     ("the caller's block is off the stack", "CallingExample", "in_shadow = 2 ^ 63 + 2 ^ 15 * 67584", "in_shadow = 32768", "in `gets_to_the_shadow`"),
     ("a kernel's thread may not read the table", "CallingExample", " || in_range (range 16384 16) address\n", " || false\n", "in `may_touch`"),
-    ("a fence passes the test of a program's text", "Calling", "is_quiet_intrinsic Mir.fence = false", "is_quiet_intrinsic Mir.fence = true", "in `refuses_others`"),
+    ("a fence passes the test of a program's text", "Calling", "is_quiet_intrinsic Mir.fence = false", "is_quiet_intrinsic Mir.fence = true", "in `fine_intrinsic`"),
+    ("a vector's lanes pass that test, whatever they do", "Calling", "is_quiet_vector (each_lane rvalue) = is_quiet_rvalue rvalue", "is_quiet_vector (each_lane rvalue) = true", "in `fine_plan`"),
+    ("nothing says that what isn't on the stack is only read", "Calling", "(block.writable ≡ false) × (is_stack block.kind", "(block.writable ≡ block.writable) × (is_stack block.kind", "in `its_own`"),
+    ("nothing says that the program has no foreign code", "Calling", "→ setting.program.foreign id arguments result ≡ node fault", "→ setting.program.foreign id arguments result ≡ setting.program.foreign id arguments result", "in `plain_tree`"),
+    ("an axiom about memory", "Kept", """pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
+    → KeepsMemory setting globals file first start
+keeps_memory setting globals file first start ready = its_keeps setting first start ready globals file""",
+     """axiom pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
+    → KeepsMemory setting globals file first start""",
+     "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Kept.keeps_memory`"),
 ]
 
 
@@ -89,7 +100,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A kernel that calls and has blocks meets the next claims: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread that calls and has blocks leaves MIR's memory well-formed, and keeps to its places: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
