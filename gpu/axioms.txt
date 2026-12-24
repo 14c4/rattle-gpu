@@ -1,0 +1,21 @@
+this verdict is conditional: the program's MIR keeps `main`'s contract if these axioms hold
+
+axiom gpu::launch_pixels, of the symbol `launch_pixels`
+    // Its type is `fn(core::slice::RefSlice<'0, gpu::RawThing>, core::slice::RefSlice<'1, [u16; 16]>, &'2 gpu::RawView, core::slice::MutSlice<'3, gpu::RawColor>) -> u32`.
+    // It relies on `#[repr(C)] struct gpu::RawColor { red: u8, green: u8, blue: u8 }`.
+    // It relies on `#[repr(C)] struct gpu::RawView { eye: gpu::RawPoint, corner: gpu::RawPoint, right: gpu::RawPoint, down: gpu::RawPoint, sun_center: gpu::RawPoint, sun_radius: i16, width: u16, height: u16, sun_color: gpu::RawColor, sky: gpu::RawColor }`.
+    // It relies on `#[repr(C)] struct gpu::RawPoint { x: i16, y: i16, z: i16 }`.
+    // It relies on `#[repr(C)] struct gpu::RawThing { low: gpu::RawPoint, high: gpu::RawPoint, radius: i16, is_ball: bool, gloss: u8, color: gpu::RawColor, glow: gpu::RawColor }`.
+    // A clause can assume more than it reads. See "With foreign code" in docs/THREAT_MODEL.md.
+    safe fn launch_pixels(things: &[RawThing], noise: &[[u16; 16]], view: &RawView, out: &mut [RawColor]) -> u32
+        requires size { length out.old ≡ view.now.width * view.now.height }
+        requires no_wrap { specs.threads (view.now.width * view.now.height) < 2 ^ 32 }
+        ensures { result ≡ 0 → specs.Launched (specs.scene_of things.now noise.now view.now) out.new };
+
+Each also says that what it gives is valid at its type, and that it doesn't exit unless it is unconfined.
+No theorem covers the executable. It also trusts the backend, the link, libc and all other code in the image.
+
+this verdict is conditional: its proofs may use these axioms
+
+axiom Prim.Axiom.lem, in antt itself
+    axiom "Prim.Axiom.lem" {ℓ} : "Prim.Axiom.Lem" {ℓ}

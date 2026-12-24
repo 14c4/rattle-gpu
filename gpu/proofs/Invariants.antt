@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleGenerated.Prelude use Some, length, ◌++◌, ◌≡◌
+from Rattle.gpu.crate.given use blank-given, one_by_one-given, render_gpu-given
+from Rattle.gpu.specs use Holds, color_of, thing_of
+from Rattle.gpu.types use RawColor
+from Rattle.optics.specs.May use ◌∈◌
+from Rattle.optics.specs.Picture use pixel
+from Rattle.plain_gpu.specs.Lines use lines
+from Rattle.plain_gpu.specs.Refines use ε
+from native.List use get_elem?
+from std.List use map
+
+abbrev pub blank {𝓁} : blank-given {𝓁, _}
+blank = record { loop-_at = λ now. (now._at ≤ now._at-end) × (length now.out ≡ now._at); }
+
+abbrev pub render_gpu {𝓁} : render_gpu-given {𝓁, _}
+render_gpu = record {
+  loop-thing = λ now. map thing_of now.things ++ now.thing-iterator ≡ now.scene.now.things;
+  loop-c = λ now. now.pixels ++ map color_of now.c-iterator ≡ map color_of now.out;
+}
+
+abbrev pub one_by_one {𝓁} : one_by_one-given {𝓁, _}
+one_by_one = record {
+  loop-at = λ now.
+      (now.at ≤ now.at-end) × (length now.out ≡ now.at)
+      × ((i : ℕ) (c : RawColor) → get_elem? now.out i ≡ Some c
+          → Holds (color_of c ∈ pixel ε now.scene.now lines.throws i));
+}
