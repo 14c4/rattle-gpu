@@ -82,6 +82,7 @@ CLAIMS.md.
 - [E55](#e55-first_hit-sunlight-and-radiance-values-made-of-others-in-the-frame-m8-step-3b-the-sixth-part). `first_hit`, `sunlight` and `radiance`: values made of others in the frame (M8, step 3b, the sixth part)
 - [E57](#e57-sample-an-arrays-length-from-its-type-m8-step-3b-the-seventh-part). `sample`: an array's length from its type (M8, step 3b, the seventh part)
 - [E58](#e58-pixel-and-pixel_kernel-an-array-as-a-calls-answer-m8-step-3b-the-last-part). `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
+- [E60](#e60-double-with-one-wrong-instruction-and-a-new-header-for-the-ptx). `double` with one wrong instruction, and a new header for the PTX
 
 ## E1. The pixel kernel's MIR
 
@@ -2201,3 +2202,21 @@ ALL 101 PASS
 - These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
 
 Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E60. `double` with one wrong instruction, and a new header for the PTX
+
+**The header.** Every `.ptx` file began with "Unverified: no theorem covers it", from before there were proofs. The line now says that proofs cover functions, and not the whole file.
+In `golden/` that comment is all that changed, one line in each of the 98 files. At commit `a4e8fdb`, `scripts/check.sh` is GREEN in CI: rattle-ptx gives these files again, byte for byte, and AnTT accepts the proofs of
+all 88 functions of the pixel kernel and of the 45 small kernels with them. The GPU run of E59 was with the old comment.
+
+**The demo.** `tools/demo.py --proof` checks the proof of `double` three times, in the same CI run:
+
+| `.ptx` file | Proof | AnTT |
+|---|---|---|
+| as it is | as it is | accepted: 4 declarations, no holes, 7 s with all that it rests on |
+| `add.u64` for `mul.lo.u64` | as it is | refused, since the text differs |
+| `add.u64` | with the sum too | refused, since the checker doesn't say `true` |
+
+AnTT also proves that the checker's answer in the last row is `false`. This is one case of what `tests/refinement/run.py` does for each kernel, with AnTT's own words. [WALKTHROUGH.md](WALKTHROUGH.md) quotes them.
+
+Rerun, after `scripts/check.sh`: `python3.13 tools/demo.py --proof`

@@ -48,8 +48,33 @@ no proof yet.
 
 ## 3. The proof
 
-With `--proof`, `rattle-ptx` also writes a file for AnTT, a proof assistant. It has the instructions above as a term, and says
-which register holds which variable of the MIR. Its theorem says, in short:
+With `--proof`, `rattle-ptx` also writes a file for AnTT, a proof assistant. Its core is the instructions above as a term, and
+`places`, which says which register holds which variable of the MIR:
+
+```
+    body = [
+      ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u32) 0 (parameter 1) whole,
+      ld (integer u32) 1 1 0,
+      convert u64 u32 3 1,
+      convert u64 u32 4 0,
+      binary (arithmetic mul_lo u64) 11 3 4,
+      mov b64 2 11,
+      st_param (integer u64) 2 retval whole,
+      ret,
+      trap,
+      ret
+    ];
+  };
+  places = [
+    single (a_pointer, 1),
+    single (an_integer u32, 0),
+    single (an_integer u64, 2),
+    ...
+  ];
+```
+
+The file ends with a theorem, `Refines Given.ptx Given.functions Given.types`. In short, it says:
 
 > The `.ptx` file has this function's text, character for character. In every program with this MIR, a call of the function
 > goes as the MIR allows, until it returns.
@@ -71,14 +96,31 @@ Take the multiplication and make it an addition: `add.u64 %rd11, %rd3, %rd4`.
 
 **The proof finds it without trying any:**
 
-- With the changed `.ptx` file and the proof as it was, the text differs, and there is no theorem.
-- With the proof changed too, so that the text matches, the checker says no: the register doesn't hold what the MIR says.
+Change only the `.ptx` file, and its text is no longer the one that the proof is about. AnTT compares the file, `Given.ptx`, with
+what it prints from the proof:
+
+```
+TypeMismatch: in `theorem`: as printed, the two types first differ where one has `Given.ptx` (expected), right after
+`Refines`, and the other has `(written Given.others (texts_as Given.functions tables claims))`
+```
+
+Change the proof in the same way, so that the text matches, and the checker refuses the code, since the register doesn't hold
+what the MIR says. The theorem needs a `true` from the checker and doesn't get one:
+
+```
+TypeMismatch: in `theorem`: as printed, the two types differ only where one has `true` (expected), right after
+`accepts_claims Given.functions ?0 tables claims ≡`
+  and the other has `accepts_claims Given.functions ?0 tables claims` (found)
+```
+
+That the checker's answer is `false` here is something that AnTT proves, too. So it isn't only that the proof went wrong
+somewhere.
 
 `tests/refinement/run.py` does this for each kernel, for many instructions. For `double` the checker refuses all 65 changed
 instructions that change a result in the simulator, and 132 changed bytes of the MIR. It still accepts the code if the product
 goes through another free register, since the meaning is the same.
 
-To see AnTT's answers yourself, after `scripts/setup.sh` and `scripts/check.sh`:
+To see AnTT's answers in full, after `scripts/setup.sh` and `scripts/check.sh`:
 
 ```sh
 python3.13 tools/demo.py --proof
