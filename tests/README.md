@@ -7,6 +7,7 @@
 | `trig/` | `f64::sin_cos` of large angles, which take 128-bit paths that the ray tracer never reaches |
 | `kernels/` | The compiler, one feature at a time: the CPU, Rattle's interpreter and the simulated PTX have to agree. Also that kernels that panic or write shared memory trap (`panics.rs`, `writes.rs`), and that rattle-ptx refuses what it can't do (`refused.rs`) |
 | `launcher/` | `gpu_run` and `gpu_test.sh`, on a fake CUDA driver |
+| `gpu_model/` | `run.sh` compares the proofs' model of PTX with a GPU, step by step, on random programs. It needs a GPU, so `check.sh` runs `test.py`, which tests `run.sh` on the fake driver |
 | `proved/` | rattle-ptx on the MIR that Rattle's verdict covers, for the ray tracer and for [`kernels/`](../kernels/README.md). A wrong kernel gets no verdict |
 | `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
 

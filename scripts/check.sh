@@ -13,7 +13,8 @@
 #   3. in the simulator, these equal the CPU's bytes: sin_cos at large angles (tests/trig), the small kernels and
 #      the filter (tests/kernels), and pixels of the ray tracer
 #   4. ptxas keeps no counter of a loop with a call in a uniform register (tools/uniform.py)
-#   5. the launcher behaves on a fake driver (tests/launcher)
+#   5. the launcher behaves on a fake driver (tests/launcher), and so does the script that compares the model of PTX
+#      with a GPU (tests/gpu_model)
 #   6. the MIR of a proved build gives the same PTX, and broken kernels get no verdict (tests/proved)
 #   7. AnTT accepts the proofs that rattle-ptx writes for the small kernels there and for functions of the pixel
 #      kernel, and refuses changed ones (tests/refinement/run.py). The pixel kernel's functions with a proof are
@@ -116,6 +117,11 @@ if python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
   pass "gpu_run reads, runs and compares as expected, on a fake driver"
 else
   fail "gpu_run reads, runs and compares as expected, on a fake driver"
+fi
+if python3.13 tests/gpu_model/test.py out/gpu_model_test; then
+  pass "the random programs for a GPU pass and fail as expected, on a fake driver"
+else
+  fail "the random programs for a GPU pass and fail as expected, on a fake driver"
 fi
 if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
 mkdir -p out/sim
