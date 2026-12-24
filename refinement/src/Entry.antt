@@ -2108,6 +2108,42 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
                 aligned fits_in start starts;
       }
 
+  mod _ {ptx_file : String} (others others_too : List String)
+      (has_text : ptx_file ≡ written others (texts_as function_bytes tables claims))
+      (has_text_too : ptx_file ≡ written others_too
+          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
+      (right : tables_are_right ptx_file type_bytes tables ≡ true)
+      (contents : (program : Program) (placement : Placement program.declarations.target)
+          → map (contents_in program placement type_bytes) tables
+            ≡ map (λ table. some (table.align, table.bytes)) tables) where
+    by_parts : (found : Option (List Part))
+        → parts_of function_bytes claims ≡ found
+        → (elim found [
+          | some parts ↦ accept_all its_types tables parts parts (places_of function_bytes claims)
+          | none ↦ false
+        ])
+          ≡ true
+        → (elim found [
+          | some parts ↦ accepts_entry its_types tables parts callee result
+          | none ↦ false
+        ])
+          ≡ true
+        → RunsKernel ptx_file function_bytes type_bytes
+    by_parts none _ never _ = absurd (false≢true never)
+    by_parts (some parts) are_parts passes fits = record {
+      has_functions =
+          refines_with function_bytes tables claims others parts are_parts has_text passes right
+            contents;
+      has_entry =
+          threads_of parts others_too
+            (has_text_too
+              ∙ ap
+                  (λ texts.
+                    written others_too (texts ++ [ Text.entry (entry_of name callee result) ]))
+                  (same_texts function_bytes tables claims parts are_parts))
+            passes fits;
+    }
+
   -- The last line of a proof that rattle-ptx writes for a kernel with this entry. The first two texts cut the file for the functions, and for the
   -- functions and the entry.
   pub runs_kernel : {ptx_file : String} (others others_too : List String)
@@ -2121,33 +2157,51 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
           → map (contents_in program placement type_bytes) tables
             ≡ map (λ table. some (table.align, table.bytes)) tables)
       → RunsKernel ptx_file function_bytes type_bytes
-  runs_kernel {ptx_file} others others_too has_text has_text_too accepted fitting right contents =
-      by_parts (parts_of function_bytes claims) refl accepted fitting
+  runs_kernel others others_too has_text has_text_too accepted fitting right contents =
+      by_parts others others_too has_text has_text_too right contents (parts_of function_bytes claims) refl accepted fitting
+
+  -- `RunsKernel` says that there are such functions, and an entry for one of them. This says which: those of the claims, and the one that the entry calls.
+  pub record IsNamed {ptx_file : String} (it : RunsKernel ptx_file function_bytes type_bytes)
+      : Type 0 where
+    pub are_tables : it.has_functions.tables ≡ tables
+    pub are_parts : parts_of function_bytes claims ≡ some it.has_functions.parts
+    pub is_entry : it.has_entry.entry ≡ entry_of name callee result
+    pub is_callee :
+        find_function callee (file_of it.has_functions.parts) ≡ some it.has_entry.is_kernel.0
+
+  -- And that so is the proof above
+  pub is_named : {ptx_file : String} (others others_too : List String)
+      (has_text : ptx_file ≡ written others (texts_as function_bytes tables claims))
+      (has_text_too : ptx_file ≡ written others_too
+          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
+      (accepted : accepts_claims function_bytes type_bytes tables claims ≡ true)
+      (fitting : fits_entry ≡ true)
+      (right : tables_are_right ptx_file type_bytes tables ≡ true)
+      (contents : (program : Program) (placement : Placement program.declarations.target)
+          → map (contents_in program placement type_bytes) tables
+            ≡ map (λ table. some (table.align, table.bytes)) tables)
+      → IsNamed (runs_kernel others others_too has_text has_text_too accepted fitting right contents)
+  unfolding runs_kernel by_parts threads_of
+  is_named {ptx_file} others others_too has_text has_text_too accepted fitting right contents =
+      named (parts_of function_bytes claims) refl accepted fitting
     where
-      by_parts : (found : Option (List Part))
-          → parts_of function_bytes claims ≡ found
-          → (elim found [
+      named : (found : Option (List Part))
+          → (is_found : parts_of function_bytes claims ≡ found)
+          → (passes : (elim found [
             | some parts ↦ accept_all its_types tables parts parts (places_of function_bytes claims)
             | none ↦ false
           ])
-            ≡ true
-          → (elim found [
+            ≡ true)
+          → (fits : (elim found [
             | some parts ↦ accepts_entry its_types tables parts callee result
             | none ↦ false
           ])
-            ≡ true
-          → RunsKernel ptx_file function_bytes type_bytes
-      by_parts none _ never _ = absurd (false≢true never)
-      by_parts (some parts) are_parts passes fits = record {
-        has_functions =
-            refines_with function_bytes tables claims others parts are_parts has_text passes right
-              contents;
-        has_entry =
-            threads_of parts others_too
-              (has_text_too
-                ∙ ap
-                    (λ texts.
-                      written others_too (texts ++ [ Text.entry (entry_of name callee result) ]))
-                    (same_texts function_bytes tables claims parts are_parts))
-              passes fits;
+            ≡ true)
+          → IsNamed (by_parts others others_too has_text has_text_too right contents found is_found passes fits)
+      named none _ never _ = absurd (false≢true never)
+      named (some parts) are_parts passes fits = record {
+        are_tables = refl;
+        are_parts = are_parts;
+        is_entry = refl;
+        is_callee = (fits_so its_types tables parts callee result fits).is_found;
       }
