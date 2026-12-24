@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks launch/thread: what one thread of a launch of `double` stores (M6, step 2), with its proof, and a thread that meets all that it assumes.
-The same for a whole launch (step 3).
+The same for a whole launch (step 3), and the claims for a thread that calls and has blocks on its stack, with no proof yet, tried on a small kernel.
 
 usage: check.py REFINEMENT_DIR OUT_DIR        (REFINEMENT_DIR is out/refinement, which scripts/check.sh leaves; about 20 seconds)
 
@@ -19,7 +19,7 @@ sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
-           "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem"]
+           "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "CallingExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -55,6 +55,12 @@ is_a_run_of c globals it start ended proved it_did = is_a_run c globals it start
 is_fine c grid it first proved launched = fine_there c grid it first proved launched""",
      "axiom is_fine : (c : ℕ) (grid : Grid) (it : Launch) (first : State) → IsFine c grid it first",
      "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.LaunchTheorem.is_fine`"),
+    ("a kernel's scene can be written", "CallingExample", "no_provenance) { writable = false }", "no_provenance) { writable = true }", "in `is_constant`"),
+    ("the callee stores another number", "CallingExample", "kept_there 67608 8 42 ]\n\n", "kept_there 67608 8 43 ]\n\n", "in `gets_there`"),
+    ("the callee's block is on the caller's", "CallingExample", "    performs 67608 refl refl", "    performs 67584 refl refl", "in `gets_there`"),
+    ("the caller's block is off the stack", "CallingExample", "in_shadow = 2 ^ 63 + 2 ^ 15 * 67584", "in_shadow = 32768", "in `gets_to_the_shadow`"),
+    ("a kernel's thread may not read the table", "CallingExample", " || in_range (range 16384 16) address\n", " || false\n", "in `may_touch`"),
+    ("a fence passes the test of a program's text", "Calling", "is_quiet_intrinsic Mir.fence = false", "is_quiet_intrinsic Mir.fence = true", "in `refuses_others`"),
 ]
 
 
@@ -83,7 +89,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A kernel that calls and has blocks meets the next claims: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report

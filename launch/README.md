@@ -68,13 +68,15 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Entering.antt` | **for any kernel** with an entry of C34's: each thread alone may always go on, and keeps to its places |
 | `thread/LaunchTheorem.antt` | `gives_all` and `is_fine`, the two claims |
 | `thread/LaunchExample.antt` | a launch of four threads, in turns, that meets all that step 3 assumes, with its whole run |
-| `thread/check.py` | checks all of it, and that twenty-four changed versions are refused |
+| `thread/Calling.antt` | **for any kernel:** `Keeps` and `Stays` for a thread that calls functions, stores and has blocks on its stack. Three claims, **not proved yet** |
+| `thread/CallingExample.antt` | a small kernel with a call and two blocks that meets all that they assume, and what they say of it |
+| `thread/check.py` | checks all of it, and that thirty changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
 ```
 
-It takes 15 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
+It takes 20 seconds and needs `out/refinement`, which `scripts/check.sh` leaves.
 
 ## The ray tracer
 
@@ -133,6 +135,7 @@ The risky parts come first. At each **stop**, report before going on.
 2. **From a thread to a run, on `double` first.** Done for `double` (E73). This was the biggest risk. The lemma: if a PTX thread that `RunsThread` covers ends, some run of the MIR program ends with the value that it stored.
    - It goes as planned, by [`thread/`](#a-thread-of-double-and-a-launch). None of it needed a change upstream or in `Thread.antt`.
    - **What `pixel_kernel` needs beyond it** is `Keeps` for a thread that calls functions and has blocks on its stack: that MIR's memory stays well-formed through each call, store and stack block, and that no function of the program makes an atomic access or looks for an exposed pointer. `Quiet.antt` is only for a thread that loads. Also the start with the scene's three statics and two tables in memory, and a result that is a struct.
+   - **`thread/Calling.antt` states it, for any kernel, for the project's owner to review.** No proof has begun. See [below](#a-thread-that-calls-stores-and-has-blocks).
    - By induction on upstream's `Reaches` (`compiler/backend/refinement/function/src/Simulation.antt`). Our own proofs use only `by_instruction`, `by_step`, `by_memory`, `assumes` and `faults`. The other cases have to be ruled out, or answered with "no other thread changed anything". `never_faults` rules out `faults`.
    - MIR's steps before and after the kernel's call, in `main` and `ask`, are run in AnTT.
    - Upstream's `compiler/backend/refinement/threads/src/Theorem.antt` proves the like for a Linux process. It wants every function of the program implemented, so it can't be used whole. Its lemmas on a thread's own memory accesses may help.
@@ -146,6 +149,24 @@ The risky parts come first. At each **stop**, report before going on.
    is generated, and that AnTT proves it from the list below.
 
 Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E75 to E79 are free for the steps that are left.
+
+### A thread that calls, stores and has blocks
+
+`thread/Calling.antt` has three claims. `IsKept` is what holds at each moment: MIR's memory is well-formed, all of it that isn't on the thread's own stack is as it was at the start, and the thread will ask for nothing but plain accesses.
+
+1. **`KeepsMemory`:** if that holds, it still does after a choice, a call, a return, a load, a store, or a stack block that comes or goes.
+2. **`StaysInside`:** the thread reads only its stack and what MIR had at the start, and writes only its stack.
+3. **`AsksForNothing`:** a program asks for no atomic access, no fence and no exposed pointer if none of its functions has an intrinsic for that. A test of its MIR's text says so (`is_quiet`).
+
+They assume that memory is well-formed at the start, that everything in it that isn't on the stack is read-only, and that the program has no foreign code and no thread locals.
+
+- **The first two follow no code.** They look at what one operation does to memory, so the 88 functions, their calls and their loops need no proof of their own.
+- **`Stays` had to change.** MIR may put a stack block in the stack's *shadow*, at addresses from 2^63 up, for a proof that keeps it in registers. `Stays` asked that a thread may write wherever MIR does, and no launch allows that there. It now asks this only of addresses below 2^47, and says that a new block lies on the stack.
+  The proofs for `double` use the new one, and what they claim is as it was.
+- **None of this is trusted.** If one of these claims were wrong, it would have no proof, and nothing would rest on it.
+
+`thread/CallingExample.antt` tries them on `outer` of `refinement/src/Example.antt`, which keeps its index in a block and calls `line`, which has a block of its own. Its MIR is run up to the moment when both are there.
+What the first claim says of memory then is also shown without it.
 
 ### What stays assumed
 

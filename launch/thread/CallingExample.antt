@@ -1,43 +1,42 @@
 -- `Calling` tried on a small kernel: `outer` of refinement/src/Example.antt. It keeps its index in a block on its stack, stores to that, and calls `line`,
 -- which has a block of its own. So for a while there are two, one of the caller's and one of the callee's.
 --
--- Here is a thread at its start that meets all that `Calling` assumes, and its MIR as far as the store in `line`, with the blocks where the PTX has them. What the
--- first claim says of that moment is then shown by itself, with no use of the claim.
+-- Here is a thread at its start that meets all that `Calling` assumes, and its MIR as far as the store in `line`, with the blocks where the PTX has them.
+-- `claims_say` has what the first claim says of that moment. That it is so of memory is then shown without the claim: `is_well_formed_there` and
+-- `same_shared_there`.
 
 mod CallingExample where
 from LaunchThread.Calling use
-    AsksForNothing, IsKept, IsQuietProgram, IsReady, KeepsMemory, MayTouch, StaysInside, StaysPlain, holds_at_start, is_quiet, shared_block
-from LaunchThread.Following use HasBytes, Keeps, Stays
+    AsksForNothing, IsKept, IsQuietProgram, IsReady, KeepsMemory, MayTouch, holds_at_start, is_quiet, plain_from_there, shared_block
+use LaunchThread.Calling as Calling
+from LaunchThread.Following use HasBytes, Keeps
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌
-from RattleDenotation.Operations use Call, Op, call, on_memory
-from RattleFunction.Agreement use IsWellFormed, block_is, has_byte, is_real, is_visible, shadow
+from RattleDenotation.Operations use call, on_memory
+from RattleFunction.Agreement use IsWellFormed, block_is, has_byte, is_own, is_real, is_visible, shadow
 from RattleFunction.Operations use IsLocal, at_builtin, perform_local, resumed
 from RattleFunction.Processor use Setting, program_in
 from RattleInstances.Program use enter
 use RattleInstances.Thread as Instances
-from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use in_range, number_bytes, overwrite, range
-from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, allocate_stack
-from RattleLanguage.Options use any
-from RattleLanguage.Syntax use Function, u32, u64
+from RattleLanguage.MemoryOp use MemoryAnswer, MemoryOp, store
+from RattleLanguage.Syntax use Function, StaticId, arm, assign, intrinsic, loop, otherwise, skip, switch, ◌⨾◌
 use RattleLanguage.Syntax as Mir
 from RattleLanguage.Target use little_endian
-from RattleLanguage.Types use scalar
-from RattleLanguage.Value use BlockId, int, no_provenance, ptr, byte, uninit
+from RattleLanguage.Value use BlockId, byte, no_provenance, uninit
 from RattleMachine.Thread use Caller, Computation, Thread
-from RattleMemory.Memory use Block, Memory, MemoryChoice, has_address, holds_static, new_block, pointer_into, stack, static
-from RattleMemory.Result use done
+from RattleMemory.Memory use Block, Memory, MemoryChoice, has_address, holds_static, is_stack, new_block, pointer_into, stack, static
+from RattleMemory.Result use done, undefined
 use RattlePtx.Example as Example
-from RattlePtx.Machine use File, Globals
+from RattlePtx.Machine use File
 from RattlePtx.Statement use Part, file_of
 from RattleTrees.Proofs.Tree use node-bind, node-root, pure-bind, root-node
 from RattleTrees.Tree use pure
-from native.Bool use eqb
-from native.List use get_elem?, get_or
-from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from native.Bool use eqb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, none-ne-some, some, some-injective
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The start
 
@@ -115,6 +114,14 @@ gets_to_the_shadow =
 
 -- ## It meets what is assumed
 
+left_of : {a b : Bool} → a && b ≡ true → a ≡ true
+left_of {a = true} _ = refl
+left_of {a = false} never = never
+
+right_of : (a : Bool) {b : Bool} → a && b ≡ true → b ≡ true
+right_of true its = its
+right_of false never = absurd (false≢true never)
+
 -- `line`
 abbrev the_other : Part
 the_other = get_or Example.parts 1 (record { id = 8; generic_args = []; mir = Example.outer_mir; code = Example.outer_code })
@@ -130,6 +137,28 @@ is_a_quiet_program = record {
     by_id true f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
     by_id false f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
 
+-- In which block an address is, if it is in any
+abbrev place : (address : ℕ) → BlockId
+place address = cond (ltb address 16384) 0 (cond (ltb address 65536) 1 (cond (ltb address 67600) 2 3))
+
+-- What holds of the block that is there holds of whichever is found there.
+found_there : (P : Block → Type 0) {own block : Block} → some own ≡ some block → P own → P block
+found_there P {own} {block} same its = subst P (some-injective own block same) its
+
+abbrev IsItsPlace : Block → StaticId → Type 0
+IsItsPlace block item = (is_real block ≡ true) × (block.addresses.start ≡ setting.image.static_address item)
+
+is_scene : (item : StaticId) → holds_static item (constant 101 8192 8) ≡ true → 8192 ≡ setting.image.static_address item
+is_scene item is_it = grind only is_it
+
+is_table : (item : StaticId) → holds_static item (constant 9 16384 16) ≡ true → 16384 ≡ setting.image.static_address item
+is_table item is_it = grind only is_it
+
+-- Neither is where the stack or its shadow is.
+off_stack : (address : ℕ) → in_range setting.stack address || in_range (shadow setting.stack) address ≡ true
+    → (has_address (constant 101 8192 8) address ≡ false) × (has_address (constant 9 16384 16) address ≡ false)
+off_stack address on_stack = (grind only on_stack, grind only on_stack)
+
 starts_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting first bytes
 starts_well _ all = record {
   has_bytes = all;
@@ -138,14 +167,138 @@ starts_well _ all = record {
   image_is_apart = λ address never. absurd (grind only never);
   cache_is_apart = λ address never. absurd (grind only never);
   has_statics = elim [
-    | zero ↦ λ block item same is_static. ?a
-    | suc zero ↦ λ block item same is_static. ?b
+    | zero ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same
+        λ is_it. (refl, is_scene item is_it)
+    | suc zero ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same
+        λ is_it. (refl, is_table item is_it)
     | suc (suc _) ↦ λ block _ never _. absurd (none-ne-some block never)
   ];
-  are_disjoint = ?d;
+  are_disjoint = λ id other address there. by_place id address (left_of there) ∙ sym (by_place other address (right_of _ there));
   owns_stack = elim [
-    | zero ↦ λ block address same there on_stack. ?o
-    | suc zero ↦ λ block address same there on_stack. ?p
+    | zero ↦ λ block address same there on_stack. absurd (false≢true (
+        sym (off_stack address on_stack).0 ∙ found_there (λ it. has_address it address ≡ true → has_address (constant 101 8192 8) address ≡ true) same (λ its. its) there))
+    | suc zero ↦ λ block address same there on_stack. absurd (false≢true (
+        sym (off_stack address on_stack).1 ∙ found_there (λ it. has_address it address ≡ true → has_address (constant 9 16384 16) address ≡ true) same (λ its. its) there))
     | suc (suc _) ↦ λ block _ never _ _. absurd (none-ne-some block never)
   ];
 }
+  where
+    by_place : (id : BlockId) (address : ℕ) → block_is (has_byte address) first id ≡ true → id ≡ place address
+    by_place zero address there = grind only there
+    by_place (suc zero) address there = grind only there
+    by_place (suc (suc _)) _ never = absurd (false≢true never)
+
+-- The scene and the table are only read, and this is all that isn't on the stack.
+is_constant : (id : BlockId) (block : Block) → shared_block setting first id ≡ some block
+    → (block.writable ≡ false) × (is_stack block.kind ≡ false)
+is_constant zero block same = found_there (λ it. (it.writable ≡ false) × (is_stack it.kind ≡ false)) same (refl, refl)
+is_constant (suc zero) block same = found_there (λ it. (it.writable ≡ false) × (is_stack it.kind ≡ false)) same (refl, refl)
+is_constant (suc (suc _)) block never = absurd (none-ne-some block never)
+
+-- The test does refuse: here is a fence in one arm of a `switch`, in a loop, and a cast from an integer to a pointer.
+refuses_others :
+    (is_quiet (loop (switch (Mir.copy 0) (arm [ 1 ] skip (otherwise (assign 1 (intrinsic Mir.fence []) ⨾ skip))) ⨾ skip) ⨾ skip) ≡ false)
+    × (is_quiet (assign 1 (intrinsic Mir.with_exposed_provenance [ Mir.copy 0 ]) ⨾ skip) ≡ false)
+refuses_others = (refl, refl)
+
+-- With the third claim it meets the rest too.
+is_ready : AsksForNothing setting → IsReady setting first start
+is_ready asks_for_nothing = record {
+  starts_well = starts_well;
+  is_constant = is_constant;
+  starts_plain =
+      plain_from_there setting (asks_for_nothing is_a_quiet_program (call Example.site.callee Example.site.arguments Example.site.result_type))
+        (Calling.moves (Instances.calls _ _ _) Calling.is_there);
+  has_no_thread_locals = λ _ _ _. refl;
+}
+
+-- It reads its stack, the scene and the table. It writes its stack, and its element in a launch of 30 results.
+abbrev may_read : (address : ℕ) → Bool
+may_read address = in_range setting.stack address || in_range (range 8192 8) address || in_range (range 16384 16) address
+
+abbrev may_write : (address : ℕ) → Bool
+may_write address = in_range setting.stack address || in_range (range 20648 8) address
+
+may_touch : MayTouch setting first may_read may_write
+may_touch = record {
+  its_stack = λ address inside. (grind only inside, grind only inside);
+  what_is_there = λ address there. grind only there;
+  has_no_image = λ _. refl;
+}
+
+-- ## What the claims say of that moment, and that it is so
+
+abbrev file : File
+file = file_of Example.parts
+
+-- The claim, at each step from the start on
+goes_along : {last : Memory} {thread : Thread} {memory : Memory}
+    → Keeps Example.globals file setting (IsKept setting first)
+    → GetsTo last thread memory
+    → IsKept setting first thread memory
+    → (there : Thread) × IsKept setting first there last
+goes_along {thread} _ is_there kept = (thread, kept)
+goes_along keeps (moves step rest) kept = goes_along keeps rest (keeps.by_itself step kept)
+goes_along keeps (performs {answer} choice is_local went rest) kept =
+    goes_along keeps rest (keeps.by_access choice answer is_local went kept)
+
+claims_say : KeepsMemory setting Example.globals file first start → AsksForNothing setting
+    → (there : Thread) × IsKept setting first there both
+claims_say keeps_memory asks_for_nothing =
+    let ready = is_ready asks_for_nothing in
+    goes_along (keeps_memory ready) gets_there (holds_at_start setting first start ready)
+
+-- What that says of memory, by looking at the four blocks
+is_well_formed_there : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting both bytes
+is_well_formed_there _ all = record {
+  has_bytes = all;
+  has_image = λ _ n never. absurd (none-ne-some n never);
+  is_mapped = λ address there. grind only there;
+  image_is_apart = λ address never. absurd (grind only never);
+  cache_is_apart = λ address never. absurd (grind only never);
+  has_statics = elim [
+    | zero ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same
+        λ is_it. (refl, is_scene item is_it)
+    | suc zero ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same
+        λ is_it. (refl, is_table item is_it)
+    | suc (suc zero) ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same λ never. absurd (false≢true never)
+    | suc (suc (suc zero)) ↦ λ block item same. found_there (λ it. holds_static item it ≡ true → IsItsPlace it item) same λ never. absurd (false≢true never)
+    | suc (suc (suc (suc _))) ↦ λ block _ never _. absurd (none-ne-some block never)
+  ];
+  are_disjoint = λ id other address there. by_place id address (left_of there) ∙ sym (by_place other address (right_of _ there));
+  owns_stack = elim [
+    | zero ↦ λ block address same there on_stack. absurd (false≢true (
+        sym (off_stack address on_stack).0 ∙ found_there (λ it. has_address it address ≡ true → has_address (constant 101 8192 8) address ≡ true) same (λ its. its) there))
+    | suc zero ↦ λ block address same there on_stack. absurd (false≢true (
+        sym (off_stack address on_stack).1 ∙ found_there (λ it. has_address it address ≡ true → has_address (constant 9 16384 16) address ≡ true) same (λ its. its) there))
+    | suc (suc zero) ↦ λ block _ same _ _. found_there (λ it. is_own setting it ≡ true) same refl
+    | suc (suc (suc zero)) ↦ λ block _ same _ _. found_there (λ it. is_own setting it ≡ true) same refl
+    | suc (suc (suc (suc _))) ↦ λ block _ never _ _. absurd (none-ne-some block never)
+  ];
+}
+  where
+    by_place : (id : BlockId) (address : ℕ) → block_is (has_byte address) both id ≡ true → id ≡ place address
+    by_place zero address there = grind only there
+    by_place (suc zero) address there = grind only there
+    by_place (suc (suc zero)) address there = grind only there
+    by_place (suc (suc (suc zero))) address there = grind only there
+    by_place (suc (suc (suc (suc _)))) _ never = absurd (false≢true never)
+
+same_shared_there : (id : BlockId) → shared_block setting both id ≡ shared_block setting first id
+same_shared_there zero = refl
+same_shared_there (suc zero) = refl
+same_shared_there (suc (suc zero)) = refl
+same_shared_there (suc (suc (suc zero))) = refl
+same_shared_there (suc (suc (suc (suc _)))) = refl
+
+-- The second claim, for the two stores: both are where the thread may write.
+writes_there : (address : ℕ) → in_range (range 67588 4) address || in_range (range 67608 8) address ≡ true → may_write address ≡ true
+writes_there address inside = grind only inside
+
+-- MIR leaves a store to the scene undefined, so no thread of a proved program makes one.
+never_stores_to_the_scene : perform_local both (store (pointer_into 0 8192) 4 4 (number_bytes little_endian 4 3 no_provenance)) tt 0 ≡ undefined
+never_stores_to_the_scene = refl
+
+-- And the shadow isn't where it may write. So `Stays` can't ask that of all that MIR writes, but only of real addresses.
+shadow_is_elsewhere : may_write in_shadow ≡ false
+shadow_is_elsewhere = refl
