@@ -9,9 +9,9 @@ use LaunchThread.Calling as Calling
 from LaunchThread.Following use HasBytes, Keeps, Stays, same_operation
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
 from RattleDenotation.Operations use on_memory
-from RattleFunction.Agreement use IsWellFormed, has_byte, is_own, is_real, lies_on, shadow
+from RattleFunction.Agreement use IsWellFormed, has_byte, is_own, lies_on
 from RattleFunction.Operations use
-    Finds, IsAtomic, IsLocal, at_builtin, finds_exposed, finds_thread_local, is_atomic, is_fence, perform_local, resumed
+    Finds, IsAtomic, IsLocal, finds_exposed, finds_thread_local, is_atomic, is_fence
 from RattleFunction.Processor use Access, Setting
 from RattleFunction.Proofs.Blocks use any_at, any_found, by_equality, by_test
 from RattleLanguage.Bytes use end_of, in_range, is_inside, range
@@ -22,7 +22,7 @@ from RattleLanguage.Options use any, bind, only_if
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Value use BlockId, Pointer, uninit
 from RattleMachine.History use Access as Access'
-from RattleMachine.Thread use Caller, Computation, Thread
+from RattleMachine.Thread use Thread
 from RattleMachine.World use access_at, plain_access
 from RattleMemory.Memory use
     Block, Memory, MemoryChoice, block_id, deallocate, find_block, has_address, holds_static, is_stack, load_bytes, mark_exposed, new_block,
@@ -189,3 +189,114 @@ mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady set
 pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
     → KeepsMemory setting globals file first start
 keeps_memory setting globals file first start ready = its_keeps setting first start ready globals file
+
+-- ## The second claim
+
+mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady setting first start)
+    (may_read may_write : (address : ℕ) → Bool) (touch : MayTouch setting first may_read may_write) where
+  -- What lies on the stack or in its shadow is on the stack, where it has a real address.
+  on_stack : (start size address : ℕ) → lies_on setting.stack (range start size) ≡ true
+      → in_range (range start size) address ≡ true
+      → address < 2 ^ 63
+      → in_range setting.stack address ≡ true
+  on_stack start size address lies inside low = grind only (lies, inside, low)
+
+  reads_inside : {thread : Thread} {memory : Memory} → IsKept setting first thread memory
+      → (address : ℕ) → any (has_byte address) memory ≡ true → may_read address ≡ true
+  reads_inside {memory} kept address there =
+      let (id, block, found, has) = any_found (has_byte address) memory there in
+      by_test (is_own setting block)
+        (λ own. (touch.its_stack address (grind only (own, has))).0)
+        λ other.
+          let shared : shared_block setting first id ≡ some (record block { exposed = false }) =
+            sym (kept.same_shared id) ∙ ap (λ it. bind it (shared_of setting first start ready)) found
+            ∙ is_shared setting first start ready block other in
+          touch.what_is_there address (at_start id block shared has)
+    where
+      at_start : (id : BlockId) (block : Block) → shared_block setting first id ≡ some (record block { exposed = false })
+          → has_byte address block ≡ true → any (has_byte address) first ≡ true
+      at_start id block shared has = by_found (get_elem? first id) refl shared
+        where
+          by_found : (found : Option Block) → get_elem? first id ≡ found
+              → bind found (shared_of setting first start ready) ≡ some (record block { exposed = false })
+              → any (has_byte address) first ≡ true
+          by_found none _ never = absurd (none-ne-some _ never)
+          by_found (some old) found same = any_at (has_byte address) first id old found (by_own (is_own setting old) refl same)
+            where
+              by_own : (own : Bool) → is_own setting old ≡ own
+                  → shared_of setting first start ready old ≡ some (record block { exposed = false })
+                  → has_byte address old ≡ true
+              by_own true own same = absurd (none-ne-some _ (sym (isn't_shared setting first start ready old own) ∙ same))
+              by_own false other same =
+                  let equal = some-injective _ _ (sym (is_shared setting first start ready old other) ∙ same) in
+                  subst⁻¹ (λ it. has_byte address it ≡ true) equal has
+
+  in_a_block : (block : Block) → is_own setting block ≡ true → (start size : ℕ) → is_inside (range start size) block.addresses ≡ true
+      → (address : ℕ) → in_range (range start size) address ≡ true → address < 2 ^ 47 → in_range setting.stack address ≡ true
+  in_a_block block own start size within address inside low =
+      on_stack block.addresses.start block.addresses.size address (right_of (is_stack block.kind) own) (grind only (within, inside)) omega
+
+  -- An access at this pointer, if it writes, writes these bytes.
+  written_at : (pointer : Pointer) (size : ℕ) (new : Access') → access_at pointer size true false ≡ some new
+      → (address : ℕ) → new.writes && in_range new.location.addresses address ≡ true
+      → in_range (range pointer.address size) address ≡ true
+  written_at pointer size new same address its = by_id (block_id pointer) same
+    where
+      by_id : (found : Option BlockId)
+          → bind found (λ id. some (record { location = record { block = id; addresses = range pointer.address size }; writes = true; is_atomic = false })) ≡ some new
+          → in_range (range pointer.address size) address ≡ true
+      by_id none never = absurd (none-ne-some new never)
+      by_id (some _) same = subst⁻¹ (λ (it : Access'). it.writes && in_range it.location.addresses address ≡ true) (some-injective _ new same) its
+
+  writes_inside : (o : MemoryOp) (choice : MemoryChoice o) {memory after : Memory} (answer : MemoryAnswer o)
+      → IsLocal setting memory o choice
+      → perform_memory x86_64 o choice memory ≡ done (answer, after)
+      → IsFine setting first start ready memory
+      → (new : Access') → plain_access o answer ≡ some new
+      → (address : ℕ) → address < 2 ^ 47
+      → new.writes && in_range new.location.addresses address ≡ true
+      → in_range setting.stack address ≡ true
+  writes_inside (load pointer size _) _ _ _ _ _ new same address _ its = by_id (block_id pointer) same
+    where
+      by_id : (found : Option BlockId)
+          → bind found (λ id. some (record { location = record { block = id; addresses = range pointer.address size }; writes = false; is_atomic = false })) ≡ some new
+          → in_range setting.stack address ≡ true
+      by_id none never = absurd (none-ne-some new never)
+      by_id (some _) same = absurd (false≢true (
+          subst⁻¹ (λ (it : Access'). it.writes && in_range it.location.addresses address ≡ true) (some-injective _ new same) its))
+  writes_inside (store pointer size align bytes) _ {memory} {after} _ _ went fine new same address low its =
+      let inside = written_at pointer size new same address its in
+      elim (stores memory pointer size align bytes after (only_changes (store_bytes memory pointer size align bytes) went)) [
+        | inl (is_empty, _) ↦ absurd (grind only (is_empty, inside))
+        | inr (id, block, (_, found, there, _), writable, _) ↦
+          in_a_block block (its_own setting first start ready id block fine found (in_left writable)) pointer.address size
+            (right_of block.live there) address inside low
+      ]
+  writes_inside (allocate_stack size align) at {memory} {after} answer on_it went _ new same address low its =
+      let (_, is_answer, _) = allocates memory (new_block stack (range at size) λ _. uninit) align answer after went in
+      let inside = written_at answer size new same address its in
+      on_stack at size address on_it (subst⁻¹ (λ (it : Pointer). in_range (range it.address size) address ≡ true) is_answer inside) omega
+  writes_inside (free_stack pointer size) _ _ is_local _ _ new same address low its =
+      on_stack pointer.address size address is_local.1 (written_at pointer size new same address its) omega
+  writes_inside (expose _) _ _ _ _ _ new never _ _ _ = absurd (none-ne-some new never)
+  writes_inside (find_static _) _ _ _ _ _ new never _ _ _ = absurd (none-ne-some new never)
+  writes_inside (find_exposed _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (free_thread_local _ _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (map_pages _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (unmap_pages _ _) _ _ never _ _ _ _ _ _ _ = absurd never
+
+  pub its_stays : (globals : Globals) (file : File) → Stays globals file setting (IsKept setting first) may_read may_write
+  its_stays _ _ = record {
+    on_stack = touch.its_stack;
+    in_memory = reads_inside;
+    by_writing = λ {o} {memory} choice answer is_local went kept new same address low its.
+        (touch.its_stack address (
+          writes_inside o choice answer is_local (sym (same_operation memory o choice) ∙ went) (fine_of setting first start ready kept) new same
+            address low its)).1;
+    has_no_image = touch.has_no_image;
+  }
+
+pub stays_inside : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
+    → StaysInside setting globals file first start
+stays_inside setting globals file first start may_read may_write ready touch =
+    its_stays setting first start ready may_read may_write touch globals file
