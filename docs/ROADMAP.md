@@ -29,22 +29,19 @@ not a sequence.
 | M1. First light on the GPU | done (E16, E18) |
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
-| M4. A test suite beyond one kernel | begun, in pieces |
-| M5. The proven GPU ray tracer | open |
-| M6. Level 1 | open, needs M5 |
-| M7. Fast | open, needs M5's host program to be timed in |
-| M8. Level 2: translation validation | **the proofs are done, functions and `.entry`**. The model still has to be compared with a GPU |
+| M4. A test suite beyond one kernel | pass rate recorded: 74 of 296 upstream programs, none wrong (E90). Every refusal is listed (E91), and none is fixed yet |
+| M5. The proven GPU ray tracer | done (E70 to E72) |
+| M6. Level 1 | open |
+| M7. Fast | open |
+| M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 
 ### What comes next
 
-After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). We are on the proof track. The order:
+After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M8 and M5 are done. The order:
 
-1. M8, what is left: random programs on a GPU, compared with the model of PTX. So far the model is compared with the
-   simulator (C21).
-2. M4: the recorded pass rate. It depends on none of the others.
-3. M5. It needs only M2, so the switch to the demo track is possible at any point.
-4. M6. It needs M5, whose axioms it replaces.
-5. M7. It comes last: its new kernel needs a proof of its own.
+1. M4: the recorded pass rate. It depends on none of the others.
+2. M6. It replaces M5's hand-written axiom.
+3. M7. It comes last: its new kernel needs a proof of its own.
 
 ### How M8 got here
 
@@ -86,15 +83,17 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   `rattle interpret`.
 - Implement what they need: bulk copies, 128-bit division, statics that point to
   statics. Done so far (E13): panics, traits with known types, f32, float `min`, `max` and rounding (E14), saturating arithmetic, rotates, bit operations.
+- Measured (E90): of upstream's 296 programs in those three folders, 74 pass, 222 are refused and none gives a wrong result. E91 has the
+  causes, by how many programs each one blocks.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 
-### M5. The proven GPU ray tracer (Level 0, end to end)
-- A Rattle host crate, `gpu`, that calls libcuda; the launch import whose contract is `pixel`'s `ensures` for
-  every index; and `render_gpu` with `plain::render`'s `ensures`, proven. The import has to take the scene as numbers
-  and slices, since a verdict refuses `&Scene` (CLAIMS.md, P2).
-- **Done when** a verdict prints exactly the GPU axioms (and `libcuda`'s), the program renders on the GPU, and
-  the image is byte-identical to the CPU's. CLAIMS P4 is then shown.
+### M5. The proven GPU ray tracer (Level 0, end to end; done, E70 to E72)
+- A Rattle host crate, `gpu`; the launch import whose contract is `pixel`'s `ensures` for every index; and `render_gpu`
+  with `plain::render`'s `ensures`, proven. The import takes the scene as numbers and slices, since a verdict refuses
+  `&Scene` (CLAIMS.md, P2). `launcher/pixel_launch.c` is behind it and calls libcuda.
+- **Done when** a verdict prints exactly two axioms, the launch's contract and excluded middle (`Prim.Axiom.lem`), the
+  program renders on the GPU, and the image is byte-identical to the CPU's (CLAIMS.md, P4 and P6).
 
 ### M6. Level 1
 - The launch lemma in AnTT, and rattle-ptx emitting the axiom text from the kernel's contract.
@@ -105,14 +104,14 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
-### M8. Level 2: translation validation (the proofs are done, the comparison with a GPU is open)
+### M8. Level 2: translation validation (done, E66 and E81)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
 - So far: rattle-ptx writes the proof for the pixel kernel and for 45 small kernels, with their `.entry`.
-  [refinement/README.md](../refinement/README.md) says what the proofs cover. What is missing is the comparison with a
-  GPU on random programs.
+  [refinement/README.md](../refinement/README.md) says what the proofs cover. The model agrees with
+  an RTX 4080 SUPER on 314 random programs, compared step by step (C21).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
   GPU implement the PTX semantics".
 

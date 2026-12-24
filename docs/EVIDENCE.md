@@ -33,10 +33,14 @@ CLAIMS.md.
 - [E12](#e12-the-simulator-against-the-ptx-isa). The simulator against the PTX ISA
 - [E13](#e13-panics-ordinary-rust-and-f32). Panics, ordinary Rust and `f32`
 - [E14](#e14-a-second-kernel-and-the-gpu-test-script). A second kernel, and the GPU test script
+- [E90](#e90-upstreams-programs-the-pass-rate-m4). Upstream's programs: the pass rate (M4)
+- [E91](#e91-what-rattle-ptx-refuses-in-upstreams-programs-m4). What rattle-ptx refuses in upstream's programs (M4)
 
 **Proved MIR, and the launch**
 
 - [E4](#e4-the-launch-axiom-in-a-proved-build). The launch axiom in a proved build
+- [E70](#e70-render_gpu-proved-from-two-axioms-m5). `render_gpu`, proved from two axioms (M5)
+- [E71](#e71-the-launcher-of-render_gpu-without-a-gpu-m5). The launcher of `render_gpu`, without a GPU (M5)
 - [E19](#e19-ptx-from-proved-mir). PTX from proved MIR
 
 **Runs on a GPU**
@@ -57,6 +61,7 @@ CLAIMS.md.
 - [E56](#e56-the-fourteenth-run-on-a-gpu-all-99-tests-pass-with-recursion-and-values-made-of-others). The fourteenth run on a GPU: all 99 tests pass, with recursion and values made of others
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
+- [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 
 **Proofs from MIR to PTX**
 
@@ -91,6 +96,8 @@ CLAIMS.md.
 - [E66](#e66-the-entry-proved-for-structs-and-so-for-the-ray-tracer-m8-step-4-the-last-part). The entry, proved for structs, and so for the ray tracer (M8, step 4, the last part)
 - [E67](#e67-from-the-compilers-proof-of-double-to-the-runs-of-its-mir-m6-a-test-of-the-route). From the compiler's proof of `double` to the runs of its MIR (M6, a test of the route)
 - [E68](#e68-the-ray-tracers-scene-in-memory-that-is-only-read-and-a-program-that-calls-the-kernel-on-it-m6). The ray tracer's scene in memory that is only read, and a program that calls the kernel on it (M6)
+- [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
+- [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
 ## E1. The pixel kernel's MIR
 
@@ -2440,3 +2447,251 @@ proof in the compiler's step, from the contract of `ask` and what each crate say
 - Nothing about PTX, a thread or a launch, as in E67.
 
 Rerun: `python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer`, after `scripts/check.sh`. 15 seconds. It covers the table's first four rows. The next two were run by hand, in a copy of upstream
+
+## E70. `render_gpu`, proved from two axioms (M5)
+
+`gpu/` is a Rattle crate with `launch_pixels`, an `extern "C"` import, and `render_gpu`, whose `ensures` is that of upstream's `plain::render`:
+`result ∈ picture (1 ÷ 1_000_000_000) lines scene.now`. `gpu/program` renders one of upstream's scenes with it.
+
+**The scene** goes as `repr(C)` structs: a slice for the things, one for the noise and a struct for the rest. `scene_of` in `gpu/specs/Lib.antt` says which
+`Scene` they stand for, and `render_gpu` is proved to pass those of its own scene.
+
+**The launch's contract** states `pixel_kernel`'s for every index. It asks for room for each pixel, and that the threads, in whole blocks of 128, are
+fewer than 2³². `render_gpu` proves both for every scene: the largest picture, 65,535 × 65,535, takes 4,294,836,352 threads, which is 130,944 below.
+
+**A second axiom was needed.** An import can't have a level parameter, so its contract has to be a `Type 0`, and Rattle refuses one that states the `Type 1` of
+`pixel` ("this is in a universe above the logic's level"). `Holds P` in `gpu/specs/Lib.antt` is the `Type 0` that AnTT's `resize` gives for ∥ P ∥₁, and `resize` rests on excluded middle.
+Another way would be a change to upstream that lets an import name its level.
+
+| Step | Result |
+|---|---|
+| `optics`, `lemmas`, `scenes`, `plain_gpu`, `gpu` and the program | a verdict, whose axioms are `gpu::launch_pixels` and `Prim.Axiom.lem` and no others (`gpu/axioms.txt`), in 80 s on 4 cores |
+| `one_by_one`: a loop that calls `pixel_kernel` for each index, with the launch's `ensures` | proved. So that `ensures` asks for no more than the kernel's contract gives, one call after another. That a GPU's launch does what the loop does stays assumed (M6) |
+
+**Broken on purpose.** `gpu/test.py` checks that each has no proof, and that the error is about the claim named here:
+
+| Change | What fails |
+|---|---|
+| the eye's place passed as the corner's | that the numbers stand for the scene |
+| the launch promises pixel `at + 1` for index `at` | that pixel `i` is allowed for `i` |
+| `render_gpu` doesn't look at the launch's status | `status ≡ 0`, an open goal |
+| the launch asks for fewer than 2³¹ threads | the launch's `requires no_wrap`, an open goal |
+
+A first version of the third failed only because the proof named a step that was gone. `render_gpu` now states `status ≡ 0` where it needs it, so the
+claim itself is what fails.
+
+**What this doesn't show:** that the launch keeps its contract, which E71 tests and M6 is about, nor that the picture equals the CPU's.
+
+Rerun: `python3.13 gpu/test.py` (about two minutes; it isn't part of `scripts/check.sh`)
+
+## E71. The launcher of `render_gpu`, without a GPU (M5)
+
+`launcher/pixel_launch.c` rebuilds the scene in managed memory, loads `golden/pixel.ptx` and launches it. `gpu/tests/fake_cuda.c` takes the place of
+the driver, runs nothing, and saves all of the memory that the launch could see. `gpu/tests/harness.rs` prints Rattle's own bytes of the same scene and where each
+field is.
+
+| Test | Result |
+|---|---|
+| a scene with two balls and a block, no two fields of a struct equal | each of its 64 fields has Rattle's bytes |
+| the kernel's PTX in the simulator, on the memory from the launcher | the CPU's 6 pixels. It reads all 64 fields, and 17 bytes between them (tags and padding), which are Rattle's too |
+| two neighboring fields changed over in the launcher's `Scene` or `Thing`, for each of the 20 pairs | the comparison fails for each |
+| `right` and `down` of `Camera` changed over in `optics`, so that Rattle's layout is another | the comparison fails |
+| each of the 12 functions of the driver that the launcher calls fails | the program ends with an error and writes no picture |
+| a driver that can't be opened, no PTX file, a PTX file with one instruction changed | the same. The last is refused for its SHA-256 |
+| a picture with no pixels | no launch, and no error |
+| a scene with no things | the simulator gives the CPU's pixels |
+| `gpu/gpu_test.sh`, on a driver that gives the CPU's pixels, and with one bit wrong | passes, and fails |
+
+**What this doesn't show:** anything about a GPU or NVIDIA's driver. The offsets are tested for these scenes, not proved.
+
+Rerun: `python3.13 gpu/test.py`
+
+## E72. `render_gpu` on a GPU (M5)
+
+`gpu/gpu_test.sh` at commit `2144379`, on the machine of E16. The project's owner proved and built the program there with `gpu/test.py`, and ran it. Its report:
+
+```
+render_gpu on a GPU
+date    2026-12-24T06:42Z
+commit  2144379
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47
+ptx     d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38  golden/pixel.ptx
+
+== stairs 64x48
+pixel_launch: 3072 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+== stairs 320x240
+pixel_launch: 76800 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+ALL PASS
+```
+
+So the program whose verdict has the two axioms of E70 rendered on a GPU, from the scene that the launcher rebuilt.
+
+**What this doesn't show:** that the launch keeps its contract for other scenes and sizes, or on other GPUs. It is one scene at two sizes.
+
+**A wrong test.** On that machine 31 of the 32 tests of `gpu/test.py` passed. The other, "no driver", gave the loader an empty folder to search, and it went on to the
+system's own folders and found NVIDIA's driver there. So the launch rightly worked, and the test was wrong. It now puts a file that is no library first, which ends the search. With the
+fake driver behind it on the path, the old way rendered and the new one gives the error. The launcher hasn't changed.
+
+Rerun: `python3.13 gpu/test.py`, then `gpu/gpu_test.sh`, on a machine with an NVIDIA GPU
+
+## E80. The random programs, made ready for a GPU (M8)
+
+`model.py --gpu` turns the random programs of C21 into files that `launcher/gpu_run` runs on a GPU and checks step by step. `tests/gpu_model/run.sh` runs them. This entry is about the test itself, before any GPU ran it. E81 has the run.
+
+**How.** After each instruction that writes a register, the program records the register and then loads the model's value into it. So each instruction starts from what the model has, and one difference doesn't lead to others. ptxas can't compute a result in advance either, since it doesn't know what is loaded. After each store the program records the eight bytes around, and after each call the caller's frame. `tests/refinement/on_gpu.py` has the details.
+
+**Which programs.** ptxas refuses 86 of the 400, which have a jump without its one label or a call that doesn't fit, on purpose. The other 314 are in `tests/gpu_model/programs.tar.gz`. Where the model stops, a program ends after the last record before that.
+
+| Test | Result |
+|---|---|
+| AnTT on the same 400 runs, with thread numbers that a launch can have | the model agrees with the simulator |
+| The 314 programs in the simulator, as whole launches, with other addresses than the model's and other bytes in unwritten memory | all 17,384 records that count are as the model says |
+| A wrong result from one of the 201 kinds of instructions that write a register | found, for each kind |
+| 17 instructions exchanged for others, such as `setp.lt` for `setp.le`, and all frames in one place | found, each |
+| ptxas 12.9.86, for `sm_75` and `sm_89` | assembles all 314 |
+| Seeds 1, 2 and 3, for `sm_89` | the same: 311, 315 and 301 programs |
+| The machine code for `sm_89`, searched for the `f64` operations that ran | all there but one `setp.lt` of a register with itself, which ptxas knows to be false |
+| `run.sh` on a fake driver: the right answers, another NaN, a number for a NaN, one wrong bit, a trap, and a control that passes | it passes the first two and fails the rest |
+
+**What a run on a GPU doesn't show:**
+
+- **Addresses.** The model's differ from the GPU's, so the program adds the difference before each load, store and `cvta`. `cvta.global` gets a table's address, whatever the register has.
+- **Tables.** No random program loads from a table or stores to one. C27 has its own tests.
+- **What the model leaves open:** which NaN an operation gives, the integer that a NaN converts to, and bytes that were in a frame that is gone. The records leave these out, and any NaN passes for another.
+- **Threads together.** One thread runs each program, and the others in its launch only fill results. So this says nothing about E27.
+- **ptxas on code without the records.** With them it has less to optimize.
+
+Rerun: `python3.13 tests/refinement/model.py out/model_gpu --gpu tests/gpu_model --no-mutants` (which writes the same archive), then `python3.13 tests/gpu_model/test.py out/gpu_model_test`
+
+## E81. The random programs on a GPU: all 314 agree with the model (M8)
+
+`tests/gpu_model/run.sh` at commit `06422fe`, on the machine of E16. The project's owner ran it. The report:
+
+```
+rattle-gpu, the model of PTX against a GPU
+date      2026-12-24T06:48Z
+commit    06422fe
+programs  7c5c8c80983769d3
+kernel    Linux 6.18.33.2-microsoft-standard-WSL2
+gpu       NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+device: NVIDIA GeForce RTX 4080 SUPER, compute capability 8.9, HMM (pageable memory access): no
+memory: CUDA managed memory
+stack per thread: 16384 bytes
+the control fails, as it has to
+314 programs PASS, 0 FAIL, 37544 results, 135 s
+ALL 314 PASS
+```
+
+- **The GPU gave what the model says at each step,** in each of the 314 programs, twice. `programs` is the start of the SHA-256 of the archive of E80, whose runs AnTT has checked against `refinement/src/Machine.antt`.
+- **17,384 records compare a value.** The archive has 37,544 results. 42 of the others are records whose value the model leaves open, and the rest are zeros that fill up a launch.
+- **Each of the 201 kinds of instructions that write a register was compared at least once,** and so were stores, by what is in memory after them. The jumps went where the model says, since each record has its place in the program.
+- **The model needed no change.**
+
+What this doesn't show is in E80. It is one run, on one GPU and driver.
+
+Rerun: `tests/gpu_model/run.sh`, on a machine with an NVIDIA GPU
+
+## E90. Upstream's programs: the pass rate (M4)
+
+`tests/upstream/run.py` measures rattle-ptx on every program that upstream declares with `program_test` in `tests/first_programs`,
+`tests/programs` and `tests/language`, at `3237c1496`. Those are 303 declarations of 296 programs, since some build one source with
+other options. None is left out.
+
+Each becomes a kernel by one edit of a copy: its `main` gets another name, and a new function calls it and returns the exit status.
+The rest of the program stays as it is. The kernel is compiled with nothing refused, assembled for sm_75 and sm_89 without a warning,
+and simulated. The status has to be the one that upstream's BUILD file expects, and that the CPU and Rattle's interpreter give.
+
+| | `first_programs` | `programs` | `language` | All |
+|---|---|---|---|---|
+| Passes | 0 | 29 | 43 | **72** |
+| Passes, but checks nothing itself | 0 | 0 | 2 | 2 |
+| **Wrong result** | 0 | 0 | 0 | **0** |
+| Refused (E91) | 26 | 87 | 109 | 222 |
+| All | 26 | 116 | 154 | 296 |
+
+`tests/upstream/results.tsv` has a line for each program, with every cause for which it is refused. A second run gave the same file. These results
+are with the simpler `.entry` of E61. With the one before it, each program had the same outcome, one instruction later.
+
+One of the passes takes a run of its own: `programs/orders/scalars` goes through 19,900 pairs of arrays, in 1,134,361,477 instructions
+and 26 minutes. The script stops at 2 million by default, so `results.tsv` and the script's own table have it as "not finished".
+`python3.13 tests/upstream/run.py out/scalars --only orders/scalars --steps 3000000000` runs it to its end.
+
+**What a pass is worth.** These programs take no input, so each is one comparison of one byte, for one index. Most check themselves
+and give another status if something is wrong. The other 73 ran 886 of the 927 functions in their PTX, and are small: 32 to 47,275
+instructions, half of them under 157. None of them panics. An `asm fn` has a body in Rattle too, and that is what is
+compiled, so nothing here is about its machine code.
+
+**Does it notice a wrong result?** With one instruction changed throughout the PTX, programs that had passed were wrong:
+
+| Changed | Into | Wrong |
+|---|---|---|
+| `mul.lo.u32` | `add.u32` | 4 |
+| `setp.lt.u64` | `setp.le.u64` | 4 |
+| `add.u64` | `sub.u64` | 12 |
+| `setp.eq.u32` | `setp.ne.u32` | 29 |
+
+**The CPU's answers.** The converted program gave upstream's status, and its output where upstream has one, for all but four, which
+were not run: `assuming` needs C code, and three of `linux/` need a network of their own. All four are refused. The machine had AVX-512, which a few of the programs need.
+
+Nothing here ran on a GPU.
+
+Rerun: `scripts/build_rattle_ptx.sh`, then `python3.13 tests/upstream/run.py` (half a minute on 4 cores). It fails if a result is wrong
+or `results.tsv` differs. `scripts/check.sh` doesn't run it.
+
+## E91. What rattle-ptx refuses in upstream's programs (M4)
+
+The 222 refused programs of E90, by cause. "Alone" counts the programs that have no other cause.
+
+| Cause | Programs | Alone |
+|---|---|---|
+| Printing and formatting | 90 | 12 |
+| Files, streams and system calls | 24 | 12 |
+| The heap | 126 | 11 |
+| `dyn` | 45 | 5 |
+| Threads and locks | 33 | 5 |
+| Function pointers | 24 | 4 |
+| Bulk copies, fills and comparisons | 69 | 2 |
+| Statics that point to statics | 37 | 2 |
+| Alignments above 16 bytes | 2 | 2 |
+| A type with no layout | 2 | 2 |
+| A trait's constant from a parameter | 2 | 1 |
+| A `switch` on 128 bits | 1 | 1 |
+| Float remainders | 1 | 1 |
+| Foreign functions | 1 | 1 |
+| Statics that a thread can write | 33 | 0 |
+| `async` | 24 | 0 |
+| Atomics | 20 | 0 |
+| SIMD | 19 | 0 |
+| Thread locals | 10 | 0 |
+| Comparing types (`Any`) | 3 | 0 |
+| Large array repeats | 1 | 0 |
+
+61 programs have one cause. Most of the others have several, so the causes free more together:
+
+| Causes gone | Programs freed | Of the 26 in `first_programs` |
+|---|---|---|
+| The heap, printing and formatting | 26 | 2 |
+| ... and bulk copies | 49 | 11 |
+| ... and statics that point to statics | 71 | 13 |
+| ... and `dyn` | 96 | 17 |
+| ... and SIMD | 111 | 26 |
+| `async` and statics that a thread can write, without the others | 10 | 0 |
+| All the constructs, with none of the four services | 39 | 0 |
+
+**How the causes are counted** (`tests/upstream/causes.py`). Four of them, the heap, printing, files and threads, are services of the
+library, whose code has many refused constructs of its own: statics that a thread can write, atomics, thread locals and system
+calls for the heap alone. What the library reaches only through such a service counts as the service. So "bulk copies" means those outside the services,
+and a version of the service for a GPU is assumed to need nothing that is refused. The calls are those in the PTX, which rattle-ptx writes even if it refuses something.
+Where rattle-ptx says only "this intrinsic" or "this rvalue", the function's MIR says which.
+
+- **The counts are a lower bound.** What a `dyn` call, a call through a pointer or an `async` block leads to isn't compiled, so more may be refused once those work.
+- rattle-ptx compiles all that the kernel leads to, so a cause may be in code that never runs.
+- The two types with no layout are futures that hold themselves. Upstream expects both to abort.
+
+Rerun: as E90, which prints these tables. `out/upstream/refusals.txt` then has every refusal, in rattle-ptx's words.

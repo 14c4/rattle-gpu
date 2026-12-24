@@ -25,7 +25,7 @@ full statement is the one that counts.
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
 | [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 49 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
-| C11 | rattle-ptx handles programs beyond this kernel | **open** | refused: `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write, coroutines, 128-bit division and float remainders. Not every one has a test (E10). Each program outside E10, E13 to E15 and E17 is untested |
+| C11 | rattle-ptx handles programs beyond this kernel | **open**. Of 296 upstream programs, 72 pass in the simulator, 2 more pass but check nothing themselves, 222 are refused, and none gives a wrong result | E90, `tests/upstream/run.py`. Refused: the heap, printing, files and threads, and `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write or that point to statics, coroutines, 128-bit division, float remainders and a few more (E91). Each program outside E10, E13 to E15, E17 and E90 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). The functions of C20 and C24 are proved | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
 | C14 | On the 49 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, E26, E32, E34, E36, `scripts/check.sh` |
@@ -48,7 +48,7 @@ assumption about ptxas, the driver and the GPU.
 | [C34](#c34-the-entry) | **Each thread that starts at the `.entry` of the pixel kernel or of those forty-five computes the result for its index**, stores it in its own element of the array and changes nothing else, or ends if there is none to compute | **proven** for one thread, under the assumptions below | E64, E66, `scripts/check.sh` |
 | [C22](#c22-what-the-checker-accepts) | Any set of PTX functions that the checker of `refinement/` accepts implements its MIR | **proven**, under the assumptions below | E23 to E58, `scripts/check.sh` |
 | [C28](#c28-the-tables-in-the-file) | The tables in the `.ptx` file have the bytes, the size and the alignment of MIR's statics | **proven** | E37, `scripts/check.sh` |
-| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs | shown | E21 to E62, `scripts/check.sh` |
+| [C21](#c21-the-model-against-the-simulator) | The PTX semantics that the proofs assume does what `tools/ptxsim.py` does, on 400 random programs, and what one GPU does, step by step, on the 314 of them that ptxas accepts | shown | E21 to E62, E80, E81, `scripts/check.sh`, `tests/gpu_model/run.sh` |
 
 ## What the proofs assume of a GPU
 
@@ -72,7 +72,9 @@ assumption about ptxas, the driver and the GPU.
 | P1 | An `extern "C"` launch contract becomes a printed axiom, and a caller's contract is proven from it in a proved build | shown | E4, `experiments/axioms.sh` |
 | P2 | A caller's contract about a `&Scene` (not `repr(C)`, owns a `Vec`) is proven from an import that takes the scene as numbers and slices, and the program gets a verdict. An import that takes `&Scene` itself passes the theorem step, and the verdict refuses it, with `repr(C)` too | shown | E4, `experiments/axioms.sh` |
 | P3 | A proved, dynamically linked executable runs with that axiom (needed for `libcuda`) | shown | E4, `experiments/axioms.sh` |
-| P4 | `render_gpu` with the real pixel axiom (using `optics`'s and `plain`'s specs) proves | **open**. The import can't take `&Scene` (P2) | — |
+| [P4](#p4-render_gpu) | **`render_gpu` gives a picture that the spec allows**: `plain::render`'s contract, for every scene, if it returns and its two axioms hold | **proven from two axioms**, the launch's contract and excluded middle | E70, `gpu/test.py` |
+| [P5](#p5-the-launcher) | The launcher gives the kernel the scene that `render_gpu` got, and reports each failure of the driver | tested without a GPU | E71, `gpu/test.py` |
+| P6 | On an NVIDIA GPU, `render_gpu` gives the CPU's picture, byte for byte: `stairs` at 64×48 and 320×240 | shown on one GPU, an RTX 4080 SUPER under WSL2. This is a test: no proof says that the bytes are equal | E72, `gpu/gpu_test.sh` |
 | P7 | If a run of `double`'s MIR gives `v` for a context and an index, `v` meets the contract that Rattle proves of it. The premise is the goal that the compiler proves. Nothing here is about PTX or a launch | **proven** for `double` | E67, `launch/check.py` |
 | P8 | A program that calls `pixel_kernel` on a scene in read-only memory, of any size below 2^31, is a proved crate: its `main` gives 1 only for a color that the kernel's contract allows. It isn't linked with the crates below it, so this says nothing of its runs yet | **proven** as a crate. The link and loading are **open** | E68, `launch/ray_tracer/check.py` |
 
@@ -91,6 +93,38 @@ assumption about ptxas, the driver and the GPU.
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 
 ## Full statements
+
+### P4. render_gpu
+
+**`render_gpu` in `gpu/src/lib.rt` has the contract of `plain::render`**: for every scene, the picture that it returns is one that the spec allows, with a tolerance of 1e-9. It panics if the launch fails.
+
+**Status:** **proven** by Rattle, in a program whose verdict rests on exactly two axioms, which `gpu/axioms.txt` has as the verdict prints them:
+
+1. **`gpu::launch_pixels`, the launch's contract.** The caller gives room for width × height pixels, and that many threads, rounded up to whole blocks of 128, are fewer than 2³², so no index wraps around. If the launch then returns 0, each pixel is one that `pixel_kernel`'s contract allows for its index, in the scene that the numbers stand for. Rattle also takes from it that the call is safe, gives valid values and doesn't end the process. This is an assumption until M6. It covers `launcher/pixel_launch.c`, the kernel's PTX and its `.entry`, ptxas, the driver, the GPU, and that each thread has enough stack. C24 and C34 prove part of that, what one thread of this PTX does, but no theorem joins them to this contract.
+2. **`Prim.Axiom.lem`, excluded middle**, which is AnTT's own. Rattle allows an import's contract only in `Type 0`, and the spec of a pixel is in `Type 1`. Excluded middle gives each such claim an equivalent one in `Type 0`. AnTT's authors expect it to be consistent with their logic, and haven't proved that.
+
+`render_gpu` is proved to meet what the launch asks for, and that the numbers which it passes stand for its scene.
+
+**Not covered:**
+
+- That the picture is the CPU's. The spec allows many pictures, so equal bytes can only be tested (P6).
+- What the program does around `render_gpu`: its `main` promises nothing about the file that it writes.
+- Launches at the same time. An axiom speaks of every call, but the launcher handles one at a time. The program makes one.
+- What each verdict with foreign code trusts: Rattle's backend, the link, libc and all other code in the executable.
+
+**The launch asks for no more than the kernel's own contract gives:** `one_by_one` in the same file calls `pixel_kernel` for each index in turn, and is proved to give what the launch promises. That a launch on a GPU does the same as this loop is what M6 is about.
+
+Evidence: E70, `gpu/test.py`.
+
+### P5. The launcher
+
+`launcher/pixel_launch.c` rebuilds the `Scene` in memory that the GPU reads, with Rattle's layout, which C isn't promised. For a scene with balls and blocks, each field has Rattle's own bytes, and so has every byte that the kernel reads in the simulator. There the kernel's PTX gives the CPU's pixels from that memory. The comparison fails if two neighboring fields change places in C, or two fields in Rattle.
+
+It gives an error if any function of the driver that it calls fails, and refuses a PTX file whose SHA-256 isn't the recorded one.
+
+**Status:** **tested**, with a driver that runs nothing, for one small scene and the same without its things. No proof covers it. If it were wrong, the launch's axiom would be false. It handles one call at a time.
+
+Evidence: E71, `gpu/test.py`.
 
 ### C8. The simulator
 
@@ -202,11 +236,15 @@ Frames are put below their caller's, above it and elsewhere, and sometimes where
 
 For each operation of floats these reach NaNs, infinities, zeros and subnormals, with any NaN in place of the simulator's (a root is never subnormal).
 
-**Status:** shown. Both are this project's models, so a misreading that they share would pass.
+**On a GPU:** ptxas accepts 314 of these programs, and an RTX 4080 SUPER gave the model's value in all 17,384 places compared (E81). Each instruction started from the model's values, so this tests them one by one. It covers each kind of instruction that writes a register, and stores, jumps and calls. It adds inputs to what C25, C26, C29, C30, C31 and C32 have from whole kernels.
 
-Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go. No GPU has been compared with it instruction by instruction.
+**Status:** shown, on one GPU and driver, for the inputs of these programs. The simulator and the model are both this project's, so there a misreading that they share would pass. The GPU is the check on that.
 
-Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, `scripts/check.sh`.
+**Not covered on the GPU:** loads and stores through a table (C27), addresses but for how they are used, threads that run together (E27), and ptxas on code without the records. E80 says more.
+
+Where the model stops and a GPU might not, as at a parameter that nobody wrote, the programs don't go.
+
+Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, E62, E80, E81, `scripts/check.sh`, `tests/gpu_model/run.sh`.
 
 ### C25. Floats
 

@@ -1,0 +1,157 @@
+//! The ray tracer's launch on a GPU, and `render_gpu`, which is proved from the launch's contract.
+
+#![targets("x86_64-linux")]
+
+use optics::{Color, Point, Scene, Shape, Thing};
+use plain_gpu::pixel_kernel;
+
+ghost { from Rattle.optics.specs.May use ◌∈◌ };
+ghost { from Rattle.optics.specs.Picture use picture, ◌÷◌ };
+ghost { from Rattle.plain_gpu.specs.Lines use lines };
+ghost { from std.List use map };
+
+// ---- A scene as C can read it. A verdict refuses an import that takes `optics`'s types, which have no `repr(C)`.
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawPoint {
+    pub x: i16,
+    pub y: i16,
+    pub z: i16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawColor {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+/// A ball has its center in `low`. A block has its corners in `low` and `high`, and no radius.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawThing {
+    pub low: RawPoint,
+    pub high: RawPoint,
+    pub radius: i16,
+    pub is_ball: bool,
+    pub gloss: u8,
+    pub color: RawColor,
+    pub glow: RawColor,
+}
+
+/// The rest of a scene.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawView {
+    pub eye: RawPoint,
+    pub corner: RawPoint,
+    pub right: RawPoint,
+    pub down: RawPoint,
+    pub sun_center: RawPoint,
+    pub sun_radius: i16,
+    pub width: u16,
+    pub height: u16,
+    pub sun_color: RawColor,
+    pub sky: RawColor,
+}
+
+unsafe extern "C" {
+    /// Runs `pixel_kernel` on the GPU for each pixel (launcher/pixel_launch.c). 0 says that `out` has them all, and
+    /// anything else that the launch failed. This contract is an axiom: docs/CLAIMS.md, P4.
+    safe fn launch_pixels(things: &[RawThing], noise: &[[u16; 16]], view: &RawView, out: &mut [RawColor]) -> u32
+        requires size { length out.old ≡ view.now.width * view.now.height }
+        requires no_wrap { specs.threads (view.now.width * view.now.height) < 2 ^ 32 }
+        ensures { result ≡ 0 → specs.Launched (specs.scene_of things.now noise.now view.now) out.new };
+}
+
+fn raw_point(p: Point) -> RawPoint
+    ensures { specs.point_of result ≡ p }
+{
+    RawPoint { x: p.x, y: p.y, z: p.z }
+}
+
+fn raw_color(c: Color) -> RawColor
+    ensures { specs.color_of result ≡ c }
+{
+    RawColor { red: c.red, green: c.green, blue: c.blue }
+}
+
+fn raw_thing(thing: &Thing) -> RawThing
+    ensures { specs.thing_of result ≡ thing.now }
+{
+    let (color, glow, gloss) = (raw_color(thing.color), raw_color(thing.glow), thing.gloss);
+    match thing.shape {
+        Shape::Ball { center, radius } => {
+            let low = raw_point(center);
+            RawThing { low, high: low, radius, is_ball: true, gloss, color, glow }
+        }
+        Shape::Block { low, high } => {
+            RawThing { low: raw_point(low), high: raw_point(high), radius: 0, is_ball: false, gloss, color, glow }
+        }
+    }
+}
+
+fn blank(scene: &Scene) -> Vec<RawColor>
+    ensures { length result ≡ scene.now.width * scene.now.height }
+{
+    let mut out = Vec::new();
+    for _at in 0..scene.width as u32 * scene.height as u32 {
+        out.push(RawColor { red: 0, green: 0, blue: 0 });
+    }
+    out
+}
+
+/// `plain::render`'s contract, from the launch's. Panics if the launch fails.
+pub fn render_gpu<level l>(scene: &Scene) -> Vec<Color>
+where
+    l >= 1,
+    logic l
+    ensures { result ∈ picture (1 ÷ 1_000_000_000) lines scene.now }
+{
+    let mut things = Vec::new();
+    for thing in &scene.things {
+        things.push(raw_thing(thing));
+    }
+    prove! { map specs.thing_of things ≡ scene.now.things };
+    let view = RawView {
+        eye: raw_point(scene.camera.eye),
+        corner: raw_point(scene.camera.corner),
+        right: raw_point(scene.camera.right),
+        down: raw_point(scene.camera.down),
+        sun_center: raw_point(scene.sun.center),
+        sun_radius: scene.sun.radius,
+        width: scene.width,
+        height: scene.height,
+        sun_color: raw_color(scene.sun.color),
+        sky: raw_color(scene.sky),
+    };
+    let mut out = blank(scene);
+    let status = launch_pixels(things.as_slice(), scene.noise.as_slice(), &view, out.as_mut_slice());
+    if status != 0 {
+        panic!("the launch on the GPU failed");
+    }
+    prove! { status ≡ 0 };
+    let mut pixels = Vec::new();
+    for c in &out {
+        pixels.push(Color { red: c.red, green: c.green, blue: c.blue });
+    }
+    prove! { pixels ≡ map specs.color_of out };
+    pixels
+}
+
+/// What the launch promises, from `pixel_kernel`'s contract: one call for each index, in turn. Nothing calls this.
+/// It shows that the launch's `ensures` asks for no more than such a loop gives.
+pub fn one_by_one<level l>(scene: &Scene) -> Vec<RawColor>
+where
+    l >= 1,
+    logic l
+    ensures { specs.Launched scene.now result }
+{
+    let mut out = Vec::new();
+    for at in 0..scene.width as u32 * scene.height as u32 {
+        out.push(raw_color(pixel_kernel(scene, at)));
+    }
+    out
+}
