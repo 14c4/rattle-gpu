@@ -29,7 +29,7 @@ not a sequence.
 | M1. First light on the GPU | done (E16, E18) |
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
-| M4. A test suite beyond one kernel | begun, in pieces |
+| M4. A test suite beyond one kernel | pass rate recorded: 73 of 296 upstream programs, none wrong (E90). Every refusal is listed (E91), and none is fixed yet |
 | M5. The proven GPU ray tracer | open |
 | M6. Level 1 | open, needs M5 |
 | M7. Fast | open, needs M5's host program to be timed in |
@@ -85,6 +85,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   `rattle interpret`.
 - Implement what they need: bulk copies, 128-bit division, statics that point to
   statics. Done so far (E13): panics, traits with known types, f32, float `min`, `max` and rounding (E14), saturating arithmetic, rotates, bit operations.
+- Measured (E90): of upstream's 296 programs in those three folders, 73 pass, 222 are refused and none gives a wrong result. E91 has the
+  causes, by how many programs each one blocks.
 - **Done when** a recorded pass rate over a named set of programs is in EVIDENCE.md, and every failure is
   either fixed or listed.
 
