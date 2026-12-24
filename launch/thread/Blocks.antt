@@ -10,7 +10,7 @@ from RattleFunction.Proofs.Blocks use PointsInto, any_at, any_found, by_equality
 from RattleLanguage.Bytes use Bytes, Range, end_of, in_range, overwrite, range
 from RattleLanguage.Options use all, any, is_some
 from RattleLanguage.Syntax use StaticId
-from RattleLanguage.Target use address_space, x86_64
+from RattleLanguage.Target use Target, address_space
 from RattleLanguage.Value use BlockId, Pointer, uninit
 from RattleMemory.Memory use
     Block, Memory, access, allocate, deallocate, has_address, holds_static, is_clear_of, is_stack, new_block, pointer_into,
@@ -56,7 +56,7 @@ pub is_false : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
 is_false true never = absurd (never refl)
 is_false false _ = refl
 
-never_both : {b : Bool} → b ≡ false → b ≡ true → ⊥
+pub never_both : {b : Bool} → b ≡ false → b ≡ true → ⊥
 never_both not_so so = false≢true (sym not_so ∙ so)
 
 -- ## Lists with one entry changed or added
@@ -89,7 +89,7 @@ get_past (_ ∷ rest) = get_past rest
 pub add_puts : (memory : Memory) (new : Block) → Put memory (length memory) new (memory ++ [ new ])
 add_puts memory new = record { here = get_end memory new; elsewhere = get_before memory new }
 
-all_at : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Block)
+pub all_at : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Block)
     → all test memory ≡ true → get_elem? memory id ≡ some block → test block ≡ true
 all_at _ [] _ block _ never = absurd (none-ne-some block never)
 all_at test (first ∷ _) zero block passes same = subst (λ it. test it ≡ true) (some-injective first block same) (left_of passes)
@@ -104,7 +104,7 @@ at_block : (test : Block → Bool) (memory : Memory) (id : BlockId) (block : Blo
     → get_elem? memory id ≡ some block → block_is test memory id ≡ true → test block ≡ true
 at_block test memory id block found passes = subst (λ it. elim it [ some block ↦ test block | none ↦ false ] ≡ true) found passes
 
-block_there : (test : Block → Bool) (memory : Memory) (id : BlockId) → block_is test memory id ≡ true
+pub block_there : (test : Block → Bool) (memory : Memory) (id : BlockId) → block_is test memory id ≡ true
     → (block : Block) × (get_elem? memory id ≡ some block) × (test block ≡ true)
 block_there test memory id = by_found (get_elem? memory id) refl
   where
@@ -347,14 +347,14 @@ mod _ (memory : Memory) (pointer : Pointer) (size : ℕ) where
         (access memory pointer size) reaches)
 
 -- A new block is clear of all that there are, and the pointer is to its start.
-pub allocates : (memory : Memory) (new : Block) (align : ℕ) (answer : Pointer) (after : Memory)
-    → allocate x86_64 new align memory ≡ done (answer, after)
+pub allocates : (target : Target) (memory : Memory) (new : Block) (align : ℕ) (answer : Pointer) (after : Memory)
+    → allocate target new align memory ≡ done (answer, after)
     → (all (is_clear_of new.addresses) memory ≡ true) × (pointer_into (length memory) new.addresses.start ≡ answer) × (memory ++ [ new ] ≡ after)
-allocates memory new align answer after went = when_done
+allocates target memory new align answer after went = when_done
     (λ (it : Pointer × Memory).
       (all (is_clear_of new.addresses) memory ≡ true) × (pointer_into (length memory) new.addresses.start ≡ it.0) × (memory ++ [ new ] ≡ it.1))
-    (allocate x86_64 new align memory) went (
-      by_tests (ltb 0 new.addresses.start && eqb (new.addresses.start % align) 0) (ltb (end_of new.addresses) (address_space x86_64))
+    (allocate target new align memory) went (
+      by_tests (ltb 0 new.addresses.start && eqb (new.addresses.start % align) 0) (ltb (end_of new.addresses) (address_space target))
         (all (is_clear_of new.addresses) memory) refl)
   where
     by_tests : (a b clear : Bool) → all (is_clear_of new.addresses) memory ≡ clear

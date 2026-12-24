@@ -9,7 +9,7 @@ from LaunchThread.Starting use Kernel
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use
-    FunctionId, Function, Statement, Static, StaticId, Ty, assign, binary, block, constant, copy, eq, exit, extract, function, named_term, non_null,
+    FunctionId, Function, Statement, Static, StaticId, Ty, TypeDefinition, assign, binary, block, constant, copy, default_repr, eq, exit, extract, function, named_term, non_null,
     operand, raw_pointer, return, skip, u32, u8, ◌⨾◌
 from std.Path use refl, ◌≡◌
 from RattleLanguage.Target use x86_64
@@ -19,7 +19,7 @@ from RattleLanguage.Layout.Scalars use int_layout
 from RattlePtx.Statement use Part, Table, decode, decode_static, decode_types
 use RattlePtx.Syntax as Ptx
 from native.Bool use eqb
-from std.Bool use cond
+from std.Bool use cond, false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 
@@ -50,6 +50,18 @@ declarations = record {
 -- struct Color { red: u8, green: u8, blue: u8 }
 abbrev pub color : Concrete
 color = instance_of 14024677664106194320 no_args
+
+abbrev pub color_type : TypeDefinition
+color_type = record {
+  generics = record { parameter_count = 0; terms = [] };
+  variants = [ [ Ty.int u8, Ty.int u8, Ty.int u8 ] ];
+  repr = default_repr;
+  hides_niche = false;
+}
+
+pub is_color : decode_types declared 14024677664106194320 ≡ some color_type
+unfolding decoding
+is_color = refl
 
 -- `ask`, as the compiler has it: it calls the kernel, and compares each part of the color with what it was given.
 abbrev pub ask_mir : Function

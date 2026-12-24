@@ -115,7 +115,7 @@ mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady set
             (record { same_kind = refl; same_addresses = refl; same_writable = refl; no_more = λ _ has. has }) own own is_after
       ]
   keeps_fine (allocate_stack size align) address {memory} {after} {answer} on_stack went fine =
-      let (clear, _, is_after) = allocates memory (new_block stack (range address size) λ _. uninit) align answer after went in
+      let (clear, _, is_after) = allocates x86_64 memory (new_block stack (range address size) λ _. uninit) align answer after went in
       subst IsFine is_after (
         after_put fine (add_puts memory _) (λ _ _. fresh_fits setting memory address size on_stack clear) (
           isn't_shared (new_block stack (range address size) λ _. uninit) on_stack ∙ sym (ap (λ it. bind it shared_of) (get_past memory))))
@@ -271,7 +271,7 @@ mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady set
             (right_of block.live there) address inside low
       ]
   writes_inside (allocate_stack size align) at {memory} {after} answer on_it went _ new same address low its =
-      let (_, is_answer, _) = allocates memory (new_block stack (range at size) λ _. uninit) align answer after went in
+      let (_, is_answer, _) = allocates x86_64 memory (new_block stack (range at size) λ _. uninit) align answer after went in
       let inside = written_at answer size new same address its in
       on_stack at size address on_it (subst⁻¹ (λ (it : Pointer). in_range (range it.address size) address ≡ true) is_answer inside) omega
   writes_inside (free_stack pointer size) _ _ is_local _ _ new same address low its =
