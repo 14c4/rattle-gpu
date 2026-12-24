@@ -39,7 +39,7 @@ not a sequence.
 
 After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M8 and M5 are done. The order:
 
-1. M4: the recorded pass rate. It depends on none of the others.
+1. M4, what is left: the programs that rattle-ptx refuses. E91 has what each one needs. It depends on none of the others.
 2. M6. It replaces M5's hand-written axiom.
 3. M7. It comes last: its new kernel needs a proof of its own.
 
