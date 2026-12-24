@@ -17,6 +17,7 @@ Needs scripts/setup.sh's environment.
 """
 import concurrent.futures
 import copy
+import hashlib
 import json
 import multiprocessing
 import os
@@ -184,9 +185,10 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "tables/tables", name) for name in ("looked_up", "entered")] + [(name, "wide/wide", name) for name in ("carried", "added", "shifted")] + [
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
-    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn", "sliced")] + [
+    (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn", "sliced", "given")] + [
     (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
-    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight", "radiance", "sample")]
+    (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight", "radiance", "sample",
+                                                    "pixel", "pixel_kernel")]
 
 # Proofs whose functions aren't all broken on purpose, but only these. `reduce` has 21 functions, and each broken version has the text of all. `turns_of`
 # is broken in a proof of its own. What is wrong with a frame, a store or a load is tried in every function. All of `sine` takes four minutes, and
@@ -195,24 +197,28 @@ BROKEN_ONLY = {"reduce": ("quarter_turns__reduce_large_", "quarter_turns__reduce
                "split_further": ("trig__split_further_",), "sine": ("tables__sine__mark_",), "called": ("loops__shorter_",), "hit": ("impl_Ray__hit_",), "chord": ("impl_Ray__chord_",),
                "dice_shifted": ("dice__shifted_",), "loaded": ("enums__again_",), "moved": ("enums__moved_",), "joined": ("enums__joined_",),
                "first_hit": ("Tracer__first_hit_",), "sunlight": ("Tracer__sunlight_",),
-               "radiance": ("Tracer__radiance_",), "sample": ("Tracer__sample_", "RangeFrom_usize__index_"), "sliced": ("arrays__sliced_", "arrays__all_of_")}
+               "radiance": ("Tracer__radiance_",), "pixel": ("Tracer__pixel_",), "pixel_kernel": ("pixel_kernel_",), "sample": ("Tracer__sample_", "RangeFrom_usize__index_"), "sliced": ("arrays__sliced_", "arrays__all_of_"), "given": ("arrays__given_", "arrays__turned_")}
 
-# What is wrong with a frame, a store, a load or the zero is tried in every function of a proof, but for these two only in functions that no other proof has.
-FRAMES_OF = {"radiance": r"Tracer__radiance_\d+$|RangeFrom_usize__index_\d+$|trig__split_\d+$", "sample": r"Tracer__sample_\d+$"}
+# What is wrong with a frame, a store, a load or the zero is tried in every function of a proof, but for these only in functions that no other proof has.
+FRAMES_OF = {"radiance": r"Tracer__radiance_\d+$|RangeFrom_usize__index_\d+$|trig__split_\d+$", "sample": r"Tracer__sample_\d+$",
+             "pixel": r"Tracer__pixel_\d+$", "pixel_kernel": r"pixel_kernel_\d+$"}
 
 # Functions with so many instructions and registers that only this many changes are tried of those that `changes` has, by chance. All the others are tried in full.
-CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500, "joined": 1500, "first_hit": 1500, "radiance": 1500, "sample": 1500}
+CHANGES_TRIED = {"dice_shifted": 1500, "loaded": 1500, "moved": 1500, "joined": 1500, "first_hit": 1500, "radiance": 1500, "sample": 1500, "pixel": 1500}
 
 # How many changed versions of MIR one declaration has, if a function is so large that 600 are too many.
-MIR_AT_ONCE = {"radiance": 150, "sample": 150}
+MIR_AT_ONCE = {"radiance": 150, "sample": 150, "pixel": 150, "pixel_kernel": 150}
 
 # Proofs whose tables are changed in smaller ones: `mark` and `word` have the same two. In a file as large as these AnTT refuses the changed ones, but doesn't
 # say any more which part of the theorem is wrong.
-TABLES_ELSEWHERE = {"radiance", "sample"}
+TABLES_ELSEWHERE = {"radiance", "sample", "pixel", "pixel_kernel"}
 
 # Proofs whose broken versions take AnTT several gigabytes, so only one of them is checked at a time. `sunlight` has 32 functions, and each broken version has the
 # text of all.
-HEAVY = {*CHANGES_TRIED, "sunlight", "chord", "filled", "sliced"}
+HEAVY = {*CHANGES_TRIED, "sunlight", "chord", "filled", "sliced", "pixel_kernel"}
+
+# Proofs of which each register that is broken holds a local, and no constant is there, so that nothing can be renumbered or written in another way.
+NOTHING_BETWEEN = {"pixel_kernel"}
 
 # Changed bytes of MIR that leave its meaning as it was, so that the checker has to accept them: the proof, the function's
 # number in it, the byte's place from the end, and what is added to it.
@@ -230,8 +236,12 @@ SAME_MEANING = {
     ("called", 0, 150, 255),
     ("filled", 0, 74, 3),
     *(("filled", 0, 73, more) for more in (1, 3, 255)),
+    *(("given", 0, at, more) for at in (74, 66) for more in (1, 255)),
+    *(("pixel", 0, at, more) for at in (274, 206) for more in (1, 3, 255)),
     # The cast that keeps the low bits, from `u32` to `u64`, where it keeps them all.
     ("called", 1, 127, 1),
+    # The same from `i32` to `u16`, for a loop's counter below 3.
+    ("given", 0, 116, 1),
     # Casts that keep the low bits, where they keep them all, and sums and a product that may wrap, where none does.
     *(("asked", 3, at, 1) for at in (65, 54, 36)),
     *(("enclosed", 3, at, 1) for at in (181, 170, 152, 93, 82, 56, 45, 27, 16)),
@@ -251,6 +261,8 @@ SAME_MEANING = {
     ("dice_shifted", 0, 147, 255),
     ("moved", 0, 104, 1),
     *(("filled", 0, at, 255) for at in (418, 98)),
+    *(("given", k, at, 255) for k, at in ((0, 153), (2, 108))),
+    ("pixel", 0, 337, 255),
     # The same address with and without a first field, or with that of another type, where only the address is taken.
     *(("first_hit", 8, at, more) for at, more in ((579, 3), (579, 255), (578, 255), (498, 1), (498, 3), (498, 255))),
     ("joined", 0, 211, 255),
@@ -263,6 +275,8 @@ SAME_MEANING = {
     # A block of memory for a value of another type, too small for what is stored there next. MIR is undefined then.
     *(("first_hit", 8, 436, more) for more in (1, 255)),
     ("joined", 0, 780, 255),
+    # And for a reference to the array in place of the array.
+    ("pixel", 0, 313, 1),
     # A block made into a loop, whose body always leaves it.
     *(("joined", 0, at, 1) for at in (609, 317)),
     # A block's last exit left out, or an exit to an outer block, where nothing stands between the two ends.
@@ -274,16 +288,19 @@ SAME_MEANING = {
     *(("joined", 0, at, 255) for at in (316, 290)),
     *(("sliced", k, at, 255) for k, at in ((0, 398), (0, 368), (3, 247), (3, 205))),
     *(("sliced", k, at, more) for k, at, more in ((0, 238, 1), (0, 238, 3), (0, 236, 1), (3, 13, 1), (3, 13, 3), (3, 11, 1))),
+    *(("given", k, at, 255) for k, at in ((0, 233), (0, 202), (2, 186), (2, 156))),
+    *(("given", k, at, more) for k, at, more in ((0, 13, 1), (0, 13, 3), (0, 11, 1), (2, 16, 1), (2, 16, 3), (2, 14, 1))),
+    *(("pixel", 0, at, more) for at, more in ((417, 255), (386, 255), (147, 1), (147, 3), (145, 1))),
     ("dice_shifted", 0, 16, 1),
     ("dice_shifted", 0, 16, 3),
     ("dice_shifted", 0, 14, 1),
 }
 # And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
-# MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger or no type at all.
+# MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger, a `usize` or no type at all.
 REFUSED_ANYWAY = {("picked", 0, 207, 1), ("enclosed", 0, 293, 255), ("drawn", 0, 342, 1), ("drawn", 0, 342, 255), ("filled", 0, 629, 255), ("filled", 0, 620, 255),
                   ("dice_shifted", 0, 474, 255), ("dice_shifted", 0, 465, 255), ("joined", 0, 953, 3), ("radiance", 9, 1038, 1),
                   *(("sliced", 0, 513, more) for more in (1, 3, 255)),
-                  *(("first_hit", 8, 530, more) for more in (1, 3, 255))}
+                  *(("first_hit", 8, 530, more) for more in (1, 3, 255)), *(("given", 2, 233, more) for more in (1, 255))}
 
 
 def width_of(scalar):
@@ -776,14 +793,49 @@ def renumbered(function):
 
 
 # How many instructions a function may take in the simulator, if it is more than this.
-STEPS, MORE_STEPS = 5000, {"radiance": 30000, "sample": 50000}
+STEPS, MORE_STEPS = 5000, {"radiance": 30000, "sample": 50000, "pixel": 100000}
+
+# In the simulator, and only there, these functions give numbers made from their arguments, in the right code and in the changed one alike. `pixel` calls the
+# first two 289 times, and with them one run would take a million instructions or more. The proof is about the real ones. For a pointer to an array this says how
+# many bytes are there, which are taken too.
+STAND_INS = {"pixel": {"dice__shifted_": {}, "Tracer__sample_": {3: 32}}, "pixel_kernel": {"Tracer__pixel_": {}}}
+# How many inputs each version of a proof's functions gets, if not 12.
+INPUTS = {"pixel": 2}
+
+
+class Machine(ptxsim.Machine):
+    """The simulator, with some functions replaced."""
+
+    def __init__(self, functions, statics, proof):
+        super().__init__(functions, statics)
+        self.others = {name: arrays for name in functions for start, arrays in STAND_INS.get(proof.name, {}).items() if re.search(start + r"\d+$", name)}
+        assert len(self.others) == len(STAND_INS.get(proof.name, {}))
+
+    def run(self, name, args):
+        if name not in self.others:
+            return super().run(name, args)
+        function = self.functions[name]
+        if len(args) < len(function.params):
+            raise KeyError(f"p{len(args)}")
+        taken = hashlib.sha256()
+        for number, ((_, size), data) in enumerate(zip(function.params, args)):
+            taken.update(bytes(data[:size]).ljust(size, b"\0"))
+            if number in self.others[name]:
+                at = int.from_bytes(data, "little")
+                if at % 2:
+                    raise ptxsim.Trap(f"a misaligned pointer for {name}")
+                taken.update(self.memory.read(at, self.others[name][number]))
+        size = function.result[1]
+        if size == 24:  # three floats, from 0 to 1
+            return bytearray(b"".join(ptxsim.bits64(int.from_bytes(taken.digest()[at:at + 6], "little") / 2 ** 48).to_bytes(8, "little") for at in (0, 8, 16)))
+        return bytearray(taken.digest()[:size])
 
 
 def results(proof, inputs, changed=None, terms=None, right=None):
     """What the simulator gives for each input to the function that calls the others, or why it stops, with one function changed. If `right` is there,
     only up to the first that differs from it."""
-    machine = ptxsim.Machine({function.name: parse_function(function.text(terms if function is changed else None))
-                              for function in proof.functions}, proof.statics)
+    machine = Machine({function.name: parse_function(function.text(terms if function is changed else None))
+                       for function in proof.functions}, proof.statics, proof)
     given = []
     for memory, arguments in inputs:
         machine.memory = ptxsim.Memory()
@@ -869,6 +921,8 @@ def random_arguments(proof, rng):
         return [AT.to_bytes(8, "little"), b"".join(some_float(rng) for _ in range(3)), b"".join(some_float(rng) for _ in range(7))]
     if proof.name == "sample":  # any pixel, and the throw's dice
         return [AT.to_bytes(8, "little"), rng.randrange(64).to_bytes(4, "little"), rng.randrange(48).to_bytes(4, "little"), (AT + DICE).to_bytes(8, "little")]
+    if proof.name in ("pixel", "pixel_kernel"):  # any pixel
+        return [AT.to_bytes(8, "little"), rng.randrange(64 * 48).to_bytes(4, "little")]
     if proof.name not in ("chord", "hit", "first_hit", "radiance"):
         return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
     # A 16-bit number stands for itself divided by 2 ** 15.
@@ -922,7 +976,7 @@ def random_memory(proof, rng):
         return b"".join(some_float(rng) for _ in range(8))
     if proof.name in ("rounded", "clamped", "ordered"):
         return rng.randbytes(8) + any_float(rng) + rng.randbytes(48)
-    if proof.name in ("first_hit", "sunlight", "radiance", "sample"):
+    if proof.name in ("first_hit", "sunlight", "radiance", "sample", "pixel", "pixel_kernel"):
         return random_scene(rng)
     if proof.name == "next":  # where the slice is, how many elements it has, and how many of them were there already
         count = rng.randrange(4)
@@ -963,7 +1017,7 @@ def claims(proof, rng):
     """AnTT that says that the checker refuses what is wrong: each changed code that gives something else in the simulator,
     and MIR with any byte of a function's body changed. Gives that, and the counts of both, of changes to the code that
     make no difference, and of functions with other registers that are still accepted."""
-    inputs = [(random_memory(proof, rng), random_arguments(proof, rng)) for _ in range(12)]
+    inputs = [(random_memory(proof, rng), random_arguments(proof, rng)) for _ in range(INPUTS.get(proof.name, 12))]
     inputs += [(memory, [AT.to_bytes(8, "little"), index.to_bytes(4, "little")]) for memory, (index,) in CHOSEN.get(proof.name, [])]
     right = results(proof, inputs)
     assert None not in right
@@ -1092,9 +1146,9 @@ refuses_code = refl
 
 -- The proof is about what the code does, so it doesn't mind which registers hold what is in between.
 renumbered : List (List Claim)
-renumbered = [ {newline.join(moved)} ]
+renumbered = {f"[ {newline.join(moved)} ]" if moved else "[]"}
 
-accepts_renumbered : map (accepts_claims Given.functions Given.types tables) renumbered ≡ [ {', '.join(['true'] * len(moved))} ]
+accepts_renumbered : map (accepts_claims Given.functions Given.types tables) renumbered ≡ {f"[ {', '.join(['true'] * len(moved))} ]" if moved else "[]"}
 {unfolding.replace('unfolding ', 'unfolding renumbered ', 1)}
 accepts_renumbered = refl
 
@@ -1117,8 +1171,8 @@ is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k i
 """, len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
-def check(proof, out, cache):
-    """Every check of one proof. Gives lines to print, and how many are wrong."""
+def check(proof, out, cache, broken=None):
+    """Every check of one proof. Gives lines to print, and how many are wrong. `broken` is what `claims` gives, if that is there already."""
     said, bad = [], 0
 
     def say(what, ok, report=""):
@@ -1163,7 +1217,7 @@ def check(proof, out, cache):
 
     if proof.first is None:
         return said, bad
-    text, codes, same, bodies, moved, halved, branched, carries, framed, asked, checked = claims(proof, random.Random(6))
+    text, codes, same, bodies, moved, halved, branched, carries, framed, asked, checked = broken or claims(proof, random.Random(6))
     os.makedirs(f"{folder}/refused/src")
     with open(f"{folder}/refused/src/Lib.antt", "w") as file:
         file.write(text)
@@ -1181,8 +1235,8 @@ def check(proof, out, cache):
         found = subprocess.run(["antt", "nf", f"{folder}/fine_{number}/src/Lib.antt", f"fine_{number}"], capture_output=True, text=True, env=dict(os.environ, ANTT_CACHE_DIR=cache)).stdout.strip()
         counted = counted and found.isdigit()
         fine += int(found) if found.isdigit() else 0
-    say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right). "
-        "Accepted: other registers for what is in between, and constants written the other way"
+    say(f"refused: {codes} changed instructions ({same} more give the same results) and {bodies - fine} changed bytes of MIR ({fine} more leave the code right)."
+        + ("" if proof.name in NOTHING_BETWEEN else " Accepted: other registers for what is in between, and constants written the other way")
         + (f". {halved} of the changed instructions have something wrong with the halves of a `u128`" if halved else "")
         + (f". {carries} have a wrong carry, or a wrong half in a sum or a product of 128 bits" if carries else "")
         + (f". {framed} have something wrong with a frame, a store or a load" if framed else "")
@@ -1190,11 +1244,11 @@ def check(proof, out, cache):
         + (f". {asked} have something wrong with an enum's tag, its copy, or a `switch`" if asked else "")
         + (f". {checked} have something wrong with a check whether a pointer leads to the stack" if checked else ""),
         # Copies of a struct leave the same number in several registers, so exchanging those changes nothing.
-        accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and moved > 0
+        accepted(code, report, "Refused") and counted and codes > 20 and same <= codes and (moved > 0) != (proof.name in NOTHING_BETWEEN)
         # Each kind of mistake is there if a function that is broken has a place for it.
         and (halved > 3) == any(function.has_halves for function in to_break(proof))
         and (carries > 3) == any("add_u128 " in line for function in to_break(proof) for line in function.terms)
-        and (framed > 20 or not any(function.frame for function in proof.functions))
+        and (framed > 20 or not any(function.frame for function in with_frames_broken(proof)))
         and (branched > 2) == (any(line.startswith("bra_unless ") for function in to_break(proof) for line in function.terms)
                                or any(line.startswith("read_thread ") for function in with_frames_broken(proof) for line in function.terms))
         and (checked > 5) == any(line.startswith("check_local ") for function in to_break(proof) for line in function.terms)
@@ -1229,9 +1283,14 @@ def main():
     one_at_a_time = any(proof.name in HEAVY for proof in proofs)
     with concurrent.futures.ProcessPoolExecutor(1, fork) as heavy, \
             concurrent.futures.ProcessPoolExecutor(max(os.cpu_count() - one_at_a_time, 1), fork) as light:
-        running = [(heavy if proof.name in HEAVY else light).submit(check, proof, out, cache) for proof in proofs]
-        for each in running:
-            said, wrong = each.result()
+        heavy.submit(int)  # starts its process before this one has more threads
+        # Of a heavy proof, only what AnTT does takes much memory, so the simulator runs beside the others. The last ones take longest.
+        simulated = {light.submit(claims, proof, random.Random(6)): proof for proof in reversed(proofs) if proof.name in HEAVY}
+        running = {proof.name: light.submit(check, proof, out, cache) for proof in proofs if proof.name not in HEAVY}
+        for each in concurrent.futures.as_completed(simulated):
+            running[simulated[each].name] = heavy.submit(check, simulated[each], out, cache, each.result())
+        for proof in proofs:
+            said, wrong = running[proof.name].result()
             print("\n".join(said), flush=True)
             bad += wrong
     print("refinement: " + (f"{bad} problems" if bad else f"{len(proofs)} proofs, all as expected"))

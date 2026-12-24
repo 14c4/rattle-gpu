@@ -2055,3 +2055,70 @@ They are proved like the others, since no proof rests on these tests. The tests 
 **For a run on a GPU.** `sliced` in `golden/proved` hasn't run on one yet. That makes 100 tests. No other PTX in `golden/` has changed.
 
 Rerun: `scripts/check.sh --full`
+
+## E58. `pixel` and `pixel_kernel`: an array as a call's answer (M8, step 3b, the last part)
+
+**All 88 functions of the pixel kernel have a proof now, from 86, and forty-five small kernels, from forty-four.** New are `pixel`, which takes the mean of 289 samples, `pixel_kernel`, which calls it, and `given` of `kernels/arrays`. AnTT accepts them, each with all that it calls, with no axioms, and nobody wrote anything for one by hand. So the proof of `pixel_kernel` is about all 88 functions.
+rattle-ptx is as it was, and so are the model of PTX, `Statement.antt`, `Abi.antt` and `golden/pixel.ptx`, so nothing is newly trusted.
+
+**What it says.** For every scene and every index, a call of the pixel function in the PTX goes as its MIR allows, until it returns the pixel's color. Where MIR is undefined it says nothing, and Rattle's verdict rules that out if the kernel's contract is met. It holds if
+
+- the model of PTX is right about ptxas, the driver and the GPU;
+- every call finds room on the stack, also for what ptxas adds to it (C30);
+- each check whether a pointer leads to the stack says yes (C33);
+- the two tables are where the proof has them, with their bytes (C27);
+- the `.entry` passes the scene and the index, and stores the color, as it should.
+
+A NaN may have other bits than the CPU's. **It is no proof about the picture yet:** the `.entry` and the launch aren't covered, and no single theorem joins this to Rattle's proof that the MIR keeps the kernel's contract.
+
+**The rule.** `pixel` gets sixteen numbers from `dice::shifted` and keeps them in its frame. The code loads each from the `.param` variable and stores it before it goes on to the next. MIR has the array already when the call returns. The checker takes this only for a call's answer, since that is all that the pixel kernel needs, and not for a parameter.
+
+**The proof.** What the registers get is the value's numbers, by the ABI (`received_so` in `src/Crossing.antt`). Storing them one by one leaves the same as storing them all at once (`turns_so` in `src/Copies.antt`), since a store changes nothing of a `.param` variable. What is in the frame then is bytes that MIR would store for the array (`encodes_so` in `src/Storing.antt`). `numbers_land_so` in `src/Sound.antt` puts the three together. The theorem has 1,616 declarations, from 1,606.
+
+**An array of `f64` as a call's answer is refused.** A kernel with one was tried, NaNs among its numbers. Its PTX gives the CPU's bytes in the simulator, but it has no proof, on either side of the call: rattle-ptx copies an array's numbers as integers (`st.param.u64`), and `Abi.antt` says that an `f64` crosses as one (`st.param.f64`). Such functions had no proof before, either. The pixel kernel has none, so neither file was changed for it, and the kernel isn't in `kernels/arrays`.
+
+**Broken on purpose:**
+
+| Proof | Changed instructions refused | of these, with a frame, a store or a load by name | with an enum, a copy or a `switch` by name | with a branch, a jump back or the zero by name | with the same results | Changed bytes of MIR refused | that leave the code right |
+|---|---|---|---|---|---|---|---|
+| `given` | 3,320 | 219 | 50 | 42 | 934 | 1,592 | 22 |
+| `pixel` | 1,631 | 238 | 64 | 16 | 187 | 1,690 | 17 |
+| `pixel_kernel` | 175 | 0 | 0 | 0 | 37 | 126 | 0 |
+
+- Of `given` the kernel itself and `turned`, which gives the array, are broken in full, and in the other two proofs only `pixel` and `pixel_kernel` themselves. Of `pixel`, 1,500 of the 6,185 changes to one instruction or register are tried, picked by chance. Those by name, and those of MIR, are all tried. Their tables are changed only in `mark` and `word`, which have the same two.
+- **In the simulator, `pixel` doesn't call the real `sample` and `shifted` here,** since one run would take a million instructions or more. Python code stands in for them, and gives numbers made from the arguments, in the right code and in the changed one alike. For `pixel_kernel` it stands in for `pixel`. The simulator only decides which changes alter a result. The proofs that have to be refused are about the real functions, and so are the simulated pixels of E6. `pixel` gets 2 inputs, not 12.
+- 30 of the bytes that leave the code right had to be looked at by hand. They are of the kinds of E51, E54, E55 and E57, or change the type of what a pointer leads to where only its address is taken. Two more changes are refused though Alike.antt finds nothing wrong with them.
+
+**What isn't broken in full** are the 29 functions that E57 lists, now of 88.
+
+**The test takes less time.** It checks proofs as large as these one at a time, since AnTT takes several gigabytes for them. Now only AnTT's part waits for that, and the simulator's runs beside the others. No test was left out for it. `scripts/check.sh --full` took 36 minutes on a machine with 4 cores, `pixel` included, and 42 for E57 without it.
+
+**For a run on a GPU.** `given` and `sliced` in `golden/proved` haven't run on one yet. That makes 101 tests. No other PTX in `golden/` has changed.
+
+Rerun: `scripts/check.sh --full`
+
+## E59. The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
+
+`scripts/gpu_test.sh` at commit `a365e31`, on the machine of E16. The project's owner ran it. All 101 tests passed: the 99 of E56, and the two that E57 and E58 added. No other PTX in `golden/` has changed since E56. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-23T23:35Z
+commit  a365e31
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  given, proved                PASS  0.000 s
+  sliced, proved               PASS  0.000 s
+  ray tracer 64x48             PASS  2.709 s
+  ray tracer 320x240           PASS  15.572 s
+  ray tracer 64x48, managed    PASS  2.832 s
+
+ALL 101 PASS
+```
+
+- **All 45 small kernels with a proof have now run on a GPU,** each for 1,024 indices and one context. Every byte equals the CPU's.
+- **The ray tracer has the same PTX as in E56,** and all 88 functions of its pixel kernel have a proof now (E58). So this is a run of proved functions, but it is no test of the proof's assumptions in general: it is one scene at two sizes, on one GPU, and the `.entry` and the launch have no proof.
+- These are runs of whole kernels. They don't show what a single instruction does for other inputs, nor on other GPUs.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU

@@ -8,15 +8,18 @@ from RattleFunction.Simulation use Reaches, State
 from RattleLanguage.Bytes use Range, in_range, range
 from RattleLanguage.Options use any
 from RattleLanguage.Syntax use TypeDefinition, TypeId
-from RattlePtx.Abi use bits, bytes_in, offset_of
+from RattlePtx.Abi use Cells, bits, bytes_in, offset_of
 use RattlePtx.Checker
 from RattlePtx.Checker use Expression, Leaf, Places, Register, held
 use RattlePtx.Code
 from RattlePtx.Code use both
-from RattlePtx.Machine use File, Globals, Window, extended, get, number_at, ptx, with_number
+from RattlePtx.Machine use
+    File, Globals, HasPlace, Passing, Window, cells_in, extended, get, kind_of_incoming, number_at,
+    number_in, ptx, with_number
 use RattlePtx.Pieces
 use RattlePtx.Storing
-from RattlePtx.Syntax use Function, Instruction, Item, Width, register_for
+from RattlePtx.Syntax use
+    Function, Incoming, Instruction, Item, Width, answer, parameter, register_for
 from native.Bool use ltb
 from native.List use drop, get_elem?, get_or, get_or-eq_default, length
 from native.Nat use dvd-add, dvd_of_mod-eq-zero, dvd_refl, dvd_trans, mod-eq-zero_of_dvd, zero-mod
@@ -437,6 +440,17 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
       same.same_registers local width n has_it
   held_same _ _ _ never _ = absurd (false≢true never)
 
+  -- Nor does a copy touch what a function gets.
+  cells_stay : (from : Incoming) (now : Window) → Same now → cells_in from now ≡ cells_in from began
+  cells_stay (parameter n) _ same = ap (λ all. all n) same.same_parameters
+  cells_stay answer _ same = ap (λ (it : Passing). it.answered.cells) same.same_passing
+
+  kind_stays : (from : Incoming) (now : Window)
+      → Same now
+      → kind_of_incoming code from now ≡ kind_of_incoming code from began
+  kind_stays (parameter _) _ _ = refl
+  kind_stays answer _ same = ap (λ (it : Passing). it.answered.kind) same.same_passing
+
   -- `readable` keeps away from what the code writes here.
   pub are_steady :
       (types : TypeId → Option TypeDefinition) (offset place align size : ℕ) (readable : ℕ → Bool)
@@ -500,4 +514,13 @@ mod _ {globals : Globals} {file : File} {setting : Setting}
               λ i less.
                 ap (λ m. is_readable setting first.memory first.touched (m + i)) there
                 ∙ (apart _ (may i less)).0)))
+      by_kind (Checker.received item from spot) _ (has_place, (n, is_there)) = (refl,
+          λ bytes now same _.
+            let same_cells : cells_in from now ≡ cells_in from began = cells_stay from now same in
+            (ap
+                (λ (cells : Cells).
+                  extended item (number_in (cells (offset_of spot))) % 2 ^ bits (register_for item))
+                same_cells,
+              (subst⁻¹ (λ kind. HasPlace kind item spot) (kind_stays from now same) has_place, (n,
+              ap (λ (cells : Cells). cells (offset_of spot)) same_cells ∙ is_there))))
       by_kind _ never _ = absurd (false≢true never)

@@ -1478,12 +1478,13 @@ abbrev pub is_held_by : Places → Expression → Bool
 is_held_by places (held width n) = any (λ place. has place (width, n)) places
 is_held_by _ _ = false
 
--- Whether this is the same number while the code writes to the frame: a constant, a local's register, or what is in memory
--- at an address that a local has.
+-- Whether this is the same number while the code writes to the frame: a constant, a local's register, what is in memory
+-- at an address that a local has, or a part of what a function gets.
 abbrev pub is_steady : Places → Expression → Bool
 is_steady _ (number _) = true
 is_steady places (held width n) = is_held_by places (held width n)
 is_steady places (loaded _ address _) = is_held_by places address
+is_steady _ (received _ _ _) = true
 is_steady _ _ = false
 
 abbrev pub all_steady : Places → List Leaf → Bool
@@ -1869,6 +1870,40 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               bind (lands_in environment to offset from own_kind type) λ puts. some ([], puts)
         ]
 
+    -- An array that a call gives goes to its place in the frame, too, each of its numbers by itself.
+    abbrev pub numbers_land : Environment → (to offset : ℕ) → Kind → Concrete → Option (List Put)
+    numbers_land environment to offset (block align size) type = do
+      own ← bind (get_elem? (local_types part.mir) to) (concrete (context types environment))
+      layout ← layout_of (declaring types) type
+      frame ← own_frame
+      tree ← received_as types answer (block align size) type (homes_for types type)
+      leaves ← leaves_of types (block layout.align layout.size) type 0 tree
+      only_if
+          (same_type own type
+            && (ltb 0 layout.size
+                && (eqb (offset % layout.align) 0
+                    && (eqb (16 % layout.align) 0
+                        && (all_apart leaves
+                            && (all_steady places leaves
+                                && (has_no_tags types type tree && has_no_loose_nans tree)))))))
+          (puts_at (held b64 frame) offset leaves)
+    numbers_land _ _ _ (word _) _ = none
+
+    -- What to do with a call's answer.
+    abbrev pub answer_goes :
+        Environment
+        → (to : Local) → Option Kind
+        → Concrete
+        → Option (List (Register × Expression) × List Put)
+    answer_goes environment to kind type =
+        elim (landing environment to answer kind type
+          (answered_as types kind type (place_of types environment places to))) [
+            | some it ↦ some it
+            | none ↦ bind (offset_of_home (place_of types environment places to)) λ offset.
+                bind kind λ own_kind.
+                  bind (numbers_land environment to offset own_kind type) λ puts. some ([], puts)
+          ]
+
     -- An enum or an array in the frame: the register with the frame's address, how far from there it is, and what it is.
     abbrev pub kept_enum : Environment → Local → Option (ℕ × ℕ × Concrete × Layout)
     kept_enum environment local = do
@@ -1919,9 +1954,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       parameters ← types_of callee
       passed ← all_passed environment callee.code.parameters parameters sources
       type ← bind (get_elem? (local_types part.mir) to) (concrete (context types environment))
-      (targets, puts) ←
-          landing environment to answer callee.code.result type
-            (answered_as types callee.code.result type (place_of types environment places to))
+      (targets, puts) ← answer_goes environment to callee.code.result type
       some (record {
         own = own;
         count = length callee.code.parameters;
