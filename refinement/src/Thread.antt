@@ -23,16 +23,21 @@ from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, Range, in_range, range
 from RattleLanguage.Layout use layout_of
 from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use u32, u64
-from RattleLanguage.Value use BlockId, Pointer, Value, int, ptr
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, concrete_type, instantiate
+from RattleLanguage.Value use BlockId, Callee, Pointer, Value, int, ptr
+from RattlePtx.Abi use declarations_in
 from RattlePtx.Machine use File, Globals, Registers, fetched, ptx
-from RattlePtx.Statement use Contains, Part, Table, callee_of, decode_types, file_of, texts_of, written
+from RattlePtx.Statement use
+    Contains, Part, Refines, Table, callee_of, decode_types, file_of, texts_of, written
 from RattlePtx.Syntax use Function, integer, ret
 use RattlePtx.Text
 from native.List use drop, get_elem?, length
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- The file's functions, and then the entry.
@@ -55,11 +60,18 @@ index_of globals = (globals.block * globals.block_size + globals.thread) % 2 ^ 3
 abbrev pub element_of : Globals → Launch → (size : ℕ) → Range
 element_of globals launch size = range (launch.results + index_of globals * size) size
 
--- MIR's call of the kernel in this thread.
-abbrev pub is_site : Globals → Launch → Part → CallSite → Type 0
-is_site globals launch kernel site =
-    (site.callee ≡ callee_of kernel)
-    × (site.arguments ≡ [ ptr launch.context, int u32 (pos (index_of globals)) ])
+-- The type of a function's result, for these generic arguments, as `parameter_types` in `Abi` has those of its parameters.
+abbrev pub result_type : Setting → Callee → Option Concrete
+result_type setting callee = bind (setting.program.functions callee.id) λ f.
+    bind (instantiate (declarations_in setting) f.generics callee.generic_args)
+      λ environment. concrete_type x86_64 environment f.result
+
+-- MIR's call of the kernel in this thread, for a result of the kernel's own type.
+pub record IsSite (setting : Setting) (globals : Globals) (launch : Launch) (kernel : Part)
+    (site : CallSite) : Type 0 where
+  pub is_kernel : site.callee ≡ callee_of kernel
+  pub has_arguments : site.arguments ≡ [ ptr launch.context, int u32 (pos (index_of globals)) ]
+  pub has_type : result_type setting site.callee ≡ some site.result_type
 
 mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Function) where
   abbrev pub Now : Type 0
@@ -172,10 +184,17 @@ pub record RunsThreads (ptx_file : String) (declaration_bytes : List (ℕ × Lis
   pub runs : (setting : Setting) (globals : Globals)
       → Contains setting globals parts tables (decode_types declaration_bytes)
       → (launch : Launch) (site : CallSite) (layout : Layout)
-      → is_site globals launch kernel site
-      → layout_of setting.program.declarations site.result_type ≡ some layout
+      → IsSite setting globals launch kernel site
+      → layout_of (declarations_in setting) site.result_type ≡ some layout
       → launch.results % layout.align ≡ 0
       → launch.results + launch.count * layout.size < 2 ^ 64
       → (start : Now globals setting parts entry)
       → Starts globals setting parts entry launch site start
       → RunsThread globals setting parts entry launch site layout start
+
+-- All that is proved of a kernel's file: its functions do what their MIR says, and its entry does the rest.
+pub record RunsKernel (ptx_file : String) (function_bytes declaration_bytes : List (ℕ × List ℕ))
+    : Type 1 where
+  pub has_functions : Refines ptx_file function_bytes declaration_bytes
+  pub has_entry :
+      RunsThreads ptx_file declaration_bytes has_functions.tables has_functions.parts

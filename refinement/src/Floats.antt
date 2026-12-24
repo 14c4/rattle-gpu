@@ -52,7 +52,7 @@ SameNumber m n = forget_nan binary64 m ≡ forget_nan binary64 n
 abbrev pub number_or_nan : Float → Value
 number_or_nan x = maybe_nan binary64 (only_if (not (is_nan x)) (to_bits binary64 x))
 
-nan_is_small : (choice : ℕ) → some_nan binary64 choice < 2 ^ 64
+pub nan_is_small : (choice : ℕ) → some_nan binary64 choice < 2 ^ 64
 nan_is_small choice = either (nan_bits binary64 (choice % 2 ^ 64))
   where
     either : (b : Bool) → cond b (choice % 2 ^ 64) (to_bits binary64 canonical_nan) < 2 ^ 64

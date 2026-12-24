@@ -2,6 +2,7 @@
 -- expressions stand for, no other local changes, arguments and results are passed on, and nothing undefined happens.
 
 from Prim.Native.Nat use bit_and, compare, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Prim.Native.String use String
 from RattleFunction.Operations use is_readable, is_writable
 from RattleFunction.Processor use Cpu, Setting
 from RattleFunction.Proofs.Blocks use by_equality, by_test
@@ -42,8 +43,8 @@ from RattlePtx.Machine use
     Registers, Unknown, Window, access_of, address_in, apply, apply_f64, cells_in, declared,
     entered, eqb_Width, execute, extended, fetched, find_function, find_label, float_of, fma_bits,
     get, given_back, has_register, is_declared, jumped, kind_of_incoming, kind_of_outgoing,
-    number_at, number_in, passes_on, ptx, put, returned_to, same_item, set, sqrt_bits, target_in,
-    times_label, undeclared, with_number
+    number_at, number_in, passes_on, ptx, put, returned_to, same_item, same_name, set, sqrt_bits,
+    target_in, times_label, undeclared, with_number
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Item, Kind, Outgoing, Spot, Width, add, add_u128,
     address_of_frame, address_of_global, answer, arithmetic, b16, b32, b64, begin_call, binary,
@@ -60,7 +61,7 @@ from native.List use drop, get_elem?, get_or, get_or-eq_default, length, length-
 from native.Nat use mod-eq_of_lt, mul-mod, zero-mod
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
-from std.List use List, [], cons≢nil, ◌∷◌
+from std.List use List, [], cons≢nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
@@ -579,6 +580,48 @@ saturates_so any type m n same is_number =
     ap (λ it. Machine.saturated any type it % 2 ^ size) same
     ∙ rw is_number
         (mod-eq_of_lt (modulo-lt (2 ^ size) (two-pow-pos size) (integer_of_float type n)))
+
+-- ## Files
+
+-- A function that a name finds is found with more code after the file's, too.
+pub name_there : (file more : File) (name : String) (own : ℕ)
+    → find_function name file ≡ some own
+    → find_function name (file ++ more) ≡ some own
+name_there [] _ _ own never = absurd (none-ne-some own never)
+name_there (first ∷ rest) more name own same =
+    by_name (same_name name first.name) (name_there rest more name) same
+  where
+    by_name : (here : Bool)
+        → ((n : ℕ) → find_function name rest ≡ some n → find_function name (rest ++ more) ≡ some n)
+        → cond here (some 0) (bind (find_function name rest) λ n. some (suc n)) ≡ some own
+        → cond here (some 0) (bind (find_function name (rest ++ more)) λ n. some (suc n))
+          ≡ some own
+    by_name true _ found = found
+    by_name false again found =
+        let (n, is_n, is_own) = bind_found (find_function name rest) (λ n. some (suc n)) found in
+        rw (again n is_n) is_own
+
+-- So what the checker says of a call holds there, too.
+pub calls_there : {A : Type 0} (file more : File) (bad wanted : A)
+    → ¬ (bad ≡ wanted)
+    → (own count : ℕ) (answers : Bool) (next : List Instruction → A) (rest : List Instruction)
+    → calls bad file own count answers next rest ≡ wanted
+    → calls bad (file ++ more) own count answers next rest ≡ wanted
+calls_there file more bad wanted fails own count answers next (call name given takes ∷ rest) =
+    λ holds. by_place (find_function name file) refl holds
+  where
+    by_place : (found : Option ℕ)
+        → find_function name file ≡ found
+        → cond
+            ((elim found [ some at ↦ eqb at own | none ↦ false ])
+              && eqb given count
+              && Checker.same_answer takes answers)
+            (next rest) bad
+          ≡ wanted
+        → calls bad (file ++ more) own count answers next (call name given takes ∷ rest) ≡ wanted
+    by_place none _ never = absurd (fails never)
+    by_place (some at) is_at holds = rw (name_there file more name at is_at) holds
+calls_there _ _ _ _ fails _ _ _ _ _ = λ never. absurd (fails never)
 
 mod _ {globals : Globals} {file : File} {setting : Setting}
     {Goal : State (ptx globals file) → Type 0} (own : ℕ) (frame : Range) (code : Function)

@@ -238,9 +238,10 @@ static_found id memory pointer after went = by_block (find_block (holds_static i
 
 -- ## The functions of a file
 
-pub code_at : (parts : List Part) (index : ℕ) (part : Part)
+-- Other code may come after that of the functions, such as a kernel's entry.
+pub code_at : {more_code : List Function} (parts : List Part) (index : ℕ) (part : Part)
     → get_elem? parts index ≡ some part
-    → get_elem? (file_of parts) index ≡ some part.code
+    → get_elem? (file_of parts ++ more_code) index ≡ some part.code
 code_at [] _ part never = absurd (none-ne-some part never)
 code_at (first ∷ _) zero part same =
     ap (λ (it : Part). some it.code) (some-injective first part same)
@@ -461,13 +462,13 @@ regions_apart frame bottom laid_out (first ∷ rest) (place ∷ others) one othe
           (fits_later place (laid_out first) fit)
 
 mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : List Part)
-    {globals : Globals} (setting : Setting)
+    {globals : Globals} {more_code : List Function} (setting : Setting)
     (contains : Contains setting globals parts tables types) where
   abbrev given : Declarations
   given = setting.program.declarations
 
   abbrev Now : Type 0
-  Now = State (ptx globals (file_of parts))
+  Now = State (ptx globals (file_of parts ++ more_code))
 
   -- The types that the ABI asks for are those that the checker computed.
   pub parameters_so : (index : ℕ) (part : Part) (found : List Concrete)
@@ -490,7 +491,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
   mod _ (own_index : ℕ) (part : Part) (is_part : get_elem? parts own_index ≡ some part)
       (places : Places) (environment : Environment) (site : CallSite) (origin : Now)
       (starts_here : origin.cpu.registers.now.own ≡ own_index)
-      (is_entry : IsEntry (ptx globals (file_of parts)) setting site origin) (caller : Window)
+      (is_entry : IsEntry (ptx globals (file_of parts ++ more_code)) setting site origin) (caller : Window)
       (windows : List Window) (has_caller : origin.cpu.registers.callers ≡ caller ∷ windows)
       (result_type : Concrete) (is_result : site.result_type ≡ result_type)
       (has_result : concrete (Checker.context types environment) part.mir.result ≡ some result_type)
@@ -506,7 +507,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     abbrev callers : List Caller
     callers = site.callers
 
-    is_own : get_elem? (file_of parts) own_index ≡ some code
+    is_own : get_elem? (file_of parts ++ more_code) own_index ≡ some code
     is_own = code_at parts own_index part is_part
 
     abbrev Public : Memory → Provenance → Type 0
@@ -533,7 +534,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         subst
           (λ (it : Function).
             HasRoom globals it origin.cpu.registers.now origin.cpu.registers.callers)
-          (some-injective f code (sym is_f ∙ ap (get_elem? (file_of parts)) starts_here ∙ is_own))
+          (some-injective f code (sym is_f ∙ ap (get_elem? (file_of parts ++ more_code)) starts_here ∙ is_own))
           room
 
     same_stack : globals.stack ≡ setting.stack
@@ -907,7 +908,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     Entered m n after =
         (m < after.steps)
         × (n < after.instructions)
-        × (CallsThen (ptx globals (file_of parts)) setting Resumes after ⊎ AtHead after)
+        × (CallsThen (ptx globals (file_of parts ++ more_code)) setting Resumes after ⊎ AtHead after)
 
     -- They are about to.
     abbrev pub Enters : Now → Type 0
@@ -915,13 +916,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         (m n : ℕ)
         → m ≤ next.steps
         → n ≤ next.instructions
-        → Reaches (ptx globals (file_of parts)) setting (Entered m n) next
+        → Reaches (ptx globals (file_of parts ++ more_code)) setting (Entered m n) next
 
     abbrev pub Stops : Now → Type 0
-    Stops next = IsExit (ptx globals (file_of parts)) setting site origin next ⊎ Enters next
+    Stops next = IsExit (ptx globals (file_of parts ++ more_code)) setting site origin next ⊎ Enters next
 
     abbrev pub Goes : Now → Type 0
-    Goes = Reaches (ptx globals (file_of parts)) setting Stops
+    Goes = Reaches (ptx globals (file_of parts ++ more_code)) setting Stops
 
     -- Both sides have returned.
     exits : (world : World []) (value : Value) (cells : Cells)
@@ -940,7 +941,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
       is_returning = refl;
       is_return = record {
         in_sync = world.frame.agree;
-        returns = (code, cells, ap (get_elem? (file_of parts)) starts_here ∙ is_own,
+        returns = (code, cells, ap (get_elem? (file_of parts ++ more_code)) starts_here ∙ is_own,
             subst⁻¹
               (λ type.
                 Answers (Encodes (λ _. Unit) world.memory) (declarations_in setting) cells
@@ -2908,7 +2909,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         → HasRoom globals callee.code
             (entered callee_index fresh.window window)
             (window ∷ origin.cpu.registers.callers)
-        → CallsThen (ptx globals (file_of parts)) setting Resumes (
+        → CallsThen (ptx globals (file_of parts ++ more_code)) setting Resumes (
             state
               (call_frame ∷ frames_of (scopes on.frames))
               (resumed
@@ -3163,14 +3164,16 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                           after later count
                           (subst
                             (λ it.
-                              Checker.calls refused (file_of parts) plan.own plan.count it
+                              Checker.calls refused (file_of parts ++ more_code) plan.own plan.count it
                                 (Checker.reaches refused code places to plan.targets
                                   (Checker.copies_over refused code places plan.puts
                                     (Checker.ends_call refused (runs_on (inside on) more)))
                                   [])
                                 after
                               ≡ wanted on)
-                            plans.has_answers again)
+                            plans.has_answers
+                            (Code.calls_there (file_of parts) more_code refused (wanted on) (fails on)
+                              plan.own plan.count plan.answers _ after again))
                           (record {
                             same_own = is_there.same_own;
                             same_parameters = is_there.same_parameters;
@@ -4278,7 +4281,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                         (runs_on (inside on) more)
                         code_left
                       ≡ wanted on
-                    → Code.IsHere {globals = globals} {file = file_of parts} {setting = setting}
+                    → Code.IsHere {globals = globals} {file = file_of parts ++ more_code} {setting = setting}
                         {Goal = Stops} own_index own_frame code is_own
                         (at then world touched steps count window)
                         stands.0 later code_left
