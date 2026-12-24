@@ -27,7 +27,7 @@ proofs above are most of Level 2, but the levels build on each other and the lau
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
     kernel["Kernel in Rattle"] -->|Rattle proves it| mir["MIR"]
     mir --> compiler["rattle-ptx"]
     compiler --> ptx["kernel.ptx"]
