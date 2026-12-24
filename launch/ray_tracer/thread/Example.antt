@@ -8,8 +8,9 @@ from LaunchThread.Calling use is_quiet
 from LaunchThread.Starting use HasCalled, HasStarted, HoldsStatics, IsLaunched
 from LaunchThread.Statement use Launch
 from PixelThread.Bits use a_scene, gray, main-mir, noise_static, scene_static, things_static
-from PixelThread.Linked use IsLinked, has_called, has_started, pixel
-from PixelThread.Reaches use any_program
+from PixelThread.Linked use IsLinked, color_layout, has_called, has_started, pixel
+from PixelThread.Reaches use a_color, any_program
+from PixelThread.Stores use color_at
 from PixelThread.Program use ask_id, ask_mir
 from Proof use claims, entry_names, tables
 use RattlePtxFiles as Given'
@@ -410,3 +411,16 @@ started =
     has_started (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
       (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code a_scene 3 gray
       is_linked omega omega omega omega placement globals launch first start refl is_launched
+
+-- ## After the kernel's return
+
+-- Rattle lays a color out as `Stores` reads it from the array: three bytes, red first.
+three_bytes : ((color_layout.size ≡ 3) × (color_layout.align ≡ 1))
+    × (elim (color_layout.encode 0 (a_color (record { red = 10; green = 20; blue = 30 }))) [
+        | some encoded ↦ (encoded 0 ≡ byte 10 no_provenance) × (encoded 1 ≡ byte 20 no_provenance) × (encoded 2 ≡ byte 30 no_provenance)
+        | none ↦ ⊥
+      ])
+three_bytes = ((refl, refl), (refl, refl, refl))
+
+reads_it : color_at (λ address. get_or [ 10, 20, 30 ] address 0) 0 ≡ record { red = 10; green = 20; blue = 30 }
+reads_it = refl

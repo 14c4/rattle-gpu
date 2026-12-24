@@ -11,7 +11,7 @@ from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Operations use Invocation, call, for_frame, for_tables, on_world, plain, reserve
 from RattleDenotation.Program use Program, enter
 from RattleGuarantees.Guarantee use main_call
-from RattleIntegers.Integer use pos
+from RattleIntegers.Integer use eqb_ℤ, pos
 from RattleLanguage.MemoryOp use find_static
 from Prim.Native.String use String
 from RattleDenotation.Platform use SystemCall
@@ -19,7 +19,7 @@ from RattleDenotation.Operations use Call, Op
 from RattleLanguage.Syntax use Function, FunctionId, Impl, ImplId, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, u32, u8
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, scalar
-from RattleLanguage.Value use BlockId, Pointer, Value, fits, int, ptr
+from RattleLanguage.Value use BlockId, Pointer, Value, aggregate, fits, int, ptr, to_values
 from RattleMachine.Statics use Placement, position_of
 from RattleMachine.Thread use Caller, new_thread
 from RattleFunction.Operations use resumed
@@ -27,15 +27,19 @@ from RattleMemory.Memory use Memory, perform_memory, pointer_into
 from RattleMemory.Result use done
 from RattlePtx.Machine use Globals
 from RattlePtx.Statement use callee_of
-from RattleTrees.Node use op, ◌⊕◌
+from RattleTrees.Node use op, ret, ◌⊕◌
 from RattleTrees.Proofs.Tree use node-bind, root-node
 from RattleTrees.Tree use Tree, node, pure, root
 from native.Bool use ltb
-from std.Bool use true
+from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, some
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- struct Color { red, green, blue } as MIR has it
+abbrev pub a_color : ColorBits → Value
+a_color it = aggregate color 0 (to_values [ int u8 (pos it.red), int u8 (pos it.green), int u8 (pos it.blue) ])
 
 mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
     (functions : FunctionId → Option Function) (statics : List Static) (system_calls : (name : String) → Option SystemCall)
@@ -128,6 +132,75 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
         let low : ltb 0 scene.address ≡ true = grind only above in
         let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
         simp (is_ask, has_color, b, r', g', c', low, high, root-node, node-bind) refl
+
+    -- When the kernel has given a color, `ask` compares each part with what `main` asked about, and gives 1 if all are the same. `main` gives that on.
+    compares : (given : ColorBits) → given.red < 2 ^ 8 → given.green < 2 ^ 8 → given.blue < 2 ^ 8
+        → (r g b : Bool) → eqb_ℤ (pos given.red) (pos wanted.red) ≡ r → eqb_ℤ (pos given.green) (pos wanted.green) ≡ g → eqb_ℤ (pos given.blue) (pos wanted.blue) ≡ b
+        → root (after_call six (a_color given)) ≡ ret (int u8 (pos (cond (r && g && b) 1 0)))
+    compares given small_r small_g small_b r g b same_r same_g same_b = by_parts r g b same_r same_g same_b
+      where
+        by_parts : (r g b : Bool) → eqb_ℤ (pos given.red) (pos wanted.red) ≡ r → eqb_ℤ (pos given.green) (pos wanted.green) ≡ g
+            → eqb_ℤ (pos given.blue) (pos wanted.blue) ≡ b
+            → root (after_call six (a_color given)) ≡ ret (int u8 (pos (cond (r && g && b) 1 0)))
+        by_parts true true true same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts true true false same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts true false _ same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts false _ _ same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+
+    gives_on : (n : ℕ) → n < 2 ^ 8 → root (after_call three (int u8 (pos n))) ≡ ret (int u8 (pos n))
+    gives_on n small =
+        let i0 : ltb at (2 ^ 32) ≡ true = grind only few in
+        let i1 : fits u32 (pos at) ≡ true = grind only few in
+        let r0 : ltb wanted.red (2 ^ 8) ≡ true = grind only red in
+        let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+        let g0 : ltb wanted.green (2 ^ 8) ≡ true = grind only green in
+        let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+        let b0 : ltb wanted.blue (2 ^ 8) ≡ true = grind only blue in
+        let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+        let n1 : fits u8 (pos n) ≡ true = grind only small in
+        let low : ltb 0 scene.address ≡ true = grind only above in
+        let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+        simp (is_main, i0, i1, r0, r1, g0, g1, b0, b1, n1, low, high, root-node, node-bind) refl
 
     abbrev pub waiting : List Caller
     waiting = [ after_call six, after_call three, pure ]

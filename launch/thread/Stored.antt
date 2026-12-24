@@ -1,0 +1,171 @@
+-- What a thread of any kernel leaves in its element of the array: the claims, with no proof yet.
+--
+-- **Trusted, down to `IsRight`,** with `IsLaunched` of `Starting` and what these name of refinement/: the model of PTX (`execute`, `GoesOn`) and `index_of`. The thread
+-- runs by itself here, as in `Statement`, which says the same of `double`. Below that is what a proof for one kernel has to bring, and none of it has to be trusted.
+
+mod Stored where
+from LaunchThread.Starting use HasCalled, IsKernel, IsLaunched, Kernel, OneCall
+from LaunchThread.Statement use Launch
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.String use String
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use Event, SystemCall
+from RattleDenotation.Program use Program
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use State
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Syntax use Function, FunctionId, Static, u8
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use BlockId, Value
+from RattleMachine.Machine use MayEnd, Outcome, Steps, faulted, halted, returned, running
+from RattleMachine.Statics use Placement
+from RattleMachine.Thread use at_node
+from RattleMachine.World use World
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use declarations_in
+from RattlePtx.Machine use File, Globals, GoesOn, Registers, Unknown, execute, fetched, ptx
+from RattlePtx.Statement use Contains
+from RattlePtx.Syntax use Instruction, ret
+use RattlePtx.Thread as Thread'
+from RattlePtx.Thread use IsSite, RunsThread, Starts, index_of, with_entry
+from RattleTrees.Node use ◌⊕◌
+use RattleTrees.Node
+from RattleTrees.Tree use Tree
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- ## The question
+
+-- A program that calls a kernel once and asks whether it gives this answer: `fn main() -> u8 { (kernel(&CONTEXT, index) == answer) as u8 }`. Only its functions
+-- depend on the index and the answer, and not what is in memory.
+pub record Question : Type 1 where
+  pub Answer : Type 0
+  -- The answer that memory holds at an address
+  pub read : (bytes : (address : ℕ) → ℕ) (at : ℕ) → Answer
+  pub declarations : Declarations
+  pub functions : (index : ℕ) → Answer → FunctionId → Option Function
+  pub statics : List Static
+  pub system_calls : (name : String) → Option SystemCall
+  pub foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value
+  pub main : FunctionId
+
+abbrev pub asks : (q : Question) (index : ℕ) → q.Answer → Program
+asks q index answer = record {
+  declarations = q.declarations;
+  functions = q.functions index answer;
+  statics = q.statics;
+  system_calls = q.system_calls;
+  foreign = q.foreign;
+}
+
+abbrev pub AreBytes : ((address : ℕ) → ℕ) → Type 0
+AreBytes bytes = (address : ℕ) → bytes address < 256
+
+abbrev pub yes : Outcome
+yes = returned (Value.int u8 (pos 1))
+
+-- **What Rattle's proof has of its runs,** for one index: a run that says yes shows that the kernel's contract allows the answer, and no run does anything
+-- undefined. This is asked for each answer that bytes in memory can be.
+pub record IsProved {ℓ} (q : Question) (index : ℕ) (Allowed : q.Answer → Type ℓ) : Type ℓ where
+  pub gives_the_contract : (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ) → (trace : List Event)
+      → MayEnd (asks q index (q.read bytes at)) (main_call q.main) yes trace
+      → Allowed (q.read bytes at)
+  pub never_faults : (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ) → (trace : List Event)
+      → MayEnd (asks q index (q.read bytes at)) (main_call q.main) faulted trace
+      → ⊥
+
+-- ## A run of the thread
+
+mod _ (globals : Globals) (file : File) where
+  -- One instruction, by the model of PTX. `Unknown` is what the model leaves open, such as where a call's frame lies.
+  abbrev pub Goes : (before after : Cpu Registers) → Type 0
+  Goes before after =
+      (instruction : Instruction) × (fetched file before.registers.now ≡ some instruction)
+      × (unknown : Unknown) × (execute globals file unknown instruction before ≡ after)
+      × GoesOn globals file instruction after.registers
+
+  -- Any number of them
+  pub data RunsTo : (first last : Cpu Registers) → Type 0 where
+    is_there : {cpu : Cpu Registers} → RunsTo cpu cpu
+    goes : {first next last : Cpu Registers} → Goes first next → RunsTo next last → RunsTo first last
+
+  -- It is at a `ret` that nobody waits for.
+  abbrev pub HasEnded : Cpu Registers → Type 0
+  HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched file cpu.registers.now ≡ some ret)
+
+-- ## What it stores
+
+mod _ (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) where
+  -- A thread that the driver started, that has a result to compute, and that has ended. The answer makes no difference to how it starts.
+  pub record IsDone : Type 0 where
+    pub is_launched : (answer : q.Answer) → IsLaunched k (asks q (index_of globals) answer) placement globals it first start
+    pub has_work : index_of globals < it.count
+    pub runs : RunsTo globals (with_entry k.parts k.entry) start ended
+    pub has_ended : HasEnded globals (with_entry k.parts k.entry) ended
+
+  -- What its element of the array holds then
+  abbrev pub stored : q.Answer
+  stored = q.read ended.bytes (it.results + index_of globals * k.layout.size)
+
+  -- **The claim: the kernel's contract allows what the thread has stored.**
+  abbrev pub IsRight {ℓ} : (q.Answer → Type ℓ) → Type ℓ
+  IsRight Allowed = IsProved q (index_of globals) Allowed → IsDone → Allowed stored
+
+  -- The step behind it: some run of the program that asks about this very answer says yes.
+  abbrev pub IsARun {ℓ} : (q.Answer → Type ℓ) → Type ℓ
+  IsARun Allowed = IsProved q (index_of globals) Allowed → IsDone → MayEnd (asks q (index_of globals) stored) (main_call q.main) yes []
+
+-- ## What is needed of a kernel for that
+
+-- What C34 has of a kernel's entry. `RunsThreads` has it of each that rattle-ptx writes a proof of.
+abbrev pub HasProof : Kernel → Type 1
+HasProof k = (setting : Setting) (globals : Globals)
+    → Contains setting globals k.parts k.tables k.types
+    → (launch : Thread'.Launch) (site : RattleFunction.Function.CallSite)
+    → IsSite setting globals launch k.kernel site
+    → layout_of (declarations_in setting) site.result_type ≡ some k.layout
+    → launch.results % k.layout.align ≡ 0
+    → launch.results + launch.count * k.layout.size < 2 ^ 64
+    → (start : State (ptx globals (with_entry k.parts k.entry)))
+    → Starts globals setting k.parts k.entry launch site start
+    → RunsThread globals setting k.parts k.entry launch site k.layout start
+
+-- The program with the kernel's functions, for one answer: what `Starting` asks of it, that `main` gets to the call, and that it says yes when the kernel has given
+-- the value whose bytes are read as this answer.
+pub record Asks (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (first : Memory)
+    (bytes : (address : ℕ) → ℕ) (at : ℕ) : Type 0 where
+  pub position : BlockId
+  pub one_call : OneCall k (asks q (index_of globals) (q.read bytes at)) position
+  pub called : HasCalled k (asks q (index_of globals) (q.read bytes at)) q.main placement position (index_of globals) first
+  pub says_yes : (result : Value) (nans : ℕ) (encoded : Bytes) (memory : Memory)
+      → k.layout.encode nans result ≡ some encoded
+      → ((i : ℕ) → i < k.layout.size → Encodes (λ _. Unit {0}) memory (encoded i) (bytes (at + i)))
+      → (world : World) → world.sleepers ≡ [] → world.trace ≡ []
+      → Steps (asks q (index_of globals) (q.read bytes at))
+          (running [ at_node (RattleTrees.Node.ret result) called.callers ] world)
+          (halted yes [])
+
+mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) where
+  -- **What is to be proved, for any kernel**
+  abbrev pub StoresRight : Type (ℓ ⊔ 1)
+  StoresRight = HasProof k → IsKernel k
+      → ((bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+          → ((answer : q.Answer) → IsLaunched k (asks q (index_of globals) answer) placement globals it first start)
+          → Asks k q placement globals first bytes at)
+      → IsRight k q placement globals it first start ended Allowed
+
+-- The claim follows from the run, since the end of the run holds bytes.
+pub follows {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ)
+    → AreBytes ended.bytes
+    → IsARun k q placement globals it first start ended Allowed
+    → IsRight k q placement globals it first start ended Allowed
+follows k q placement globals it first start ended Allowed are_bytes is_a_run proved done =
+    proved.gives_the_contract ended.bytes are_bytes (it.results + index_of globals * k.layout.size) [] (is_a_run proved done)

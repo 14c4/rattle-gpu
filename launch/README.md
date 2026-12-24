@@ -77,7 +77,9 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Reaching.antt` | **for any kernel:** what `main` does up to the kernel's call, as steps of MIR's machine |
 | `thread/Naming.antt` | **for any kernel:** from the proof that rattle-ptx writes to what `Starting.antt` takes |
 | `thread/StartingExample.antt` | a thread of a small kernel, for which what the claim says is shown without it, and handed to the theorem behind C34 |
-| `thread/check.py` | checks all of it, and that forty-four changed versions are refused |
+| `thread/Stored.antt` | **for any kernel:** what a thread leaves in its element of the array. **The claim isn't proved yet** |
+| `thread/StoredExample.antt` | a thread of a small kernel that meets all that the claim asks, with its whole run of 67 instructions |
+| `thread/check.py` | checks all of it, and that forty-eight changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
@@ -103,7 +105,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `thread/check.py` checks it, and refuses ten changed versions |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, **not proved yet**. `thread/check.py` checks all of it, and refuses twelve changed versions |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -196,6 +198,17 @@ python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/
 ```
 
 It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/statics.py`.
+
+### What a thread of the ray tracer stores
+
+`thread/Stored.antt` states it for any kernel, and `ray_tracer/thread/Stores.antt` for `pixel_kernel`, **for the project's owner to review**. No proof has begun.
+
+**The claim, `IsRight`:** if a thread that the driver started has ended, and its index is below the launch's count, then the kernel's contract allows what its element of the array holds. Its two premises are Rattle's proof about the program for one call (`IsProved`, which E69 has for the ray tracer) and that the thread is done (`IsDone`).
+
+- **A question** is a program that calls the kernel once and asks whether it gives one answer. The answer is read from the thread's own bytes at its end. For `double` it was a number, and here it is a color: three bytes, red first (`color_at`).
+- **Trusted** are how an answer is read, what a run of a thread is, and `IsLaunched`. What a proof needs of a kernel besides (`HasProof`, `Asks`) isn't.
+- A thread of `pixel_kernel` runs for tens of millions of instructions, too many for AnTT. So the example with a whole run is `outer`, a small kernel with a call, two stack blocks and a table. It stores 164.
+- For `pixel_kernel`, `Example.antt` shows that Rattle lays a color out as `color_at` reads it, and `Reaches.antt` that `ask` says yes to a color exactly when it is the one that `main` asked about.
 
 ### What stays assumed
 

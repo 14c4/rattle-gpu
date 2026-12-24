@@ -56,13 +56,13 @@ from std.Path use refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 nowhere : Block
 nowhere = new_block (static 0) (range 0 0) λ _. uninit
 
-abbrev outer : Part
+abbrev pub outer : Part
 outer = record { id = 8; generic_args = []; mir = Example.outer_mir; code = Example.outer_code }
 
-abbrev line : Part
+abbrev pub line : Part
 line = get_or Example.parts 1 outer
 
-abbrev kernel : Kernel
+abbrev pub kernel : Kernel
 kernel = record {
   parts = Example.parts;
   tables = Example.tables;
@@ -77,7 +77,7 @@ kernel = record {
 -- ## The program
 
 -- static SCENE: Line = Line { slope: 2, start: 1 };
-abbrev scene : Static
+abbrev pub scene : Static
 scene = record {
   id = 101;
   terms = [ named_term 5 [] ];
@@ -89,7 +89,7 @@ scene = record {
 }
 
 -- The table's static: [7, 100]
-abbrev table : Static
+abbrev pub table : Static
 table = record {
   id = 9;
   terms = [];
@@ -101,7 +101,7 @@ table = record {
 }
 
 -- fn main() -> u8 { (outer(&SCENE, 21) == 164) as u8 }
-abbrev main_mir : Function
+abbrev pub main_mir : Function
 main_mir = record {
   generics = record { parameter_count = 0; terms = [] };
   parameters = [];
@@ -118,13 +118,13 @@ main_mir = record {
       ⨾ skip;
 }
 
-abbrev program : Program
+abbrev pub program : Program
 program = record Example.setting.program {
   functions = λ id. cond (eqb id 204) (some main_mir) (cond (eqb id 8) (some outer.mir) (cond (eqb id 7) (some line.mir) none));
   statics = [ scene, table ];
 }
 
-abbrev placement : Placement x86_64
+abbrev pub placement : Placement x86_64
 placement = record {
   of_static = λ id. cond (eqb id 9) 16384 8192;
   of_nans = λ _. 0;
@@ -133,7 +133,7 @@ placement = record {
 }
 
 -- What MIR has in memory, by upstream's own account
-abbrev first : Memory
+abbrev pub first : Memory
 first = elim (initial_memory program placement) [ done memory ↦ memory | _ ↦ [] ]
 
 it_loads : initial_memory program placement ≡ done first
@@ -197,16 +197,16 @@ one_call = record {
 
 -- ## The launch: 30 results at 20480
 
-abbrev it : Launch
+abbrev pub it : Launch
 it = record { context = 8192; results = 20480; count = 30 }
 
-abbrev given : ℕ → Cells
+abbrev pub given : ℕ → Cells
 given zero = stored (integer u64) 0 8192 nothing
 given (suc zero) = stored (integer u64) 0 20480 nothing
 given (suc (suc zero)) = stored (integer u32) 0 30 nothing
 given (suc (suc (suc _))) = nothing
 
-abbrev start : Cpu Registers
+abbrev pub start : Cpu Registers
 start = record {
   registers = record {
     now = record Example.caller { own = 2; pc = 0; parameters = given; frame = range 0 0 };
@@ -234,7 +234,7 @@ agree_in block start size all address inside =
     subst (λ it. Encodes (λ _. Unit {0}) first (block.contents it) (Example.byte_at it)) omega
       (all_below size (λ at. Encodes (λ _. Unit {0}) first (block.contents (start + at)) (Example.byte_at (start + at))) all (address - start) omega)
 
-holds : HoldsStatics kernel program placement Example.globals first start.bytes
+pub holds : HoldsStatics kernel program placement Example.globals first start.bytes
 holds = record {
   loads = it_loads;
   has_bytes = λ id block address found there. each_block
@@ -253,7 +253,7 @@ holds = record {
   ];
 }
 
-is_launched : IsLaunched kernel program placement Example.globals it first start
+pub is_launched : IsLaunched kernel program placement Example.globals it first start
 is_launched = record {
   is_at_entry = refl;
   is_at_first = refl;

@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample"]
+           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Stored", "StoredExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -81,6 +81,10 @@ keeps_memory setting globals file first start ready = its_keeps setting first st
     ("nothing says that memory holds the statics' bytes", "Starting", "has_bytes : Agree (λ _. Unit {0}) first bytes", "has_bytes : Agree (λ _. Unit {0}) first bytes → Unit {0}", "in `starts`"),
     ("nothing says that the statics are only read", "Starting", "≡ some static → static.writable ≡ false", "≡ some static → static.writable ≡ static.writable", "in `constants`"),
     ("nothing says that the file's functions are apart", "Starting", "find_part (part.id, part.generic_args) k.parts ≡ some index", "find_part (part.id, part.generic_args) k.parts ≡ find_part (part.id, part.generic_args) k.parts", "in `contains`"),
+    ("a thread of the small kernel stores 165", "StoredExample", "start ended ≡ 164)", "start ended ≡ 165)", "in `stores_164`"),
+    ("it stops one instruction early", "StoredExample", "ended = after 67 start", "ended = after 66 start", "in `runs`"),
+    ("its element is read somewhere else", "Stored", "stored = q.read ended.bytes (it.results + index_of globals * k.layout.size)", "stored = q.read ended.bytes (it.results + index_of globals)", "in `stores_164`"),
+    ("its program asks about another answer", "StoredExample", "says_yes : root (after_call (three 164)", "says_yes : root (after_call (three 163)", "in `says_yes`"),
     ("an axiom about the start", "Started", """pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
     (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
     → StartsWell k program main placement position globals it first start

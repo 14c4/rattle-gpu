@@ -23,7 +23,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-FILES = ["Program", "Reaches", "Linked", "Example"]
+FILES = ["Program", "Reaches", "Linked", "Stores", "Example"]
 # What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
 BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
                     "noise_constant"),
@@ -41,6 +41,8 @@ WRONG = [
     ("the thread is at another function", "Example", "{ own = 88;", "{ own = 87;", "in `is_launched`"),
     ("`ask` compares the parts in another order", "Program", "(extract (copy 6) 0 1)", "(extract (copy 6) 0 2)", "in `is_ask`"),
     ("the entry calls another function", "Linked", 'claims) "f_plain_gpu__pixel_kernel_0" kernel_id ≡ true', 'claims) "f_plain_gpu__picture__impl_Tracer__pixel_1" kernel_id ≡ true', "in `is_pixel_kernel`"),
+    ("a color is read with green and blue exchanged", "Stores", "green = bytes (at + 1); blue = bytes (at + 2)", "green = bytes (at + 2); blue = bytes (at + 1)", "in `reads_it`"),
+    ("`ask` says yes if two parts are the same", "Reaches", "(cond (r && g && b) 1 0)))\n    compares", "(cond (r && g) 1 0)))\n    compares", "in `compares`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 
