@@ -209,8 +209,8 @@ For frames and stores it assumes:
 - `isspacep.local` says yes for each pointer that the code asks about. The code goes on then, and nothing else is said of the check. Where it says no, the theorem says nothing from there on;
 - when the first proved function is called, MIR has nothing on the stack outside of the frames of the calls under way. The `.entry` has nothing there.
 
-Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, here
-rattleup's unofficial build; and `tests/refinement/run.py`, which copies the files into AnTT.
+Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, which
+`scripts/setup.sh` builds from upstream's source; and `tests/refinement/run.py`, which copies the files into AnTT.
 
 The other files are proof. AnTT checks them, so they can't make a theorem false.
 

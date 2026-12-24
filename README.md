@@ -146,4 +146,4 @@ here, and it holds for people too.
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for what comes from Rattle, rattle-wasm and
-rattleup.
+rattle-builds.

@@ -2,7 +2,7 @@
 
 The experiments behind [CLAIMS.md](CLAIMS.md). Each one says what was run, what came out, and how to rerun it.
 Commands run from the repository's root after `scripts/setup.sh`. Tools: Rattle at upstream `3237c1496`
-(rattleup's build), ptxas 12.9.86, nvdisasm 13.5.76, Python 3.13.
+(rattleup's build up to E60, and since then as E63 says), ptxas 12.9.86, nvdisasm 13.5.76, Python 3.13.
 
 The entries are in the order in which they were made. The counts in an entry are those of its day. For today's, see
 CLAIMS.md.
@@ -27,6 +27,7 @@ CLAIMS.md.
 - [E6](#e6-simulated-pixels). Simulated pixels
 - [E7](#e7-coverage-and-the-128-bit-path). Coverage, and the 128-bit path
 - [E8](#e8-reproducibility). Reproducibility
+- [E63](#e63-a-fresh-setup-without-rattleup). A fresh setup without rattleup
 - [E10](#e10-small-kernels-and-the-launcher-without-a-gpu). Small kernels, and the launcher without a GPU
 - [E12](#e12-the-simulator-against-the-ptx-isa). The simulator against the PTX ISA
 - [E13](#e13-panics-ordinary-rust-and-f32). Panics, ordinary Rust and `f32`
@@ -2220,3 +2221,27 @@ all 88 functions of the pixel kernel and of the 45 small kernels with them. The 
 AnTT also proves that the checker's answer in the last row is `false`. This is one case of what `tests/refinement/run.py` does for each kernel, with AnTT's own words. [WALKTHROUGH.md](WALKTHROUGH.md) quotes them.
 
 Rerun, after `scripts/check.sh`: `python3.13 tools/demo.py --proof`
+
+## E63. A fresh setup without rattleup
+
+rattleup, which `scripts/setup.sh` took the Rattle compiler and AnTT from, was gone on 2026-12-24: its two install scripts, both releases and the
+account's page gave 404, from a cloud session and from a second network. `rattlelang/rattleup` is another project with the same name: two commits by another
+author from 2026-12-22, for AnTT on Apple Silicon, without a Rattle compiler. So `setup.sh` now has another source for each part:
+
+- **The compiler** is a download from `suryarajendhran/rattle-builds`, whose SHA-256 has to be
+  `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. rattleup's release notes gave the same one. In
+  [anthropics/rattle#13](https://github.com/anthropics/rattle/issues/13), five people report it from bootstraps that they ran themselves, and nobody reports another. The archive
+  of `oh-meh/rattle-unofficial-build` has the same file.
+- **The library's proof results**, upstream's `checked.tar.gz`, are from the same place, with SHA-256
+  `5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785`. Scripts of others that used rattleup's archive name the same one for the file in it. It has fewer reports than the
+  compiler, and nobody here has made it again.
+- **What a proof reads** (`toolchain/` in `~/.rattle`, which was rattleup's own) comes from upstream's Bazel rules, by `tools/make_toolchain.py`.
+- **AnTT** is built from upstream's source.
+
+On Ubuntu 24.04 with 4 processors and 15 GB of memory, with none of `~/.rattle`, `~/.antt` and `~/rattle-gpu-env`, `scripts/setup.sh` took 21 minutes, 19 of
+them for AnTT. Then `scripts/check.sh` printed GREEN, with nothing in `golden/` changed.
+
+- **This doesn't make the compiler trusted less.** The hash says that it is what upstream's bootstrap gives, by the reports of others. No bootstrap was run here.
+- Upstream calls `build/checked` trusted: with it, the standard library's proofs aren't checked again.
+
+Rerun: `scripts/setup.sh` on a machine without those three folders, then `scripts/check.sh`

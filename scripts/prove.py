@@ -8,7 +8,7 @@ the standard library. Writes OUT_DIR/NAME.mir, or says which step failed and exi
 src/main.rt, and may have specs/ and proofs/.
 
 The steps are those of upstream's bazel/proofs.bzl, with the options of the installed toolchain/steps/*.args, which
-`rattle-run --proved` uses too. A crate below the program gets its contracts and types checked in steps of their own.
+tools/make_toolchain.py takes from those rules. A crate below the program gets its contracts and types checked in steps of their own.
 If the verdict rests on axioms, they are in OUT_DIR/NAME.mir.axioms.
 Needs scripts/setup.sh's environment. THREADS says how many threads to use (default: all).
 """

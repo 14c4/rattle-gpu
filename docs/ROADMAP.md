@@ -128,7 +128,7 @@ re-proven error bounds), then AMD (the route to Level 3).
 | The simulator and rattle-ptx share misreadings of the PTX ISA | M1 makes the GPU the arbiter; M8's semantics is validated on hardware |
 | ptxas shares registers between threads that have come apart (E27), which no proof about one thread rules out | `tools/uniform.py` on the machine code, and the GPU run. M8's PTX semantics assumes that this doesn't happen |
 | Upstream is unmaintained, and its compiler crates are not a stable API | Pin `3237c1496`; keep the MIR reader small |
-| Building and proving with rattleup's unofficial compiler | Bootstrap upstream from source before claiming results that matter |
+| Building and proving with a compiler that someone else bootstrapped | `scripts/setup.sh` takes only the bytes that five people report from their own bootstraps (E63). Bootstrap upstream from source before claiming results that matter |
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |
 | The stack overflows with recursion | `cuCtxSetLimit`, measured with `ptxas -v`; M3; removing recursion in M7 |
 | f64 is slow on consumer GPUs | M7 |
