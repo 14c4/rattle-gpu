@@ -2260,20 +2260,20 @@ and simulated. The status has to be the one that upstream's BUILD file expects, 
 
 | | `first_programs` | `programs` | `language` | All |
 |---|---|---|---|---|
-| Passes | 0 | 28 | 43 | **71** |
+| Passes | 0 | 29 | 43 | **72** |
 | Passes, but checks nothing itself | 0 | 0 | 2 | 2 |
 | **Wrong result** | 0 | 0 | 0 | **0** |
 | Refused (E91) | 26 | 87 | 109 | 222 |
-| Not finished within the step limit | 0 | 1 | 0 | 1 |
 | All | 26 | 116 | 154 | 296 |
 
 `tests/upstream/results.tsv` has a line for each program, with every cause for which it is refused. A second run gave the same file.
 
-The one that doesn't finish is `programs/orders/scalars`, which goes through 19,900 pairs of arrays. It needs about 1.2 billion instructions, by
-extrapolation from shorter loops, and the limit is 2 million. With its outer loop cut to 4, 8, 12 and 16 rounds, it gives the right status.
+One of the passes takes a run of its own: `programs/orders/scalars` goes through 19,900 pairs of arrays, in 1,134,361,478 instructions
+and 27 minutes. The script stops at 2 million by default, so `results.tsv` and the script's own table have it as "not finished".
+`python3.13 tests/upstream/run.py out/scalars --only orders/scalars --steps 3000000000` runs it to its end.
 
 **What a pass is worth.** These programs take no input, so each is one comparison of one byte, for one index. Most check themselves
-and give another status if something is wrong. The 73 passes ran 886 of the 927 functions in their PTX, and are small: 33 to 47,276
+and give another status if something is wrong. The other 73 ran 886 of the 927 functions in their PTX, and are small: 33 to 47,276
 instructions, half of them under 158. None of them panics. An `asm fn` has a body in Rattle too, and that is what is
 compiled, so nothing here is about its machine code.
 
