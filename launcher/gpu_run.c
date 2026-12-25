@@ -117,9 +117,10 @@ typedef struct {
     unsigned char *copy; /* where it is now */
 } Region;
 
-static Region regions[8];
+#define MOST_REGIONS 16
+static Region regions[MOST_REGIONS];
 static int region_count;
-static size_t pointers[8]; /* where in the first region they are */
+static size_t pointers[MOST_REGIONS]; /* where in the first region they are */
 static int pointer_count;
 static unsigned char *expected;
 static size_t expected_length;
@@ -210,7 +211,7 @@ static void read_dump(const char *path) {
             fgetc(file);
             read_scalars(list);
         } else if (strcmp(word, "pointers") == 0) {
-            if (fscanf(file, "%d", &pointer_count) != 1 || pointer_count < 0 || pointer_count > 8) exit(2);
+            if (fscanf(file, "%d", &pointer_count) != 1 || pointer_count < 0 || pointer_count > MOST_REGIONS) exit(2);
             for (int i = 0; i < pointer_count; i++)
                 if (fscanf(file, "%zu", &pointers[i]) != 1) exit(2);
             fgetc(file);
@@ -225,7 +226,7 @@ static void read_dump(const char *path) {
             expected_length = digits / 2;
             expected = read_hex(file, expected_length);
         } else {
-            if (region_count == 8) exit(2);
+            if (region_count == MOST_REGIONS) exit(2);
             Region *r = &regions[region_count++];
             snprintf(r->name, sizeof r->name, "%s", word);
             unsigned long long address;
@@ -434,7 +435,7 @@ int main(int argc, char **argv) {
             return trapped ? 0 : 1;
         }
         check(finished, "the kernel (it may have panicked, which is a trap)");
-        printf("run %d: %u blocks of %u threads, %.3f s\n", run, grid, block, seconds() - t);
+        printf("run %d: %u blocks of %u threads, %.6f s\n", run, grid, block, seconds() - t);
         wrong = compare(out);
     }
 

@@ -77,6 +77,7 @@ CLAIMS.md.
 - [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
+- [E111](#e111-a-speed-test-for-a-tree-built-and-not-yet-run-on-a-gpu-m7). A speed test for a tree, built and not yet run on a GPU (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3462,3 +3463,24 @@ M6's proofs rest on the four files that E108 changed, so all of them were made a
 All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
+
+## E111. A speed test for a tree, built and not yet run on a GPU (M7)
+
+`experiments/bvh_speed` has the proved `f32` kernel's source with a tree in place of the loop over every thing: `tree_2` and `tree_4` with a builder of its own, and
+`tree_8` with the tree that upstream's `fast` builds. **They are unproven.** Each went through upstream's MIR optimizer, as `optimized_f32` did. ptxas 12.9 accepts all three for sm_75 and sm_89 without warnings.
+
+On the CPU, 4 cores:
+
+| | `stairs` 64×48, 27 things | `town` 64×48, 6,251 things |
+|---|---|---|
+| Bytes that differ from the proved kernel's picture, of 9,216 | 0 for all three | `tree_2` 16, `tree_4` 12, `tree_8` 14, each by 1 of 255 |
+| Time for `town`, the loop and a tree | | 48.7 s and 0.5 s |
+
+- A ray that meets two things at the same time gets the one that was tried first, which can explain the differences. That wasn't checked.
+- **The simulator gives the CPU's bytes** for pixels 1700 and 2285 of both scenes at 64×48, for all three.
+- **The stack:** each has 64 entries. At 32×24, with one pixel of 8, no ray needs more than 24. With 6 entries more than 5,000 rays of `town` run out in each tree and try every thing, and the picture stays the same. This is a sample, and no bound.
+- `run.sh` passes on `tests/launcher/fake_cuda.c` for `stairs`, and fails if one bit is wrong. `gpu_run` now prints microseconds, and takes 16 regions in place of 8.
+
+Nothing here says how fast a tree is on a GPU.
+
+Rerun: `experiments/bvh_speed/build.py --quick`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`

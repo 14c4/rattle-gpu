@@ -1,0 +1,35 @@
+# Is a tree faster on a GPU than trying every thing? Three UNPROVEN kernels, beside the proved one
+
+A speed test for M7's BVH, and nothing else. **No contract, no proof and no claim about the picture covers the `tree_` kernels**, so they aren't in `golden/`.
+
+```bash
+experiments/bvh_speed/run.sh
+```
+
+It runs on a machine with an NVIDIA GPU, needs no Rattle, and writes `out/bvh_speed_gpu/report.txt`.
+
+## What it times
+
+All four have the source of the proved `f32` kernel (`kernels/f32_pixel`), and went through upstream's MIR optimizer and rattle-ptx. They differ in how a ray finds what it meets first.
+
+| Name | Search |
+|---|---|
+| `loop` | every thing, with a proof: `kernels/f32_pixel/gpu/optimized_f32.ptx` |
+| `tree_2`, `tree_4` | a tree with 2 or 4 boxes to a node, by `narrow_builder.rs`, the nearest box first (`kernel/narrow.rs`) |
+| `tree_8` | the tree that upstream's `fast` builds, which has a proof there, with its way down for one ray (`kernel/wide.rs`), one box at a time |
+
+If `tree_8` is about as fast as the others, it is the one to prove, since its proofs exist for eight lanes.
+
+A ray has a stack of 64 entries and no recursion. If that is too small, the ray tries every thing (`kernel/search.rs`).
+
+The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each round starts each kernel once, in turn, and runs it four times.
+The first run also moves the scene to the GPU, so it doesn't count. Every run's picture has to be the CPU's, byte for byte, where the CPU ran the same source.
+
+## The pictures
+
+For `stairs` at 64×48 all four pictures are the same. For `town` at that size, up to 16 of the 9,216 bytes differ from `loop`'s, by 1 of 255. A ray that meets two things at the same time gets the one that was tried first, which can explain this, but that wasn't checked.
+
+## Building it again
+
+`experiments/bvh_speed/build.py`, after `scripts/setup.sh`, `scripts/build_rattle_ptx.sh` and `tools/mir_optimize/build.py`. It takes about 25 minutes, nearly all for the CPU's pictures of `town` by `loop`; `--quick` leaves those as they are.
+An unproven kernel has no verdict, which is where `tools/mir_optimize` gets a program's MIR. So `unproved_mir/` builds a program from upstream's front end that writes the same kind of file with no proof.
