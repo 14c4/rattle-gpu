@@ -1,0 +1,44 @@
+-- **A launch of the ray tracer's kernel leaves its picture:** the claim of `Pictures`, proved. `Launched` of launch/thread has it for any kernel. As in `Joined`, the linker's
+-- program has to pass the closed checks, and Rattle's proof has to have what `RunsAreRight` says of its runs.
+
+mod Painted where
+from LaunchThread.Launched use launches_right
+from LaunchThread.Launching use IsALaunch, ReadsItsBytes
+from LaunchThread.Stored use IsProved
+from PixelThread.Answers use asks_so, ends, has_proof
+from PixelThread.Bits use ColorBits, main-mir
+from PixelThread.Joined use Checks, RunsAreRight, is_linked, question
+from PixelThread.Linked use SceneStatics, pixel, pixel_is_kernel
+from PixelThread.Pictures use PictureIsRight
+from PixelThread.Stores use color_at
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Program use no_foreign_code
+from RattleGuarantees.Crates use CrateCode, all_code, any_trait_id, with_id
+from RattlePtx.Thread use index_of
+from std.List use List, ◌∷◌
+from std.Option use none
+from std.Path use ap, ◌∙◌
+
+pub picture_is_right {ℓ} : (below : List CrateCode) (s : SceneStatics) (pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ)
+    → Checks below → RunsAreRight below s pixels Allowed → PictureIsRight below s pixels Allowed
+picture_is_right below s pixels Allowed checks runs placement statics grid it first few launched =
+    let code = all_code below in
+    -- A color is read from its own three bytes.
+    let reads : ReadsItsBytes pixel (question below s) placement statics grid it Allowed first = λ one other at same.
+      let r = ap one omega ∙ same 0 omega ∙ ap other omega in
+      let g = same 1 omega in
+      let b = same 2 omega in
+      λ i. record { red = r i; green = g i; blue = b i } in
+    let right = launches_right pixel (question below s) placement statics grid it Allowed first has_proof pixel_is_kernel ends reads
+      λ who _ bytes are_bytes at each_launched.
+        asks_so (with_id code.types) (with_id code.impls) any_trait_id (with_id code.thread_locals)
+          (λ index wanted. with_id ((204, main-mir index wanted) ∷ code.functions)) code.statics (λ _. none) no_foreign_code s placement (grid.globals who) it
+          statics _ (is_linked below s checks (index_of (grid.globals who))) bytes are_bytes at each_launched in
+    let proved : (index : ℕ) → index < it.count → IsProved (question below s) index (Allowed index) = λ index less.
+      let in_picture : index < pixels = omega (less, few) in
+      let small : index < 2 ^ 32 = omega (less, launched.are_enough, launched.are_few) in
+      record {
+        gives_the_contract = λ bytes all at. runs.gives index (color_at bytes at) in_picture small (all at) (all (at + 1)) (all (at + 2));
+        never_faults = λ bytes all at. runs.never_faults index (color_at bytes at) in_picture small (all at) (all (at + 1)) (all (at + 2));
+      } in
+    (λ last run ended. right.0 proved launched last run ended, λ now run who is_thread. right.1 proved launched now run who is_thread)

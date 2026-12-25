@@ -39,28 +39,28 @@ from std.Path use refl, subst, subst⁻¹, ◌≡◌
 
 -- ## The launch
 
-abbrev grid : Grid
+abbrev pub grid : Grid
 grid = record {
   blocks = 2;
   block_size = 2;
   globals = λ who. record Example.globals { thread = who % 2; block = who / 2; block_size = 2 };
 }
 
-abbrev it : Launch
+abbrev pub it : Launch
 it = record { context = 8192; results = 20480; count = 3 }
 
 -- static SCENE: Line = Line { slope: 0, start: 42 };
-abbrev scene : Static
+abbrev pub scene : Static
 scene = record Starts'.scene {
   initial =
       aggregate_constant (Ty.generic 0) 0
         (next_constant (scalar_constant (Ty.int u32) 0) (next_constant (scalar_constant (Ty.int u32) 42) no_constants));
 }
 
-abbrev asked : Question
+abbrev pub asked : Question
 asked = record question { statics = [ scene, Starts'.table ] }
 
-abbrev statics : Memory
+abbrev pub statics : Memory
 statics = elim (initial_memory (asks asked 0 0) placement) [ done memory ↦ memory | _ ↦ [] ]
 
 nowhere : Block
@@ -85,14 +85,14 @@ window = record Starts'.start.registers.now {
 }
 
 -- The statics' bytes, and 7 in each byte of the array and after it. All stacks have the same addresses, and other bytes.
-abbrev first : State
+abbrev pub first : State
 first = record {
   registers = λ _. record { now = window; callers = [] };
   shared = λ address. cond (ltb address 20480) (byte_at address) 7;
   stacks = λ who _. who % 256;
 }
 
-abbrev the_file : File
+abbrev pub the_file : File
 the_file = file kernel asked placement statics grid it
 
 -- All below a number, one by one
@@ -156,7 +156,7 @@ starts who _ answer = record {
   results_end = omega;
 }
 
-is_a_launch : IsALaunch kernel asked placement statics grid it first
+pub is_a_launch : IsALaunch kernel asked placement statics grid it first
 is_a_launch = record {
   has_thread = λ _ _. refl;
   has_block = λ _ _. refl;
@@ -291,13 +291,13 @@ rounds (suc n) turns = turns ++ rounds n turns
 abbrev all_turns : List ℕ
 all_turns = rounds 10 [ 0, 1, 2, 3 ] ++ rounds 57 [ 0, 1, 2 ]
 
-abbrev last : State
+abbrev pub last : State
 last = after all_turns first
 
-runs : RunsTo the_file grid first last
+pub runs : RunsTo the_file grid first last
 runs = go all_turns first refl is_there
 
-all_have_ended : AllHaveEnded the_file grid last
+pub all_have_ended : AllHaveEnded the_file grid last
 all_have_ended = elim [
   | zero ↦ λ _. (refl, refl)
   | suc zero ↦ λ _. (refl, refl)

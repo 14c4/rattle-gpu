@@ -1,0 +1,23 @@
+-- `Launched` applied to the launch of `LaunchingExample`: the kernel's proof, the program for every index and answer, the driver's part and the whole run of four threads are
+-- all there. Only Rattle's own proof about the program is left as an assumption.
+
+mod LaunchedExample where
+from LaunchThread.AnsweredExample use asks_it, has_proof
+from LaunchThread.Launched use launches_right
+from LaunchThread.LaunchingExample use all_have_ended, asked, first, grid, is_a_launch, it, last, runs, scene, statics
+from LaunchThread.Launching use ReadsItsBytes
+from LaunchThread.StartingExample use is_kernel, kernel, placement
+from LaunchThread.Stored use IsProved
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.Path use refl
+
+-- Whatever contract Rattle proves of `outer` for the indices 0, 1 and 2 of this scene, it allows the 49, 50 and 51 that this launch has left.
+allows_them : (Allowed : (index answer : ℕ) → Type 0) → ((index : ℕ) → index < 3 → IsProved asked index (Allowed index))
+    → Allowed 0 49 × Allowed 1 50 × Allowed 2 51
+allows_them Allowed proved =
+    let reads : ReadsItsBytes kernel asked placement statics grid it Allowed first = λ one other at same. same_number 8 one other at same in
+    let right = launches_right kernel asked placement statics grid it Allowed first has_proof is_kernel refl reads
+      λ who _ bytes are_bytes at _. asks_it scene.initial statics refl (grid.globals who) bytes are_bytes at in
+    let (gives, _) = right.0 proved is_a_launch last runs all_have_ended in
+    (gives 0 omega, gives 1 omega, gives 2 omega)

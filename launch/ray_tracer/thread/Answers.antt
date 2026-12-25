@@ -40,11 +40,11 @@ from std.Option use Option
 from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
 
 -- The proof that rattle-ptx wrote has what `Stored` asks of one.
-has_proof : HasProof pixel
+pub has_proof : HasProof pixel
 has_proof setting globals contains launch site is_site is_layout aligned ends start starts =
     entry_theorem.has_entry.runs setting globals contains launch site pixel.layout is_site is_layout aligned ends start starts
 
-ends : ends_at_ret pixel.entry.body ≡ true
+pub ends : ends_at_ret pixel.entry.body ≡ true
 ends = subst⁻¹ (λ (it : Code). ends_at_ret it.body ≡ true) entry_names.is_entry refl
 
 -- A byte in memory is the number that MIR's byte has.
@@ -55,7 +55,7 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
     (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
     (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneStatics) where
   -- The program that asks about the color at an address in memory
-  asks_so : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
+  pub asks_so : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
       → ((wanted : ColorBits)
         → IsLinked types impls any_trait thread_locals (functions (index_of globals) wanted)
             (statics types impls any_trait thread_locals functions others system_calls foreign s) system_calls foreign s (index_of globals) wanted)

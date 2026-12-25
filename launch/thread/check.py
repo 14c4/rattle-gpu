@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Answered", "StoredExample", "AnsweredExample", "Launching", "LaunchingExample"]
+           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Prepared", "Answered", "StoredExample", "AnsweredExample", "Launching", "Launched", "LaunchingExample", "LaunchedExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [

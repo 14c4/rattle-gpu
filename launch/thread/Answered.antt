@@ -1,17 +1,16 @@
 -- The claim of `Stored`, proved: a thread of any kernel leaves in its element an answer that the kernel's contract allows.
 --
 -- It goes as `Theorem` does for `double`. C34 says how MIR keeps up with the thread, `Following` follows that along the thread's own run, and what that asks of the program
--- comes from `Started` and `Kept`. This gives a run of the program that asks about the very answer that the thread stored. That run can't fault, by Rattle's proof, so
+-- comes from `Prepared`. This gives a run of the program that asks about the very answer that the thread stored. That run can't fault, by Rattle's proof, so
 -- it says yes.
 
 mod Answered where
-from LaunchThread.Calling use IsKept, IsReady, MayTouch, holds_at_start
-from LaunchThread.Following use HasBytes, Matches, RunsIn, cannot_run, follow_alone, follow_whole, keeps_bytes, steps_then
+from LaunchThread.Calling use MayTouch
+from LaunchThread.Following use HasBytes, RunsIn, cannot_run, follow_alone, follow_whole, keeps_bytes, steps_then
 use LaunchThread.Following as Following
-from LaunchThread.Kept use its_keeps, its_stays
+use LaunchThread.Prepared as Prepared
 from LaunchThread.Resting use bottom, bottom_of, ends_at_ret, rests, same_bottom
-from LaunchThread.Started use starts_well_so
-from LaunchThread.Starting use HasStarted, IsKernel, IsLaunched, Kernel, begun, its_launch, site_of, the_setting
+from LaunchThread.Starting use IsKernel, IsLaunched, Kernel
 from LaunchThread.Statement use Launch
 use LaunchThread.Stored as Stored
 from LaunchThread.Stored use AreBytes, Asks, HasProof, IsDone, IsProved, Question, RunsTo, StoresRight, asks, follows, yes
@@ -21,12 +20,10 @@ from RattleFunction.Agreement use Encodes
 from RattleFunction.Processor use Cpu, Setting
 from RattleFunction.Simulation use State
 from RattleGuarantees.Guarantee use main_call
-use RattleMachine.Machine as Machine
 from RattleMachine.Machine use MayEnd, Outcome, Steps, halted, running
 from RattleMachine.Statics use Placement
 from RattleMemory.Memory use Memory
 from RattlePtx.Machine use File, Globals, Registers, ptx
-use RattlePtx.Thread as Thread'
 from RattlePtx.Thread use RunsThread, index_of, with_entry
 from native.List use length
 from std.Bool use Bool, true
@@ -75,25 +72,16 @@ mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.ta
   asked : Asks k q placement globals first ended.bytes place
   asked = has_all ended.bytes are_bytes place done.is_launched
 
-  has_started : HasStarted k program q.main placement asked.position globals it first start asked.called.callers
-  has_started = starts_well_so k program q.main placement asked.position globals it first start is_kernel asked.one_call launched asked.called
-
+  -- All of these are `Prepared`'s, for the program that asks about what is stored.
   abbrev setting : Setting
-  setting = the_setting k program q.main placement asked.position globals it first start
+  setting = Prepared.setting k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
 
   abbrev here : State (ptx globals file)
-  here = begun k program q.main placement asked.position globals it first start asked.called.callers
+  here = Prepared.here k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
 
-  abbrev launch : Thread'.Launch
-  launch = its_launch k program q.main placement asked.position globals it first start
-
-  thread : RunsThread globals setting k.parts k.entry launch (site_of k program q.main placement asked.position globals it first start asked.called.callers) k.layout here
-  thread =
-      has_proof setting globals has_started.contains launch _ has_started.is_site has_started.has_layout launched.results_are_aligned launched.results_end here
-        has_started.starts
-
-  ready : IsReady setting first here.thread
-  ready = has_started.is_ready
+  thread : RunsThread globals setting k.parts k.entry (Prepared.launch k q placement globals it first start has_proof is_kernel ended.bytes place launched asked)
+      (Prepared.site k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) k.layout here
+  thread = Prepared.thread k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
 
   -- Here it doesn't matter where the thread reads and writes.
   abbrev anywhere : (address : ℕ) → Bool
@@ -102,28 +90,11 @@ mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.ta
   touch : MayTouch setting first anywhere anywhere
   touch = record { its_stack = λ _ _. (refl, refl); what_is_there = λ _ _. refl; has_no_image = λ _. refl }
 
-  matches : (cpu : Cpu Registers) → HasBytes cpu.bytes
-      → Matches globals file (λ _. Unit {0}) setting has_started.is_plain (IsKept setting first) (its_keeps setting first here.thread ready globals file)
-          anywhere anywhere (its_stays setting first here.thread ready anywhere anywhere touch globals file) ended
-          (record here { cpu = cpu }) asked.called.world
-  matches _ all = record {
-    same_memory = asked.called.same_memory;
-    nobody_sleeps = asked.called.nobody_sleeps;
-    no_events = asked.called.no_events;
-    sees_all = asked.called.sees_all;
-    inv = holds_at_start setting first here.thread ready;
-    has_bytes = all;
-    wrote_inside = λ _ _ _. refl;
-  }
-
   at_entry : bottom_of start ≡ length k.parts
   at_entry = ap (bottom start.registers.now.own) launched.has_no_caller ∙ launched.is_at_entry
 
-  -- Any run of MIR from the call to an end is a run of the program.
-  whole_run : {outcome : Outcome}
-      → Steps program (running [ here.thread ] asked.called.world) (halted outcome [])
-      → MayEnd program (main_call q.main) outcome []
-  whole_run rest = (_, (placement, ap (Machine.start (main_call q.main)) launched.holds.loads), steps_then asked.called.steps rest)
+  whole_run : {outcome : Outcome} → Steps program (running [ here.thread ] asked.called.world) (halted outcome []) → MayEnd program (main_call q.main) outcome []
+  whole_run = Prepared.whole_run k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
 
   pub is_a_run : MayEnd program (main_call q.main) yes []
   is_a_run =
@@ -131,10 +102,11 @@ mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.ta
       elim (follow_alone globals setting k.parts k.entry (thread.computes done.has_work) run.0 run.1) [
         | inr safe ↦ absurd (cannot_run globals file ended done.has_ended safe)
         | inl (cpu, left, (same_bytes, _, whole), more) ↦
-          elim (follow_whole globals file (λ _. Unit {0}) setting has_started.is_plain (IsKept setting first)
-              (its_keeps setting first here.thread ready globals file) anywhere anywhere
-              (its_stays setting first here.thread ready anywhere anywhere touch globals file) ended whole left more asked.called.world
-              (matches cpu (subst⁻¹ HasBytes same_bytes launched.are_bytes))) [
+          elim (follow_whole globals file (λ _. Unit {0}) setting (Prepared.is_plain k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) (Prepared.Inv k q placement globals it first start has_proof is_kernel ended.bytes place launched asked)
+              (Prepared.keeps k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) anywhere anywhere
+              (Prepared.stays k q placement globals it first start has_proof is_kernel ended.bytes place launched asked anywhere anywhere touch) ended whole left more asked.called.world
+              (Prepared.matches k q placement globals it first start has_proof is_kernel ended.bytes place launched asked anywhere anywhere touch (λ _. Unit {0}) cpu
+                (subst⁻¹ HasBytes same_bytes launched.are_bytes) ended)) [
             | inr (inl bad) ↦ absurd (never (whole_run bad))
             | inr (inr safe) ↦ absurd (cannot_run globals file ended done.has_ended safe)
             | inl arrived ↦

@@ -1,4 +1,4 @@
--- What a whole launch of any kernel leaves in memory: the claims, with no proof yet. `Launches` says the same of `double`.
+-- What a whole launch of any kernel leaves in memory: the claims. `Launched` proves them. `Launches` says the same of `double`.
 --
 -- **Trusted, down to `IsFine`,** with `Model`, `Stored` down to `IsProved`, and `IsLaunched` of `Starting`. Below that is what a proof has to bring, which isn't trusted.
 
@@ -103,7 +103,7 @@ mod _ (k : Kernel) (q : Question) (placement : Placement q.declarations.target) 
         → ((i : ℕ) → i < k.layout.size → one (at + i) ≡ other (at + i))
         → q.read one at ≡ q.read other at
 
-    -- **What is to be proved, for any kernel.** Each thread needs what `Stored` asks for one.
+    -- **What `Launched` proves, for any kernel.** Each thread needs what `Stored` asks for one.
     abbrev pub LaunchesRight : Type (ℓ ⊔ 1)
     LaunchesRight = HasProof k → IsKernel k → ends_at_ret k.entry.body ≡ true → ReadsItsBytes
         → ((who : ℕ) → who < threads_in grid → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)

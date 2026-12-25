@@ -1,0 +1,255 @@
+-- The two claims of `Launching`, proved: what a whole launch of any kernel leaves in memory, and that no thread of it traps or touches what another writes.
+--
+-- It goes as `LaunchTheorem` does for `double`. `Entering` shows of each thread alone that it may always go on, and keeps to its places. `Together` makes that hold in every
+-- order of the launch. What a thread leaves is what it would leave alone, which is `Answered`.
+
+mod Launched where
+from LaunchThread.Answered use stores_right
+from LaunchThread.Calling use MayTouch
+from LaunchThread.Entering use is_fine_alone
+use LaunchThread.Following as Following
+from LaunchThread.Launching use IsALaunch, LaunchesRight, ReadsItsBytes, array, element, file, may_read, may_write
+from LaunchThread.Model use AllHaveEnded, Grid, HasEnded, RunsTo, State, seen_by, threads_in
+use LaunchThread.Prepared as Prepared
+from LaunchThread.Resting use ends_at_ret
+from LaunchThread.Starting use IsKernel, IsLaunched, Kernel
+from LaunchThread.Statement use Launch
+use LaunchThread.Stored as Stored
+from LaunchThread.Stored use AreBytes, Asks, HasProof, IsProved, Question, asks
+use LaunchThread.Together as Together
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use has_byte
+from RattleFunction.Processor use Cpu, plain
+from RattleFunction.Proofs.Blocks use any_found
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use any
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use File, Globals, Registers, Runs, fetched
+from RattlePtx.Syntax use ret
+from RattlePtx.Thread use index_of
+from native.Bool use ltb
+from native.Decide use dec_lt
+from native.Nat use div-add-mod, mod-eq_of_lt, mul-le-mul_right, mul_comm
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use []
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+or_true : (a : Bool) → a || true ≡ true
+or_true true = refl
+or_true false = refl
+
+mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch)
+    (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State)
+    (has_proof : HasProof k) (is_kernel : IsKernel k) (ends : ends_at_ret k.entry.body ≡ true)
+    (reads : ReadsItsBytes k q placement statics grid it Allowed first)
+    (has_all : (who : ℕ) → who < threads_in grid → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → ((answer : q.Answer) → IsLaunched k (asks q (index_of (grid.globals who)) answer) placement (grid.globals who) it statics
+          (seen_by (file k q placement statics grid it) grid first who))
+      → Asks k q placement (grid.globals who) statics bytes at)
+    (proved : (index : ℕ) → index < it.count → IsProved q index (Allowed index))
+    (launched : IsALaunch k q placement statics grid it first) where
+  abbrev the_file : File
+  the_file = file k q placement statics grid it
+
+  abbrev size : ℕ
+  size = k.layout.size
+
+  -- A thread's index is its number.
+  index_is : (who : ℕ) → who < threads_in grid → index_of (grid.globals who) ≡ who
+  index_is who is_thread =
+      let block : ℕ = grid.block_size in
+      let whole : who / block * block + who % block ≡ who = ap (λ n. n + who % block) (mul_comm (who / block) block) ∙ div-add-mod who block in
+      let small : who < 2 ^ 32 = omega (is_thread, launched.are_few) in
+      ap (λ n. n % 2 ^ 32)
+        (ap₂ (λ a b. a + b)
+          (ap₂ (λ a b. a * b) (launched.has_block who is_thread) (launched.has_block_size who is_thread))
+          (launched.has_thread who is_thread)
+          ∙ whole)
+      ∙ mod-eq_of_lt small
+
+  abbrev reads_so : (who address : ℕ) → Bool
+  reads_so = may_read k q placement statics grid it
+
+  abbrev owns : (who address : ℕ) → Bool
+  owns who address = ltb who it.count && in_range (element k q placement statics grid it who) address
+
+  -- ## The places
+
+  bounds : (who address : ℕ) → owns who address ≡ true → (who < it.count) × (it.results + who * size ≤ address) × (address < it.results + who * size + size)
+  bounds who address mine = grind only mine
+
+  -- The elements lie one after another.
+  after_it : (who other : ℕ) → who < other → who * size + size ≤ other * size
+  after_it who other less =
+      let whole : (who + 1) * size ≤ other * size = mul-le-mul_right size (omega less) in
+      grind only whole
+
+  one_owner_so : (who other address : ℕ) → who < threads_in grid → other < threads_in grid → owns who address ≡ true → owns other address ≡ true → who ≡ other
+  one_owner_so who other address _ _ mine theirs =
+      let a = bounds who address mine in
+      let b = bounds other address theirs in
+      elim (dec_lt who other) [
+        | yes less ↦ let far = after_it who other less in absurd (omega (a, b, far))
+        | no not_less ↦ elim (dec_lt other who) [
+          | yes less ↦ let far = after_it other who less in absurd (omega (a, b, far))
+          | no not_more ↦ omega (not_less, not_more)
+        ]
+      ]
+
+  -- What anybody owns is in the array.
+  in_array : (who address : ℕ) → owns who address ≡ true → in_range (array k q placement statics grid it) address ≡ true
+  in_array who address mine =
+      let a = bounds who address mine in
+      let inside : who * size + size ≤ it.count * size = after_it who it.count a.0 in
+      grind only (a, inside)
+
+  free_so : (who other address : ℕ) → who < threads_in grid → other < threads_in grid
+      → reads_so who address ≡ true → in_range (grid.globals who).stack address ≡ false → owns other address ≡ false
+  free_so who other address _ _ may off = by_test (owns other address) refl
+    where
+      in_a_static : any (has_byte address) statics ≡ true
+      in_a_static = right_one (in_range (grid.globals who).stack address) off may
+        where
+          right_one : (a : Bool) {b : Bool} → a ≡ false → a || b ≡ true → b ≡ true
+          right_one false _ its = its
+          right_one true never _ = grind only never
+
+      by_test : (b : Bool) → owns other address ≡ b → owns other address ≡ false
+      by_test false free = free
+      by_test true theirs =
+          let (id, block, found, has) = any_found (has_byte address) statics in_a_static in
+          let outside = launched.statics_are_apart id block address found (grind only has) in
+          absurd (cc only (outside, in_array other address theirs))
+
+  are_apart : Together.AreApart the_file grid first reads_so owns
+  are_apart = record { one_owner = one_owner_so; reads_free = free_so }
+
+  -- The element that the entry writes is the one that the thread owns.
+  writes : (who : ℕ) → who < threads_in grid → index_of (grid.globals who) < it.count
+      → (address : ℕ) → in_range (element k q placement statics grid it (index_of (grid.globals who))) address ≡ true
+      → may_write k q placement statics grid it who address ≡ true
+  writes who is_thread less address inside =
+      let index = index_is who is_thread in
+      let has_one : ltb who it.count ≡ true = grind only (subst (λ n. n < it.count) index less) in
+      let its : in_range (element k q placement statics grid it who) address ≡ true =
+        subst (λ n. in_range (element k q placement statics grid it n) address ≡ true) index inside in
+      rw has_one (rw its (or_true (in_range (grid.globals who).stack address)))
+
+  -- ## Each thread alone
+
+  mod _ (who : ℕ) (is_thread : who < threads_in grid) where
+    abbrev globals : Globals
+    globals = grid.globals who
+
+    abbrev start : Cpu Registers
+    start = seen_by the_file grid first who
+
+    -- Before it has stored anything, any answer will do for the program to ask about.
+    abbrev zeros : (address : ℕ) → ℕ
+    zeros _ = 0
+
+    here : IsLaunched k (asks q (index_of globals) (q.read zeros 0)) placement globals it statics start
+    here = launched.starts who is_thread (q.read zeros 0)
+
+    asked : Asks k q placement globals statics zeros 0
+    asked = has_all who is_thread zeros (λ _. omega) 0 (launched.starts who is_thread)
+
+    touch : MayTouch (Prepared.setting k q placement globals it statics start has_proof is_kernel zeros 0 here asked) statics (reads_so who)
+        (Together.may_write the_file grid first reads_so owns who)
+    touch = record {
+      its_stack = λ address on. (rw on refl, rw on refl);
+      what_is_there = λ address there. rw there (or_true (in_range globals.stack address));
+      has_no_image = λ _. refl;
+    }
+
+    pub is_fine_so : (count : ℕ) (cpu : Cpu Registers)
+        → Together.Alone the_file grid first reads_so owns who count cpu
+        → HasEnded the_file grid cpu ⊎ Runs the_file (plain (reads_so who) (Together.may_write the_file grid first reads_so owns who)) cpu
+    is_fine_so =
+        is_fine_alone globals (Prepared.setting k q placement globals it statics start has_proof is_kernel zeros 0 here asked) k.parts k.entry
+          (Prepared.is_plain k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (Prepared.Inv k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (Prepared.keeps k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (reads_so who) (Together.may_write the_file grid first reads_so owns who)
+          (Prepared.stays k q placement globals it statics start has_proof is_kernel zeros 0 here asked (reads_so who)
+            (Together.may_write the_file grid first reads_so owns who) touch)
+          (Prepared.launch k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (Prepared.site k q placement globals it statics start has_proof is_kernel zeros 0 here asked) k.layout
+          (Prepared.here k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (Prepared.thread k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (writes who is_thread)
+          (Prepared.world k q placement globals it statics start has_proof is_kernel zeros 0 here asked)
+          (Prepared.matches k q placement globals it statics start has_proof is_kernel zeros 0 here asked (reads_so who)
+            (Together.may_write the_file grid first reads_so owns who) touch (Together.GoesOnFrom the_file grid first reads_so owns))
+          here.are_bytes
+          (λ less bad.
+            let index = index_is who is_thread in
+            let sound : IsProved q (index_of globals) (Allowed who) =
+              subst⁻¹ (λ n. IsProved q n (Allowed who)) index (proved who (subst (λ n. n < it.count) index less)) in
+            sound.never_faults zeros (λ _. omega) 0 [] (Prepared.whole_run k q placement globals it statics start has_proof is_kernel zeros 0 here asked bad))
+
+  is_fine_each : Together.EachIsFine the_file grid first reads_so owns
+  is_fine_each who is_thread = is_fine_so who is_thread
+
+  -- **At each moment each thread has ended, or its next instruction is defined and touches only what that thread may.**
+  pub fine_there : (now : State) → RunsTo the_file grid first now
+      → (who : ℕ) → who < threads_in grid
+      → HasEnded the_file grid (seen_by the_file grid now who)
+        ⊎ Runs the_file (plain (reads_so who) (may_write k q placement statics grid it who)) (seen_by the_file grid now who)
+  fine_there now run = Together.each_is_fine the_file grid first reads_so owns is_fine_each are_apart run
+
+  -- ## What comes out
+
+  mod _ (last : State) (run : RunsTo the_file grid first last) (ended : AllHaveEnded the_file grid last) where
+    abbrev all : Together.AllAreAsAlone the_file grid first reads_so owns last
+    all = Together.all_as_alone the_file grid first reads_so owns is_fine_each are_apart run
+
+    -- A thread's run alone, in the words of `Stored`
+    in_words : {globals : Globals} {Live : Cpu Registers → Type 0} {count : ℕ} {from to : Cpu Registers}
+        → Following.RunsIn globals the_file Live count from to → Stored.RunsTo globals the_file from to
+    in_words Following.is_there = Stored.is_there
+    in_words (Following.goes _ one rest) = Stored.goes one (in_words rest)
+
+    pub gives : (index : ℕ) → index < it.count → Allowed index (q.read last.shared (it.results + index * size))
+    gives who less =
+        let is_thread : who < threads_in grid = omega (less, launched.are_enough) in
+        let its = all.each who is_thread in
+        let index = index_is who is_thread in
+        let sound : IsProved q (index_of (grid.globals who)) (Allowed who) = subst⁻¹ (λ n. IsProved q n (Allowed who)) index (proved who less) in
+        let alone : Allowed who (q.read its.alone.bytes (it.results + index_of (grid.globals who) * size)) =
+          stores_right k q placement (grid.globals who) it statics (seen_by the_file grid first who) its.alone (Allowed who) has_proof is_kernel ends
+            (has_all who is_thread) sound
+            (record {
+              is_launched = launched.starts who is_thread;
+              has_work = subst⁻¹ (λ n. n < it.count) index less;
+              runs = in_words its.runs;
+              has_ended =
+                  subst⁻¹ (λ (it : Registers). (it.callers ≡ []) × (fetched the_file it.now ≡ some ret)) its.same_registers (ended who is_thread);
+            }) in
+        let same : q.read its.alone.bytes (it.results + who * size) ≡ q.read last.shared (it.results + who * size) =
+          reads its.alone.bytes last.shared (it.results + who * size) λ i small.
+            let mine : owns who (it.results + who * size + i) ≡ true = is_owned who i less small in
+            its.same_own _ (launched.stacks_are_apart who is_thread _ (in_array who _ mine)) mine in
+        subst (Allowed who) (ap (λ n. q.read its.alone.bytes (it.results + n * size)) index ∙ same) alone
+      where
+        is_owned : (who i : ℕ) → who < it.count → i < size → owns who (it.results + who * size + i) ≡ true
+        is_owned who i less small = grind only (less, small)
+
+    pub nothing_else : (address : ℕ) → in_range (array k q placement statics grid it) address ≡ false → last.shared address ≡ first.shared address
+    nothing_else address outside = all.nothing_else address λ who _. nobody who (owns who address) refl
+      where
+        nobody : (who : ℕ) (b : Bool) → owns who address ≡ b → owns who address ≡ false
+        nobody _ false free = free
+        nobody who true mine = absurd (cc only (outside, in_array who address mine))
+
+-- **Both claims, for any kernel**
+pub launches_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch)
+    (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) → LaunchesRight k q placement statics grid it Allowed first
+launches_right k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all =
+    (λ proved launched last run ended.
+        (gives k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched last run ended,
+          nothing_else k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched last run ended),
+      λ proved launched. fine_there k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched)
