@@ -51,14 +51,14 @@ def with_bit(data, at):
     return data[:at] + bytes([data[at] ^ 1]) + data[at + 1:]
 
 
-# A record with a NaN: its third number, at 16 bytes.
-name, at = next((name, at) for name, data in answers.items() for at in range(16, len(data), 24) if data[at + 7] & 0x7F == 0x7F and data[at + 6] > 0xF0)
+# A record with a NaN: its third number, at 16 bytes of 32.
+name, at = next((name, at) for name, data in answers.items() for at in range(16, len(data), 32) if data[at + 7] & 0x7F == 0x7F and data[at + 6] > 0xF0)
 other_nan = answers[name][:at] + (0xFFF8 << 48).to_bytes(8, "little") + answers[name][at + 8:]
 number = answers[name][:at] + (0x3FF0 << 48).to_bytes(8, "little") + answers[name][at + 8:]
 case("the right answers", 0, rf"ALL {len(answers)} PASS", {})
 case("another NaN", 0, rf"ALL {len(answers)} PASS", {name: other_nan})
 case("a number for a NaN", 1, rf"{len(answers) - 1} programs PASS, 1 FAIL", {name: number})
-case("one wrong bit", 1, rf"(?s){second.rsplit('_', 1)[0]} FAIL.*index 1, scalar 1.*, 1 FAIL", {second: with_bit(answers[second], 24 + 8)})
+case("one wrong bit", 1, rf"(?s){second.rsplit('_', 1)[0]} FAIL.*index 1, scalar 1.*, 1 FAIL", {second: with_bit(answers[second], 32 + 8)})
 case("a trap", 1, r"(?s)FAIL \(exit 1\).*a fake error.*, 1 FAIL", {second: b""})
 control = with_bit(answers[first], 15)
 case("a control that passes", 2, r"the control didn't fail", {first: control})

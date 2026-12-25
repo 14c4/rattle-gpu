@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The project's gate: green means a change is done.
 #
-#   scripts/check.sh                   quick: two simulated pixels (about 30 minutes on 4 cores)
+#   scripts/check.sh                   quick: two simulated pixels (about 35 minutes on 4 cores)
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
 #   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
 #                                      changed small kernels and filter once those do
@@ -22,6 +22,8 @@
 #   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
 #   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
 #      proof for these files (gpu/launch.py)
+#  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
+#      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -184,6 +186,12 @@ if wait "$model"; then
   pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
 else
   fail "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
+fi
+# After the others, since AnTT takes several gigabytes here too.
+if python3.13 tools/mir_optimize/build.py && python3.13 kernels/f32_pixel/check.py && python3.13 kernels/f32_pixel/prove_ptx.py; then
+  pass "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
+else
+  fail "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
 fi
 cat out/proved.log out/model.log
 [ ! -f out/refinement.log ] || cat out/refinement.log
