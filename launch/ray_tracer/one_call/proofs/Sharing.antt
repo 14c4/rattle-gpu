@@ -1,0 +1,186 @@
+-- A struct in memory that is only read can be shared for good, if each of its fields can. A field may need more than its bytes: a `Vec` needs what its pointer leads
+-- to. So `G` is what they all may use, and gets back.
+
+mod Sharing {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.alloc.types {𝓁} as types
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.alloc.specs.Lemmas.Vectors {𝓁} use global, vec_arguments, vec_meaning, vec_name
+from Rattle.alloc.specs.Vec use fields, header, header_type
+from Rattle.core.specs.Sequences.Slice use AreParts
+from Rattle.core.specs.Unsafe.Allocator.Trait use life_of
+from Rattle.core.specs.Unsafe.Memory use IsSize
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use given
+from RattleAssertions.Shares use Share, half
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer, Value, Values, aggregate
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Atom {𝓁} use has_remainder, has_variant
+from RattleOwnership.Builtin {𝓁} use
+    DataOf, HasBuiltins, IsData, concretes, data_type, freadable, fshared_fields, name_at,
+    variant_concretes
+from RattleOwnership.Formula {𝓁} use fatom, fpoints
+from RattleOwnership.Lifetime use Lifetime, meet, ◌⊑◌
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.Meaning {𝓁} use mean, shared
+from RattleOwnership.Model use Model, left_of, right_of, unlisted
+from RattleOwnership.Name {𝓁} use Name, a_witness, args, concrete_of, datum
+from RattleOwnership.Place {𝓁} use points, remainder
+from RattleOwnership.References use variant_number
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array, fshared_places
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleTriples.Locations use offset_by
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use
+    HasVariants, IsPlace, IsVariant, field_pointer, first_value, other_values, type_size, values_in
+from RattleSep.Obtaining use learn
+from RattleSep.Place {𝓁} use each_field
+from RattleSep.Places.Fields {𝓁} use points_fields, points_tag
+from RattleSep.Places.Laws {𝓁} use points_place, points_split
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, along, assoc', first, itself, mono, same, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleTypes.Builtin.Frozen {𝓁} use readable_for_good
+from RattleTypes.Builtin.Owned {𝓁} use is_variant, spread_typed, typed_values
+from RattleTypes.Rules.Ownership {𝓁} use pack_shared, pack_shared_elastic, shared_shorter
+from RattleTypes.Slice.Arrays {𝓁} use IsArrayAt, array_aligned, array_end, array_fits
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (G : Assertion) where
+  abbrev pub CanShare : (T : Name) → Model → Value → Type (𝓁 + 1)
+  CanShare T m v =
+      (q : Share) (p : Pointer) → G ∗ points (concrete_of T) q p v ⇛ G ∗ shared T [] m p
+
+  abbrev pub AllShare : (fields : Name) → Model → Values → Type (𝓁 + 1)
+  AllShare (args T rest) m values =
+      CanShare T (left_of m) (first_value values) × AllShare rest (right_of m) (other_values values)
+  AllShare _ _ _ = Unit {𝓁 + 1}
+
+  fields_share :
+      (q : Share) (last : Assertion) (fields : Name) (m : Model) (values : Values)
+      (address : ℕ → Pointer)
+      → AllShare fields m values
+      → G
+          ∗ each_field
+              (λ i c. points c q (address i))
+              (concretes fields)
+              (typed_values fields values)
+              last
+        ⇛ G ∗ (mean (fshared_fields [] fields m address) ∗ last)
+  fields_share q last (args T rest) m values address (this, others) = by do
+    begin [ "G", "first", "rest" ]
+    update [ "G", "first" ] [ "G", "first" ] (this q (address 0))
+    update [ "G", "rest" ] [ "G", "rest" ]
+        (fields_share q last rest (right_of m) (other_values values) (λ i. address (suc i)) others)
+    finish [ "G", "first", "rest" ] (mono itself (assoc' _ _ _))
+  fields_share _ _ _ _ _ _ _ = entailed (mono itself add_emp)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ (G : Assertion) where
+  pub data_shares : {c : Concrete} {m : Model} {v : Value} (variants : Name)
+      → HasVariants c false (variant_concretes variants)
+      → IsData c variants m v
+      → AllShare G (name_at variants (variant_number m)) (right_of m) (values_in v)
+      → (q : Share) (p : Pointer)
+      → G ∗ points c q p v ⇛ G ∗ shared (DataOf c variants) [] m p
+  data_shares {c} {m} {v} variants declared is each q p = by do
+      begin [ "G", "place" ]
+      is_place ← learn [ "place" ] (points_place _ _ _ _)
+      let k = variant_number m
+      let fields = name_at variants k
+      let values = typed_values fields (values_in v)
+      have [ "place" ] [ "tag", "fields" ] (
+          along (points c q p)
+            (sym (ap (aggregate c k) (spread_typed fields (values_in v)) ∙ is.value_is))
+          ⨾ points_split _ _ _ _
+          ⨾ mono (points_tag (half q) p k _ declared ⨾ first _)
+              (points_fields (half q) p (is_variant variants declared k is.in_range) values))
+      update [ "G", "fields" ] [ "G", "fields", "padding" ] (
+          fields_share G (half q) (remainder c (half q) p k) fields (right_of m) (values_in v)
+            (λ i. field_pointer c k i p) each)
+      update [ "tag" ] [ "tag" ]
+          (readable_for_good (λ r. fatom (has_variant c r p k)) (half (half q)))
+      update [ "padding" ] [ "padding" ]
+          (readable_for_good (λ r. fatom (has_remainder c r p k)) (half q))
+      let a = args (datum (a_witness c)) variants
+      have [ "padding", "tag", "fields" ] [ "lent" ] (
+          mono (choosing _ (is.in_range, is.model_is, is.is_trimmed) itself) itself
+          ⨾ same (mean ((data_type a).lent [] m p)))
+      update [ "lent" ] [ "shared" ] (pack_shared_elastic emp B.structs c a [] m p is_place)
+      finish [ "G", "shared" ] itself
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  places_shorter : (T : Name) {α κ : Lifetime} → α ⊑ κ
+      → (p : Pointer) (ms : List Model)
+      → mean (fshared_places T κ p ms) ⊢ mean (fshared_places T α p ms)
+  places_shorter _ _ _ [] = itself
+  places_shorter T l p (m ∷ ms) = mono (shared_shorter T m p l) (places_shorter T l (offset_by p (type_size (concrete_of T))) ms)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  -- A `Vec` can be shared without ever being owned.
+  pub vec_shared :
+      Defines types.vec-Vec-head.id (vec_meaning S.declarations)
+      → (c : Concrete) (T A : Name) (m a : Model) (p buffer : Pointer)
+      → IsPlace c p
+      → IsSize (length (unlisted m))
+      → AreParts T buffer (length (unlisted m))
+      → mean (
+            freadable (header_type (concrete_of T)) [] p
+              (header (concrete_of T) buffer (length (unlisted m)) (length (unlisted m))))
+        ∗ (shared A [] a (field_pointer c 0 1 p)
+          ∗ mean (fshared_places T (meet [] (life_of A)) buffer (unlisted m)))
+        ⇛ shared (vec_name c global T A) [] m p
+  vec_shared defined c T A m a p buffer is_place is_size are =
+      entailed (
+        choosing _ (buffer, length (unlisted m), a, omega, is_place, is_size)
+          (mono itself (mono itself (give are))))
+      ▸ pack_shared emp defined c (vec_arguments c global T A) [] m p is_place
+
+  -- Its bytes are read-only, and its elements are those of an array that is shared.
+  pub vec_shares : (G : Assertion)
+      → Defines types.vec-Vec-head.id (vec_meaning S.declarations)
+      → (c : Concrete) (T A : Name) (m a : Model) (buffer : Pointer) (alloc : Value)
+      → HasVariants c false [ [ header_type (concrete_of T), concrete_of A ] ]
+      → ((p : Pointer) → IsPlace c p → field_pointer c 0 0 p ≡ p)
+      → IsSize (length (unlisted m))
+      → CanShare G A a alloc
+      → G ⇛ G ∗ given (IsArrayAt T (length (unlisted m)) buffer)
+          (mean (fshared_places T [] buffer (unlisted m)))
+      → (q : Share) (p : Pointer)
+      → G ∗ points c q p
+            (fields c (header (concrete_of T) buffer (length (unlisted m)) (length (unlisted m))) alloc)
+        ⇛ G ∗ shared (vec_name c global T A) [] m p
+  unfolding meet
+  vec_shares G defined c T A m a buffer alloc declared at_start is_size allocator elements q p = by do
+      begin [ "G", "place" ]
+      is_place ← learn [ "place" ] (points_place _ _ _ _)
+      let n = length (unlisted m)
+      let h = header (concrete_of T) buffer n n
+      let variant : IsVariant c false 0 [ header_type (concrete_of T), concrete_of A ] = record {
+        variants = [ [ header_type (concrete_of T), concrete_of A ] ];
+        has_variants = declared;
+        found = refl;
+      }
+      have [ "place" ] [ "header", "alloc", "padding" ] (points_fields q p variant (h, (alloc, tt)))
+      have [ "header" ] [ "header" ] (
+          along (λ at. points (header_type (concrete_of T)) q at h) (at_start p is_place))
+      update [ "header" ] [ "header" ]
+          (readable_for_good (λ r. fpoints (header_type (concrete_of T)) r p h) q)
+      update [ "G", "alloc" ] [ "G", "alloc" ] (allocator q (field_pointer c 0 1 p))
+      update [ "G" ] [ "G", "elements" ] elements
+      is_array ← obtain "elements" itself
+      have [ "elements" ] [ "elements" ]
+          (places_shorter T (⊑_static {α = life_of A}) buffer (unlisted m))
+      update [ "header", "alloc", "elements" ] [ "shared" ] (
+          vec_shared defined c T A m a p buffer is_place is_size
+            (is_array.not_null, array_aligned T is_array, array_end T is_array,
+              omega only (array_fits T is_array)))
+      finish [ "G", "shared" ] itself

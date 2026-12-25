@@ -1,0 +1,144 @@
+-- `HasCalled` of `Starting`, from a list of what `main` does up to the kernel's call. It may enter functions and look for statics. That changes no memory.
+
+mod Reaching where
+from LaunchThread.Calling use Leads
+use LaunchThread.Calling as Calling
+from LaunchThread.Following use SeesAll, performs_plain
+from LaunchThread.Main use Node'
+from LaunchThread.Starting use HasCalled, Kernel, at_call, setting_of
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Operations use Invocation, Room, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+use RattleInstances.Thread as Instances
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use FunctionId, StaticId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use BlockId, Pointer, Value
+from RattleMachine.History use empty_history
+use RattleMachine.Machine as Machine
+from RattleMachine.Machine use Step, Steps, first_step, halted, no_steps, returned, running
+from RattleMachine.Statics use Placement
+use RattleMachine.Thread as Threads
+from RattleMachine.Thread use Caller, Computation, Thread, at_node, new_thread
+from RattleMachine.World use Sleeper, World, perform_plain
+from RattleMemory.Memory use Memory, perform_memory
+from RattleMemory.Result use done
+from RattlePtx.Machine use Globals
+from RattleTrees.Node use op, ret
+from RattleTrees.Tree use root
+from native.Bool use eqb
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+mod _ (program : Program) (memory : Memory) where
+  pub data Reaches (last : Thread) : Thread → Type 0 where
+    is_there : Reaches last last
+    -- Where the thread is, in other words
+    as_well : {n m : Node'} {callers : List Caller} → n ≡ m → Reaches last (at_node m callers) → Reaches last (at_node n callers)
+    reserves : {room : Room} {next : Unit {0} → Computation} {callers : List Caller}
+        → Reaches last (at_node (root (next tt)) callers)
+        → Reaches last (at_node (op (inl (reserve room)) next) callers)
+    calls : {invocation : Invocation} {next : Caller} {callers : List Caller}
+        → Reaches last (at_node (root (enter program invocation)) (next ∷ callers))
+        → Reaches last (at_node (op (inr invocation) next) callers)
+    finds : {id : StaticId} {next : Pointer → Computation} {callers : List Caller} (pointer : Pointer)
+        → perform_memory x86_64 (find_static id) tt memory ≡ done (pointer, memory)
+        → Reaches last (at_node (root (next pointer)) callers)
+        → Reaches last (at_node (op (inl (on_world (plain (find_static id)))) next) callers)
+
+  pub record Ran (first last : Thread) (before : World) : Type 0 where
+    pub world : World
+    pub steps : Steps program (running [ first ] before) (running [ last ] world)
+    pub same_memory : world.memory ≡ memory
+    pub nobody_sleeps : world.sleepers ≡ []
+    pub no_events : world.trace ≡ []
+    pub sees_all : SeesAll world.history
+
+  goes : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+      → Machine.StepBy program [ thread ] world 0 thread after → Step program (running [ thread ] world) after
+  goes {thread} {world} awake step =
+      Machine.schedules [ thread ] world 0 thread refl (ap (any λ (it : Sleeper). eqb it.thread 0) awake) step
+
+  after_one : {first next last : Thread} {before between : World}
+      → Step program (running [ first ] before) (running [ next ] between) → Ran next last between → Ran first last before
+  after_one one more = record {
+    world = more.world;
+    steps = first_step one more.steps;
+    same_memory = more.same_memory;
+    nobody_sleeps = more.nobody_sleeps;
+    no_events = more.no_events;
+    sees_all = more.sees_all;
+  }
+
+  pub runs : program.declarations.target ≡ x86_64 → {last first : Thread} → Reaches last first → (before : World)
+      → before.memory ≡ memory → before.sleepers ≡ [] → before.trace ≡ [] → SeesAll before.history
+      → Ran first last before
+  runs _ is_there before same awake quiet sees = record {
+    world = before;
+    steps = no_steps _;
+    same_memory = same;
+    nobody_sleeps = awake;
+    no_events = quiet;
+    sees_all = sees;
+  }
+  runs target {last} (as_well {callers} same_node more) before same awake quiet sees =
+      subst⁻¹ (λ it. Ran (at_node it callers) last before) same_node (runs target more before same awake quiet sees)
+  runs target (reserves {room} {next} {callers} more) before same awake quiet sees =
+      after_one (goes awake (Machine.moves (Threads.reserves room next callers))) (runs target more before same awake quiet sees)
+  runs target (calls {invocation} {next} {callers} more) before same awake quiet sees =
+      after_one (goes awake (Machine.moves (Threads.calls invocation next callers))) (runs target more before same awake quiet sees)
+  runs target (finds {id} {next} {callers} pointer found more) before same awake quiet sees =
+      let it = performs_plain (find_static id) tt before pointer memory (ap (perform_memory x86_64 (find_static id) tt) same ∙ found) sees in
+      let went = subst⁻¹ (λ chip. perform_plain chip 0 (find_static id) tt before ≡ done (pointer, it.after)) target it.is_done in
+      after_one (goes awake (Machine.performs (plain (find_static id)) next callers tt pointer it.after went))
+        (runs target more it.after it.same_memory (it.same_sleepers ∙ awake) (it.same_trace ∙ quiet) it.sees_all)
+
+  pub leads : (k : Kernel) (placement : Placement program.declarations.target) (globals : Globals) {last first : Thread}
+      → Reaches last first → Leads (setting_of k program placement globals) first last
+  leads _ _ _ is_there = Calling.is_there
+  leads k placement globals {last} (as_well {callers} same more) =
+      subst⁻¹ (λ it. Leads (setting_of k program placement globals) (at_node it callers) last) same (leads k placement globals more)
+  leads k placement globals (reserves more) = Calling.moves (Instances.reserves _ _ _) (leads k placement globals more)
+  leads k placement globals (calls more) = Calling.moves (Instances.calls _ _ _) (leads k placement globals more)
+  leads k placement globals (finds pointer _ more) = Calling.answers pointer (leads k placement globals more)
+
+abbrev pub has_called : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (index : ℕ) (first : Memory) (callers : List Caller)
+    → program.declarations.target ≡ x86_64
+    → Reaches program first (at_call k program main placement position index callers) (new_thread (main_call main))
+    → HasCalled k program main placement position index first
+has_called k program main placement position index first callers target reaches =
+    let ran = runs program first target reaches (record { memory = first; history = empty_history; sleepers = []; trace = [] }) refl refl refl
+      λ n never. absurd omega in
+    record {
+      callers = callers;
+      world = ran.world;
+      steps = ran.steps;
+      leads = λ globals. leads program first k placement globals reaches;
+      same_memory = ran.same_memory;
+      nobody_sleeps = ran.nobody_sleeps;
+      no_events = ran.no_events;
+      sees_all = ran.sees_all;
+    }
+
+-- ## After the kernel's return
+
+mod _ (program : Program) where
+  -- A value goes to who waits for it, and the thread is there, in other words.
+  pub gives_back : {value : Value} {caller : Caller} {callers : List Caller} {world : World} {last : Machine.State} {there : Node'}
+      → world.sleepers ≡ []
+      → root (caller value) ≡ there
+      → Steps program (running [ at_node there callers ] world) last
+      → Steps program (running [ at_node (ret value) (caller ∷ callers) ] world) last
+  gives_back {value} {caller} {callers} {world} {last} awake same rest =
+      first_step (goes program [] awake (Machine.moves (Threads.returns value caller callers)))
+        (subst⁻¹ (λ it. Steps program (running [ at_node it callers ] world) last) same rest)
+
+  pub is_over : {value : Value} {world : World} → world.sleepers ≡ [] → world.trace ≡ []
+      → Steps program (running [ at_node (ret value) [] ] world) (halted (returned value) [])
+  is_over {value} {world} awake quiet =
+      subst (λ trace. Steps program (running [ at_node (ret value) [] ] world) (halted (returned value) trace)) quiet
+        (first_step (goes program [] awake (Machine.halts _ _ refl)) (no_steps _))

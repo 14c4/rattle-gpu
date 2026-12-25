@@ -1,0 +1,134 @@
+-- The claim of `Stored`, proved: a thread of any kernel leaves in its element an answer that the kernel's contract allows.
+--
+-- It goes as `Theorem` does for `double`. C34 says how MIR keeps up with the thread, `Following` follows that along the thread's own run, and what that asks of the program
+-- comes from `Prepared`. This gives a run of the program that asks about the very answer that the thread stored. That run can't fault, by Rattle's proof, so
+-- it says yes.
+
+mod Answered where
+from LaunchThread.Calling use MayTouch
+from LaunchThread.Following use HasBytes, RunsIn, cannot_run, follow_alone, follow_whole, keeps_bytes, steps_then
+use LaunchThread.Following as Following
+use LaunchThread.Prepared as Prepared
+from LaunchThread.Resting use bottom, bottom_of, ends_at_ret, rests, same_bottom
+from LaunchThread.Starting use IsKernel, IsLaunched, Kernel
+from LaunchThread.Statement use Launch
+use LaunchThread.Stored as Stored
+from LaunchThread.Stored use AreBytes, Asks, HasProof, IsDone, IsProved, Question, RunsTo, StoresRight, asks, follows, yes
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌
+from RattleDenotation.Program use Program
+from RattleFunction.Agreement use Encodes
+from RattleFunction.Processor use Cpu, Setting
+from RattleFunction.Simulation use State
+from RattleGuarantees.Guarantee use main_call
+from RattleMachine.Machine use MayEnd, Outcome, Steps, halted, running
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use File, Globals, Registers, ptx
+from RattlePtx.Thread use RunsThread, index_of, with_entry
+from native.List use length
+from std.Bool use Bool, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The run with its length
+counted : {globals : Globals} {file : File} {first last : Cpu Registers} → RunsTo globals file first last
+    → (count : ℕ) × RunsIn globals file (λ _. Unit {0}) count first last
+counted Stored.is_there = (0, Following.is_there)
+counted (Stored.goes one rest) = let (count, more) = counted rest in (suc count, Following.goes tt one more)
+
+pub still_bytes : (globals : Globals) (file : File) {Live : Cpu Registers → Type 0} {count : ℕ} {first last : Cpu Registers}
+    → RunsIn globals file Live count first last → HasBytes first.bytes → HasBytes last.bytes
+still_bytes _ _ Following.is_there all = all
+still_bytes globals file {first} (Following.goes _ (instruction, _, unknown, went, _) rest) all =
+    still_bytes globals file rest (subst (λ (it : Cpu Registers). HasBytes it.bytes) went (keeps_bytes globals file unknown instruction first all))
+
+mod _ {ℓ} (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ)
+    (has_proof : HasProof k) (is_kernel : IsKernel k) (ends : ends_at_ret k.entry.body ≡ true)
+    (has_all : (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → ((answer : q.Answer) → IsLaunched k (asks q (index_of globals) answer) placement globals it first start)
+      → Asks k q placement globals first bytes at)
+    (proved : IsProved q (index_of globals) Allowed) (done : IsDone k q placement globals it first start ended) where
+  abbrev file : File
+  file = with_entry k.parts k.entry
+
+  abbrev place : ℕ
+  place = it.results + index_of globals * k.layout.size
+
+  run : (count : ℕ) × RunsIn globals file (λ _. Unit {0}) count start ended
+  run = counted done.runs
+
+  -- The program that asks about what is stored
+  abbrev program : Program
+  program = asks q (index_of globals) (q.read ended.bytes place)
+
+  launched : IsLaunched k program placement globals it first start
+  launched = done.is_launched (q.read ended.bytes place)
+
+  pub are_bytes : HasBytes ended.bytes
+  are_bytes = still_bytes globals file run.1 launched.are_bytes
+
+  asked : Asks k q placement globals first ended.bytes place
+  asked = has_all ended.bytes are_bytes place done.is_launched
+
+  -- All of these are `Prepared`'s, for the program that asks about what is stored.
+  abbrev setting : Setting
+  setting = Prepared.setting k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
+
+  abbrev here : State (ptx globals file)
+  here = Prepared.here k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
+
+  thread : RunsThread globals setting k.parts k.entry (Prepared.launch k q placement globals it first start has_proof is_kernel ended.bytes place launched asked)
+      (Prepared.site k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) k.layout here
+  thread = Prepared.thread k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
+
+  -- Here it doesn't matter where the thread reads and writes.
+  abbrev anywhere : (address : ℕ) → Bool
+  anywhere _ = true
+
+  touch : MayTouch setting first anywhere anywhere
+  touch = record { its_stack = λ _ _. (refl, refl); what_is_there = λ _ _. refl; has_no_image = λ _. refl }
+
+  at_entry : bottom_of start ≡ length k.parts
+  at_entry = ap (bottom start.registers.now.own) launched.has_no_caller ∙ launched.is_at_entry
+
+  whole_run : {outcome : Outcome} → Steps program (running [ here.thread ] asked.called.world) (halted outcome []) → MayEnd program (main_call q.main) outcome []
+  whole_run = Prepared.whole_run k q placement globals it first start has_proof is_kernel ended.bytes place launched asked
+
+  pub is_a_run : MayEnd program (main_call q.main) yes []
+  is_a_run =
+      let never = proved.never_faults ended.bytes are_bytes place [] in
+      elim (follow_alone globals setting k.parts k.entry (thread.computes done.has_work) run.0 run.1) [
+        | inr safe ↦ absurd (cannot_run globals file ended done.has_ended safe)
+        | inl (cpu, left, (same_bytes, _, whole), more) ↦
+          elim (follow_whole globals file (λ _. Unit {0}) setting (Prepared.is_plain k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) (Prepared.Inv k q placement globals it first start has_proof is_kernel ended.bytes place launched asked)
+              (Prepared.keeps k q placement globals it first start has_proof is_kernel ended.bytes place launched asked) anywhere anywhere
+              (Prepared.stays k q placement globals it first start has_proof is_kernel ended.bytes place launched asked anywhere anywhere touch) ended whole left more asked.called.world
+              (Prepared.matches k q placement globals it first start has_proof is_kernel ended.bytes place launched asked anywhere anywhere touch (λ _. Unit {0}) cpu
+                (subst⁻¹ HasBytes same_bytes launched.are_bytes) ended)) [
+            | inr (inl bad) ↦ absurd (never (whole_run bad))
+            | inr (inr safe) ↦ absurd (cannot_run globals file ended done.has_ended safe)
+            | inl arrived ↦
+              elim (follow_alone globals setting k.parts k.entry arrived.goal.1 arrived.left arrived.runs) [
+                | inr safe ↦ absurd (cannot_run globals file ended done.has_ended safe)
+                | inl (there, later, ((nobody, at_ret), ((nans, encoded, is_encoded, has), _)), rest) ↦
+                  let at_bottom : bottom_of there ≡ length k.parts =
+                    sym (same_bottom globals file rest) ∙ same_bottom globals file run.1 ∙ at_entry in
+                  let same : ended.bytes ≡ there.bytes = rests globals k.parts k.entry ends at_bottom nobody at_ret rest in
+                  whole_run (steps_then arrived.steps (
+                      subst⁻¹ (λ thread. Steps program (running [ thread ] arrived.later) (halted yes [])) arrived.goal.0.is_returning (
+                        asked.says_yes arrived.goal.0.result nans encoded arrived.next.memory is_encoded
+                          (λ i small. subst⁻¹ (λ bytes. Encodes (λ _. Unit {0}) arrived.next.memory (encoded i) (bytes (place + i))) same (has i small))
+                          arrived.later arrived.matches.nobody_sleeps arrived.matches.no_events)))
+              ]
+          ]
+      ]
+
+-- **The thread's element holds an answer that the contract allows.**
+pub stores_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
+    (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) → StoresRight k q placement globals it first start ended Allowed
+stores_right k q placement globals it first start ended Allowed has_proof is_kernel ends has_all proved done =
+    follows k q placement globals it first start ended Allowed
+      (are_bytes k q placement globals it first start ended Allowed has_proof is_kernel ends has_all proved done)
+      (is_a_run k q placement globals it first start ended Allowed has_proof is_kernel ends has_all) proved done

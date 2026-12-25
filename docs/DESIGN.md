@@ -205,11 +205,15 @@ axiom that reads "rattle-ptx, ptxas, the driver and the GPU ran `pixel`'s MIR co
 in a proved build (`experiments/axioms.sh`, EVIDENCE.md E4). The real version is `gpu/` (E70).
 
 The import can't take `&Scene`: a verdict refuses a header that reaches a type with no `repr`, or one that owns a
-`Vec`. So `gpu/src/lib.rt` passes `repr(C)` copies of its parts, and `scene_of` in `gpu/specs/Lib.antt` says which scene
+`Vec`. So `gpu/src/lib.rt` passes `repr(C)` copies of its parts, and `scene_of` in `gpu/specs/Given.antt` says which scene
 they stand for. `launcher/pixel_launch.c` rebuilds the `Scene` from them in managed memory, and that is the kernel's context.
 
 An import's contract has to be a `Type 0`, and a pixel's spec is a `Type 1`, so the contract states an equivalent claim
 that excluded middle gives (`Holds`). That is the verdict's second axiom (CLAIMS.md, P4).
+
+What the contract says of each result isn't written by hand. `rattle-ptx --launch` writes `gpu/specs/Launch.antt`, which names the kernel's own `ensures` as Rattle's
+`contracts` step has it. MIR has no contracts, so there is nothing that rattle-ptx could copy, and a name can't go stale. AnTT proves that the launch keeps this
+(CLAIMS.md, P15).
 
 ## 7. Testing strategy
 

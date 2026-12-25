@@ -1,0 +1,270 @@
+-- `main` and `ask` up to the kernel's call, for every scene, index and color, in any program that has the two and the type of the kernel's result.
+
+mod Reaches where
+from LaunchThread.Main use Node', after_call, after_room, after_static
+use LaunchThread.Reaching as Reaching
+from LaunchThread.Placed use Found, context_at, finds_static
+from LaunchThread.Starting use HasCalled, HoldsStatics, Kernel, at_call
+from PixelThread.Bits use ColorBits, main-mir
+from PixelThread.Program use ask_id, ask_mir, color, color_type, kernel_id
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use Invocation, call, for_frame, for_tables, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.MemoryOp use find_static
+from Prim.Native.String use String
+from RattleDenotation.Platform use SystemCall
+from RattleDenotation.Operations use Call, Op
+from RattleLanguage.Syntax use Function, FunctionId, Impl, ImplId, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, u32, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, scalar
+from RattleLanguage.Value use BlockId, Pointer, Value, aggregate, fits, int, ptr, to_values
+from RattleMachine.Statics use Placement, position_of
+from RattleMachine.Machine use Steps, halted, returned, running
+from RattleMachine.Thread use Caller, at_node, new_thread
+from RattleMachine.World use World
+from RattleFunction.Operations use resumed
+from RattleMemory.Memory use Memory, perform_memory, pointer_into
+from RattleMemory.Result use done
+from RattlePtx.Machine use Globals
+from RattlePtx.Statement use callee_of
+from RattleTrees.Node use op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use Tree, node, pure, root
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- struct Color { red, green, blue } as MIR has it
+abbrev pub a_color : ColorBits → Value
+a_color it = aggregate color 0 (to_values [ int u8 (pos it.red), int u8 (pos it.green), int u8 (pos it.blue) ])
+
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : FunctionId → Option Function) (statics : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) where
+  -- Any program for this target, with its parts named
+  abbrev pub any_program : Program
+  any_program = record {
+    declarations = record {
+      target = x86_64;
+      limits = record { max_type_depth = 128 };
+      types = types;
+      impls = impls;
+      any_trait = any_trait;
+      thread_locals = thread_locals;
+    };
+    functions = functions;
+    statics = statics;
+    system_calls = system_calls;
+    foreign = foreign;
+  }
+
+  mod _ (at : ℕ) (wanted : ColorBits) (is_main : functions 204 ≡ some (main-mir at wanted)) (is_ask : functions ask_id ≡ some ask_mir)
+      (has_color : types 14024677664106194320 ≡ some color_type) (few : at < 2 ^ 32)
+      (red : wanted.red < 2 ^ 8) (green : wanted.green < 2 ^ 8) (blue : wanted.blue < 2 ^ 8) (scene : Pointer)
+      (above : 0 < scene.address) (below : scene.address < 2 ^ 64) where
+    abbrev P : Program
+    P = any_program
+
+    -- `main` reserves its frame, finds the scene, and calls `ask`.
+    abbrev one : Node'
+    one = root (enter P (main_call 204))
+
+    abbrev two : Node'
+    two = after_room one
+
+    abbrev three : Node'
+    three = after_static two scene
+
+    abbrev asks : Invocation
+    asks =
+        call (record { id = ask_id; generic_args = [] })
+          [ ptr scene, int u32 (pos at), int u8 (pos wanted.red), int u8 (pos wanted.green), int u8 (pos wanted.blue) ]
+          (scalar (Ty.int u8))
+
+    one_is : one ≡ op (inl (reserve for_frame)) λ _. node two
+    one_is = simp (is_main, root-node, node-bind) refl
+
+    two_is : two ≡ op (inl (on_world (plain (find_static 203)))) λ pointer. node (after_static two pointer)
+    two_is = simp (is_main, root-node, node-bind) refl
+
+    three_is : three ≡ op (inr asks) (after_call three)
+    three_is =
+        let a : ltb at (2 ^ 32) ≡ true = grind only few in
+        let b : fits u32 (pos at) ≡ true = grind only few in
+        let r : ltb wanted.red (2 ^ 8) ≡ true = grind only red in
+        let r' : fits u8 (pos wanted.red) ≡ true = grind only red in
+        let g : ltb wanted.green (2 ^ 8) ≡ true = grind only green in
+        let g' : fits u8 (pos wanted.green) ≡ true = grind only green in
+        let c : ltb wanted.blue (2 ^ 8) ≡ true = grind only blue in
+        let c' : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+        let low : ltb 0 scene.address ≡ true = grind only above in
+        let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+        simp (is_main, a, b, r, r', g, g', c, c', low, high, root-node, node-bind) refl
+
+    -- `ask` reserves its frame, and room for its types, and calls the kernel first of all.
+    abbrev four : Node'
+    four = root (enter P asks)
+
+    abbrev five : Node'
+    five = after_room four
+
+    abbrev six : Node'
+    six = after_room five
+
+    abbrev kernels : Invocation
+    kernels = call (record { id = kernel_id; generic_args = [] }) [ ptr scene, int u32 (pos at) ] color
+
+    four_is : four ≡ op (inl (reserve for_frame)) λ _. node five
+    four_is = simp (is_ask, root-node, node-bind) refl
+
+    five_is : five ≡ op (inl (reserve for_tables)) λ _. node six
+    five_is = simp (is_ask, root-node, node-bind) refl
+
+    six_is : six ≡ op (inr kernels) (after_call six)
+    six_is =
+        let b : fits u32 (pos at) ≡ true = grind only few in
+        let r' : fits u8 (pos wanted.red) ≡ true = grind only red in
+        let g' : fits u8 (pos wanted.green) ≡ true = grind only green in
+        let c' : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+        let low : ltb 0 scene.address ≡ true = grind only above in
+        let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+        simp (is_ask, has_color, b, r', g', c', low, high, root-node, node-bind) refl
+
+    -- When the kernel has given a color, `ask` compares each part with what `main` asked about, and gives 1 if all are the same. `main` gives that on.
+    compares : (given : ColorBits) → given.red < 2 ^ 8 → given.green < 2 ^ 8 → given.blue < 2 ^ 8
+        → (r g b : Bool) → eqb_ℤ (pos given.red) (pos wanted.red) ≡ r → eqb_ℤ (pos given.green) (pos wanted.green) ≡ g → eqb_ℤ (pos given.blue) (pos wanted.blue) ≡ b
+        → root (after_call six (a_color given)) ≡ ret (int u8 (pos (cond (r && g && b) 1 0)))
+    compares given small_r small_g small_b r g b same_r same_g same_b = by_parts r g b same_r same_g same_b
+      where
+        by_parts : (r g b : Bool) → eqb_ℤ (pos given.red) (pos wanted.red) ≡ r → eqb_ℤ (pos given.green) (pos wanted.green) ≡ g
+            → eqb_ℤ (pos given.blue) (pos wanted.blue) ≡ b
+            → root (after_call six (a_color given)) ≡ ret (int u8 (pos (cond (r && g && b) 1 0)))
+        by_parts true true true same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts true true false same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts true false _ same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+        by_parts false _ _ same_r same_g same_b =
+            let i1 : fits u32 (pos at) ≡ true = grind only few in
+            let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+            let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+            let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+            let r2 : fits u8 (pos given.red) ≡ true = grind only small_r in
+            let g2 : fits u8 (pos given.green) ≡ true = grind only small_g in
+            let b2 : fits u8 (pos given.blue) ≡ true = grind only small_b in
+            let low : ltb 0 scene.address ≡ true = grind only above in
+            let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+            simp (is_ask, has_color, i1, r1, g1, b1, r2, g2, b2, low, high, same_r, same_g, same_b, root-node, node-bind) refl
+
+    gives_on : (n : ℕ) → n < 2 ^ 8 → root (after_call three (int u8 (pos n))) ≡ ret (int u8 (pos n))
+    gives_on n small =
+        let i0 : ltb at (2 ^ 32) ≡ true = grind only few in
+        let i1 : fits u32 (pos at) ≡ true = grind only few in
+        let r0 : ltb wanted.red (2 ^ 8) ≡ true = grind only red in
+        let r1 : fits u8 (pos wanted.red) ≡ true = grind only red in
+        let g0 : ltb wanted.green (2 ^ 8) ≡ true = grind only green in
+        let g1 : fits u8 (pos wanted.green) ≡ true = grind only green in
+        let b0 : ltb wanted.blue (2 ^ 8) ≡ true = grind only blue in
+        let b1 : fits u8 (pos wanted.blue) ≡ true = grind only blue in
+        let n1 : fits u8 (pos n) ≡ true = grind only small in
+        let low : ltb 0 scene.address ≡ true = grind only above in
+        let high : ltb scene.address (2 ^ 64) ≡ true = grind only below in
+        simp (is_main, i0, i1, r0, r1, g0, g1, b0, b1, n1, low, high, root-node, node-bind) refl
+
+    abbrev pub waiting : List Caller
+    waiting = [ after_call six, after_call three, pure ]
+
+    -- **The program says yes** when the kernel gives the color that it asks about.
+    pub says_yes : (world : World) → world.sleepers ≡ [] → world.trace ≡ []
+        → Steps P (running [ at_node (ret (a_color wanted)) waiting ] world) (halted (returned (int u8 (pos 1))) [])
+    says_yes _ awake quiet =
+        Reaching.gives_back P awake (compares wanted red green blue true true true grind grind grind) (
+          Reaching.gives_back P awake (gives_on 1 omega) (
+            Reaching.gives_back P awake (root-node (ret (int u8 (pos 1)))) (Reaching.is_over P awake quiet)))
+
+    pub reaches : (first : Memory) → perform_memory x86_64 (find_static 203) tt first ≡ done (scene, first)
+        → Reaching.Reaches P first (resumed (enter P kernels) waiting) (new_thread (main_call 204))
+    reaches first finds =
+        Reaching.calls (
+          Reaching.as_well one_is (
+            Reaching.reserves (
+              Reaching.as_well (root-node _ ∙ two_is) (
+                Reaching.finds scene finds (
+                  Reaching.as_well (root-node _ ∙ three_is) (
+                    Reaching.calls (
+                      Reaching.as_well four_is (
+                        Reaching.reserves (
+                          Reaching.as_well (root-node _ ∙ five_is) (
+                            Reaching.reserves (Reaching.as_well (root-node _ ∙ six_is) (Reaching.calls Reaching.is_there))))))))))))
+
+  -- **`main` gets to the kernel's call** in this program, if memory holds its statics.
+  mod _ (k : Kernel) (is_kernel : callee_of k.kernel ≡ record { id = kernel_id; generic_args = [] }) (gives : k.result ≡ color) (on_scene : k.context ≡ 203)
+      (at : ℕ) (wanted : ColorBits) (is_main : functions 204 ≡ some (main-mir at wanted)) (is_ask : functions ask_id ≡ some ask_mir)
+      (has_color : types 14024677664106194320 ≡ some color_type) (few : at < 2 ^ 32)
+      (red : wanted.red < 2 ^ 8) (green : wanted.green < 2 ^ 8) (blue : wanted.blue < 2 ^ 8)
+      (placement : Placement x86_64) (position : BlockId) (is_at : position_of 203 statics ≡ some position)
+      (globals : Globals) (first : Memory) (bytes : (address : ℕ) → ℕ) (holds : HoldsStatics k any_program placement globals first bytes) where
+    scene_found : Found any_program placement 203 position first
+    scene_found = context_at any_program placement first holds.loads 203 position is_at
+
+    its_place : (4096 ≤ placement.of_static 203) × (placement.of_static 203 < 2 ^ 47)
+    its_place =
+        let (above, below) = holds.are_mapped position scene_found.block scene_found.is_there in
+        (subst (λ n. 4096 ≤ n) scene_found.starts above, subst (λ n. n < 2 ^ 47) scene_found.starts (omega below))
+
+    abbrev pub scene_pointer : Pointer
+    scene_pointer = pointer_into position (placement.of_static 203)
+
+    pub calls_kernel : HasCalled k any_program 204 placement position at first
+    calls_kernel =
+        let above : 0 < placement.of_static 203 = omega its_place.0 in
+        let below : placement.of_static 203 < 2 ^ 64 = omega its_place.1 in
+        let same : resumed (enter any_program (call (record { id = kernel_id; generic_args = [] }) [ ptr scene_pointer, int u32 (pos at) ] color))
+              (waiting at wanted is_main is_ask has_color few red green blue scene_pointer above below)
+            ≡ at_call k any_program 204 placement position at (waiting at wanted is_main is_ask has_color few red green blue scene_pointer above below) =
+          λ i. resumed (enter any_program (call (sym is_kernel i) [ ptr (pointer_into position (placement.of_static (sym on_scene i))), int u32 (pos at) ] (sym gives i)))
+            (waiting at wanted is_main is_ask has_color few red green blue scene_pointer above below) in
+        Reaching.has_called k any_program 204 placement position at first
+          (waiting at wanted is_main is_ask has_color few red green blue scene_pointer above below) refl (
+            subst (λ last. Reaching.Reaches any_program first last (new_thread (main_call 204))) same (
+              reaches at wanted is_main is_ask has_color few red green blue scene_pointer above below first
+                (finds_static any_program placement first holds.loads 203 position is_at)))
+
+    pub kernel_says_yes : (world : World) → world.sleepers ≡ [] → world.trace ≡ []
+        → Steps any_program (running [ at_node (ret (a_color wanted)) calls_kernel.callers ] world) (halted (returned (int u8 (pos 1))) [])
+    unfolding calls_kernel
+    kernel_says_yes =
+        says_yes at wanted is_main is_ask has_color few red green blue scene_pointer (omega its_place.0) (omega its_place.1)

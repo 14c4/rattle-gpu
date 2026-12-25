@@ -1,0 +1,301 @@
+-- What is ready before a thread of `double` starts, on MIR's side: the program for one call, up to the call of `double`, with the thread's memory. Both the claim
+-- about one thread and the one about a launch start from here.
+
+mod Ready where
+from LaunchThread.Code use program
+from LaunchThread.Double use begins, begins_is, loaded, loading, loading_is, loads_context, reads_c, returns_product
+from LaunchThread.Following use HasBytes, IsPlain, Keeps, Matches, SeesAll, Stays, performs_plain, steps_then
+from LaunchThread.Main use Node', after_call, answers, first_is, says_yes, second_is, third, third_is
+from LaunchThread.Memory use context_block, loads, placement
+from LaunchThread.Quiet use IsQuiet, Quiet, keeps, stays
+from LaunchThread.Start use is_well_formed, parts, runs_thread, setting_of, site, start_state
+from LaunchThread.Statement use IsLaunched, Launch, double_entry, the_file
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use Builtin, plain
+from RattleFunction.Agreement use IsWellFormed, has_byte
+from RattleFunction.Processor use Cpu, Routine, Setting
+from RattleFunction.Function use CallSite
+from RattleFunction.Operations use
+    IsRoutine, calls_system, calls_system_with_six, maps, remaps, spawns, unmaps, waits, wakes
+from RattleFunction.Simulation use State
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.Bytes use in_range, range, read_number
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use u64, u8
+from RattleLanguage.Target use little_endian, x86_64
+from RattleLanguage.Value use Value, int
+use RattleMachine.Machine as Machine
+from RattleMachine.History use empty_history
+from RattleMachine.Machine use MayEnd, Outcome, Step, Steps, first_step, halted, no_steps, returned, running, start as start_of
+use RattleMachine.Thread as Threads
+from RattleMachine.Thread use Caller, Thread, at_node, new_thread
+from RattleMachine.World use Sleeper, World
+from RattleMemory.Memory use Memory, pointer_into
+from RattleMemory.Result use Result, done
+from RattlePtx.Machine use Globals, Registers, ptx
+from RattlePtx.Storing use number_below
+use RattlePtx.Thread as Thread
+from RattlePtx.Thread use RunsThread, index_of
+from RattleTrees.Node use ret
+from RattleTrees.Proofs.Tree use root-node
+from RattleTrees.Tree use pure
+from native.Nat use mod-lt, mul-le-mul
+from std.Bool use Bool, cond, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+no_routine : (c i v : ℕ) (globals : Globals) (context : ℕ) (o : Builtin) (routine : Routine) (arguments : List Value)
+    → IsRoutine o routine arguments
+    → (setting_of c i v globals context).image.entry routine ≡ none
+no_routine _ _ _ _ _ _ _ _ maps = refl
+no_routine _ _ _ _ _ _ _ _ unmaps = refl
+no_routine _ _ _ _ _ _ _ _ remaps = refl
+no_routine _ _ _ _ _ _ _ _ spawns = refl
+no_routine _ _ _ _ _ _ _ _ waits = refl
+no_routine _ _ _ _ _ _ _ _ wakes = refl
+no_routine _ _ _ _ _ _ _ _ calls_system = refl
+no_routine _ _ _ _ _ _ _ _ calls_system_with_six = refl
+
+plainly : (c i v : ℕ) (globals : Globals) (context : ℕ) → IsPlain globals the_file (setting_of c i v globals context)
+plainly c i v globals context = record {
+  has_no_instances = λ _. refl;
+  has_no_panic = refl;
+  has_no_overflow = refl;
+  has_no_routine = λ {o} {routine} {arguments}. no_routine c i v globals context o routine arguments;
+  has_no_cache = refl;
+  has_no_tables = refl;
+  is_x86_64 = refl;
+}
+
+or_else : {A : Type 0} → A → Result A → A
+or_else _ (done a) = a
+or_else other _ = other
+
+mod _ (c i v context : ℕ) (small_c : c < 2 ^ 32) (few : i < 2 ^ 32) (small : v < 2 ^ 64) (above : 4096 ≤ context)
+    (below : context < 2 ^ 47) (aligned : context % 4 ≡ 0) (product : c * i < 2 ^ 64) where
+  abbrev memory : Memory
+  memory = [ context_block c context ]
+
+  abbrev pub waiting : List Caller
+  waiting = [ after_call (third c i v context few small above below), pure ]
+
+  -- ## MIR's steps up to `double`
+
+  abbrev at_first : World
+  at_first = record { memory = memory; history = empty_history; sleepers = []; trace = [] }
+
+  abbrev P : RattleDenotation.Program.Program
+  P = program c i v
+
+  one : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+      → Machine.StepBy P [ thread ] world 0 thread after → Step P (running [ thread ] world) after
+  one {thread} {world} awake step = Machine.schedules [ thread ] world 0 thread refl (ap (RattleLanguage.Options.any λ (it : Sleeper). native.Bool.eqb it.thread 0) awake) step
+
+  record Reached : Type 0 where
+    world : World
+    same_memory : world.memory ≡ memory
+    nobody_sleeps : world.sleepers ≡ []
+    no_events : world.trace ≡ []
+    sees_all : SeesAll world.history
+    steps : Steps P (running [ new_thread (main_call 104) ] at_first) (running [ at_node (begins c i v context small_c few above below) waiting ] world)
+
+  goes_from : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
+      → n ≡ m → Steps P (running [ at_node m callers ] world) last → Steps P (running [ at_node n callers ] world) last
+  goes_from {callers} {world} {last} same = subst⁻¹ (λ it. Steps P (running [ at_node it callers ] world) last) same
+
+  reached : Reached
+  reached =
+      let found = performs_plain (find_static 101) tt at_first (pointer_into 0 context) memory refl λ n never. absurd omega in
+      record {
+        world = found.after;
+        same_memory = found.same_memory;
+        nobody_sleeps = found.same_sleepers;
+        no_events = found.same_trace;
+        sees_all = found.sees_all;
+        steps =
+            first_step (one refl (Machine.moves (Threads.calls (main_call 104) pure []))) (
+              goes_from (first_is c i v context few small above below) (
+                first_step (one refl (Machine.moves (Threads.reserves _ _ [ pure ]))) (
+                  goes_from (root-node _ ∙ second_is c i v context few small above below) (
+                    first_step (one refl (Machine.performs (plain (find_static 101)) _ [ pure ] tt _ found.after found.is_done)) (
+                      goes_from (root-node _ ∙ third_is c i v context few small above below) (
+                        first_step (one found.same_sleepers (Machine.moves (Threads.calls _ _ [ pure ])))
+                          (no_steps _)))))));
+      }
+
+  -- `double` calls nothing, and only loads the context. What is left of `main` only compares.
+  quiet_from : (count : ℕ) (callers : List Caller) {n m : Node'}
+      → n ≡ m → Quiet count memory (at_node m callers) → Quiet count memory (at_node n callers)
+  quiet_from count callers same = subst⁻¹ (λ it. Quiet count memory (at_node it callers)) same
+
+  quiet_after : Quiet 3 memory (at_node (ret (int u64 (pos (c * i)))) waiting)
+  quiet_after =
+      quiet_from 2 [ pure ] (answers c i v context few small above below (c * i) product (eqb_ℤ (pos (c * i)) (pos v)) refl)
+        (quiet_from 1 [] (root-node (ret (int u8 (pos (cond (eqb_ℤ (pos (c * i)) (pos v)) 1 0))))) tt)
+
+  quiet_load : Quiet 4 memory (at_node (loading c i v context small_c few above below) waiting)
+  unfolding or_else
+  quiet_load =
+      quiet_from 4 waiting (loading_is c i v context small_c few above below) λ bytes after went.
+        let same : (loaded c context, memory) ≡ (bytes, after) =
+          ap (or_else (bytes, after)) (sym (loads_context c context aligned) ∙ went) in
+        (ap (λ it. it.1) (sym same),
+            quiet_from 3 waiting
+              (returns_product c i v context small_c few above below bytes
+                (subst (λ it. read_number little_endian 4 it ≡ some c) (ap (λ it. it.0) same) (reads_c c context small_c)))
+              quiet_after)
+
+  is_quiet : Quiet 5 memory (at_node (begins c i v context small_c few above below) waiting)
+  is_quiet =
+      quiet_from 5 waiting (begins_is c i v context small_c few above below)
+        (quiet_from 4 waiting (root-node (loading c i v context small_c few above below)) quiet_load)
+
+-- ## For one thread
+
+mod _ (c v : ℕ) (globals : Globals) (it : Launch) (start : Cpu Registers) (launched : IsLaunched c globals it start)
+    (small_v : v < 2 ^ 64) where
+  abbrev pub i : ℕ
+  i = index_of globals
+
+  pub few : i < 2 ^ 32
+  few = mod-lt _ omega
+
+  pub small_c : c < 2 ^ 32
+  small_c = subst (λ n. n < 2 ^ 32) launched.is_context (number_below 4 start.bytes it.context launched.are_bytes)
+
+  pub product : c * i < 2 ^ 64
+  product =
+      let bounded : c * i ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) =
+        mul-le-mul {n₂ = 2 ^ 32 - 1} {m₂ = 2 ^ 32 - 1} (omega small_c) (omega few) in
+      grind only bounded
+
+  abbrev pub context : ℕ
+  context = it.context
+
+  pub above : 4096 ≤ context
+  above = launched.context_is_mapped.0
+
+  pub below : context < 2 ^ 47
+  below = omega launched.context_is_mapped.1
+
+  -- Who waits for `double`: what is left of `main`
+  abbrev pub callers : List Caller
+  callers = waiting c i v context small_c few small_v above below launched.context_is_aligned product
+
+  before : Reached c i v context small_c few small_v above below launched.context_is_aligned product
+  before = reached c i v context small_c few small_v above below launched.context_is_aligned product
+
+  pub world : World
+  world = before.world
+
+  abbrev pub begun : State (ptx globals the_file)
+  begun = start_state c v globals it start launched callers
+
+  abbrev pub the_setting : Setting
+  the_setting = setting_of c i v globals context
+
+  abbrev pub its_launch : Thread.Launch
+  its_launch = record { context = pointer_into 0 context; results = it.results; count = it.count }
+
+  abbrev pub its_site : CallSite
+  its_site = site c v globals it start launched callers
+
+  pub thread : RunsThread globals the_setting parts double_entry its_launch its_site (int_layout x86_64 u64) begun
+  thread = runs_thread c v globals it start launched callers
+
+  abbrev memory_here : Memory
+  memory_here = [ context_block c context ]
+
+  pub fine : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed the_setting memory_here bytes
+  fine =
+      is_well_formed c i v globals context above launched.context_is_mapped.1 launched.stack_is_mapped.0
+        launched.stack_is_mapped.1 launched.context_is_apart
+
+  abbrev pub Inv : Thread → Memory → Type 0
+  Inv = IsQuiet globals the_file the_setting memory_here fine
+
+  pub its_keeps : Keeps globals the_file the_setting Inv
+  its_keeps = keeps globals the_file the_setting memory_here fine
+
+  pub is_plain : IsPlain globals the_file the_setting
+  is_plain = plainly c i v globals context
+
+  -- `double` reads its stack and the context. It writes its stack, and the entry writes what is the thread's own.
+  abbrev pub may_read : (address : ℕ) → Bool
+  may_read address = in_range globals.stack address || in_range (range context 4) address
+
+  mod _ (own : (address : ℕ) → Bool) where
+    abbrev pub may_write : (address : ℕ) → Bool
+    may_write address = in_range globals.stack address || own address
+
+    pub its_stays : Stays globals the_file the_setting Inv may_read may_write
+    its_stays =
+        stays globals the_file the_setting memory_here fine may_read may_write
+          (λ address on. (grind_qf only on, grind_qf only on))
+          (λ address has. in_context address has)
+          λ _. refl
+      where
+        in_context : (address : ℕ) → any (has_byte address) memory_here ≡ true → may_read address ≡ true
+        in_context address has =
+            let inside : in_range (range context 4) address ≡ true = grind_qf only has in
+            grind_qf only inside
+
+    pub matches : (Live : Cpu Registers → Type 0) (cpu : Cpu Registers) → HasBytes cpu.bytes
+        → (last : Cpu Registers)
+        → Matches globals the_file Live the_setting is_plain Inv its_keeps may_read may_write its_stays last
+            (record begun { cpu = cpu }) world
+    unfolding world
+    matches _ _ are_bytes _ = record {
+      same_memory = before.same_memory;
+      nobody_sleeps = before.nobody_sleeps;
+      no_events = before.no_events;
+      sees_all = before.sees_all;
+      inv = (5, refl, is_quiet c i v context small_c few small_v above below launched.context_is_aligned product);
+      has_bytes = are_bytes;
+      wrote_inside = λ _ _ never. absurd (false≢true never);
+    }
+
+  -- Any run of MIR from here to an end is a run of the program.
+  pub whole_run : {outcome : Outcome}
+      → Steps (program c i v) (running [ begun.thread ] world) (halted outcome [])
+      → MayEnd (program c i v) (main_call 104) outcome []
+  unfolding world
+  whole_run rest =
+      (_, (placement context,
+          ap (start_of (main_call 104))
+            (loads c i v context small_c above launched.context_is_aligned launched.context_is_mapped.1)),
+          steps_then before.steps rest)
+
+  -- From the return of `double`, MIR says yes if `v` is what it gave.
+  one' : {thread : Thread} {world : World} {after : Machine.State} → world.sleepers ≡ []
+      → Machine.StepBy (program c i v) [ thread ] world 0 thread after → Step (program c i v) (running [ thread ] world) after
+  one' = one c i v context small_c few small_v above below launched.context_is_aligned product
+
+  from_here : {n m : Node'} {callers : List Caller} {world : World} {last : Machine.State}
+      → n ≡ m
+      → Steps (program c i v) (running [ at_node m callers ] world) last
+      → Steps (program c i v) (running [ at_node n callers ] world) last
+  from_here = goes_from c i v context small_c few small_v above below launched.context_is_aligned product
+
+  pub then_yes : (thread : Thread) (result : Value) (world : World)
+      → thread ≡ at_node (ret result) callers
+      → result ≡ int u64 (pos v)
+      → world.sleepers ≡ [] → world.trace ≡ []
+      → Steps (program c i v) (running [ thread ] world) (halted (returned (Value.int u8 (pos 1))) [])
+  then_yes thread result world returning is_v awake quiet =
+      let answer : Thread = at_node (ret (int u64 (pos v))) callers in
+      let at_answer : thread ≡ answer = returning ∙ ap (λ it. at_node (ret it) callers) is_v in
+      subst⁻¹ (λ it. Steps (program c i v) (running [ it ] world) (halted (returned (Value.int u8 (pos 1))) [])) at_answer (
+        first_step (one' awake (Machine.moves (Threads.returns _ _ [ pure ]))) (
+          from_here (says_yes c i v context few small_v above below) (
+            first_step (one' awake (Machine.moves (Threads.returns _ _ []))) (
+              from_here (root-node (ret (Value.int u8 (pos 1)))) (
+                subst
+                  (λ trace. Steps (program c i v) (running [ at_node (ret (Value.int u8 (pos 1))) [] ] world)
+                      (halted (returned (Value.int u8 (pos 1))) trace))
+                  quiet
+                  (first_step (one' awake (Machine.halts _ _ refl)) (no_steps _)))))))

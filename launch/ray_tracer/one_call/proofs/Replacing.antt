@@ -1,0 +1,210 @@
+-- Other bodies for the methods of `Global`, which keep the contracts that `alloc` gives them. They use no static.
+from RattleGenerated.Prelude use ThisTarget
+mod Replacing {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.core.contracts {𝓁} as core_contracts
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use only_starred, starred_result
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use from_fields
+use Rattle.core.types {𝓁} as core_types
+use Rattle.alloc.contracts {𝓁} as alloc
+from RattleStatements.Goal {𝓁} use Goal
+use Rattle.one_call.crate.src
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDescriptions.DataType {𝓁} use DataType
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Value use Value, aggregate, no_values, to_values
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSep.Statements.Steps {𝓁} use assigning, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleTyping.Givens use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use refl
+from RattleDescriptions.Crate {𝓁} use Contents, CrateIsProved, no_contents
+from RattleDescriptions.Linking.Crates {𝓁} use RankedFunction
+from RattleDescriptions.Use {𝓁} use Use, mir_type
+from RattleGenerated.Linking {𝓁} use by_contract, linked_uses, target_uses
+from RattleGenerated.Tables {𝓁} use leaf
+from RattleGlue.Linking {𝓁} use ranked
+from RattleLanguage.Syntax use Function
+from RattleStatements.Linking.Crates {𝓁} use crate_is_proved
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleStatements.Use {𝓁} use calls_function
+from Prim.Native.Nat use ℕ
+from std.List use List, ◌++◌
+
+abbrev result_type : DataType
+result_type = core_contracts.result-Result-type core_mir.result-Result
+
+abbrev error_type : DataType
+error_type = core_contracts.alloc-allocator-AllocError-type core_mir.alloc-allocator-AllocError
+
+abbrev Error : Name
+Error = core_types.alloc-allocator-AllocError-name
+
+abbrev Result : Name
+Result = core_types.result-Result-name (Scalar Ty.raw_pointer) Error
+
+-- What the four rest on: the types of their results.
+abbrev pub uses : List Use
+uses =
+    [ core_contracts.result-Result-ownership, core_contracts.alloc-allocator-AllocError-ownership,
+      mir_type result_type.head.id result_type.mir, mir_type error_type.head.id error_type.mir ]
+    ++ target_uses ++ linked_uses
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub allocate-refuses : Goal uses src.impl-Allocator-for-Refuses-allocate alloc.alloc-impl-Allocator-for-Global-allocate-contract none
+  allocate-refuses G B x hold _ _ =
+      let used = uses in
+      let has = use_among G B.callees used hold in
+      let instance builtins = G.runtime.builtins in
+      let results = has core_contracts.result-Result-ownership refl in
+      implementing_listed src.impl-Allocator-for-Refuses-allocate []
+        alloc.alloc-impl-Allocator-for-Global-allocate-contract none B x
+        (known_by G B.callees used hold) refl refl
+        λ _ _ _ _ _ _. do
+          let error = aggregate (concrete_of Error) 0 no_values
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [] refl (
+              choosing _ (_, aggregate (concrete_of Result) 1 (to_values [ error ]))
+                (only_starred
+                  (from_fields error_type (has core_contracts.alloc-allocator-AllocError-ownership refl)
+                      (arguments_of Error) 0 [] [] refl (λ _. tt)
+                    ⨾ alone
+                    ⨾ from_fields result_type results (arguments_of Result) 1 [ _ ] [ _ ] refl (λ _. tt)
+                    ⨾ give refl)
+                  λ _. tt))
+
+  pub allocate_zeroed-refuses : Goal uses src.impl-Allocator-for-Refuses-allocate_zeroed alloc.alloc-impl-Allocator-for-Global-allocate_zeroed-contract none
+  allocate_zeroed-refuses G B x hold _ _ =
+      let used = uses in
+      let has = use_among G B.callees used hold in
+      let instance builtins = G.runtime.builtins in
+      let results = has core_contracts.result-Result-ownership refl in
+      implementing_listed src.impl-Allocator-for-Refuses-allocate_zeroed []
+        alloc.alloc-impl-Allocator-for-Global-allocate_zeroed-contract none B x
+        (known_by G B.callees used hold) refl refl
+        λ _ _ _ _ _ _. do
+          let error = aggregate (concrete_of Error) 0 no_values
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [] refl (
+              choosing _ (_, aggregate (concrete_of Result) 1 (to_values [ error ]))
+                (only_starred
+                  (from_fields error_type (has core_contracts.alloc-allocator-AllocError-ownership refl)
+                      (arguments_of Error) 0 [] [] refl (λ _. tt)
+                    ⨾ alone
+                    ⨾ from_fields result_type results (arguments_of Result) 1 [ _ ] [ _ ] refl (λ _. tt)
+                    ⨾ give refl)
+                  λ _. tt))
+
+  pub reallocate-refuses : Goal uses src.impl-Allocator-for-Refuses-reallocate alloc.alloc-impl-Allocator-for-Global-reallocate-contract none
+  reallocate-refuses G B x hold _ _ =
+      let used = uses in
+      let has = use_among G B.callees used hold in
+      let instance builtins = G.runtime.builtins in
+      let results = has core_contracts.result-Result-ownership refl in
+      implementing_listed src.impl-Allocator-for-Refuses-reallocate []
+        alloc.alloc-impl-Allocator-for-Global-reallocate-contract none B x
+        (known_by G B.callees used hold) refl refl
+        λ _ _ _ _ _ _. do
+          have [ "pre" ] [ "arguments", "requires", "block" ] (mono (second _ ⨾ second _) itself)
+          let error = aggregate (concrete_of Error) 0 no_values
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [ "block" ] refl (
+              choosing _ (_, aggregate (concrete_of Result) 1 (to_values [ error ]))
+                ((only_starred
+                  (from_fields error_type (has core_contracts.alloc-allocator-AllocError-ownership refl)
+                      (arguments_of Error) 0 [] [] refl (λ _. tt)
+                    ⨾ alone
+                    ⨾ from_fields result_type results (arguments_of Result) 1 [ _ ] [ _ ] refl (λ _. tt)
+                    ⨾ give refl)
+                  λ _. tt)
+                  ⨾ mono itself (mono itself add_emp)))
+
+  pub deallocate-refuses : Goal uses src.impl-Allocator-for-Refuses-deallocate alloc.alloc-impl-Allocator-for-Global-deallocate-contract none
+  deallocate-refuses G B x hold _ _ =
+      implementing_listed src.impl-Allocator-for-Refuses-deallocate []
+        alloc.alloc-impl-Allocator-for-Global-deallocate-contract none B x
+        (known_by G B.callees uses hold) refl refl
+        λ _ _ _ _ _ _. do
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)
+
+-- ## The crate that has the four
+
+abbrev pub code : List (ℕ × Function)
+code = [
+  (alloc.alloc-impl-Allocator-for-Global-allocate-contract.id, src.impl-Allocator-for-Refuses-allocate),
+  (alloc.alloc-impl-Allocator-for-Global-deallocate-contract.id, src.impl-Allocator-for-Refuses-deallocate),
+  (alloc.alloc-impl-Allocator-for-Global-allocate_zeroed-contract.id, src.impl-Allocator-for-Refuses-allocate_zeroed),
+  (alloc.alloc-impl-Allocator-for-Global-reallocate-contract.id, src.impl-Allocator-for-Refuses-reallocate),
+]
+
+abbrev pub contents : Contents
+contents = record no_contents { functions = code }
+
+abbrev pub given : List Use
+given = [
+  calls_function alloc.alloc-impl-Allocator-for-Global-allocate-contract,
+  calls_function alloc.alloc-impl-Allocator-for-Global-deallocate-contract,
+  calls_function alloc.alloc-impl-Allocator-for-Global-allocate_zeroed-contract,
+  calls_function alloc.alloc-impl-Allocator-for-Global-reallocate-contract,
+]
+
+abbrev proofs_of_the_four : List RankedFunction
+proofs_of_the_four = [
+  ranked 0 uses src.impl-Allocator-for-Refuses-allocate
+    (by_contract 0 alloc.alloc-impl-Allocator-for-Global-allocate-contract none)
+    λ R S. allocate-refuses ⦃R = R⦄ ⦃S = S⦄,
+  ranked 0 uses src.impl-Allocator-for-Refuses-deallocate
+    (by_contract 0 alloc.alloc-impl-Allocator-for-Global-deallocate-contract none)
+    λ R S. deallocate-refuses ⦃R = R⦄ ⦃S = S⦄,
+  ranked 0 uses src.impl-Allocator-for-Refuses-allocate_zeroed
+    (by_contract 0 alloc.alloc-impl-Allocator-for-Global-allocate_zeroed-contract none)
+    λ R S. allocate_zeroed-refuses ⦃R = R⦄ ⦃S = S⦄,
+  ranked 0 uses src.impl-Allocator-for-Refuses-reallocate
+    (by_contract 0 alloc.alloc-impl-Allocator-for-Global-reallocate-contract none)
+    λ R S. reallocate-refuses ⦃R = R⦄ ⦃S = S⦄,
+]
+
+pub is_proved : CrateIsProved contents uses given
+is_proved =
+    crate_is_proved _ _ _
+      (record {
+        functions = proofs_of_the_four;
+        more_specs = [];
+        copies = [];
+        statics = [];
+        weakenings = [];
+        laws = [];
+        rules = [];
+        height = 1;
+      })
+      refl
+
+-- One crate for the linker.
+abbrev pub staged : StagedCrate
+staged = record {
+  contents = contents;
+  imports = uses;
+  exports = leaf given;
+  theorem = is_proved;
+  ids = [ 2524385879590262037, 5160552316962779492, 7994479634934616032, 9427698975017337659 ];
+  has_ids = refl;
+}

@@ -1,0 +1,77 @@
+-- What a thread of the ray tracer's kernel leaves in its element of the array: the claim. `Answers` proves it. `Stored` of launch/thread says what each part means.
+--
+-- **Trusted:** `colors_of`, which says how a color is read from the array, and what `Stored` and `Starting` list. `IsLinked` isn't. The linker's program has to be shown to meet it.
+
+mod Stores where
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use IsRight, Question
+from PixelThread.Bits use ColorBits, SceneBits
+from PixelThread.Linked use IsLinked, SceneStatics, pixel, statics_of
+from Prim.Native.Nat use ℕ, ◌+◌
+from Prim.Native.String use String
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use SystemCall
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Syntax use Function, FunctionId, Impl, ImplId, Static, StaticId, ThreadLocal, TraitId, TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use Globals, Registers
+from RattlePtx.Thread use index_of
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree
+from std.List use List, ◌∷◌
+from std.Option use Option
+
+-- A color in the array is three bytes, as `struct color` of launcher/pixel_launch.c has them.
+abbrev pub color_at : (bytes : (address : ℕ) → ℕ) (at : ℕ) → ColorBits
+color_at bytes at = record { red = bytes at; green = bytes (at + 1); blue = bytes (at + 2) }
+
+-- The linked program, with its parts named. Its functions depend on the index and the color that `main` asks about, and its statics on the scene.
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneStatics) where
+  abbrev pub statics : List Static
+  statics = s.things ∷ s.noise ∷ s.scene ∷ others
+
+  -- Does the kernel give this color, for this scene and an index?
+  abbrev pub colors_of : Question
+  colors_of = record {
+    Answer = ColorBits;
+    read = color_at;
+    declarations = record {
+      target = x86_64;
+      limits = record { max_type_depth = 128 };
+      types = types;
+      impls = impls;
+      any_trait = any_trait;
+      thread_locals = thread_locals;
+    };
+    functions = functions;
+    statics = statics;
+    system_calls = system_calls;
+    foreign = foreign;
+    main = 204;
+  }
+
+  -- **The claim, for any three statics.** If a thread that the driver started has ended, and its index is below the launch's count, the color in its element is one that the kernel's contract
+  -- allows for that index. `Allowed` will be `Shows` of one_call/proofs/Closing.antt: the color is in `pixel ε scene lines.throws index`.
+  abbrev pub StoresAColorOf {ℓ} : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
+      (Allowed : ColorBits → Type ℓ) → Type ℓ
+  StoresAColorOf placement globals it first start ended Allowed =
+      ((wanted : ColorBits)
+        → IsLinked types impls any_trait thread_locals (functions (index_of globals) wanted) statics system_calls foreign s (index_of globals) wanted)
+      → IsRight pixel colors_of placement globals it first start ended Allowed
+
+-- **The same for a scene**
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : (index : ℕ) → ColorBits → FunctionId → Option Function) (others : List Static) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (s : SceneBits) where
+  abbrev pub colors : Question
+  colors = colors_of types impls any_trait thread_locals functions others system_calls foreign (statics_of s)
+
+  abbrev pub StoresAColor {ℓ} : (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
+      (Allowed : ColorBits → Type ℓ) → Type ℓ
+  StoresAColor = StoresAColorOf types impls any_trait thread_locals functions others system_calls foreign (statics_of s)

@@ -1,0 +1,120 @@
+-- What a thread has of a static that nothing writes.
+
+mod Lending {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use
+    SceneBits, Sixteen, counts_noise, counts_things, noise_fits, noise_model, noise_static, parts_fit, parts_of,
+    scene_static, things_fit, things_model, things_static
+from Rattle.one_call.crate.proofs.Scene {𝓁} use
+    KnownVec, Parts as SceneTypes, dice_name, dice_reader, shares_noise, shares_things, scene, thing, thing_reader
+from Rattle.one_call.crate.proofs.Whole {𝓁} use scene_model, scene_shares
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, ◌∗◌
+from RattleAssertions.Quantifiers use exists
+from Rattle.one_call.crate.proofs.Arrays {𝓁} use list_reader
+from RattleChecker.Goals.Constants {𝓁} use ConstantReader
+from RattleChecker.Proofs.Constants {𝓁} use CanShare
+from RattleContracts.Threads.Start {𝓁} use HasStatic, the_static
+from Rattle.core.specs.Unsafe.Memory use IsSize
+from RattleDescriptions.Linking.Constant {𝓁} use Witnesses, type_of_static, witnesses_of
+from RattleDescriptions.Linking.ReadOnly {𝓁} use ReadOnly, read_only_type
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Syntax use Static
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer
+from RattleOwnership.Builtin {𝓁} use HasBuiltins
+from RattleSpecs.Ambient {𝓁} use HasGlobals
+from RattleOwnership.Meaning {𝓁} use shared
+from RattleOwnership.Model use Model, nil, unlisted
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSpecs.Accounts use Thread
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleStatements.ReadOnly {𝓁} use read_only_points
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTyping.Holders.Data {𝓁} use IsDeclared
+from native.List use length
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃G : HasGlobals⦄ where
+  -- What the program has said of it.
+  pub record Listed (s : Static) (c : Concrete) : Type (𝓁 + 1) where
+    pub is_there : HasStatic s.id (ReadOnly s) nil
+    pub defines : Defines s.id (read_only_type s S.declarations)
+    pub typed : type_of_static S.declarations s ≡ some c
+
+  abbrev pub Found : Static → Name → Model → Assertion
+  Found s T m =
+      exists λ (z : (p : Pointer) × (S.machine.static_pointer s.id ≡ some p)). shared T [] m z.0
+
+  pub lends_static : (t : Thread) (s : Static) (T : Name) (r : ConstantReader)
+      → Listed s (concrete_of T)
+      → CanShare {E = witnesses_of S.declarations s} T r
+      → r.accepts s.initial ≡ true
+      → on_thread t ⇛ on_thread t ∗ Found s T (r.read s.initial)
+  lends_static t s T r it reads fits = by do
+    begin [ "thread" ]
+    have [ "thread" ] [ "thread", "static" ] (the_static it.is_there t)
+    z ← obtain "static" itself
+    have [ "static" ] [ "at", "static" ] itself
+    found ← obtain "at" itself
+    update [ "static" ] [ "place" ] (read_only_points s (concrete_of T) z.0 it.defines it.typed)
+    w ← obtain "place" itself
+    update [ "thread", "place" ] [ "thread", "place" ] (reads s.initial w.1 t w.0 z.0 fits w.2)
+    finish [ "thread", "place" ] (mono itself (choosing _ (z.0, found) itself))
+
+  mod _ ⦃A : HasSlices⦄ (s : SceneBits) where
+    pub lends_scene : (t : Thread) (p : Pointer)
+        → ((E : Witnesses) → SceneTypes E)
+        → KnownVec
+        → IsDeclared scene
+        → Listed (things_static s.things) (concrete_of (Array thing.name (length s.things)))
+        → Listed (noise_static s.noise) (concrete_of (Array dice_name (length s.noise)))
+        → Listed (scene_static s) (concrete_of scene.name)
+        → Sixteen s.noise
+        → IsSize (length s.things) × IsSize (length s.noise)
+        → on_thread t ∗ shared (ReadOnly (scene_static s)) [] nil p
+          ⇛ on_thread t ∗ shared scene.name []
+              (scene_model (things_model s.things) (noise_model s.noise) (parts_of s))
+              p
+    lends_scene t p types vec is_scene its_things its_noise its_scene sixteen sizes = by do
+      begin [ "thread", "scene" ]
+      let E1 = witnesses_of S.declarations (things_static s.things)
+      let E2 = witnesses_of S.declarations (noise_static s.noise)
+      update [ "thread" ] [ "thread", "things" ] (
+          lends_static t (things_static s.things) (Array thing.name (length s.things))
+            (list_reader thing_reader (length s.things)) its_things
+            (shares_things E1 (types E1) (length s.things)) (things_fit s.things))
+      a ← obtain "things" itself
+      update [ "thread" ] [ "thread", "noise" ] (
+          lends_static t (noise_static s.noise) (Array dice_name (length s.noise))
+            (list_reader dice_reader (length s.noise)) its_noise
+            (shares_noise E2 (types E2) (length s.noise)) (noise_fits s.noise sixteen))
+      b ← obtain "noise" itself
+      update [ "scene" ] [ "scene" ]
+          (read_only_points (scene_static s) (concrete_of scene.name) p its_scene.defines its_scene.typed)
+      w ← obtain "scene" itself
+      let n1 = counts_things s.things
+      let n2 = counts_noise s.noise
+      let M1 = things_model s.things
+      let M2 = noise_model s.noise
+      have [ "things" ] [ "things" ] (along (λ n. shared (Array thing.name n) [] M1 a.0) n1)
+      have [ "noise" ] [ "noise" ] (along (λ n. shared (Array dice_name n) [] M2 b.0) n2)
+      have [ "thread", "things", "noise" ] [ "around" ] itself
+      let E = witnesses_of S.declarations (scene_static s)
+      update [ "around", "scene" ] [ "around", "scene" ] (
+          scene_shares t E (types E) vec is_scene _ (parts_of s) M1 M2 a.0 b.0 w.1 (parts_fit s) a.1 b.1
+            (n1, n2) (subst IsSize n1 sizes.0, subst IsSize n2 sizes.1) w.2 w.0 p)
+      have [ "around" ] [ "thread", "rest" ] itself
+      finish [ "thread", "scene" ] itself

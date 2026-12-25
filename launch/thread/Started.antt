@@ -1,0 +1,229 @@
+-- The claim of `Starting`, proved: if the driver did its part, a thread meets all that the theorems for any kernel ask of a start.
+
+mod Started where
+from LaunchThread.Blocks use block_there, either_of, is_false, left_of, never_both, right_of
+from LaunchThread.Calling use plain_from_there, shared_block
+from LaunchThread.Following use HasBytes
+from LaunchThread.Placed use AreConstants, Found, are_constants, context_at
+from LaunchThread.Starting use
+    HasCalled, HasStarted, IsKernel, IsLaunched, Kernel, OneCall, StartsWell, begun, its_launch, setting_of, site_of
+from LaunchThread.Statement use Launch
+from LaunchThread.Trees use asks_for_nothing
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use Builtin
+from RattleDenotation.Program use Program
+from RattleFunction.Agreement use IsWellFormed, block_is, has_byte, is_own, is_real, lies_on, own_part
+from RattleFunction.Operations use
+    IsRoutine, calls_system, calls_system_with_six, maps, remaps, spawns, unmaps, waits, wakes
+from RattleFunction.Processor use Cpu, Routine, Setting
+from RattleFunction.Proofs.Blocks use any_found
+from RattleGuarantees.Guarantee use main_call
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Options use any, bind, only_if
+from RattleLanguage.Syntax use FunctionId, Static
+from RattleLanguage.Value use BlockId, Value, uninit
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Block, Memory, has_address, is_stack, static
+from RattlePtx.Machine use Globals, Registers
+from RattlePtx.Sound use part_found
+from RattlePtx.Statement use Contains
+from RattlePtx.Thread use Starts, index_of
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers) (is_kernel : IsKernel k) (one_call : OneCall k program position)
+    (launched : IsLaunched k program placement globals it first start) where
+  abbrev setting : Setting
+  setting = setting_of k program placement globals
+
+  constants : AreConstants program placement first
+  constants = are_constants program placement first launched.holds.loads one_call.are_read_only
+
+  -- ## Blocks
+
+  no_stack : {block : Block} {item : Static} → block.kind ≡ static item.id → is_stack block.kind ≡ false
+  no_stack same = ap is_stack same
+
+  not_own : (id : BlockId) (block : Block) → get_elem? first id ≡ some block → is_own setting block ≡ false
+  not_own id block found =
+      let (item, _, is_of) = constants.each id block found in
+      ap (λ b. b && lies_on globals.stack block.addresses) (no_stack {block = block} {item = item} is_of.kind)
+
+  -- An address in a block lies low, and off the stack.
+  lies_low : (id : BlockId) (block : Block) (address : ℕ) → get_elem? first id ≡ some block → in_range block.addresses address ≡ true
+      → (4096 ≤ address) × (address + 4096 < 2 ^ 47) × (in_range globals.stack address ≡ false)
+  lies_low id block address found inside =
+      let (above, below) = launched.holds.are_mapped id block found in
+      (grind only (inside, above), grind only (inside, below), launched.holds.are_apart id block address found inside)
+
+  inside_of : (block : Block) (address : ℕ) → has_address block address ≡ true → in_range block.addresses address ≡ true
+  inside_of block address has = right_of block.live (left_of {a = block.live && in_range block.addresses address} has)
+
+  has_it : (block : Block) (address : ℕ) → has_byte address block ≡ true → in_range block.addresses address ≡ true
+  has_it block address has = inside_of block address (right_of (is_real block) has)
+
+  never_outside : (address : ℕ) → false || (in_range (range 0 0) address || in_range (range 0 0) address) ≡ true → ⊥
+  never_outside address never = grind only never
+
+  starts_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting first bytes
+  starts_well bytes all = record {
+    has_bytes = all;
+    has_image = λ _ n never. absurd (none-ne-some n never);
+    is_mapped = λ address there.
+        either_of (any (has_byte address) first || in_range globals.stack address) there
+          (λ inside. either_of (any (has_byte address) first) inside
+            (λ in_block.
+              let (id, block, found, has) = any_found (has_byte address) first in_block in
+              let low = lies_low id block address found (has_it block address has) in
+              (low.0, low.1))
+            λ on_stack.
+              let (above, below) = launched.stack_is_mapped in
+              (grind only (on_stack, above), grind only (on_stack, below)))
+          λ never. absurd (never_outside address never);
+    image_is_apart = λ address never. absurd (never_outside address never);
+    cache_is_apart = λ address never. absurd (never_outside address never);
+    has_statics = λ id block item found is_static.
+        let (own, _, is_of) = constants.each id block found in
+        let same : own.id ≡ item =
+          grind only (subst (λ kind. elim kind [ static own ↦ eqb own item | _ ↦ false ] ≡ true) is_of.kind is_static) in
+        let (above, below) = launched.holds.are_mapped id block found in
+        (grind only (above, below), is_of.start ∙ ap placement.of_static same);
+    are_disjoint = λ id other address both.
+        constants.are_disjoint id other address (address_in id address (left_of both)) (address_in other address (right_of _ both));
+    owns_stack = λ id block address found has on_stack.
+        let low = lies_low id block address found (inside_of block address has) in
+        absurd (either_of (in_range globals.stack address) on_stack
+          (λ on. never_both low.2 on)
+          λ in_shadow. grind only (in_shadow, low.1));
+  }
+    where
+      address_in : (id : BlockId) (address : ℕ) → block_is (has_byte address) first id ≡ true
+          → block_is (λ block. has_address block address) first id ≡ true
+      address_in id address has =
+          let (block, found, its) = block_there (has_byte address) first id has in
+          LaunchThread.Blocks.block_at (λ block. has_address block address) first id block found (right_of (is_real block) its)
+
+  is_constant : (id : BlockId) (block : Block) → shared_block setting first id ≡ some block → (block.writable ≡ false) × (is_stack block.kind ≡ false)
+  is_constant id block = by_found (get_elem? first id) refl
+    where
+      by_found : (found : Option Block) → get_elem? first id ≡ found
+          → bind found (λ block. only_if (not (is_own setting block)) (record block { exposed = false })) ≡ some block
+          → (block.writable ≡ false) × (is_stack block.kind ≡ false)
+      by_found none _ never = absurd (none-ne-some block never)
+      by_found (some own) found same =
+          let (item, fixed, is_of) = constants.each id own found in
+          let is_it : record own { exposed = false } ≡ block =
+            some-injective (record own { exposed = false }) block (
+              sym (ap (λ b. only_if (not b) (record own { exposed = false })) (not_own id own found)) ∙ same) in
+          subst (λ (it : Block). (it.writable ≡ false) × (is_stack it.kind ≡ false)) is_it
+            (is_of.writable ∙ fixed, no_stack {block = own} {item = item} is_of.kind)
+
+  -- What nobody else changes of a block on this thread's stack. A static is on none.
+  abbrev kept_of : Block → Option Block
+  kept_of block = only_if (block.live && is_own setting block) (cond (is_real block) (record block { contents = λ _. uninit; exposed = false }) block)
+
+  owns_none : (id : BlockId) (found : Option Block) → get_elem? first id ≡ found → own_part setting first id ≡ none
+  owns_none id none found = ap (λ it. bind it kept_of) found
+  owns_none id (some block) found =
+      ap (λ it. bind it kept_of) found
+      ∙ ap (λ own. only_if (block.live && own) (cond (is_real block) (record block { contents = λ _. uninit; exposed = false }) block))
+          (not_own id block found)
+      ∙ never block.live
+    where
+      never : (live : Bool) → only_if (live && false) (cond (is_real block) (record block { contents = λ _. uninit; exposed = false }) block) ≡ none
+      never true = refl
+      never false = refl
+
+  -- ## The rest of what is asked
+
+  no_routine : (o : Builtin) (routine : Routine) (arguments : List Value) → IsRoutine o routine arguments → setting.image.entry routine ≡ none
+  no_routine _ _ _ maps = refl
+  no_routine _ _ _ unmaps = refl
+  no_routine _ _ _ remaps = refl
+  no_routine _ _ _ spawns = refl
+  no_routine _ _ _ waits = refl
+  no_routine _ _ _ wakes = refl
+  no_routine _ _ _ calls_system = refl
+  no_routine _ _ _ calls_system_with_six = refl
+
+  contains : Contains setting globals k.parts k.tables k.types
+  contains = record {
+    has_functions = one_call.has_functions;
+    has_types = one_call.has_types;
+    has_depth = one_call.has_depth;
+    is_x86_64 = one_call.is_x86_64;
+    has_no_instances = λ _. refl;
+    is_placed = λ index part found _ _. is_kernel.are_apart index part found;
+    has_no_others = λ callee _ _ address is_there.
+        let (part, is_part, same) = part_found (callee.id, callee.generic_args) k.parts address is_there in
+        (address, part, is_part, λ i. record { id = (sym same i).0; generic_args = (sym same i).1 });
+    has_tables = launched.holds.has_tables;
+  }
+
+  mod _ (called : HasCalled k program main placement position (index_of globals) first) where
+    -- The context's block
+    its_context : Found program placement k.context position first
+    its_context = context_at program placement first launched.holds.loads k.context position one_call.has_context
+
+    starts : Starts globals setting k.parts k.entry (its_launch k program main placement position globals it first start)
+        (site_of k program main placement position globals it first start called.callers)
+        (begun k program main placement position globals it first start called.callers)
+    starts = record {
+      is_at_entry = launched.is_at_entry;
+      is_at_first = launched.is_at_first;
+      has_no_caller = launched.has_no_caller;
+      has_no_frame = launched.has_no_frame;
+      has_context = launched.has_context ∙ ap (λ address. some (RattlePtx.Syntax.integer RattleLanguage.Syntax.u64, address)) launched.is_context;
+      has_results = launched.has_results;
+      has_count = launched.has_count;
+      are_numbers =
+          let below = (launched.holds.are_mapped position its_context.block its_context.is_there).1 in
+          (subst (λ n. n < 2 ^ 64) its_context.starts (omega below), launched.few);
+      has_entered = refl;
+      has_frame = refl;
+      in_sync = launched.holds.has_bytes;
+      is_public =
+          let (above, below) = launched.holds.are_mapped position its_context.block its_context.is_there in
+          LaunchThread.Blocks.block_at is_real first position its_context.block its_context.is_there (grind only (above, below));
+      same_stack = refl;
+      stack_is_free = λ address on_stack.
+          let empty : any (has_byte address) first ≡ false =
+            is_false _ λ there.
+              let (id, block, found, has) = any_found (has_byte address) first there in
+              never_both (lies_low id block address found (has_it block address has)).2 on_stack in
+          cc only (on_stack, empty);
+      owns_nothing = λ id. owns_none id (get_elem? first id) refl;
+    }
+    pub has_started : HasStarted k program main placement position globals it first start called.callers
+    has_started = record {
+      contains = contains;
+      is_site = record { is_kernel = refl; has_arguments = refl; has_type = one_call.gives placement globals };
+      has_layout = one_call.has_layout placement globals;
+      starts = starts;
+      is_plain = record {
+        has_no_instances = λ _. refl;
+        has_no_panic = refl;
+        has_no_overflow = refl;
+        has_no_routine = λ {o} {routine} {arguments}. no_routine o routine arguments;
+        has_no_cache = refl;
+        has_no_tables = refl;
+        is_x86_64 = one_call.is_x86_64;
+      };
+      is_ready = record {
+        starts_well = starts_well;
+        is_constant = is_constant;
+        starts_plain = plain_from_there setting (asks_for_nothing setting one_call.is_quiet (main_call main)) (called.leads globals);
+        has_no_thread_locals = λ _ _ _. refl;
+      };
+    }
+
+pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
+    (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
+    → StartsWell k program main placement position globals it first start
+starts_well_so k program main placement position globals it first start is_kernel one_call launched called =
+    has_started k program main placement position globals it first start is_kernel one_call launched called

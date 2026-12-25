@@ -1,0 +1,49 @@
+-- A `Vec` can be shared for good without ever being owned, as its bytes in read-only memory need. The ray tracer's scene has two.
+--
+-- What a `&Vec` needs is that its header can be read, and that its allocator and its elements are shared. None of that asks for a block of the heap.
+mod Launch {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.alloc.types {𝓁} as types
+from Prim.Native.Nat use ℕ
+from Rattle.alloc.specs.Lemmas.Vectors {𝓁} use global, vec_arguments, vec_meaning, vec_name
+from Rattle.alloc.specs.Vec use header, header_type
+from Rattle.core.specs.Sequences.Slice use AreParts
+from Rattle.core.specs.Unsafe.Allocator.Trait use life_of
+from Rattle.core.specs.Unsafe.Memory use IsSize
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌, ◌⊢◌
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer
+from RattleOwnership.Builtin {𝓁} use freadable
+from RattleOwnership.Lifetime use meet
+from RattleOwnership.Meaning {𝓁} use mean, shared
+from RattleOwnership.Model use Model, unlisted
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use fshared_places
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Values use IsPlace, field_pointer
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed
+from RattleTypes.Rules.Ownership {𝓁} use pack_shared
+from native.List use length
+from std.List use []
+from std.Path use refl
+
+vec_shared : ⦃R : Resources⦄ ⦃S : Setting⦄
+    → Defines types.vec-Vec-head.id (vec_meaning S.declarations)
+    → (c : Concrete) (T A : Name) (m a : Model) (p buffer : Pointer)
+    → IsPlace c p
+    → IsSize (length (unlisted m))
+    → AreParts T buffer (length (unlisted m))
+    → mean (freadable (header_type (concrete_of T)) [] p (header (concrete_of T) buffer (length (unlisted m)) (length (unlisted m))))
+      ∗ (shared A [] a (field_pointer c 0 1 p) ∗ mean (fshared_places T (meet [] (life_of A)) buffer (unlisted m)))
+      ⇛ shared (vec_name c global T A) [] m p
+vec_shared defined c T A m a p buffer is_place is_size are =
+    entailed (
+      choosing _ (buffer, length (unlisted m), a, omega, is_place, is_size)
+        (mono itself (mono itself (give are))))
+    ▸ pack_shared emp defined c (vec_arguments c global T A) [] m p is_place

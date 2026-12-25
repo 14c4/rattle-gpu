@@ -1,0 +1,161 @@
+-- From the three bytes of a color back to MIR's value: whatever Rattle's layout of `Color` gives bytes for is a color, and those are its parts.
+
+mod Colors where
+from PixelThread.Bits use ColorBits
+from PixelThread.Linked use color_layout
+from PixelThread.Program use color
+from PixelThread.Reaches use a_color
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌<◌, ◌^◌
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Bytes use Bytes, number_bytes, overwrite, range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Layout.Shapes use Field, encode_fields
+from RattleLanguage.Options use bind, only_if
+from RattleLanguage.Proofs.Bytes use same_type_iff
+from RattleLanguage.Syntax use i128, i16, i32, i64, i8, u128, u16, u32, u64, u8
+from RattleLanguage.Target use little_endian, x86_64
+from RattleLanguage.Types use same_type
+from RattleLanguage.Value use
+    Value, Values, aggregate, any_bytes, bool, byte, fits, float, int, maybe_nan, next_value, no_provenance, no_values, ptr, to_bits, to_values, unit
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- A value that has bytes as a `u8` is a number below 256, and that is its byte.
+pub record IsByte (value : Value) (bytes : Bytes) : Type 0 where
+  pub n : ℕ
+  pub small : n < 2 ^ 8
+  pub is_it : value ≡ int u8 (pos n)
+  pub first : bytes 0 ≡ byte n no_provenance
+
+is_byte : (nans : ℕ) (value : Value) (bytes : Bytes) → (int_layout x86_64 u8).encode nans value ≡ some bytes → IsByte value bytes
+is_byte _ (int u8 (pos m)) bytes encoded = by_test (fits u8 (pos m)) refl encoded
+  where
+    by_test : (b : Bool) → fits u8 (pos m) ≡ b → only_if b (number_bytes little_endian 1 (to_bits u8 (pos m)) no_provenance) ≡ some bytes
+        → IsByte (int u8 (pos m)) bytes
+    by_test false _ never = absurd (none-ne-some bytes never)
+    by_test true fine same = record {
+      n = m;
+      small = grind only fine;
+      is_it = refl;
+      first = sym (ap (λ (it : Bytes). it 0) (some-injective _ bytes same)) ∙ ap (λ n. byte n no_provenance) (grind only fine);
+    }
+is_byte _ (int u8 (negsuc m)) bytes encoded =
+    let below_zero : fits u8 (negsuc m) ≡ false = grind in
+    absurd (none-ne-some bytes (
+        subst (λ b. only_if b (number_bytes little_endian 1 (to_bits u8 (negsuc m)) no_provenance) ≡ some bytes) below_zero encoded))
+is_byte _ (int u16 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int u32 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int u64 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int u128 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int i8 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int i16 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int i32 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int i64 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (int i128 _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ unit bytes never = absurd (none-ne-some bytes never)
+is_byte _ (bool _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (float _ _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (maybe_nan _ _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (ptr _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (any_bytes _ _) bytes never = absurd (none-ne-some bytes never)
+is_byte _ (aggregate _ _ _) bytes never = absurd (none-ne-some bytes never)
+
+-- The first of the fields, if it is a `u8`, and the others
+abbrev byte_at : ℕ → Field
+byte_at offset = record { offset = offset; layout = int_layout x86_64 u8 }
+
+record Peeled (nans offset : ℕ) (others : List Field) (value : Value) (values : Values) (bytes : Bytes) : Type 0 where
+  own : Bytes
+  rest : Bytes
+  is_own : IsByte value own
+  are_rest : encode_fields nans others values ≡ some rest
+  are_both : bytes ≡ overwrite (range offset 1) own rest
+
+peel : (nans offset : ℕ) (others : List Field) (value : Value) (values : Values) (bytes : Bytes)
+    → encode_fields nans (byte_at offset ∷ others) (next_value value values) ≡ some bytes
+    → Peeled nans offset others value values bytes
+peel nans offset others value values bytes =
+    by_own ((int_layout x86_64 u8).encode (nans / 256 ^ offset) value) refl
+  where
+    by_rest : (own : Bytes) → (int_layout x86_64 u8).encode (nans / 256 ^ offset) value ≡ some own
+        → (found : Option Bytes) → encode_fields nans others values ≡ found
+        → bind found (λ rest. some (overwrite (range offset 1) own rest)) ≡ some bytes
+        → Peeled nans offset others value values bytes
+    by_rest _ _ none _ never = absurd (none-ne-some bytes never)
+    by_rest own is_own (some rest) are_rest same = record {
+      own = own;
+      rest = rest;
+      is_own = is_byte (nans / 256 ^ offset) value own is_own;
+      are_rest = are_rest;
+      are_both = sym (some-injective _ bytes same);
+    }
+
+    by_own : (found : Option Bytes) → (int_layout x86_64 u8).encode (nans / 256 ^ offset) value ≡ found
+        → bind found (λ own. bind (encode_fields nans others values) λ rest. some (overwrite (range offset 1) own rest)) ≡ some bytes
+        → Peeled nans offset others value values bytes
+    by_own none _ never = absurd (none-ne-some bytes never)
+    by_own (some own) is_own same = by_rest own is_own (encode_fields nans others values) refl same
+
+-- A value that has bytes as a `Color`
+pub record IsColor (value : Value) (bytes : Bytes) : Type 0 where
+  pub parts : ColorBits
+  pub small_red : parts.red < 2 ^ 8
+  pub small_green : parts.green < 2 ^ 8
+  pub small_blue : parts.blue < 2 ^ 8
+  pub is_it : value ≡ a_color parts
+  pub are_bytes : (bytes 0 ≡ byte parts.red no_provenance) × (bytes 1 ≡ byte parts.green no_provenance) × (bytes 2 ≡ byte parts.blue no_provenance)
+
+-- Three values that have bytes, one after another, are the three parts.
+three : (nans : ℕ) (values : Values) (bytes : Bytes) → encode_fields nans [ byte_at 0, byte_at 1, byte_at 2 ] values ≡ some bytes
+    → IsColor (aggregate color 0 values) bytes
+three nans (next_value r (next_value g (next_value b no_values))) bytes encoded =
+    let red = peel nans 0 [ byte_at 1, byte_at 2 ] r (next_value g (next_value b no_values)) bytes encoded in
+    let green = peel nans 1 [ byte_at 2 ] g (next_value b no_values) red.rest red.are_rest in
+    let blue = peel nans 2 [] b no_values green.rest green.are_rest in
+    record {
+      parts = record { red = red.is_own.n; green = green.is_own.n; blue = blue.is_own.n };
+      small_red = red.is_own.small;
+      small_green = green.is_own.small;
+      small_blue = blue.is_own.small;
+      is_it = λ i. aggregate color 0 (to_values [ red.is_own.is_it i, green.is_own.is_it i, blue.is_own.is_it i ]);
+      are_bytes =
+          (ap (λ (it : Bytes). it 0) red.are_both ∙ red.is_own.first,
+            ap (λ (it : Bytes). it 1) red.are_both ∙ ap (λ (it : Bytes). it 1) green.are_both ∙ green.is_own.first,
+            ap (λ (it : Bytes). it 2) red.are_both ∙ ap (λ (it : Bytes). it 2) green.are_both ∙ ap (λ (it : Bytes). it 2) blue.are_both ∙ blue.is_own.first);
+    }
+three _ no_values bytes never = absurd (none-ne-some bytes never)
+three nans (next_value r no_values) bytes encoded =
+    let red = peel nans 0 [ byte_at 1, byte_at 2 ] r no_values bytes encoded in absurd (none-ne-some red.rest red.are_rest)
+three nans (next_value r (next_value g no_values)) bytes encoded =
+    let red = peel nans 0 [ byte_at 1, byte_at 2 ] r (next_value g no_values) bytes encoded in
+    let green = peel nans 1 [ byte_at 2 ] g no_values red.rest red.are_rest in absurd (none-ne-some green.rest green.are_rest)
+three nans (next_value r (next_value g (next_value b (next_value more others)))) bytes encoded =
+    let red = peel nans 0 [ byte_at 1, byte_at 2 ] r (next_value g (next_value b (next_value more others))) bytes encoded in
+    let green = peel nans 1 [ byte_at 2 ] g (next_value b (next_value more others)) red.rest red.are_rest in
+    let blue = peel nans 2 [] b (next_value more others) green.rest green.are_rest in absurd (none-ne-some blue.rest blue.are_rest)
+
+some_of : (found : Option Bytes) (bytes : Bytes) → bind found some ≡ some bytes → found ≡ some bytes
+some_of none _ never = never
+some_of (some _) _ same = same
+
+pub is_color : (nans : ℕ) (value : Value) (bytes : Bytes) → color_layout.encode nans value ≡ some bytes → IsColor value bytes
+is_color nans (aggregate own variant values) bytes encoded = by_type (same_type own color) refl encoded
+  where
+    by_variant : (variant : ℕ) → color_layout.encode nans (aggregate color variant values) ≡ some bytes → IsColor (aggregate color variant values) bytes
+    by_variant zero its = three nans values bytes (some_of (encode_fields nans [ byte_at 0, byte_at 1, byte_at 2 ] values) bytes its)
+    by_variant (suc _) never = absurd (none-ne-some bytes never)
+
+    by_type : (b : Bool) → same_type own color ≡ b → cond b (color_layout.encode nans (aggregate color variant values)) none ≡ some bytes
+        → IsColor (aggregate own variant values) bytes
+    by_type true same its =
+        subst⁻¹ (λ own. IsColor (aggregate own variant values) bytes) ((same_type_iff own color).0 same) (by_variant variant its)
+    by_type false _ never = absurd (none-ne-some bytes never)
+is_color _ (int _ _) bytes never = absurd (none-ne-some bytes never)
+is_color _ unit bytes never = absurd (none-ne-some bytes never)
+is_color _ (bool _) bytes never = absurd (none-ne-some bytes never)
+is_color _ (float _ _) bytes never = absurd (none-ne-some bytes never)
+is_color _ (maybe_nan _ _) bytes never = absurd (none-ne-some bytes never)
+is_color _ (ptr _) bytes never = absurd (none-ne-some bytes never)
+is_color _ (any_bytes _ _) bytes never = absurd (none-ne-some bytes never)

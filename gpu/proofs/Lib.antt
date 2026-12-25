@@ -67,6 +67,17 @@ holds : {P : Type 1} → P → Holds P
 unfolding Holds
 holds {P} p = (resize {1, 0} ∥ P ∥₁ ∥∥₁_prop).2 ∣ p ∣₁
 
+-- For the proof about the launch itself, in launch/ray_tracer: what it has to show for the axiom's `ensures`.
+pub is_launched : (scene : Scene) (out : List RawColor)
+    → length out ≡ scene.width * scene.height
+    → ((at : ℕ) (c : RawColor) → get_elem? out at ≡ Some c
+        → ∥ color_of c ∈ pixel ε scene lines.throws at ∥₁)
+    → Launched scene out
+unfolding Launched Holds
+is_launched scene out long each =
+    (long, λ at c found.
+      (resize {1, 0} ∥ color_of c ∈ pixel ε scene lines.throws at ∥₁ ∥∥₁_prop).2 (each at c found))
+
 at_end : {A : Type 0} (front : List A) (last : A) (i : ℕ) (a : A)
     → get_elem? (front ++ [ last ]) i ≡ Some a
     → (get_elem? front i ≡ Some a) ⊎ ((i ≡ length front) × (last ≡ a))

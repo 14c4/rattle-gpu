@@ -1192,10 +1192,11 @@ is_fine (k, bytes, none) = are_alike (bytes_at k [ {', '.join(f"mir_{k}" for k i
 """, len(wrong), same, len(bodies), len(moved), halved, branched, carries, framed, asked, checked
 
 
-def loses_only(report, name):
-    """Whether AnTT refuses this declaration for its type, and no other. Its notes, which name others too, don't count."""
+def loses_only_entry(report):
+    """Whether AnTT refuses `entry_theorem` for its type, with `entry_names`, which is about it, and no other. Its notes, which name others too, don't count."""
     errors = re.findall(r"antt:\d+:\d+: ([A-Z]\w+): in `(\w+)`", report)
-    return errors == [("TypeMismatch", name)] and re.search(r"library `Proof`: .*? admitted, 1 not[, ]", report) is not None
+    lost = re.search(r"DependsOnUnadmitted: .*?`entry_theorem`, which was rejected.*?: entry_names\b", report)
+    return errors == [("TypeMismatch", "entry_theorem")] and lost is not None and re.search(r"library `Proof`: .*? admitted, 2 not[, ]", report) is not None
 
 
 def changed_entries(ptx):
@@ -1270,7 +1271,7 @@ def check(proof, out, cache, broken=None):
             wrong_ones = wrong
         for number, (what, other) in enumerate(wrong_ones):
             code, report = antt(f"{proof.lay_out(f'{out}/{proof.name}_entry_{number}', other)}/src", cache)
-            if code != 1 or not loses_only(report, "entry_theorem"):
+            if code != 1 or not loses_only_entry(report):
                 say(f"an entry {what}: refused, and only that", False, report)
         say(f"no theorem for {len(wrong)} other entries, as {', '.join(what for what, _ in wrong)}", len(wrong) == (8 if gives_struct else 6))
 

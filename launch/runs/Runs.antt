@@ -1,0 +1,19 @@
+-- The program of `Launch` for one call does run, so what `Launch` proves of its runs says something: for a context of 2 and index 21 it ends with 1 if it is asked
+-- for 42, and with 0 if it is asked for 43.
+
+mod Runs where
+from LaunchRuns.Code use program
+from RattleContractsTests.Support.Twins use may_end
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, returned
+from std.List use []
+from std.Path use refl
+
+says_yes : MayEnd (program 2 21 42) (main_call 104) (returned (Value.int u8 (pos 1))) []
+says_yes = may_end (program 2 21 42) (main_call 104) [] refl
+
+says_no : MayEnd (program 2 21 43) (main_call 104) (returned (Value.int u8 (pos 0))) []
+says_no = may_end (program 2 21 43) (main_call 104) [] refl

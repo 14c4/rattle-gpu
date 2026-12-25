@@ -1,0 +1,113 @@
+-- What a whole launch of any kernel leaves in memory: the claims. `Launched` proves them. `Launches` says the same of `double`.
+--
+-- **Trusted, down to `IsFine`,** with `Model`, `Stored` down to `IsProved`, and `IsLaunched` of `Starting`. Below that is what a proof has to bring, which isn't trusted.
+
+mod Launching where
+from LaunchThread.Model use AllHaveEnded, Grid, HasEnded, RunsTo, State, seen_by, threads_in
+from LaunchThread.Resting use ends_at_ret
+from LaunchThread.Starting use IsKernel, IsLaunched, Kernel
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use AreBytes, Asks, HasProof, IsProved, Question, asks
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use has_byte
+from RattleFunction.Processor use plain
+from RattleLanguage.Bytes use Range, in_range, range
+from RattleLanguage.Options use any
+from RattleLanguage.Value use BlockId
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Block, Memory
+from RattlePtx.Machine use File, Runs
+from RattlePtx.Thread use index_of, with_entry
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+mod _ (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch) where
+  -- The .ptx file: the kernel's functions, and its entry
+  abbrev pub file : File
+  file = with_entry k.parts k.entry
+
+  -- The array for the results, and the element for one index
+  abbrev pub array : Range
+  array = range it.results (it.count * k.layout.size)
+
+  abbrev pub element : (index : ℕ) → Range
+  element index = range (it.results + index * k.layout.size) k.layout.size
+
+  -- ## What is assumed
+
+  -- The driver sees to this. `statics` is MIR's memory at the start, which has one block for each static of the program. All threads start with the same.
+  pub record IsALaunch (first : State) : Type 0 where
+    -- Each thread has its own numbers, `%tid.x`, `%ctaid.x` and `%ntid.x`.
+    pub has_thread : (who : ℕ) → who < threads_in grid → (grid.globals who).thread ≡ who % grid.block_size
+    pub has_block : (who : ℕ) → who < threads_in grid → (grid.globals who).block ≡ who / grid.block_size
+    pub has_block_size : (who : ℕ) → who < threads_in grid → (grid.globals who).block_size ≡ grid.block_size
+    -- There are enough threads, and not so many that two get one index in 32 bits.
+    pub are_enough : it.count ≤ threads_in grid
+    pub are_few : threads_in grid ≤ 2 ^ 32
+    -- Each thread starts as `Starting` asks: at the entry, with the parameters, and seeing the statics where the driver put them.
+    pub starts : (who : ℕ) → who < threads_in grid → (answer : q.Answer)
+        → IsLaunched k (asks q (index_of (grid.globals who)) answer) placement (grid.globals who) it statics (seen_by file grid first who)
+    -- The array is apart from the statics, and from where the stacks are.
+    pub statics_are_apart : (id : BlockId) (block : Block) (address : ℕ) → get_elem? statics id ≡ some block
+        → in_range block.addresses address ≡ true
+        → in_range array address ≡ false
+    pub stacks_are_apart : (who : ℕ) → who < threads_in grid → (address : ℕ)
+        → in_range array address ≡ true
+        → in_range (grid.globals who).stack address ≡ false
+
+  -- ## What a thread may touch
+
+  -- It reads its own stack and the program's statics, and nothing else.
+  abbrev pub may_read : (who address : ℕ) → Bool
+  may_read who address = in_range (grid.globals who).stack address || any (has_byte address) statics
+
+  -- It writes its own stack and its own element, if it has one.
+  abbrev pub may_write : (who address : ℕ) → Bool
+  may_write who address = in_range (grid.globals who).stack address || ltb who it.count && in_range (element who) address
+
+  -- ## The two claims
+
+  -- What Rattle's proof has for each index with work, if `Allowed index` is what the contract allows for it
+  abbrev pub AllProved {ℓ} : ((index : ℕ) → q.Answer → Type ℓ) → Type ℓ
+  AllProved Allowed = (index : ℕ) → index < it.count → IsProved q index (Allowed index)
+
+  mod _ {ℓ} (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) where
+    -- **What comes out.** When all threads have ended, in whatever order they went, each element holds an answer that the contract allows for its index, and shared memory
+    -- is as it was everywhere else.
+    abbrev pub GivesAll : Type ℓ
+    GivesAll =
+        AllProved Allowed → IsALaunch first
+        → (last : State) → RunsTo file grid first last → AllHaveEnded file grid last
+        → ((index : ℕ) → index < it.count → Allowed index (q.read last.shared (it.results + index * k.layout.size)))
+          × ((address : ℕ) → in_range array address ≡ false → last.shared address ≡ first.shared address)
+
+    -- **What happens on the way.** At each moment, each thread has ended, or its next instruction is defined in PTX and touches only what that thread may. So no
+    -- thread traps, and none touches what another writes.
+    abbrev pub IsFine : Type ℓ
+    IsFine =
+        AllProved Allowed → IsALaunch first
+        → (now : State) → RunsTo file grid first now
+        → (who : ℕ) → who < threads_in grid
+        → HasEnded file grid (seen_by file grid now who)
+          ⊎ Runs file (plain (may_read who) (may_write who)) (seen_by file grid now who)
+
+    -- ## What is needed of a kernel for that
+
+    -- An answer is read from its own bytes, and from no others.
+    abbrev pub ReadsItsBytes : Type 0
+    ReadsItsBytes = (one other : (address : ℕ) → ℕ) (at : ℕ)
+        → ((i : ℕ) → i < k.layout.size → one (at + i) ≡ other (at + i))
+        → q.read one at ≡ q.read other at
+
+    -- **What `Launched` proves, for any kernel.** Each thread needs what `Stored` asks for one.
+    abbrev pub LaunchesRight : Type (ℓ ⊔ 1)
+    LaunchesRight = HasProof k → IsKernel k → ends_at_ret k.entry.body ≡ true → ReadsItsBytes
+        → ((who : ℕ) → who < threads_in grid → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+            → ((answer : q.Answer)
+              → IsLaunched k (asks q (index_of (grid.globals who)) answer) placement (grid.globals who) it statics (seen_by file grid first who))
+            → Asks k q placement (grid.globals who) statics bytes at)
+        → GivesAll × IsFine

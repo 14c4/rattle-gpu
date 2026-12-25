@@ -1,0 +1,67 @@
+-- What is particular to the ray tracer's kernel, up to its call: the type of its result, and `ask`, which calls it.
+
+mod Program where
+use decoding
+from PixelThread.Given use ask_bytes
+from RattleLanguage.Syntax use
+    Function, FunctionId, Statement, Ty, TypeDefinition, assign, binary, block, constant, copy, default_repr, eq, exit, extract, function, named_term,
+    non_null, operand, raw_pointer, return, skip, u32, u8, ◌⨾◌
+from RattleLanguage.Types use Concrete, instance_of, no_args
+from RattlePtx.Statement use decode
+from std.Bool use false
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- The compiler's numbers for `ask` and `pixel_kernel`
+abbrev pub ask_id : FunctionId
+ask_id = 10662535494731012165
+
+abbrev pub kernel_id : FunctionId
+kernel_id = 17777328673001290396
+
+-- struct Color { red: u8, green: u8, blue: u8 }
+abbrev pub color : Concrete
+color = instance_of 14024677664106194320 no_args
+
+abbrev pub color_type : TypeDefinition
+color_type = record {
+  generics = record { parameter_count = 0; terms = [] };
+  variants = [ [ Ty.int u8, Ty.int u8, Ty.int u8 ] ];
+  repr = default_repr;
+  hides_niche = false;
+}
+
+-- `ask`, as the compiler has it: it calls the kernel, and compares each part of the color with what it was given.
+abbrev pub ask_mir : Function
+ask_mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term 14024677664106194320 [] ] };
+  parameters = [ non_null, Ty.int u32, Ty.int u8, Ty.int u8, Ty.int u8 ];
+  result = Ty.int u8;
+  variables = [ Ty.int u8, Ty.generic 0, Ty.bool, Ty.bool, Ty.bool, Ty.int u8, Ty.int u8, Ty.int u8, non_null, non_null, Ty.usize, Ty.int u32,
+      Ty.unit, raw_pointer, non_null, non_null ];
+  body =
+      Statement.call 6 (function kernel_id []) [ copy 0, copy 1 ]
+      ⨾ block (
+        block (
+          assign 10 (extract (copy 6) 0 0)
+          ⨾ assign 7 (binary eq (Ty.int u8) (copy 10) (copy 2))
+          ⨾ Statement.cond (copy 7) skip (exit 0 ⨾ skip)
+          ⨾ assign 11 (extract (copy 6) 0 1)
+          ⨾ assign 8 (binary eq (Ty.int u8) (copy 11) (copy 3))
+          ⨾ Statement.cond (copy 8) skip (exit 0 ⨾ skip)
+          ⨾ assign 12 (extract (copy 6) 0 2)
+          ⨾ assign 9 (binary eq (Ty.int u8) (copy 12) (copy 4))
+          ⨾ Statement.cond (copy 9) skip (exit 0 ⨾ skip)
+          ⨾ assign 5 (operand (constant (Ty.int u8) 1))
+          ⨾ exit 1
+          ⨾ skip)
+        ⨾ assign 5 (operand (constant (Ty.int u8) 0))
+        ⨾ skip)
+      ⨾ return (copy 5)
+      ⨾ skip;
+}
+
+pub is_ask : decode ask_bytes ≡ some ask_mir
+unfolding decoding
+is_ask = refl

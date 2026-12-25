@@ -1,0 +1,300 @@
+-- The proof of the two claims of `Calling` about memory: what a thread does leaves MIR's memory as `IsKept` says, and it keeps to its places.
+
+mod Kept where
+from LaunchThread.Blocks use
+    Fits, IsLike, Put, add_puts, allocates, either_of, frees, fresh_fits, get_past, in_left, in_right, like_fits, right_of, set_puts,
+    still_well, stores
+from LaunchThread.Calling use IsKept, IsReady, KeepsMemory, MayTouch, StaysInside, shared_block
+use LaunchThread.Calling as Calling
+from LaunchThread.Following use HasBytes, Keeps, Stays, same_operation
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleFunction.Agreement use IsWellFormed, has_byte, is_own, lies_on
+from RattleFunction.Operations use
+    Finds, IsAtomic, IsLocal, finds_exposed, finds_thread_local, is_atomic, is_fence
+from RattleFunction.Processor use Access, Setting
+from RattleFunction.Proofs.Blocks use any_at, any_found, by_equality, by_test
+from RattleLanguage.Bytes use in_range, is_inside, range
+from RattleLanguage.MemoryOp use
+    MemoryAnswer, MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack, free_thread_local, load, map_pages, store,
+    unmap_pages
+from RattleLanguage.Options use any, bind, only_if
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use BlockId, Pointer, uninit
+from RattleMachine.History use Access as Access'
+from RattleMachine.Thread use Thread
+from RattleMachine.World use access_at, plain_access
+from RattleMemory.Memory use
+    Block, Memory, MemoryChoice, block_id, deallocate, find_block, holds_static, is_stack, load_bytes, mark_exposed, new_block,
+    perform_memory, pointer_into, stack, store_bytes
+from RattleMemory.Result use Result, done, impossible, required, undefined, ◌>>=◌
+from RattlePtx.Machine use File, Globals
+from native.List use get_elem?, set
+from std.Bool use Bool, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## What an operation's result says of its parts
+
+result_of : {A : Type 0} {a b : A} → done a ≡ done b → a ≡ b
+result_of {A} {a} same = ap (λ (it : Result A). elim it [ done a ↦ a | undefined ↦ a | impossible ↦ a ]) same
+
+only_answers : {A B : Type 0} (first : Result A) (answer_of : A → B) (memory : Memory) {answer : B} {after : Memory}
+    → ◌>>=◌ {B = B × Memory} first (λ a. done (answer_of a, memory)) ≡ done (answer, after) → memory ≡ after
+only_answers (done _) _ _ went = ap (λ it. it.1) (result_of went)
+only_answers undefined _ _ never = absurd (cc only never)
+only_answers impossible _ _ never = absurd (cc only never)
+
+only_changes : (first : Result Memory) {answer : Unit {0}} {after : Memory}
+    → ◌>>=◌ {B = Unit {0} × Memory} first (λ changed. done (tt, changed)) ≡ done (answer, after) → first ≡ done after
+only_changes (done _) went = ap (λ (it : Unit {0} × Memory). done it.1) (result_of went)
+only_changes undefined never = absurd (cc only never)
+only_changes impossible never = absurd (cc only never)
+
+mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady setting first start) where
+  -- `IsKept`, for memory only
+  record IsFine (memory : Memory) : Type 0 where
+    is_well : (bytes : ℕ → ℕ) → HasBytes bytes → IsWellFormed setting memory bytes
+    is_same : (id : BlockId) → shared_block setting memory id ≡ shared_block setting first id
+
+  abbrev shared_of : Block → Option Block
+  shared_of block = only_if (not (is_own setting block)) (record block { exposed = false })
+
+  isn't_shared : (block : Block) → is_own setting block ≡ true → shared_of block ≡ none
+  isn't_shared block own = ap (λ it. only_if (not it) (record block { exposed = false })) own
+
+  is_shared : (block : Block) → is_own setting block ≡ false → shared_of block ≡ some (record block { exposed = false })
+  is_shared block other = ap (λ it. only_if (not it) (record block { exposed = false })) other
+
+  -- A block that may be written, or that is on some stack, is this thread's own.
+  its_own : {memory : Memory} (id : BlockId) (block : Block) → IsFine memory → get_elem? memory id ≡ some block
+      → block.writable || is_stack block.kind ≡ true → is_own setting block ≡ true
+  its_own {memory} id block fine found marked = by_test (is_own setting block) (λ own. own) λ other.
+      let (writable, kind) = ready.is_constant id (record block { exposed = false }) (
+        sym (fine.is_same id) ∙ ap (λ it. bind it shared_of) found ∙ is_shared block other) in
+      either_of block.writable marked
+        (λ is_it. absurd (false≢true (sym writable ∙ is_it)))
+        λ is_it. absurd (false≢true (sym kind ∙ is_it))
+
+  after_put : {memory after : Memory} {id : BlockId} {new : Block}
+      → IsFine memory → Put memory id new after
+      → ((bytes : ℕ → ℕ) → HasBytes bytes → Fits setting memory id new)
+      → shared_of new ≡ shared_block setting memory id
+      → IsFine after
+  after_put {memory} {after} {id} {new} fine put fits same = record {
+    is_well = λ bytes all. still_well setting put (fits bytes all) (fine.is_well bytes all);
+    is_same = λ other. by_equality other id
+        (λ is_it. ap (shared_block setting after) is_it ∙ ap (λ it. bind it shared_of) put.here ∙ same ∙ ap (shared_block setting memory) (sym is_it) ∙ fine.is_same other)
+        λ differs. ap (λ it. bind it shared_of) (put.elsewhere other differs) ∙ fine.is_same other;
+  }
+
+  -- One block of the thread's own is another now, in the same place.
+  after_own : {memory after : Memory} (id : BlockId) (old new : Block)
+      → IsFine memory → get_elem? memory id ≡ some old → IsLike setting old new → is_own setting old ≡ true → is_own setting new ≡ true
+      → set memory id new ≡ after → IsFine after
+  after_own {memory} id old new fine found like was_own own is_after =
+      subst IsFine is_after (
+        after_put fine (set_puts memory id old new found) (λ bytes all. like_fits setting (fine.is_well bytes all) found like) (
+          isn't_shared new own ∙ sym (ap (λ it. bind it shared_of) found ∙ isn't_shared old was_own)))
+
+  -- ## Each operation
+
+  keeps_fine : (o : MemoryOp) (choice : MemoryChoice o) {memory after : Memory} {answer : MemoryAnswer o}
+      → IsLocal setting memory o choice
+      → perform_memory x86_64 o choice memory ≡ done (answer, after)
+      → IsFine memory
+      → IsFine after
+  keeps_fine (load pointer size align) _ {memory} _ went fine =
+      subst IsFine (only_answers (load_bytes memory pointer size align) (λ bytes. bytes) memory went) fine
+  keeps_fine (store pointer size align bytes) _ {memory} {after} _ went fine =
+      elim (stores memory pointer size align bytes after (only_changes (store_bytes memory pointer size align bytes) went)) [
+        | inl (_, same) ↦ subst IsFine same fine
+        | inr (id, block, (_, found, _, _), writable, is_after) ↦
+          let own = its_own id block fine found (in_left writable) in
+          after_own id block _ fine found
+            (record { same_kind = refl; same_addresses = refl; same_writable = refl; no_more = λ _ has. has }) own own is_after
+      ]
+  keeps_fine (allocate_stack size align) address {memory} {after} {answer} on_stack went fine =
+      let (clear, _, is_after) = allocates x86_64 memory (new_block stack (range address size) λ _. uninit) align answer after went in
+      subst IsFine is_after (
+        after_put fine (add_puts memory _) (λ _ _. fresh_fits setting memory address size on_stack clear) (
+          isn't_shared (new_block stack (range address size) λ _. uninit) on_stack ∙ sym (ap (λ it. bind it shared_of) (get_past memory))))
+  keeps_fine (free_stack pointer size) _ {memory} {after} _ went fine =
+      let (id, block, (_, found, _, _), kind, is_after) =
+        frees memory pointer size after (only_changes (deallocate memory pointer size is_stack) went) in
+      let own = its_own id block fine found (in_right block.writable kind) in
+      after_own id block _ fine found
+        (record { same_kind = refl; same_addresses = refl; same_writable = refl; no_more = λ _ never. absurd (false≢true never) })
+        own own is_after
+  keeps_fine (expose pointer) _ {memory} _ went fine =
+      subst IsFine (ap (λ it. it.1) (result_of went)) (by_id (block_id pointer))
+    where
+      by_id : (found : Option BlockId) → IsFine (mark_exposed found memory)
+      by_id none = fine
+      by_id (some id) = by_block (get_elem? memory id) refl
+        where
+          by_block : (found : Option Block) → get_elem? memory id ≡ found
+              → IsFine (elim found [ some block ↦ set memory id (record block { exposed = true }) | none ↦ memory ])
+          by_block none _ = fine
+          by_block (some block) found =
+              after_put fine (set_puts memory id block _ found)
+                (λ bytes all. like_fits setting (fine.is_well bytes all) found
+                  (record { same_kind = refl; same_addresses = refl; same_writable = refl; no_more = λ _ has. has }))
+                (sym (ap (λ it. bind it shared_of) found))
+  keeps_fine (find_static id) _ {memory} _ went fine =
+      subst IsFine (
+        only_answers (required (find_block (holds_static id) 0 memory)) (λ found. pointer_into found.0 found.1.addresses.start) memory went) fine
+  keeps_fine (find_exposed _) _ never _ _ = absurd never
+  keeps_fine (free_thread_local _ _) _ never _ _ = absurd never
+  keeps_fine (map_pages _) _ never _ _ = absurd never
+  keeps_fine (unmap_pages _ _) _ never _ _ = absurd never
+
+  -- ## The first claim
+
+  fine_of : {thread : Thread} {memory : Memory} → IsKept setting first thread memory → IsFine memory
+  fine_of kept = record { is_well = kept.is_well_formed; is_same = kept.same_shared }
+
+  finds_nothing : {thread : Thread} {memory : Memory} {address : ℕ} {next : Pointer → Thread}
+      → IsKept setting first thread memory → Finds setting thread address next → ⊥
+  finds_nothing kept finds_exposed = kept.is_plain _ Calling.is_there
+  finds_nothing kept (finds_thread_local {id} {size} {align} {offset} is_at) =
+      none-ne-some offset (sym (ready.has_no_thread_locals id size align) ∙ is_at)
+
+  has_no_atomics : {thread : Thread} {memory : Memory} {access : Access}
+      → IsKept setting first thread memory → IsAtomic setting memory thread access → ⊥
+  has_no_atomics kept (is_atomic _ _ _) = kept.is_plain _ Calling.is_there
+  has_no_atomics kept (is_fence _) = kept.is_plain _ Calling.is_there
+
+  pub its_keeps : (globals : Globals) (file : File) → Keeps globals file setting (IsKept setting first)
+  its_keeps _ _ = record {
+    is_valid = λ kept bytes. kept.is_well_formed _ bytes;
+    by_itself = λ step kept. record {
+      is_well_formed = kept.is_well_formed;
+      same_shared = kept.same_shared;
+      is_plain = λ later leads. kept.is_plain later (Calling.moves step leads);
+    };
+    by_access = λ {o} {memory} choice answer is_local went kept.
+        let fine = keeps_fine o choice is_local (sym (same_operation memory o choice) ∙ went) (fine_of kept) in
+        record {
+          is_well_formed = fine.is_well;
+          same_shared = fine.is_same;
+          is_plain = λ later leads. kept.is_plain later (Calling.answers answer leads);
+        };
+    finds_nothing = finds_nothing;
+    has_no_atomics = has_no_atomics;
+  }
+
+pub keeps_memory : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
+    → KeepsMemory setting globals file first start
+keeps_memory setting globals file first start ready = its_keeps setting first start ready globals file
+
+-- ## The second claim
+
+mod _ (setting : Setting) (first : Memory) (start : Thread) (ready : IsReady setting first start)
+    (may_read may_write : (address : ℕ) → Bool) (touch : MayTouch setting first may_read may_write) where
+  -- What lies on the stack or in its shadow is on the stack, where it has a real address.
+  on_stack : (start size address : ℕ) → lies_on setting.stack (range start size) ≡ true
+      → in_range (range start size) address ≡ true
+      → address < 2 ^ 63
+      → in_range setting.stack address ≡ true
+  on_stack start size address lies inside low = grind only (lies, inside, low)
+
+  reads_inside : {thread : Thread} {memory : Memory} → IsKept setting first thread memory
+      → (address : ℕ) → any (has_byte address) memory ≡ true → may_read address ≡ true
+  reads_inside {memory} kept address there =
+      let (id, block, found, has) = any_found (has_byte address) memory there in
+      by_test (is_own setting block)
+        (λ own. (touch.its_stack address (grind only (own, has))).0)
+        λ other.
+          let shared : shared_block setting first id ≡ some (record block { exposed = false }) =
+            sym (kept.same_shared id) ∙ ap (λ it. bind it (shared_of setting first start ready)) found
+            ∙ is_shared setting first start ready block other in
+          touch.what_is_there address (at_start id block shared has)
+    where
+      at_start : (id : BlockId) (block : Block) → shared_block setting first id ≡ some (record block { exposed = false })
+          → has_byte address block ≡ true → any (has_byte address) first ≡ true
+      at_start id block shared has = by_found (get_elem? first id) refl shared
+        where
+          by_found : (found : Option Block) → get_elem? first id ≡ found
+              → bind found (shared_of setting first start ready) ≡ some (record block { exposed = false })
+              → any (has_byte address) first ≡ true
+          by_found none _ never = absurd (none-ne-some _ never)
+          by_found (some old) found same = any_at (has_byte address) first id old found (by_own (is_own setting old) refl same)
+            where
+              by_own : (own : Bool) → is_own setting old ≡ own
+                  → shared_of setting first start ready old ≡ some (record block { exposed = false })
+                  → has_byte address old ≡ true
+              by_own true own same = absurd (none-ne-some _ (sym (isn't_shared setting first start ready old own) ∙ same))
+              by_own false other same =
+                  let equal = some-injective _ _ (sym (is_shared setting first start ready old other) ∙ same) in
+                  subst⁻¹ (λ it. has_byte address it ≡ true) equal has
+
+  in_a_block : (block : Block) → is_own setting block ≡ true → (start size : ℕ) → is_inside (range start size) block.addresses ≡ true
+      → (address : ℕ) → in_range (range start size) address ≡ true → address < 2 ^ 47 → in_range setting.stack address ≡ true
+  in_a_block block own start size within address inside low =
+      on_stack block.addresses.start block.addresses.size address (right_of (is_stack block.kind) own) (grind only (within, inside)) omega
+
+  -- An access at this pointer, if it writes, writes these bytes.
+  written_at : (pointer : Pointer) (size : ℕ) (new : Access') → access_at pointer size true false ≡ some new
+      → (address : ℕ) → new.writes && in_range new.location.addresses address ≡ true
+      → in_range (range pointer.address size) address ≡ true
+  written_at pointer size new same address its = by_id (block_id pointer) same
+    where
+      by_id : (found : Option BlockId)
+          → bind found (λ id. some (record { location = record { block = id; addresses = range pointer.address size }; writes = true; is_atomic = false })) ≡ some new
+          → in_range (range pointer.address size) address ≡ true
+      by_id none never = absurd (none-ne-some new never)
+      by_id (some _) same = subst⁻¹ (λ (it : Access'). it.writes && in_range it.location.addresses address ≡ true) (some-injective _ new same) its
+
+  writes_inside : (o : MemoryOp) (choice : MemoryChoice o) {memory after : Memory} (answer : MemoryAnswer o)
+      → IsLocal setting memory o choice
+      → perform_memory x86_64 o choice memory ≡ done (answer, after)
+      → IsFine setting first start ready memory
+      → (new : Access') → plain_access o answer ≡ some new
+      → (address : ℕ) → address < 2 ^ 47
+      → new.writes && in_range new.location.addresses address ≡ true
+      → in_range setting.stack address ≡ true
+  writes_inside (load pointer size _) _ _ _ _ _ new same address _ its = by_id (block_id pointer) same
+    where
+      by_id : (found : Option BlockId)
+          → bind found (λ id. some (record { location = record { block = id; addresses = range pointer.address size }; writes = false; is_atomic = false })) ≡ some new
+          → in_range setting.stack address ≡ true
+      by_id none never = absurd (none-ne-some new never)
+      by_id (some _) same = absurd (false≢true (
+          subst⁻¹ (λ (it : Access'). it.writes && in_range it.location.addresses address ≡ true) (some-injective _ new same) its))
+  writes_inside (store pointer size align bytes) _ {memory} {after} _ _ went fine new same address low its =
+      let inside = written_at pointer size new same address its in
+      elim (stores memory pointer size align bytes after (only_changes (store_bytes memory pointer size align bytes) went)) [
+        | inl (is_empty, _) ↦ absurd (grind only (is_empty, inside))
+        | inr (id, block, (_, found, there, _), writable, _) ↦
+          in_a_block block (its_own setting first start ready id block fine found (in_left writable)) pointer.address size
+            (right_of block.live there) address inside low
+      ]
+  writes_inside (allocate_stack size align) at {memory} {after} answer on_it went _ new same address low its =
+      let (_, is_answer, _) = allocates x86_64 memory (new_block stack (range at size) λ _. uninit) align answer after went in
+      let inside = written_at answer size new same address its in
+      on_stack at size address on_it (subst⁻¹ (λ (it : Pointer). in_range (range it.address size) address ≡ true) is_answer inside) omega
+  writes_inside (free_stack pointer size) _ _ is_local _ _ new same address low its =
+      on_stack pointer.address size address is_local.1 (written_at pointer size new same address its) omega
+  writes_inside (expose _) _ _ _ _ _ new never _ _ _ = absurd (none-ne-some new never)
+  writes_inside (find_static _) _ _ _ _ _ new never _ _ _ = absurd (none-ne-some new never)
+  writes_inside (find_exposed _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (free_thread_local _ _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (map_pages _) _ _ never _ _ _ _ _ _ _ = absurd never
+  writes_inside (unmap_pages _ _) _ _ never _ _ _ _ _ _ _ = absurd never
+
+  pub its_stays : (globals : Globals) (file : File) → Stays globals file setting (IsKept setting first) may_read may_write
+  its_stays _ _ = record {
+    on_stack = touch.its_stack;
+    in_memory = reads_inside;
+    by_writing = λ {o} {memory} choice answer is_local went kept new same address low its.
+        (touch.its_stack address (
+          writes_inside o choice answer is_local (sym (same_operation memory o choice) ∙ went) (fine_of setting first start ready kept) new same
+            address low its)).1;
+    has_no_image = touch.has_no_image;
+  }
+
+pub stays_inside : (setting : Setting) (globals : Globals) (file : File) (first : Memory) (start : Thread)
+    → StaysInside setting globals file first start
+stays_inside setting globals file first start may_read may_write ready touch =
+    its_stays setting first start ready may_read may_write touch globals file

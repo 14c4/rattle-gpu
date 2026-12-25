@@ -1,0 +1,44 @@
+-- When `launch_pixels` may give 0: what launcher/pixel_launch.c and the driver have to see to. **Trusted.** `join.py` has the claim that rests on it, `Final.LaunchPixels`.
+
+mod Promises where
+from LaunchThread.Launching use IsALaunch, file
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State
+from LaunchThread.Statement use Launch
+from PixelThread.Bits use ColorBits
+from PixelThread.Joined use question
+from PixelThread.Linked use SceneStatics, pixel
+from PixelThread.Stores use color_at
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleGuarantees.Crates use CrateCode
+from RattleLanguage.Target use x86_64
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from native.List use get_elem?, length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The program whose statics hold the scene, how many things and throws of noise the scene has, and how many pixels the picture
+mod _ (below : List CrateCode) (s : SceneStatics) (things noise pixels : ℕ) (out : List ColorBits) where
+  -- It launched the kernel for all pixels, the launch has ended, and `out` is what the array holds then.
+  pub record HasRun : Type 0 where
+    -- Rattle's proof is for scenes of this size. launcher/pixel_launch.c launches nothing for a larger one.
+    pub few_things : things < 2 ^ 31
+    pub few_noise : noise < 2 ^ 31
+    pub placement : Placement x86_64
+    pub statics : Memory
+    pub grid : Grid
+    pub it : Launch
+    pub first : State
+    pub last : State
+    pub for_all : it.count ≡ pixels
+    pub is_launched : IsALaunch pixel (question below s) placement statics grid it first
+    pub runs : RunsTo (file pixel (question below s) placement statics grid it) grid first last
+    pub have_ended : AllHaveEnded (file pixel (question below s) placement statics grid it) grid last
+    pub is_copied : (at : ℕ) (color : ColorBits) → get_elem? out at ≡ some color → color ≡ color_at last.shared (it.results + at * 3)
+
+  -- A picture with no pixels needs no launch. `out` has the length that it came with, which the contract asks to be right.
+  pub record MayGiveZero : Type 0 where
+    pub is_long : length out ≡ pixels
+    pub did : (pixels ≡ 0) ⊎ HasRun

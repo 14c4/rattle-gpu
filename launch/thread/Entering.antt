@@ -1,0 +1,89 @@
+-- One thread alone, from the entry to its end, for any kernel that C34 is proved of: wherever its run stops, it has ended, or its next instruction is defined and
+-- keeps to its places. `Together` asks this of each thread.
+
+mod Entering where
+from LaunchThread.Following use HasBytes, HasEnded, IsPlain, Keeps, Matches, RunsIn, Stays, follow_alone, follow_whole, goes, is_there, with_more
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleFunction.Function use CallSite
+from RattleFunction.Processor use Cpu, Setting, plain
+from RattleFunction.Simulation use State
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Layout.Scalars use Layout
+from RattleMachine.Machine use Steps, faulted, halted, running
+from RattleMachine.Thread use Thread
+from RattleMachine.World use World
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use File, Globals, Registers, Runs, ptx
+from RattlePtx.Statement use Part
+from RattlePtx.Syntax use Function
+from RattlePtx.Thread use Launch, RunsThread, element_of, index_of, with_entry
+from native.Decide use dec_lt
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use subst, sym, ◌≡◌
+
+mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Function) where
+  abbrev file : File
+  file = with_entry parts entry
+
+  abbrev pub GoesOnFrom : Cpu Registers → Type 0
+  GoesOnFrom cpu = HasEnded globals file cpu → ⊥
+
+  mod _ (plainly : IsPlain globals file setting) (Inv : Thread → Memory → Type 0) (keeps : Keeps globals file setting Inv)
+      (may_read may_write : (address : ℕ) → Bool) (stays : Stays globals file setting Inv may_read may_write)
+      (launch : Launch) (site : CallSite) (layout : Layout) (start : State (ptx globals file))
+      (thread : RunsThread globals setting parts entry launch site layout start)
+      -- The thread's own element is a place where it may write.
+      (writes_element : index_of globals < launch.count
+        → (address : ℕ) → in_range (element_of globals launch layout.size) address ≡ true
+        → may_write address ≡ true)
+      (world : World)
+      (matches : (cpu : Cpu Registers) → HasBytes cpu.bytes
+        → (last : Cpu Registers)
+        → Matches globals file GoesOnFrom setting plainly Inv keeps may_read may_write stays last (record start { cpu = cpu })
+            world)
+      (has_bytes : HasBytes start.cpu.bytes)
+      (never_faults : index_of globals < launch.count
+        → Steps setting.program (running [ start.thread ] world) (halted faulted []) → ⊥) where
+    abbrev IsFineAt : Cpu Registers → Type 0
+    IsFineAt cpu = HasEnded globals file cpu ⊎ Runs file (plain may_read may_write) cpu
+
+    -- After the end nothing goes on.
+    is_over : {there last : Cpu Registers} {left : ℕ}
+        → HasEnded globals file there → RunsIn globals file GoesOnFrom left there last → IsFineAt last
+    is_over ended is_there = inl ended
+    is_over ended (goes live _ _) = absurd (live ended)
+
+    nothing : (address : ℕ) → false ≡ true → may_read address ≡ true
+    nothing _ never = absurd (false≢true never)
+
+    writes_nothing : (address : ℕ) → false ≡ true → may_write address ≡ true
+    writes_nothing _ never = absurd (false≢true never)
+
+    pub is_fine_alone : (count : ℕ) (last : Cpu Registers)
+        → RunsIn globals file GoesOnFrom count start.cpu last
+        → IsFineAt last
+    is_fine_alone count last runs = by_index (dec_lt (index_of globals) launch.count)
+      where
+        by_index : Dec (index_of globals < launch.count) → IsFineAt last
+        by_index (no none_there) =
+            elim (follow_alone globals setting parts entry (thread.skips (omega none_there)) count runs) [
+              | inl (_, _, (ended, _), rest) ↦ is_over ended rest
+              | inr safe ↦ inr (with_more nothing writes_nothing safe)
+            ]
+        by_index (yes has_work) =
+            elim (follow_alone globals setting parts entry (thread.computes has_work) count runs) [
+              | inr safe ↦ inr (with_more nothing writes_nothing safe)
+              | inl (cpu, left, (same_bytes, _, whole), more) ↦
+                elim (follow_whole globals file GoesOnFrom setting plainly Inv keeps may_read may_write stays last whole left more
+                    world (matches cpu (subst HasBytes (sym same_bytes) has_bytes) last)) [
+                  | inr (inl bad) ↦ absurd (never_faults has_work bad)
+                  | inr (inr safe) ↦ inr safe
+                  | inl arrived ↦
+                    elim (follow_alone globals setting parts entry arrived.goal.1 arrived.left arrived.runs) [
+                      | inr safe ↦ inr (with_more nothing (writes_element has_work) safe)
+                      | inl (_, _, (ended, _), rest) ↦ is_over ended rest
+                    ]
+                ]
+            ]

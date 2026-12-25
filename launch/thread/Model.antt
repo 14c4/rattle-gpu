@@ -1,0 +1,75 @@
+-- A whole launch: many threads, whose instructions go in any order. **Trusted**, with the model of PTX in refinement/. Nothing here is about one kernel.
+--
+-- Two things of this model aren't PTX's own words:
+-- - An instruction is done at once, and each thread sees what it stored. A GPU promises less. It makes no difference if no thread touches what another
+--   writes, which is why `Launches` claims that too, and not only what comes out.
+-- - A thread's stack is its own. On a GPU the stacks of all threads have the same addresses, and each thread finds its own bytes there.
+
+mod Model where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Bytes use in_range
+from RattlePtx.Machine use File, Globals, GoesOn, Registers, Unknown, execute, fetched, set
+from RattlePtx.Syntax use Instruction, ret
+from std.Bool use cond
+from std.List use []
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The threads are numbered from 0, block after block.
+pub record Grid : Type 0 where
+  pub blocks : ℕ
+  pub block_size : ℕ
+  pub globals : (who : ℕ) → Globals  -- what is fixed for each thread: its numbers, where its stack is, and where the driver put the file's variables
+
+abbrev pub threads_in : Grid → ℕ
+threads_in grid = grid.blocks * grid.block_size
+
+-- The launch at some moment
+pub record State : Type 0 where
+  pub registers : (who : ℕ) → Registers
+  pub shared : (address : ℕ) → ℕ  -- the memory that all threads see
+  pub stacks : (who address : ℕ) → ℕ  -- what each finds at the addresses of its stack
+
+mod _ (file : File) (grid : Grid) where
+  -- What one thread sees: its own stack, and shared memory everywhere else.
+  abbrev pub seen_by : State → (who : ℕ) → Cpu Registers
+  seen_by now who = record {
+    registers = now.registers who;
+    bytes = λ address.
+        cond (in_range (grid.globals who).stack address) (now.stacks who address) (now.shared address);
+  }
+
+  -- One thread has done something, and this is what it sees now.
+  abbrev pub after_thread : State → (who : ℕ) → Cpu Registers → State
+  after_thread before who cpu = record {
+    registers = set before.registers who cpu.registers;
+    shared = λ address. cond (in_range (grid.globals who).stack address) (before.shared address) (cpu.bytes address);
+    stacks = set before.stacks who λ address.
+        cond (in_range (grid.globals who).stack address) (cpu.bytes address) (before.stacks who address);
+  }
+
+  -- It is at a `ret` that nobody waits for. It does nothing more.
+  abbrev pub HasEnded : Cpu Registers → Type 0
+  HasEnded cpu = (cpu.registers.callers ≡ []) × (fetched file cpu.registers.now ≡ some ret)
+
+  -- One instruction of any thread that hasn't ended
+  pub record Step (before after : State) : Type 0 where
+    pub who : ℕ
+    pub is_thread : who < threads_in grid
+    pub goes_on : HasEnded (seen_by before who) → ⊥
+    pub instruction : Instruction
+    pub is_next : fetched file (before.registers who).now ≡ some instruction
+    pub unknown : Unknown
+    pub sees : Cpu Registers
+    pub is_done : execute (grid.globals who) file unknown instruction (seen_by before who) ≡ sees
+    pub has_room : GoesOn (grid.globals who) file instruction sees.registers
+    pub is_after : after_thread before who sees ≡ after
+
+  -- Any number of them, in any order
+  pub data RunsTo : (first last : State) → Type 0 where
+    is_there : {now : State} → RunsTo now now
+    goes : {first next last : State} → Step first next → RunsTo next last → RunsTo first last
+
+  abbrev pub AllHaveEnded : State → Type 0
+  AllHaveEnded now = (who : ℕ) → who < threads_in grid → HasEnded (seen_by now who)

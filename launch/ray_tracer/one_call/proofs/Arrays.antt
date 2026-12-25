@@ -1,0 +1,98 @@
+-- An array in memory that is only read can be shared, if its elements can.
+
+mod Arrays {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.one_call.crate.proofs.Sharing {𝓁} use AllShare, data_shares
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleChecker.Goals.Constants {𝓁} use ConstantReader, accept_fields, read_fields
+from RattleChecker.Proofs.Constants {𝓁} use CanShare
+from RattleDescriptions.Linking.Constant {𝓁} use Witnesses, aggregate_type
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Options use repeat
+from RattleLanguage.Syntax use Constant, Constants, aggregate_constant, next_constant, no_constants
+from RattleLanguage.Types use array_of
+from RattleLanguage.Value use Value, Values, aggregate, next_value
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, IsData, spread, trimmed
+from RattleOwnership.Model use Model, listed, nil, pair
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.References use variant
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array, element_names
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Values use HasType, first_value, other_values, values_in
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_typed
+from RattleSep.Places.Typing use is_aggregate
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSpecs.Accounts use Thread
+from RattleSpecs.Proofs.SepAssertion {𝓁} use itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleStatements.ReadOnly {𝓁} use AreValuesIn, IsValueIn
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.Arrays {𝓁} use array_declared, array_variant, struct_frozen
+from RattleTypes.Slice.Elements {𝓁} use listed_length
+from native.List use length
+from RattleContracts.Proofs.Program {𝓁} use both_true
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- For an array that is written out.
+abbrev pub list_reader : ConstantReader → (count : ℕ) → ConstantReader
+list_reader r count = record {
+  accepts = elim [ aggregate_constant _ zero ks ↦ accept_fields (repeat count r) ks | _ ↦ false ];
+  read = elim [ aggregate_constant _ _ ks ↦ listed (read_fields (repeat count r) ks) | _ ↦ nil ];
+}
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ (E : Witnesses) (T : Name) (r : ConstantReader) where
+  record AreElements (t : Thread) (count : ℕ) (ks : Constants) (values : Values) : Type (𝓁 + 1) where
+    each : AllShare (on_thread t) (element_names T count) (listed (read_fields (repeat count r) ks)) values
+    fit : trimmed (element_names T count) (listed (read_fields (repeat count r) ks))
+        ≡ listed (read_fields (repeat count r) ks)
+    are : spread (element_names T count) values ≡ values
+    many : length (read_fields (repeat count r) ks) ≡ count
+
+  elements : (t : Thread) (count : ℕ) (ks : Constants) (values : Values)
+      → CanShare {E = E} T r
+      → accept_fields (repeat count r) ks ≡ true
+      → AreValuesIn E ks values
+      → AreElements t count ks values
+  unfolding element_names
+  elements _ zero no_constants _ _ _ is = record { each = tt; fit = refl; are = is; many = refl }
+  elements t (suc count) (next_constant k ks) values reads e is =
+      let fits = both_true (r.accepts k) (accept_fields (repeat count r) ks) e in
+      let rest = elements t count ks (other_values values) reads fits.1 is.2 in
+      record {
+        each = (λ q p. reads k (first_value values) t q p fits.0 is.1, rest.each);
+        fit = ap (pair (r.read k)) rest.fit;
+        are = ap (next_value (first_value values)) rest.are ∙ is.0;
+        many = ap suc rest.many;
+      }
+  elements _ zero (next_constant _ _) _ _ e _ = absurd (cc only e)
+  elements _ (suc _) no_constants _ _ e _ = absurd (cc only e)
+
+  pub array_shares : ⦃A : HasSlices⦄ (count : ℕ)
+      → CanShare {E = E} T r
+      → CanShare {E = E} (Array T count) (list_reader r count)
+  array_shares count reads (aggregate_constant _ zero ks) v t q p e is = by do
+    begin [ "both" ]
+    let c = array_of (concrete_of T) count
+    let it = elements t count ks (values_in v) reads e is.1
+    typed ← learn [ "both" ] (second _ ⨾ points_typed _ _ _ _)
+    let is_c : c ≡ aggregate_type v = ap aggregate_type (is_aggregate (array_declared T count) typed).is
+    let is_data : IsData c (array_variant T count) (variant 0 (read_fields (repeat count r) ks)) v = record {
+      in_range = refl;
+      model_is = refl;
+      is_trimmed = it.fit;
+      value_is = (λ i. aggregate (is_c i) 0 (it.are i)) ∙ is.0;
+    }
+    update [ "both" ] [ "thread", "struct" ]
+        (data_shares (on_thread t) (array_variant T count) (array_declared T count) is_data it.each q p)
+    update [ "struct" ] [ "shared" ] (
+        struct_frozen T count (listed (read_fields (repeat count r) ks)) p
+          (listed_length (read_fields (repeat count r) ks) it.many))
+    finish [ "thread", "shared" ] itself
+  array_shares _ _ (aggregate_constant _ (suc _) _) _ _ _ _ e _ = absurd (cc only e)
+  array_shares _ _ _ _ _ _ _ e _ = absurd (cc only e)
