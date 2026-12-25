@@ -75,6 +75,7 @@ CLAIMS.md.
 - [E106](#e106-ptxas-inlines-nothing-and-upstreams-optimizer-does-m7). ptxas inlines nothing, and upstream's optimizer does (M7)
 - [E107](#e107-the-optimized-f32-kernel-on-a-gpu-324-times-as-fast-m7). The optimized `f32` kernel on a GPU: 324 times as fast (M7)
 - [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
+- [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3405,3 +3406,46 @@ an integer that becomes an `f64` on its way to `f32`. `tests/gpu_model/programs.
 **Not known yet:** whether a GPU agrees with the rules for `.f32`, and how fast the changed kernel is.
 
 Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/prove_ptx.py`, `tests/refinement/model.py out/model`. On a machine with an NVIDIA GPU: `tests/gpu_model/run.sh` and `experiments/f32_speed/run.sh`
+
+## E109. A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
+
+Both at commit `2f93145`, on the machine of E28, an RTX 4080 SUPER with driver 621.47. The project's owner ran them.
+
+**`tests/gpu_model/run.sh`:** the 539 random programs of E108, with every `.f32` instruction that the model has.
+
+```
+date      2026-12-25T06:06Z
+programs  1b69ee65081d6b8a
+the control fails, as it has to
+539 programs PASS, 0 FAIL, 69357 results, 232 s
+ALL 539 PASS
+```
+
+**`experiments/f32_speed/run.sh`:** `optimized_f32` is the PTX that has a proof (C36).
+
+```
+date    2026-12-25T06:11Z
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64          2.3960     2.3420     2.5680   1.00
+  optimized_f64    1.3870     1.2970     1.4620   1.73
+  new_f64          0.2340     0.2140     0.2350   10.24
+  new_f32          0.0820     0.0750     0.0890   29.22
+  proved_f32       0.1410     0.1400     0.1480   16.99
+  optimized_f32    0.0150     0.0140     0.0150   159.73
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64         15.7100    14.9250    16.8390   1.00
+  optimized_f64    5.9640     5.7300     6.6920   2.63
+  new_f64          1.3000     1.2700     1.3160   12.08
+  new_f32          0.2370     0.2330     0.2590   66.29
+  proved_f32       0.3060     0.3050     0.3220   51.34
+  optimized_f32    0.0400     0.0400     0.0440   392.75
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **At 320×240, `optimized_f32` takes 0.040 s, where E107's took 0.049 s.** The kernel now makes each thing's surface once. These are two runs, and `gpu_run` prints milliseconds.
+- The faults of the driver's compiler are as in E102: two sequences of instructions go wrong that rattle-ptx didn't write here. The 539 programs don't show them, since each instruction in them starts from values that the compiler can't know.
+
+Rerun, on a machine with an NVIDIA GPU: `tests/gpu_model/run.sh`, `experiments/f32_speed/run.sh`

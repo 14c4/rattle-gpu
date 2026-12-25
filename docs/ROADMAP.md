@@ -104,7 +104,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - So far: an unproven `f32` kernel with `fast`'s formulas, and no BVH, is 62 times as fast as the proved one at 320×240, and the same source in `f64` 12 times (E102).
   `fast`'s proofs of where a ray meets a shape hold for one lane, which rattle-ptx can compile (E103).
-  `kernels/f32_pixel` is a whole `f32` kernel with a proved contract, without a BVH (E104), and 24 times as fast as the `f64` one at 320×240 (E105). Upstream's MIR optimizer, as a step before rattle-ptx, inlines what ptxas doesn't (E106), and with it the `f32` kernel is 324 times as fast as the `f64` one at 320×240 (E107). The optimized kernel's PTX has a proof from its optimized MIR (E108). Next: a GPU against the model's rules for `f32`, and the BVH.
+  `kernels/f32_pixel` is a whole `f32` kernel with a proved contract, without a BVH (E104), and 24 times as fast as the `f64` one at 320×240 (E105). Upstream's MIR optimizer, as a step before rattle-ptx, inlines what ptxas doesn't (E106), and with it the `f32` kernel is 393 times as fast as the `f64` one at 320×240 (E109). The optimized kernel's PTX has a proof from its optimized MIR (E108), and a GPU agrees with the model's rules for `f32` (E109). Next: the BVH.
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
 ### M8. Level 2: translation validation (done, E66 and E81)

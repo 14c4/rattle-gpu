@@ -35,7 +35,7 @@ full statement is the one that counts.
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
 | C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
 | C35 | **An `f32` pixel kernel gives a color that upstream's spec allows,** with a slack of 3/100,000 and the 289 throws of the `f64` kernel, for every scene and pixel, and it ends and doesn't panic | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. On an RTX 4080 SUPER that PTX, and the PTX of what upstream's MIR optimizer makes of the MIR, give the CPU's bytes for `stairs` at 64×48 and 320×240 | E104 to E108, `kernels/f32_pixel/check.py`, `experiments/f32_speed/run.sh` |
-| C36 | **The optimized `f32` pixel kernel's PTX does what its optimized MIR says,** for its 5 functions, with all calls, and for the `.entry` around them | **proven** in AnTT with no axioms, by the proof that rattle-ptx writes, under the assumptions of C20 and C25 with `.f32` too. That the optimized MIR does what the MIR of C35's verdict does rests on upstream's theorem about its optimizer, which wasn't checked here, and on an unproved build of it | E108, `kernels/f32_pixel/prove_ptx.py` |
+| C36 | **The optimized `f32` pixel kernel's PTX does what its optimized MIR says,** for its 5 functions, with all calls, and for the `.entry` around them | **proven** in AnTT with no axioms, by the proof that rattle-ptx writes, under the assumptions of C20 and C25 with `.f32` too. That the optimized MIR does what the MIR of C35's verdict does rests on upstream's theorem about its optimizer, which wasn't checked here, and on an unproved build of it. On an RTX 4080 SUPER this PTX gives the CPU's bytes for `stairs` at 64×48 and 320×240 | E108, E109, `kernels/f32_pixel/prove_ptx.py` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -103,8 +103,7 @@ assumption about ptxas, the driver and the GPU.
 ## Not claimed
 
 - That the PTX of the `f32` kernel of C35 does what the verdict's MIR says: C36 is about the MIR after upstream's optimizer. Nor anything of its launch.
-- That a GPU does what the model of PTX says of `.f32` (E108). No GPU has run `tests/gpu_model` with it yet.
-- Anything of the kernels in `experiments/f32_speed` but their times (E102, E107). They are unproven.
+- Anything of the kernels in `experiments/f32_speed` but their times (E102, E107, E109). They are unproven.
 - That an optimized kernel's PTX rests on a proof all the way. The verdict covers the MIR before upstream's optimizer (E106).
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 
@@ -266,9 +265,9 @@ Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, 
 
 A GPU's `add`, `sub`, `mul`, `div`, `sqrt` and `fma` with `.rn.f64` follow IEEE 754, subnormals included, up to which NaN they give, and its moves, loads and calls keep every bit of an `f64`. The proofs with floats rest on it. That of the `f32` kernel (C36) rests on the same for `.f32`, and on `cvt.f64.f32` and `cvt.rn.f32.f64`.
 
-**Status:** **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, and for `.f32`, beyond the pictures of E107.
+**Status:** **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. For `.f32`, shown on the same GPU by the random programs of E109. **Assumed** for all other inputs and GPUs.
 
-Evidence: E32, E33, E108, `scripts/gpu_test.sh`.
+Evidence: E32, E33, E109, `scripts/gpu_test.sh`.
 
 ### C26. Integers, comparisons and conversions
 
