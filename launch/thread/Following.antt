@@ -42,6 +42,7 @@ from RattlePtx.Machine use
 from RattlePtx.Statement use Part
 use RattlePtx.Syntax as Syntax
 from RattlePtx.Syntax use
+    binary_f32, sqrt_f32, fma_f32, mov_b32_f32, mov_f32_b32, integer_to_f32, saturate_f32, f32_to_f64, f64_to_f32,
     Function, Instruction, pred, add_u128, address_of_frame, address_of_global, begin_call, binary, binary_constant,
     binary_f64, bra, bra_if, bra_unless, call, check_local, convert, declare_answer, declare_argument, end_call,
     fma_f64, global_to_generic, integer_to_f64, label, ld, ld_param, local_to_generic, mad_lo_u32, mad_lo_u64,
@@ -110,6 +111,15 @@ keeps_bytes _ _ _ (mov_b64_f64 _ _) _ all = all
 keeps_bytes _ _ _ (mov_f64_b64 _ _) _ all = all
 keeps_bytes _ _ _ (integer_to_f64 _ _ _) _ all = all
 keeps_bytes _ _ _ (saturate_f64 _ _ _) _ all = all
+keeps_bytes _ _ _ (binary_f32 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (sqrt_f32 _ _) _ all = all
+keeps_bytes _ _ _ (fma_f32 _ _ _ _) _ all = all
+keeps_bytes _ _ _ (mov_b32_f32 _ _) _ all = all
+keeps_bytes _ _ _ (mov_f32_b32 _ _) _ all = all
+keeps_bytes _ _ _ (integer_to_f32 _ _ _) _ all = all
+keeps_bytes _ _ _ (saturate_f32 _ _ _) _ all = all
+keeps_bytes _ _ _ (f32_to_f64 _ _) _ all = all
+keeps_bytes _ _ _ (f64_to_f32 _ _) _ all = all
 keeps_bytes _ _ _ (address_of_global _ _) _ all = all
 keeps_bytes _ _ _ (global_to_generic _ _) _ all = all
 keeps_bytes _ _ _ (mad_lo_u64 _ _ _ _) _ all = all
