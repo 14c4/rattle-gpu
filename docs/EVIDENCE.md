@@ -3789,7 +3789,11 @@ M11a made a kernel's `entry_theorem` cover its complete `.ptx` file (E151). The 
 
 Neither `.ptx` file changed, so the GPU runs of E109 and E119 are about these files. The scripts fail if a wrong version or a wrong file isn't refused.
 
-Rerun: `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`
+The proofs of `tree_2`, `tree_4` and its three variants (E113, E115) hold under the stronger theorem too, for `.ptx` files that came out as they were. No wrong versions of those were tried. Their contract stays unproven.
+
+`scripts/check.sh --full` is GREEN on the merged tree, in 63 minutes on 4 cores.
+
+Rerun: `scripts/check.sh --full`, or `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. For the others `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 
