@@ -12,6 +12,8 @@ experiments/cuda_baseline/run.py final      # the benchmark
 
 They need Linux or WSL2, Python 3, gcc and g++, and NVIDIA's driver, R580 or later. They need no CUDA toolkit and no Rattle. Close whatever else uses the GPU.
 
+**What came of it** (E124, E125). On an RTX 4080 SUPER at 1280×720, `tree_proved` takes 3.9 times as long as `cuda_best` on `stairs` and 3.5 to 3.6 times on `town`. Against `cuda_same`, which has its algorithm and gives its bytes, it's 2.9 and 2.7 times. Two runs agree.
+
 ## What is compared
 
 | Kernel | What it is |
