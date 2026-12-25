@@ -78,6 +78,10 @@ CLAIMS.md.
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
 
+**The optimized kernel, for M10**
+
+- [E140](#e140-from-the-verdicts-mir-to-the-optimized-mir-step-by-step-m10a). From the verdict's MIR to the optimized MIR, step by step (M10a)
+
 **Proofs from MIR to PTX**
 
 - [E20](#e20-a-toy-function-proved-from-mir-to-ptx). A toy function proved from MIR to PTX
@@ -3462,3 +3466,152 @@ M6's proofs rest on the four files that E108 changed, so all of them were made a
 All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
+
+## E140. From the verdict's MIR to the optimized MIR, step by step (M10a)
+
+An investigation of `tools/mir_optimize`, at upstream `3237c1496`. **There is a gap, and nothing here closes it.** Upstream's theorems about the optimizer and its proofs of the optimizer's code pass here. But none of them speaks of the file that
+the tool wrote. The tool that wrote it was built without its proofs, its own code promises nothing, and the theorem is about whole programs, not about a kernel that a thread calls. So C36 still ends at the optimized MIR.
+
+### `walk`, followed
+
+`experiments/mir_optimizer/trace.py` builds the tool with prints between the passes, and its output is byte for byte the usual tool's. `kernels/calls` has 298 functions in its verdict's file, of which `walk` leads to three:
+itself, `begin` and `step`. The optimizer takes them callees first.
+
+| | Steps that changed something, in order | Statements |
+|---|---|---|
+| `step` | specialize, finish | 6, and 6 after |
+| `begin` | specialize, **inline** (`step`), propagate, sweep, finish | 5, 12 with `step` in it, and 6 after |
+| `walk` | specialize, **inline** (`begin`, then `step`), propagate, sweep, finish | 9, 23 with both in it, and 10 after |
+
+`walk` before, and after, where `%0` is the pointer to the context and `%1` the index:
+
+```
+%3 = begin(%0, %1)                          %2 = *%0
+%4 = step(%3, %1)                           %3 = %2 as u64
+%6 = %3.far                                 %4 = %3 / 2
+%8 = %4.far                                 %5 = %1 ^ 5
+%5 = %6 + %8                                %6 = %4 / 2
+%9 = %4.turns                               %7 = %5 ^ %1
+%7 = %9 as u64                              %8 = %4 + %6
+%2 = %5 + %7                                %9 = %7 as u64
+return %2                                   %10 = %8 + %9
+                                            return %10
+```
+
+Then `apply` puts the new functions in the program, and `fold_loads` changes nothing in `walk`. It changes one function of that program, `main`, where a load of the context, a static, becomes its value, 40.
+
+**The `f32` pixel kernel** goes the same way, with more passes: 159 functions, as E108 counts them, and 803 steps, down to 5 functions. The steps are specialize 159, finish 159, propagate 147, sweep 143, inline 110, split 35, separate 23,
+thread 13, promote 10 and tidy 4. **`fold_loads` changes nothing in its program**: the file is byte for byte the same with and without it.
+
+### The list
+
+"Checked" is what passed here (below). A contract is what Rattle proves of a function's source. It holds of a run only if the code that ran is that source, compiled right.
+
+| Step | What upstream states | Checked here | Only trusted |
+|---|---|---|---|
+| 1. `rattle verdict --mir` writes the file | Nothing: "it is trusted that the file has the verdict's crates, `main` and limits" (`compiler/cli/rattle/src/proved.rs`) | no | The compiler, as for C10 |
+| 2. `main.rs` reads it | `from_bytes` gives what the format says of the bytes, or an error | its contract | `main.rs`, which has no contract, and the file system |
+| 3. The hints of what to inline, and the tables of functions and declarations that `main.rs` makes | Nothing is needed. `rewrite` promises the same for any input, and `apply` compares what it read with the program | yes, as part of 4 and 5 | Nothing more |
+| 4. `mir_optimizer::rewrite` | `IsRewrite`: in every program that has what the run read, each new function is `Derived` from the old one | its contract | That the unproved build did what the source says |
+| 4a. `specialize` | A rule of `Derived`: `from_source`, and `from_constant` or `from_alike` for a trait's constant or a coroutine | rule and pass | As 4 |
+| 4b. `inline`, `sweep`, `finish` | The rule `after_copying`. An inlined callee is itself `Derived` | rule and pass | As 4 |
+| 4c. `separate`, `propagate`, `pick` | The rule `by_propagating` | rule and pass | As 4 |
+| 4d. `split`; `promote`; `thread` and `tidy`; `devirtualize` | `by_splitting`; `by_promoting`; `by_rearranging`; `by_devirtualizing` | rule and pass | As 4 |
+| 4e. What to inline, in which order, and when to stop | Nothing is needed: any choice is right. That the result doesn't depend on the threads isn't proved, so the tool uses one | | Nothing more |
+| 5. `apply::apply` | `Applies`: the new program is the old one with those functions, and has all that the run read | its contract | As 4 |
+| 6. `static_loads::fold_loads` | `AreFolded`: only loads from statics that nobody can write have become constants, each the static's own. **Another theorem than the optimizer's,** `folding_composes`, with the same conclusion | its contract, rules and theorem | As 4 |
+| 7. `main.rs` writes the file, without hints | `to_bytes` gives bytes that read back as the program | its contract | `main.rs`, and the file system |
+| 8. rattle-ptx and AnTT read it | C36's proof has the functions' bytes and decodes them by the same format | C36 | Nothing of the optimizer |
+
+Upstream's own build also makes atomics plain, turns recursion into loops and prunes, and this tool does none of that. The tool also drops `exposed`, the instances that a pointer to a function leads to. rattle-ptx refuses such pointers.
+
+### What the theorem says
+
+`OptimizingComposes` (`compiler/backend/passes/common/theory/src/Optimized.antt`, proved as `optimizing_composes`):
+
+```
+OptimizingComposes =
+    (config : RuntimeConfig) (source : Program) (functions : Functions) (main : Invocation)
+    → AreDerived source functions
+    -- Otherwise a pointer to a promoted variable could come from outside.
+    → HasNoIds main
+    → CallsIgnoreIds source.system_calls
+    → let old : Source = record { program = source; main = main; config = config } in
+      let new : Source = record {
+        program = with_functions source functions;
+        main = main;
+        config = config;
+      } in
+      IsSafe old
+      → IsSafe new
+        × ((may_hang : HangingCalls) (behavior : Behavior)
+            → Allows new may_hang behavior
+            → Allows old may_hang behavior)
+```
+
+In words: take any program, any functions that are `AreDerived` from its own, any settings, and any call of `main`. **If**
+
+1. no argument of `main` names a block of memory (`HasNoIds`),
+2. the system calls can't tell one block from another (`CallsIgnoreIds`), and the foreign code neither (`IsTame`, a field of `AreDerived`),
+3. and the old program is safe: no run from `main` does anything undefined, and each that ends does so in a way that can be seen from outside,
+
+**then** the new program is safe too, and whatever can be seen of it from outside, the old one allows: its system calls, its exit code or panic, and whether it ends. `FoldingComposes` (`compiler/backend/passes/statics/theory/src/Folded.antt`)
+says the same of `IsFolded`.
+
+What the README's "allows all that the copy does" doesn't show at first sight:
+
+- **It is about whole programs.** It says nothing of a call of `pixel_kernel` with a pointer to a scene: such an argument breaks premise 1. The lemmas inside the proof do compare single calls (`CallHides`), but not as a claim that says what the result is.
+- **What can be seen is an exit code, not a color.** `kernels/f32_pixel/program` drops the color that the kernel gives. So for that program even the whole chain, proved, would say nothing of the kernel's result.
+- **`IsRewrite` holds only in programs that have all that the run read,** and the run on the `f32` program read 546 of its 548 functions. The launch of M6 is proved with another program than the verdict's, a smaller one. The optimizer has to run on that one.
+  Then the kernel can come out otherwise: with only the 153 functions that it needs, the `f32` kernel becomes 6 functions and not 5, since the optimizer weighs the whole program. `walk` comes out the same.
+- **The new program may run out of stack** where the old one doesn't. The launch assumes that there is enough, and has to for the new frames.
+
+**M6's launch proof takes just such a claim.** It asks about a result with a program that calls the kernel and gives 1 if the result is the one asked about (`Question` in `launch/thread/Stored.antt`), whose `main` has no arguments. What it needs of that
+program is `IsProved`: a run that gives 1 shows a result that the contract allows, and no run does anything undefined. By the theorem both should carry over from the old program to the new one, but that step isn't written (below).
+
+### What was checked
+
+`experiments/mir_optimizer/check_proofs.sh`, on 4 cores:
+
+| What | Result |
+|---|---|
+| The two theorems, by AnTT, with no cache | accepted with no axioms: 3,158 declarations (`RattleMirOptimizer`) and 135 (`RattleStaticReads`), 7 s and 5 s. Without a premise of one rule in each, refused |
+| Rattle's proofs of the crates that have `rewrite`, `apply` and `fold_loads` | pass: contracts, bodies and types. 6 minutes once AnTT is built, with the contracts of all that they depend on |
+| The same for every crate of the compiler below them, 63 in all | pass, 9 minutes more |
+| `steps_compose` (`experiments/mir_optimizer/tool`), written here: if the three contracts hold of three steps in the tool's order, the last program does only what the first allows, for programs on Linux | accepted. The three are premises, and nothing says that they hold of a run |
+| Rattle's verdict of `tools/mir_optimize/main.rs`, unchanged | given, with no axioms, in under a minute. The proved executable writes the same bytes as `build/mir-optimize` for `calls` and for the `f32` kernel's program |
+| Four wrong versions | refused: the optimizer drops each store, `apply` doesn't look for ids that are taken, `fold_loads` takes statics that can be written, and `steps_compose` claims the other direction. A refusal says that the proof doesn't fit any more, not that no proof could |
+
+**What that verdict says is little:** `main.rs` has no contract, so it says only that a run does nothing undefined. It would hold of a tool that writes another program. But it shows that the unproved build isn't needed, and that a contract is all that is missing for a verdict that speaks of the file.
+
+Not checked again: the standard library and its logic, whose proof results come from the release of E63. AnTT and Rattle themselves are trusted, as everywhere here.
+
+### The gap
+
+1. **From the proofs to the file.** The optimized MIR of C36 came from an unproved build, for which upstream guarantees nothing. And no contract says that the file which `main.rs` writes is what the three steps made of the file that it read.
+2. **From whole programs to a launch.** Nobody has written the step from the theorem's conclusion to `IsProved`, nor run the optimizer on the program that the launch's proof is about.
+
+### Options
+
+| | What is left to do | What stays trusted | For |
+|---|---|---|---|
+| **A. Leave it** | Nothing | The unproved build and `main.rs` | M10 isn't done, unless the project's owner accepts it |
+| **B. Prove the tool** | A contract for `main.rs`: the bytes written are a program `AreDerived` and `IsFolded` from the bytes read. Then its proof. Upstream's `compiler/cli/verified` has such a contract for a compiler | That one run of the proved tool did what its verdict says: Rattle's compiler, Linux and the machine. In AnTT it is an assumption about two files | The least work: upstream's proofs pass, and the tool has a verdict already, without the contract |
+| **C. Prove each output** | A checker in AnTT for each of the five relations that are used, with a proof, as `refinement/src/Checker.antt` is for PTX. The tool writes down its steps, and AnTT checks them for each file | Nothing of the optimizer | The only one after which a proof checked here connects the two files |
+| **D. Don't optimize** | PTX proofs for the 6 of 159 functions that have none (E108) | Nothing more | No gap, but 0.306 s and not 0.040 s at 320×240 (E109) |
+
+B and C both need the second part of the gap closed first, in the same way: from `AreDerived` to `IsProved`.
+
+How large C is: `walk` has 12 steps with 128 statements in all the bodies between them, and needs two relations: `CopiesAt`, behind `from_source` and `after_copying`, and `IsPropagation`. The `f32` kernel has 803 steps with 76,000 statements, the largest body has 1,954, and 741 of the steps are by
+those same two. The other 62 need `IsSplit`, `IsPromotion` and `Rearranges`. How long AnTT takes for such a checker isn't known.
+
+**Recommendation: B first, then a trial of C on `walk`.**
+
+1. **The join,** for `walk`: a program that asks about its result, and AnTT's proof that `AreDerived` gives `IsProved` for the optimized one. Both B and C need it, and it settles whether the theorem is enough. Stop and report.
+2. **B.** Take `fold_loads` out of the tool, which does nothing for this kernel, if that is still so for the final one of M7 (`trace.py` says it). Then the contract, its proof, and the proved build in place of the unproved one. The assumption that is left goes into CLAIMS.md, and
+   whether that is enough for M10 is the owner's decision.
+3. **The trial of C:** checkers for the two relations that `walk` needs. Its time for the `f32` kernel's largest step says whether the rest is worth it. If it is, C replaces B's assumption, and the rest stays.
+
+M10b has to run the optimizer on the program that its launch proof is about, and to compile that kernel.
+
+Rerun: `experiments/mir_optimizer/README.md`

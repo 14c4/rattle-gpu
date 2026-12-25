@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
 # Checks upstream's proofs about its MIR optimizer, at the pinned commit, with upstream's own Bazel rules.
 #
-#   experiments/mir_optimizer/check_proofs.sh WORK_DIR theory|contracts|all        (after scripts/setup.sh)
+#   experiments/mir_optimizer/check_proofs.sh WORK_DIR theory|contracts|all|verdict|broken        (after scripts/setup.sh)
 #
 #   theory      the theorems about MIR programs, in AnTT, from nothing and with no cache: `optimizing_composes` (RattleMirOptimizer) and
 #               `folding_composes` (RattleStaticReads). Then copies of both with a premise of one rule taken out, which must not pass. A minute
 #   contracts   Rattle's proofs of the crates whose functions tools/mir_optimize calls, and tool/lemmas/Steps.antt. What they depend on is taken by its contracts
 #   all         those, and the proofs of every crate of the compiler below them
+#   verdict     Rattle's verdict of tools/mir_optimize/main.rs as it is, which rests on all of those: that a run does nothing undefined. main.rs has no contract,
+#               so it says nothing of the file that a run writes. The executable is WORK_DIR/mir-optimize
+#   broken      four wrong versions, one at a time, which must not pass: the optimizer drops a store, `apply` doesn't look for ids that are taken,
+#               `fold_loads` takes statics that can be written, and `steps_compose` claims the other direction
 #
-# The last two use upstream's Bazel rules, which build AnTT first (10 minutes). They take the proof results of the standard library and of its logic from
+# All but the first use upstream's Bazel rules, which build AnTT first (10 minutes). They take the proof results of the standard library and of its logic from
 # the release that scripts/setup.sh uses (`checked=take`), and don't check them again.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-[ $# = 2 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# = 2 ] || { sed -n '2,18p' "$0"; exit 2; }
 mkdir -p "$1"
 work=$(cd "$1" && pwd)
 optimizer=//compiler/backend/passes/optimize
@@ -22,8 +26,8 @@ crates=("$optimizer:mir_optimizer_test" "$optimizer/apply:apply_test" "$optimize
 case $2 in
   theory) targets=() ;;
   contracts) targets=("${crates[@]}") ;;
-  all) targets=() ;;
-  *) echo "theory, contracts or all?" >&2; exit 2 ;;
+  all | verdict | broken) targets=() ;;
+  *) echo "theory, contracts, all, verdict or broken?" >&2; exit 2 ;;
 esac
 
 mirror=${RATTLE_MIRROR:-https://github.com/suryarajendhran/rattle-builds/releases/download/rattle-3237c1496}
@@ -42,7 +46,9 @@ if [ ! -d "$work/source/rattle/build/checked" ]; then
 fi
 rm -rf "$work/source/rattle/gpu"
 mkdir "$work/source/rattle/gpu"
-cp -r "$here/tool" "$work/source/rattle/gpu/tool"
+cp -r "$here/tool" "$here/proved" "$work/source/rattle/gpu"
+mkdir "$work/source/rattle/gpu/proved/src"
+cp "$here/../../tools/mir_optimize/main.rs" "$work/source/rattle/gpu/proved/src/main.rs"
 
 cd "$work/source/rattle"
 registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc
@@ -61,24 +67,71 @@ def visit(label):
         rules = re.findall(r"^\w+\((.*?)^\)", file.read(), re.S | re.M)
     rule = next(rule for rule in rules if f'name = "{name}"' in rule)
     proofs = [re.search(r'name = "([^"]+)"', it)[1] for it in rules if f'crate = ":{name}"' in it]
-    if not proofs and "proves_on_build" in rule:
-        sys.exit(f"nothing proves //{package}:{name}")
-    # A crate without a test is proved when it is built.
-    tests[f"//{package}:{name}"] = f"//{package}:{(proofs or [name])[0]}"
+    tests[f"//{package}:{name}"] = f"//{package}:{proofs[0]}" if proofs else None
     below = re.search(r"(?<!\w)deps = \[(.*?)\]", rule, re.S)
     for dep in re.findall(r'"([^"]+)"', below[1] if below else ""):
         visit(dep if dep.startswith("//") else f"//{package}{dep}")
 
 for test in sys.argv[1:]:
     visit(test.removesuffix("_test"))
-print("\n".join(tests.values()))
+# One has no test, and `verdict` proves it: the listings that upstream prints from AnTT.
+if [crate for crate, test in tests.items() if test is None] != ["//compiler/backend/abi/tables/listings:table_listings"]:
+    sys.exit("other crates have no test than expected")
+print("\n".join(filter(None, tests.values())))
 PY
   )
   [ ${#targets[@]} -gt ${#crates[@]} ]
   echo "${#targets[@]} crates"
 fi
+prove() {
+  "$work/bazel" --output_user_root="$work/root" build --define checked=take --lockfile_mode=off --color=no --curses=no --show_timestamps --registry=$registry "$@"
+}
+if [ $2 = verdict ]; then
+  prove //gpu/proved:mir_optimize
+  # Bazel writes the axioms beside the verdict only for a crate whose rule names some, and this one names none.
+  if [ -s bazel-bin/gpu/proved/mir_optimize.verdict.axioms ]; then echo "the verdict rests on axioms" >&2; exit 1; fi
+  install bazel-bin/gpu/proved/mir_optimize "$work/mir-optimize"
+  echo "a verdict with no axioms: $work/mir-optimize"
+  exit
+fi
+if [ $2 = broken ]; then
+  # What is wrong, the test, the file, and the text with what takes its place.
+  broken() {
+    cp "$3" "$work/kept"
+    python3.13 - "$3" "$4" "$5" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+text = open(path).read()
+if text.count(old) != 1:
+    sys.exit(f"{path} has {old!r} {text.count(old)} times")
+open(path, "w").write(text.replace(old, new))
+PY
+    status=0
+    prove "$2" > "$work/broken.log" 2>&1 || status=$?
+    cp "$work/kept" "$3"
+    if [ $status = 0 ]; then echo "accepted: $1" >&2; exit 1; fi
+    # Its theorem has to be what fails, and not its syntax.
+    grep -qE "Checking the (theorem|contracts) of [^ ]* failed" "$work/broken.log" || { grep -m5 ERROR "$work/broken.log" >&2; exit 1; }
+    echo "refused: $1"
+    grep -m1 -A1 "^error" "$work/broken.log" | cut -c1-220
+  }
+  passes=compiler/backend/passes
+  broken "the optimizer drops each store" "$optimizer:mir_optimizer_test" $passes/optimize/src/passes/sweep.rt "Statement::Label(_) => {}" "Statement::Label(_) | Statement::Store(_, _) => {}"
+  broken "\`apply\` doesn't look for ids that are taken" "$optimizer/apply:apply_test" $passes/optimize/apply/src/suits.rt "    check_new(&items.sources, &own, rewrite.changed())?;
+" ""
+  broken "\`fold_loads\` takes statics that can be written" "$statics/pass:static_loads_test" $passes/statics/pass/src/scalars.rt "    if !item.writable {" "    if item.writable || !item.writable {"
+  broken "\`steps_compose\` claims the other direction" //gpu/tool:optimizer_steps_test gpu/tool/lemmas/Steps.antt "    → Explains
+        (source_of (program_in limits source) (main_call main) config)
+        (source_of (program_in limits folded) (main_call main) config)
+" "    → Explains
+        (source_of (program_in limits folded) (main_call main) config)
+        (source_of (program_in limits source) (main_call main) config)
+"
+  exit
+fi
 if [ $2 != theory ]; then
-  exec "$work/bazel" --output_user_root="$work/root" build --define checked=take --lockfile_mode=off --color=no --curses=no --show_timestamps --registry=$registry "${targets[@]}"
+  prove "${targets[@]}"
+  exit
 fi
 
 # A library that upstream's rules make of its table of system calls.
