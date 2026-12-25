@@ -106,7 +106,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses fifteen changed versions |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses eighteen changed versions. `Joined.antt` takes the linker's program to it (E78) |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -160,7 +160,7 @@ The risky parts come first. At each **stop**, report before going on.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E78 and E79 are free for the steps that are left.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E79 is free for the steps that are left.
 
 ### A thread that calls, stores and has blocks
 
@@ -176,7 +176,6 @@ They assume that memory is well-formed at the start, that everything in it that 
 - **`Stays` had to change.** MIR may put a stack block in the stack's *shadow*, at addresses from 2^63 up, for a proof that keeps it in registers. `Stays` asked that a thread may write wherever MIR does, and no launch allows that there. It now asks this only of addresses below 2^47, and says that a new block lies on the stack.
   The proofs for `double` use the new one, and what they claim is as it was.
 - **None of this is trusted.** It is what `Following.antt` and `Entering.antt` ask for.
-- **What is left for `pixel_kernel`:** that the few functions of `Final.alone`'s program that aren't in the verdict pass the test too.
 
 `thread/CallingExample.antt` tries them on `outer` of `refinement/src/Example.antt`, which keeps its index in a block and calls `line`, which has a block of its own. Its MIR is run up to the moment when both are there.
 What the first claim says of memory then is also shown without it.
@@ -213,7 +212,14 @@ It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/st
 - A thread of `pixel_kernel` runs for tens of millions of instructions, too many for AnTT. So the example with a whole run is `outer`, a small kernel with a call, two stack blocks and a table. It stores 164.
 - For `pixel_kernel`, `Example.antt` shows that Rattle lays a color out as `color_at` reads it, and `Reaches.antt` that `ask` says yes to a color exactly when it is the one that `main` asked about. `Colors.antt` goes the other way: whatever has bytes as a color is a color with those parts.
 
-**What is left for step 4:** that `Final.alone`'s linked program is as `IsLinked` says and gives `IsProved`, and then the launch, from one thread to all.
+### The linked program
+
+`ray_tracer/thread/Joined.antt` and `ray_tracer/unfinished/join.py` join this with `Final.alone` (E78). `Final.threads` has no premise left about the program or its proof: only the scene's size, the driver's part and the thread's run.
+
+- **The kernel's proof stands beside the MIR of the program that is linked.** It first stood beside another program's, whose list of types is larger, and then the linked one doesn't have all that the proof is about. The PTX and the proof's text are the same.
+- `check.py` has AnTT decode the kernel's MIR once and writes it down as `Decoded`, since `antt-core` can't open the decoder. AnTT checks that it is that MIR.
+
+**What is left for step 4:** the launch, from one thread to all, and `scene_of` against `SceneBits`.
 
 ### What stays assumed
 

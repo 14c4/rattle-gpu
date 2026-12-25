@@ -1,16 +1,17 @@
 # The link
 
-`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). It is run by hand, since the library has to be proved from source for it.
+`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). So does it `Final.threads`, the same for a thread of `pixel.ptx` (E78). It is run by hand, since the library has to be proved from source for it.
 
 | File | What it is |
 |---|---|
 | `bazel/*/BUILD.bazel` | the rules for five crates, for a `gpu/` folder in a copy of upstream. All but the program are `sliced`, so a verdict takes only what is reached |
 | `trim.py`, `printed.py` | write `trimmed.core.antt`: the crates without what allocates, the checks about them, and the theorem |
+| `join.py` | writes the join with a thread, to go after that. It needs what `launch/ray_tracer/thread/check.py` left |
 | `closure.py` | collects the checked files that this term reaches |
 
 They need `scripts/setup.sh`, cargo, 25 GB of disk and 15 GB of memory. **Run nothing else beside step 1:** next to `scripts/check.sh` it ran out of memory, and both lost a process.
 
-## 1. Prove the library and the crates from source (17 minutes with one job)
+## 1. Prove the library and the crates from source (8 to 17 minutes with one job)
 
 The toolchain that `setup.sh` installs has the library's statements without their proofs, and `antt-core` needs both. So this builds without `--define checked=take`.
 
@@ -46,18 +47,22 @@ After a change in `one_call`, copy that folder and its `BUILD.bazel` again and r
 cd "$W/source/antt" && cargo build --release --locked --package antt-core
 ```
 
-## 3. The check (1 minute)
+## 3. The check (1 to 2 minutes)
 
-It checks the logic, the 3,776 modules that the term reaches, and the term. For the three that `--show` names it has to say `axioms: none`, and it ends with `passed`.
+It checks the logic, the 3,915 modules that the term reaches, and the term. For each that `--show` names it has to say `axioms: none`, and it ends with `passed`.
 
 ```bash
 cd "$W" && source ~/rattle-gpu-env/env.sh
 B=$W/source/rattle/bazel-bin
 options=(-j 4 --step-limit 400000000000 --memory-limit 10GiB --arena-nodes 2000000000 --allow-native-ext nat,char,string
-  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example)
+  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example --show Final.checks --show Final.threads --show Final.example_thread)
 python3 "$REPO/launch/ray_tracer/unfinished/trim.py" "$B/gpu/one_call/one_call.verdict.cache" > trimmed.core.antt
-python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need trimmed.core.antt
+python3 "$REPO/launch/ray_tracer/unfinished/join.py" >> trimmed.core.antt
+for part in launch_thread pixel_thread; do ANTT_CACHE_DIR=$W/thread_cache antt check "$REPO/out/$part/right/src" | tail -1; done
+python3 "$REPO/launch/ray_tracer/unfinished/closure.py" "$B" need trimmed.core.antt "$W/thread_cache"
 source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/checked_linux_logic" need trimmed.core.antt | grep -E 'rests on|^passed'
 ```
 
-With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. For these, leave out `--show`, since what it names isn't there.
+`out/launch_thread` and `out/pixel_thread` are the folders that `launch/thread/check.py` and `launch/ray_tracer/thread/check.py` were given. After a change in either, delete `thread_cache` and `need` first.
+
+With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. With `--wrong pixel`, `ask` or `order` after `join.py`, it has to refuse `Final.runs`, `Final.is_ask` or `Final.scene_statics`. For these, leave out `--show`, since what it names isn't there.

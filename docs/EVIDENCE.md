@@ -102,6 +102,7 @@ CLAIMS.md.
 - [E75](#e75-what-a-thread-of-any-kernel-keeps-to-in-mirs-memory-m6-for-step-4). What a thread of any kernel keeps to in MIR's memory (M6, for step 4)
 - [E76](#e76-how-a-thread-of-pixel_kernel-starts-m6-for-step-4). How a thread of `pixel_kernel` starts (M6, for step 4)
 - [E77](#e77-what-a-thread-of-pixel_kernel-stores-m6-for-step-4). What a thread of `pixel_kernel` stores (M6, for step 4)
+- [E78](#e78-the-linked-program-and-a-thread-of-pixel_kernel-joined-m6-for-step-4). The linked program and a thread of `pixel_kernel`, joined (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2807,10 +2808,43 @@ IsRight Allowed = IsProved q (index_of globals) Allowed → IsDone → Allowed s
 
 **What this doesn't show.**
 - That a thread of `pixel_kernel` ends. No whole run of one is in AnTT, since it takes tens of millions of instructions. The simulator and the GPU have run them.
-- That E69's linked program is as `IsLinked` says, and that its theorem gives `IsProved` in these words. That joins the two, and is next.
+- That E69's linked program is as `IsLinked` says, and that its theorem gives `IsProved` in these words. E78 has that, and what had to change for it.
 - A launch. This is one thread by itself. `Launches.antt` has the step to all threads for `double` only.
 
 Rerun, after `scripts/check.sh`: the three commands of E76
+
+## E78. The linked program and a thread of `pixel_kernel`, joined (M6, for step 4)
+
+**For every scene that fits, a thread of `pixel.ptx` that the driver started and that has ended, with an index below the launch's count, has left a color that `pixel_kernel`'s contract allows for that index.** The count may be no more than the picture has pixels.
+E77 took Rattle's proof and some facts about the linked program as given. Now neither is: the proof is E69's `Final.alone`, and `antt-core` computes the facts on the crates that E69 links. It accepts all of it, on no axioms. Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`.
+
+- `launch/ray_tracer/thread/Joined.antt`, for AnTT: the theorem for `link` of `main`'s crate and any crates below it. It asks five things of those (`Checks`): the kernel's functions, its types, `ask`, that each function passes the test of its text, and that no static can be written.
+- `launch/ray_tracer/unfinished/join.py`, for `antt-core`: those five for the real crates, and `Final.alone` plugged in.
+
+**The join found a fact that was false.** `IsLinked` asks that the linked program has all types that the kernel's proof is about. The proof was set beside the MIR of the program that `scripts/check.sh` proves the kernel in, which declares 104 things. 57 of them aren't in the linked program, which has only what is reached. So E76 and E77 held, but not for this program.
+rattle-ptx now gets the MIR of the verdict that E69 links. From that it writes the same PTX as `golden/pixel.ptx`, byte for byte, and the same text of the proof. `check.py` has AnTT check that proof beside the smaller list, without the declarations of the two crates that the link leaves out. rattle-ptx didn't change.
+
+| Given to `antt-core` | Result |
+|---|---|
+| the logic, and the 3,915 modules that the term reaches: E69's, rattle-ptx's proof of the kernel, and `launch/thread` and `launch/ray_tracer/thread` | accepted |
+| `Final.checks`: the five, for `ask`, `plain_gpu`, `optics`, `alloc` without what allocates, the four other bodies, and `core` | accepted. So the four bodies of E69 pass the test of their text too |
+| `Final.same_program`: the program here is the one that `Final.alone` is about | accepted |
+| `Final.threads`: the theorem, for every scene that fits | accepted, no axioms |
+| `Final.example_thread`: pixel 3 of the example's scene. Its five statics, as upstream's `initial_memory` loads them from the linked program, are the memory of E76's example | accepted, no axioms. Only the thread's run to an end is assumed |
+| the types of the larger list | refused, at `Final.are_types` |
+| the claim about another pixel | refused, at `Final.runs` |
+| no crate of `ask` | refused, at `Final.is_ask` |
+| two of the scene's statics exchanged | refused, at `Final.scene_statics` |
+| `LEDGER` left in, which can be written | refused, at `Final.is_constant` |
+
+`launch/ray_tracer/thread/check.py` refuses three more changed versions: crates without the kernel's functions, functions that fail the test, and an index outside the picture.
+
+**What this doesn't show.**
+- That a thread ends, and anything about other threads. The launch is next: `Launches.antt` has it for `double` only.
+- That the scene which `launch_pixels` gets is the scene of these statics (`scene_of` against `SceneBits`). That belongs to `specs.Launched`.
+- `antt-core` ran with its new kernel and AnTT's native numbers and strings, as in E69. It isn't part of `scripts/check.sh`, since the library has to be proved from source for it.
+
+Rerun, after the three commands of E76: `launch/ray_tracer/unfinished/README.md`, 8 minutes to prove the library with one job, 1 to build `antt-core` and 1 to 2 for the check
 
 ## E80. The random programs, made ready for a GPU (M8)
 

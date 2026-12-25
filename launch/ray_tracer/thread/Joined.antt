@@ -100,7 +100,7 @@ others_of : {X : Type 0} {a b : Option X} {xs ys : List (Option X)} → a ∷ xs
 others_of same = ap (λ it. elim it [ [] ↦ [] | _ ∷ rest ↦ rest ]) same
 
 -- The first in the list with this id
-abbrev at_id : {X : Type 0} → List (ℕ × Option X) → ℕ → Option X
+abbrev pub at_id : {X : Type 0} → List (ℕ × Option X) → ℕ → Option X
 at_id [] _ = none
 at_id ((own, it) ∷ rest) id = cond (eqb own id) it (at_id rest id)
 

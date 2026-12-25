@@ -11,7 +11,8 @@ from LaunchThread.Stored use HasEnded, IsProved, Question, RunsTo, asks
 from PixelThread.Answers use stores_a_color
 from RattlePtx.Thread use index_of, with_entry
 from PixelThread.Bits use ColorBits, a_scene, gray, main-mir, noise_static, scene_static, things_static
-from PixelThread.Joined use ThreadsAreRight, question
+use PixelThread.Decoded as Decoded'
+from PixelThread.Joined use ThreadsAreRight, at_id, question
 from RattleGuarantees.Crates use CrateCode
 from PixelThread.Linked use SceneStatics, IsLinked, color_layout, has_called, has_started, pixel, statics_of
 from PixelThread.Reaches use a_color, any_program
@@ -482,10 +483,29 @@ is_right ended Allowed proved runs has_ended =
 
 -- ## The same thread, on the linker's own program
 
--- This memory is what `initial_memory` gives for the statics of any such program, if that computes. Nothing else of the driver's part speaks of the program.
+-- The memory of `first`, from the types and statics as `Decoded` has them. So it computes wherever this is used.
+abbrev static_at : ℕ → List Static → List Static
+static_at id rest = elim (at_id Decoded'.statics id) [ some static ↦ static ∷ rest | none ↦ rest ]
+
+abbrev pub memory : Memory
+memory =
+    elim
+      (initial_memory
+        (any_program (at_id Decoded'.types) (λ _. none) 0 (λ _. none) (λ _. none)
+          (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene
+            ∷ static_at 16365006328240479391 (static_at 15866877614435849560 []))
+          (λ _. none) no_foreign_code)
+        placement)
+      [ done found ↦ found | _ ↦ [] ]
+
+same_memory : memory ≡ first
+unfolding decoding
+same_memory = refl
+
+-- That memory is what `initial_memory` gives for the statics of any such program, if that computes. Nothing else of the driver's part speaks of the program.
 pub this_thread {ℓ} : (below : List CrateCode) (s : SceneStatics) (pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ)
     → leb 4 pixels ≡ true
-    → ((wanted : ColorBits) → initial_memory (asks (question below s) 3 wanted) placement ≡ done first)
+    → ((wanted : ColorBits) → initial_memory (asks (question below s) 3 wanted) placement ≡ done memory)
     → ThreadsAreRight below s pixels Allowed
     → (ended : Cpu Registers)
     → RunsTo globals (with_entry pixel.parts pixel.entry) start ended
@@ -508,7 +528,7 @@ this_thread below s pixels Allowed enough loads right ended runs has_ended =
               is_context = its.is_context;
               are_bytes = its.are_bytes;
               holds = record {
-                loads = loads wanted;
+                loads = loads wanted ∙ ap done same_memory;
                 has_bytes = its.holds.has_bytes;
                 are_mapped = its.holds.are_mapped;
                 are_apart = its.holds.are_apart;

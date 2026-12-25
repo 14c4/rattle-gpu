@@ -7,8 +7,9 @@ usage: check.py REFINEMENT_DIR STATICS_DIR THREAD_DIR OUT_DIR
   - STATICS_DIR is what launch/ray_tracer/statics.py left
   - THREAD_DIR is what launch/thread/check.py left
 
-Two modules are made here, so that nothing is written twice: `Bits`, the scene as numbers and its statics, out of one_call/proofs, and `Given`, the MIR of `ask`, from
-the verdict. The kernel's functions, types and tables come from the proof that rattle-ptx wrote of it. About 20 seconds.
+Three modules are made here, so that nothing is written twice: `Bits`, the scene as numbers and its statics, out of one_call/proofs, and `Given`, the MIR of `ask`, from
+the verdict. The kernel's functions and tables come from the proof that rattle-ptx wrote of it, which is checked again beside the MIR
+of the program that is linked. `Decoded` is that MIR as AnTT decodes it. About half a minute.
 """
 import concurrent.futures
 import json
@@ -110,7 +111,27 @@ def opened(path):
     return "".join(re.findall(r"^use Rattle\.mir\.specs\..+\n", text, re.M)), text[start:text.index("theorem =", start)].rstrip() + more
 
 
-kernel_proof = ""
+# The verdict's crates that the link leaves out: `main.rt` and the allocator (launch/ray_tracer/unfinished/trim.py).
+NOT_LINKED = ("one_call", "global")
+
+
+def its_proof(out, mir):
+    """rattle-ptx's proof of the kernel, beside the MIR of the program that is linked here (E69). The program that scripts/check.sh proves the kernel in declares more
+    types, and a thread's theorem asks that the linked one has all that the proof is about. The PTX and the proof's text are the same."""
+    with open(f"{refined}/pixel_kernel/src/Lib.antt") as file:
+        text = file.read()
+    with open(f"{refined}/pixel_kernel/antt-project.json") as file:
+        refinement.MOUNTS.update(json.load(file)["mounts"])
+    with open(f"{root}/golden/pixel.ptx") as file:
+        ptx = file.read()
+    by_id = dict(mir.functions.values())
+    parts = refinement.functions_in(text)
+    os.makedirs(f"{out}/kernel/src")
+    refinement.write_files(f"{out}/kernel/files", ptx, [part.text() for part in refinement.tables_in(text) + parts],
+                           [(id, by_id[id]) for id in dict.fromkeys(part.id for part in parts)], [one for name, one in mir.declarations.items() if name.split("::")[0] not in NOT_LINKED])
+    with open(f"{out}/kernel/src/Lib.antt", "w") as file:
+        file.write(text)
+    refinement.project(f"{out}/kernel", "Proof", {**refinement.MOUNTS, "RattlePtxFiles": f"{out}/kernel/files"})
 
 
 def general(out):
@@ -130,15 +151,15 @@ def decoded(out):
     with open(f"{refined}/double/antt-project.json") as file:
         mounts = json.load(file)["mounts"]
     os.makedirs(f"{out}/decoding/src")
-    refinement.project(f"{out}/decoding", "Decoding", {**mounts, "RattlePtxFiles": f"{refined}/pixel_kernel/files"})
+    refinement.project(f"{out}/decoding", "Decoding", {**mounts, "RattlePtxFiles": f"{out}/kernel/files"})
     modules, unfolding = opened(f"{refined}/double/src/Lib.antt")
     with open(f"{out}/decoding/src/Lib.antt", "w") as file:
         file.write(f"""mod Decoding where
 {modules}from Prim.Native.Nat use ℕ
 from Rattle.mir.specs.Internal.Sound use loaded
 from RattleLanguage.Options use bind
-from RattleLanguage.Syntax use Function, TypeDefinition
-from RattlePtx.Statement use decode, definition_in
+from RattleLanguage.Syntax use Function, Static, TypeDefinition
+from RattlePtx.Statement use decode, definition_in, static_in
 use RattlePtxFiles as Given'
 from std.List use List, map
 from std.Option use Option
@@ -150,9 +171,13 @@ mir = map (λ (one : ℕ × List ℕ). (one.0, decode one.1)) Given'.functions
 pub types : List (ℕ × Option TypeDefinition)
 {unfolding}
 types = map (λ (one : ℕ × List ℕ). (one.0, bind (loaded Shapes.declaration Grammar.declaration one.1) definition_in)) Given'.types
+
+pub statics : List (ℕ × Option Static)
+{unfolding}
+statics = map (λ (one : ℕ × List ℕ). (one.0, bind (loaded Shapes.declaration Grammar.declaration one.1) static_in)) Given'.types
 """)
     texts = {}
-    for name in ("mir", "types"):
+    for name in ("mir", "types", "statics"):
         done = subprocess.run(["antt", "nf", f"{out}/decoding/src/Lib.antt", name], capture_output=True, text=True, env={**os.environ, "ANTT_CACHE_DIR": f"{thread}/cache"})
         assert done.returncode == 0, done.stderr[:3000]
         texts[name] = done.stdout.strip().replace("std.List.", "").replace("std.Option.", "")
@@ -160,7 +185,7 @@ types = map (λ (one : ℕ × List ℕ). (one.0, bind (loaded Shapes.declaration
 
 mod Decoded where
 from Prim.Native.Nat use ℕ
-from RattleLanguage.Syntax use Function, TypeDefinition
+from RattleLanguage.Syntax use Function, Static, TypeDefinition
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
@@ -169,7 +194,10 @@ abbrev pub mir : List (ℕ × Option Function)
 mir = """ + texts["mir"] + """
 
 abbrev pub types : List (ℕ × Option TypeDefinition)
-types = """ + texts["types"] + "\n"
+types = """ + texts["types"] + """
+
+abbrev pub statics : List (ℕ × Option Static)
+statics = """ + texts["statics"] + "\n"
 
 
 def edited(text, old, new):
@@ -182,7 +210,7 @@ def check(out, name, made, changed="", old="", new=""):
     os.makedirs(f"{folder}/src")
     with open(f"{refined}/double/antt-project.json") as file:
         mounts = json.load(file)["mounts"]
-    refinement.project(folder, "PixelThread", {**mounts, "LaunchThread": f"{out}/general", "Proof": kernel_proof, "RattlePtxFiles": f"{refined}/pixel_kernel/files"})
+    refinement.project(folder, "PixelThread", {**mounts, "LaunchThread": f"{out}/general", "Proof": f"{out}/kernel", "RattlePtxFiles": f"{out}/kernel/files"})
     modules, unfolding = opened(f"{refined}/double/src/Lib.antt")
     for module in FILES:
         with open(f"{here}/{module}.antt") as file:
@@ -201,14 +229,14 @@ def check(out, name, made, changed="", old="", new=""):
 
 
 def main():
-    global refined, thread, kernel_proof
+    global refined, thread
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     refined, statics, thread, out = (os.path.abspath(path) for path in sys.argv[1:])
-    kernel_proof = kernel_proof or f"{refined}/pixel_kernel"
     shutil.rmtree(out, ignore_errors=True)
     general(out)
     mir = refinement.Mir(f"{statics}/lent/one_call.mir")
+    its_proof(out, mir)
     made = {"Bits": bits(mir), "Given": given(mir), "Decoded": decoded(out)}
     code, report = check(out, "right", made)
     fine = refinement.accepted(code, report, "PixelThread")
