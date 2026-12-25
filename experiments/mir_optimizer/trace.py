@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Prints every step of tools/mir_optimize on a program's MIR: each pass of upstream's optimizer that ran, with the body that it left, and what was folded after it.
 
-usage: trace.py IN.mir OUT_DIR        (IN.mir is a verdict's, by scripts/prove.py)
+usage: trace.py IN.mir OUT_DIR KERNEL [--show]        (IN.mir is a verdict's, by scripts/prove.py; KERNEL is a path such as calls::walk)
 
 Builds tools/mir_optimize again with two changes, which only print: another `hooks` crate, which upstream has for this, and the name of each pass. Then:
   OUT_DIR/trace.txt       the steps in order, after the MIR that went in
   OUT_DIR/applied.mir     the program between the optimizer and the folding of loads
   OUT_DIR/out.mir         the program at the end, which has to be byte for byte what build/mir-optimize gives (or MIR_OPTIMIZE)
-Needs scripts/setup.sh's environment and build/mir-optimize. Takes about a minute.
+Then it says which passes changed something in KERNEL and in the functions that it calls, directly or not, in the MIR that went in, how often each, and what
+`fold_loads` changed in what KERNEL still calls. With --show it prints KERNEL's own steps.
+Needs scripts/setup.sh's environment and build/mir-optimize. Takes a few seconds.
 """
+import collections
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,10 +38,71 @@ def edited(path, changes):
         file.write(text)
 
 
+def functions_in(text):
+    """What `show_all` printed: each function's id, with its name and text."""
+    found = {}
+    for part in text.split("@id ItemId { hash: ")[1:]:
+        id, _, rest = part.partition(" }\n")
+        found[id] = (rest.split("\n", 1)[0], rest.split("\n== crate")[0].rstrip())
+    return found
+
+
+def reached(texts, first):
+    """The functions that `first` leads to, itself among them. `texts` has the text of each function by its id."""
+    seen, left = [], [first]
+    while left:
+        id = left.pop()
+        if id in seen or id not in texts:
+            continue
+        seen.append(id)
+        left += re.findall(r"ItemId \{ hash: (\d+) \}", texts[id])
+    return seen
+
+
+def report(path, kernel, shows):
+    with open(path) as file:
+        text = file.read()
+    given, rest = text.split("\n== a try\n", 1)
+    passes, _, after = rest.partition("==== after `apply`")
+    applied, _, folded = after.partition("==== after `fold_loads`")
+    given, applied, folded = functions_in(given), functions_in(applied), functions_in(folded)
+    kernels = [id for id, (name, _) in given.items() if name == kernel]
+    if len(kernels) != 1:
+        sys.exit(f"{len(kernels)} functions are called {kernel}")
+    # The last try of a function that was kept is what came out.
+    steps, others = {}, 0
+    for one in passes.split("\n== a try\n"):
+        at = re.search(r"^-- finish\n@id ItemId \{ hash: (\d+) \}", one, re.M)
+        if at is None:
+            others += 1
+            continue
+        steps.setdefault(at[1], []).append(one)
+    # Specializing names the instances of generic functions, which have ids of their own.
+    started = {id: tries[0].split("\n-- ")[0] for id, tries in steps.items()}
+    before = reached({id: text for id, (_, text) in given.items()} | started, kernels[0])
+    now = reached({id: text for id, (_, text) in applied.items()}, kernels[0])
+    changed = collections.Counter()
+    for id in before:
+        for one in steps.get(id, []):
+            for step in re.findall(r"^-- (.+)$", one, re.M):
+                changed[step] += 1
+    print(f"{kernel} leads to {len(before) - 1} functions before and {len(now) - 1} after, instances of generic ones each by itself. {sum(id not in steps for id in before)} of them have no steps")
+    print("steps of all these functions that changed something: " + ", ".join(f"{step} {count}" for step, count in changed.items() if ":" not in step))
+    print("steps that changed nothing: " + ", ".join(f"{step.split(':')[0]} {count}" for step, count in changed.items() if ":" in step))
+    different = [id for id in now if applied[id][1] != folded[id][1]]
+    print(f"`fold_loads` changed {len(different)} of the kernel's {len(now)} functions, and {sum(applied[id][1] != folded[id][1] for id in applied)} of the program's {len(applied)}")
+    print(f"tries that were dropped, in the whole program: {others}")
+    if shows:
+        print("\n".join([given[kernels[0]][1], *steps.get(kernels[0], ["(as it was written)"])]))
+        for id in different:
+            print(f"== after `fold_loads`: {folded[id][1]}")
+
+
 def main():
-    if len(sys.argv) != 3:
+    words = [word for word in sys.argv[1:] if word != "--show"]
+    if len(words) != 3:
         sys.exit(__doc__)
-    given, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    given, out = os.path.abspath(words[0]), os.path.abspath(words[1])
     shutil.rmtree(f"{out}/source", ignore_errors=True)
     os.makedirs(f"{out}/source")
     source = f"{build.source}/compiler/backend/passes/optimize/src"
@@ -107,6 +172,7 @@ fn show_all(what: &str, crates: &[Unit]) {
         if one.read() != other.read():
             sys.exit("the traced tool gave another program than build/mir-optimize")
     print(f"wrote {out}/trace.txt; the same program as build/mir-optimize")
+    report(f"{out}/trace.txt", words[2], "--show" in sys.argv)
 
 
 if __name__ == "__main__":
