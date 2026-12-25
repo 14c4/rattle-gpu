@@ -1,0 +1,26 @@
+# tools/mir_optimize/main.rs as it is, with a verdict. For a gpu/proved folder in a copy of upstream (../check_proofs.sh).
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "mir_optimize",
+    root = "src/main.rs",
+    proves_on_build = False,
+    tags = ["manual"],
+    const_eval = True,
+    logic = "//compiler:logic",
+    deps = [
+        "//compiler/base",
+        "//compiler/backend/codegen",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/passes/optimize:mir_optimizer",
+        "//compiler/backend/object",
+        "//compiler/pool",
+        "//compiler/backend/passes/optimize/apply",
+        "//compiler/backend/passes/statics/pass:static_loads",
+        "//compiler/encoding",
+        "//compiler/backend/passes/optimize/rewrite",
+        "//library/std",
+    ],
+)

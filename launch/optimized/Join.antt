@@ -1,0 +1,127 @@
+-- **From upstream's theorem about its optimizer to what a launch's proof asks of a program,** for any kernel.
+--
+-- M6 asks about a kernel's result with a program that calls the kernel once and gives 1 if the result is the one asked about (`Question` in thread/Stored), and
+-- `IsProved` there says that a 1 shows a result that the contract allows, and that no run does anything undefined. Here some functions of that program are replaced by
+-- others, and `keeps_proof` says that `IsProved` still holds.
+--
+-- **That the new functions are right is a premise, `AreDerived`.** It is what upstream's theorem asks of an optimizer. Nothing here shows it of what an optimizer wrote.
+
+mod Join where
+from LaunchThread.Stored use AreBytes, IsProved, Question, asks, yes
+from OptimizedLaunch.Finished use ended_so, is_allowed, never_stops, nothing_hangs, some_config
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleBehavior.Behavior use
+    Allows, Behavior, HangingCalls, IsSafe, Shows, Status, exited, has_aborted, has_exited, has_returned, is_deadlocked, is_running
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use Value, int
+from RattleMachine.Machine use MayEnd, Outcome, State, aborted, faulted, halted, returned, running, stopped
+from RattleMirOptimizer.BlockIds use CallsIgnoreIds
+from RattleMirOptimizer.Inlined use Functions
+from RattleMirOptimizer.Optimized use AreDerived
+from RattleMirOptimizer.Proofs.Optimized use optimizing_composes
+from RattleMirOptimizer.Proofs.Programs.Theorem use source_of
+from std.HLevel use ⊥_prop
+from std.List use List
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
+from std.Option use none, none-ne-some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What it takes
+
+-- Functions for each program that a question makes, one for each index and answer
+abbrev pub Replacement : Question → Type 0
+Replacement q = (index : ℕ) → q.Answer → Functions
+
+-- The same question, asked of programs with these functions
+abbrev pub with_these : (q : Question) → Replacement q → Question
+with_these q functions = record q { functions = functions }
+
+-- What the join needs of the old programs besides `IsProved`. Upstream's theorem takes a program for safe only if all that it may end with can be seen from outside, and
+-- a result that isn't a byte can't. Rattle's proof of a `main` that gives a `u8` says this too (`ends_well` in upstream's `IsCorrect`).
+abbrev pub GivesBytes : (q : Question) (index : ℕ) → Type 0
+GivesBytes q index =
+    (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ) → (value : Value) (trace : List Event)
+    → MayEnd (asks q index (q.read bytes at)) (main_call q.main) (returned value) trace
+    → ∥ ((code : ℕ) × (int u8 (pos code) ≡ value)) ∥₁
+
+-- As on a GPU. Without it an exit code could come from a request to exit, and not from what `main` returned.
+abbrev pub HasNoSystemCalls : Question → Type 0
+HasNoSystemCalls q = (name : String) → q.system_calls name ≡ none
+
+pub record Premises {ℓ} (q : Question) (functions : Replacement q) (index : ℕ) (Allowed : q.Answer → Type ℓ) : Type ℓ where
+  pub was_proved : IsProved q index Allowed
+  pub gives_bytes : GivesBytes q index
+  pub has_no_system_calls : HasNoSystemCalls q
+  -- Upstream's theorem says that some run of the old program gives 1, and not which. So the contract mustn't hold in more than one way. `∥ … ∥₁` and `≡` between numbers don't.
+  pub is_a_claim : (answer : q.Answer) → IsProp (Allowed answer)
+  -- **The optimizer's part**
+  pub are_derived : (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → AreDerived (asks q index (q.read bytes at)) (functions index (q.read bytes at))
+
+-- ## The proof
+
+-- Nothing that can be seen from outside is a fault.
+cannot_show : {state : State} {status : Status} {shown trace : List Event} → Shows state status shown → state ≡ halted faulted trace → ⊥
+cannot_show is_running never = grind_qf only never
+cannot_show (is_deadlocked {state = halted _ _} stuck) _ = stuck
+cannot_show (is_deadlocked {state = running _ _} _) never = grind_qf only never
+cannot_show has_aborted never = grind_qf only never
+cannot_show has_returned never = grind_qf only never
+cannot_show (has_exited _ _ _ _) never = grind_qf only never
+
+mod _ {ℓ} (q : Question) (functions : Replacement q) (index : ℕ) (Allowed : q.Answer → Type ℓ) (it : Premises q functions index Allowed) where
+  abbrev old : q.Answer → Program
+  old = asks q index
+
+  abbrev new : q.Answer → Program
+  new = asks (with_these q functions) index
+
+  ignores_ids : CallsIgnoreIds q.system_calls
+  ignores_ids _ _ name row _ found = absurd (none-ne-some row (sym (it.has_no_system_calls name) ∙ found))
+
+  -- A run of the old program is one for some answer that memory holds, and `never_faults` is about those.
+  mod _ (bytes : (address : ℕ) → ℕ) (are_bytes : AreBytes bytes) (at : ℕ) where
+    abbrev answer : q.Answer
+    answer = q.read bytes at
+
+    was_safe : IsSafe (source_of (old answer) (main_call q.main) some_config)
+    was_safe outcome trace run = by_outcome outcome run
+      where
+        Shown : Outcome → Type 0
+        Shown outcome = ∥ ((status : Status) × (shown : List Event) × Shows (halted outcome trace) status shown) ∥₁
+
+        by_outcome : (outcome : Outcome) → MayEnd (old answer) (main_call q.main) outcome trace → Shown outcome
+        by_outcome (returned value) run =
+            ∥∥₁_map (it.gives_bytes bytes are_bytes at value trace run) λ (code, same).
+              subst
+                (λ value. (status : Status) × (shown : List Event) × Shows (halted (returned value) trace) status shown)
+                same (exited code, _, has_returned)
+        by_outcome (aborted _) _ = ∣ (_, _, has_aborted) ∣₁
+        by_outcome faulted run = absurd (it.was_proved.never_faults bytes are_bytes at trace run)
+        by_outcome stopped run = absurd (never_stops (old answer) it.has_no_system_calls (main_call q.main) trace run)
+
+    -- Upstream's theorem
+    composed : IsSafe (source_of (new answer) (main_call q.main) some_config)
+        × ((may_hang : HangingCalls) (behavior : Behavior)
+          → Allows (source_of (new answer) (main_call q.main) some_config) may_hang behavior
+          → Allows (source_of (old answer) (main_call q.main) some_config) may_hang behavior)
+    composed =
+        optimizing_composes some_config (old answer) (functions index answer) (main_call q.main) (it.are_derived bytes are_bytes at) (λ _. refl) ignores_ids was_safe
+
+    still_right : (trace : List Event) → MayEnd (new answer) (main_call q.main) yes trace → Allowed answer
+    still_right trace run =
+        let allowed = is_allowed (new answer) yes trace (main_call q.main) (exited 1) has_returned run in
+        ∥∥₁_elim (ended_so (old answer) it.has_no_system_calls (main_call q.main) _ 0 refl (composed.1 nothing_hangs _ allowed)) (it.is_a_claim answer)
+          λ (trace, run). it.was_proved.gives_the_contract bytes are_bytes at trace run
+
+    still_fine : (trace : List Event) → MayEnd (new answer) (main_call q.main) faulted trace → ⊥
+    still_fine trace run = ∥∥₁_elim (composed.0 faulted trace run) ⊥_prop λ (_, _, shown). cannot_show shown refl
+
+  -- **What the launch's proof asks for holds of the new programs.**
+  pub keeps_proof : IsProved (with_these q functions) index Allowed
+  keeps_proof = record { gives_the_contract = still_right; never_faults = still_fine }

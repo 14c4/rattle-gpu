@@ -1,0 +1,76 @@
+-- The join for `walk` of kernels/calls: from what Rattle proves of a program that asks about its result (walk/proofs/Launch) to what a launch's proof would ask of the same
+-- program with other functions in place of `walk`, `begin` and `step`.
+--
+-- `Code` has the program. The three facts that Rattle's side proves come in as premises, word for word, since AnTT can't name that proof. Nor does this say that the functions
+-- of any optimizer are `AreDerived`.
+
+mod Walk where
+from LaunchThread.Stored use AreBytes, IsProved, Question, asks
+from OptimizedLaunch.Code use GivesAByte, GivesTheContract, NeverFaults, main-mir, program, walked
+from OptimizedLaunch.Join use GivesBytes, Premises, keeps_proof, with_these
+from Prim.Native.Nat use ℕ
+from RattleMirOptimizer.Inlined use Functions
+from RattleMirOptimizer.Optimized use AreDerived
+from RattlePtx.Machine use number_at
+from RattlePtx.Storing use number_below
+from native.Bool use eqb
+from native.Nat use ℕ_set
+from std.Bool use cond
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- Whether `walk` gives this number, for the context `c`. An answer is the number that eight bytes hold.
+abbrev pub question : (c : ℕ) → Question
+question c = record {
+  Answer = ℕ;
+  read = λ bytes at. number_at 8 bytes at;
+  declarations = (program c 0 0).declarations;
+  functions = λ index answer. (program c index answer).functions;
+  statics = (program c 0 0).statics;
+  system_calls = (program c 0 0).system_calls;
+  foreign = (program c 0 0).foreign;
+  main = 104;
+}
+
+asks_so : (c index answer : ℕ) → asks (question c) index answer ≡ program c index answer
+asks_so _ _ _ = refl
+
+-- What `walk`'s contract allows
+abbrev pub Allowed : (c index : ℕ) → ℕ → Type 0
+Allowed c index answer = answer ≡ walked c index
+
+pub is_proved : (c index : ℕ) → GivesTheContract c index → NeverFaults c index → IsProved (question c) index (Allowed c index)
+is_proved c index right fine = record {
+  gives_the_contract = λ bytes are_bytes at trace run. right (number_at 8 bytes at) (number_below 8 bytes at are_bytes) trace run;
+  never_faults = λ bytes are_bytes at trace run. fine (number_at 8 bytes at) (number_below 8 bytes at are_bytes) trace run;
+}
+
+pub gives_bytes : (c index : ℕ) → GivesAByte c index → GivesBytes (question c) index
+gives_bytes c index byte bytes are_bytes at value trace run = byte (number_at 8 bytes at) (number_below 8 bytes at are_bytes) value trace run
+
+-- An optimizer's functions, with `main` as it is
+abbrev pub around : Functions → (index answer : ℕ) → Functions
+around kernel index answer id = cond (eqb 104 id) (some (main-mir index answer)) (kernel id)
+
+-- For the rest it takes only `AreDerived`.
+pub premises : (c index : ℕ) → GivesTheContract c index → NeverFaults c index → GivesAByte c index
+    → (kernel : Functions)
+    → ((bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → AreDerived (program c index (number_at 8 bytes at)) (around kernel index (number_at 8 bytes at)))
+    → Premises (question c) (around kernel) index (Allowed c index)
+premises c index right fine byte kernel are_derived = record {
+  was_proved = is_proved c index right fine;
+  gives_bytes = gives_bytes c index byte;
+  has_no_system_calls = λ _. refl;
+  is_a_claim = λ answer. ℕ_set answer (walked c index);
+  are_derived = are_derived;
+}
+
+-- **If `kernel`'s functions are derived from those of `walk`, in upstream's sense, `IsProved` holds of the programs that call them.**
+pub walk_keeps_proof : (c index : ℕ) → GivesTheContract c index → NeverFaults c index → GivesAByte c index
+    → (kernel : Functions)
+    → ((bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → AreDerived (program c index (number_at 8 bytes at)) (around kernel index (number_at 8 bytes at)))
+    → IsProved (with_these (question c) (around kernel)) index (Allowed c index)
+walk_keeps_proof c index right fine byte kernel are_derived =
+    keeps_proof (question c) (around kernel) index (Allowed c index) (premises c index right fine byte kernel are_derived)

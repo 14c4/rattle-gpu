@@ -1,0 +1,465 @@
+-- From what the compiler proves of `walk` and of the two functions that it calls to the runs of a program that asks about one result of `walk`.
+--
+-- As double/proofs/Launch does it for `double`, which says how. What is new: the crate below `main` has three functions, and the struct that they pass. `gathered` here is
+-- what the compiler's own link makes of kernels/calls, without what `walk` doesn't lead to.
+
+mod Launch {𝓁} where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+use Rattle.calls.contracts {𝓁} as contracts
+use Rattle.calls.crate.goals {𝓁} as goals
+use Rattle.calls.crate.src as src
+use Rattle.calls.mir as mir
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
+from RattleContracts.Steps {𝓁, 𝓁} use implementing, invoking, leaving
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDescriptions.Crate {𝓁} use AnyStatic, CanStart, Contents, CrateIsProved, no_contents
+from RattleDescriptions.Function {𝓁} use FunctionContract
+from RattleDescriptions.Linking.Crates {𝓁} use ProvedRule, RankedFunction
+from RattleDescriptions.Linking.HostFacts {𝓁} use HasTarget, Supports, SupportsAtomicPointers
+from RattleDescriptions.Linking.Main use main_function
+from RattleDescriptions.Linking.Sorting {𝓁} use sort
+from RattleDescriptions.Program use MainContract, claim_of, without_io
+from RattleDescriptions.Use {𝓁} use Basics, Host, Use, a_static, marker_rule, mir_type, type_depth
+from RattleGenerated.Linking {𝓁} use by_contract, contents_of, joined, linked_uses, target_uses
+from RattleGenerated.Tables {𝓁} use leaf
+from RattleGlue.Linking {𝓁} use proved_static, ranked, rule_by_fields, rule_item
+from RattleGenerated.Logic.Types.Rules {𝓁} use rule_use
+from RattleGenerated.Logic.Types.Forms {𝓁} use no_layout
+from RattleIntegers.Integer use eqb_ℤ, negsuc, pos, ℤ
+from RattleLanguage.Syntax use
+    Function, IntTy, Static, Ty, assign, binary, bool, call, cond, constant, copy, deref, eq, function, int, load, non_null,
+    operand, return, scalar_constant, skip, static_pointer, u32, u64, u8, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Value use Value, fits, next_value, no_values
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Model use Model, nil, number, number_of, pair
+from RattleOwnership.Formula {𝓁} use fpoints
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Values use HasType, IsValidTarget, int_type, integer_of
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Scalars use typed_int
+from RattleSep.Statements.Steps {𝓁} use branching, computing, returning, rewriting, typing
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTypes.Builtin.Shared {𝓁} use look_scalar, read_close, read_open, ref_in
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
+from RattleTypes.Observing use observed_always, observed_mono, observed_possible
+from RattleSep.Obtaining use learn
+from RattleLanguage.Types use Declarations
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.ThisTarget use ThisTarget, targeting
+from Rattle.calls.crate.proofs.Code use
+    GivesAByte, GivesTheContract, NeverFaults, a_number, begin-mir, begin_id, main-mir, place, place_id, program, step-mir, step_id, walk-mir, walk_id, walked
+from RattleStatements.Goal {𝓁} use Goal, at_height, own_floor
+from RattleStatements.Linking.Closing {0, 0, 𝓁} use code_of, first_values, loaded_values
+from RattleStatements.Linking.Crates {𝓁} use CrateProofs, crate_is_proved
+from RattleStatements.Linking.Launching {𝓁} use launch_of, no_loader
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleStatements.Linking.Staged.Program {0, 0, 𝓁} use staged_is_correct
+from RattleGuarantees.Crates use CrateCode
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleSep.Places.Typing use place_non_null
+from RattleTypes.Builtin.Frozen {𝓁} use scalar_freezes
+from RattleStatements.Proofs.Calls {𝓁} use called, declared_at, goal_contract, known_by
+from RattleStatements.Proofs.Floors {𝓁} use covers_height, may_enter_at
+from RattleStatements.Program {𝓁} use ProgramIsCorrect
+from RattleSpecs.Marking {𝓁} use always
+from RattleStatements.Use {𝓁} use calls_function
+from RattleLanguage.Operators use constant_value
+from RattleLanguage.Proofs.Value use fits_iff
+use RattleLanguage.Value
+from RattleStatements.Linking.Programs {𝓁} use all_contents
+from RattleStatements.Linking.Staged {𝓁} use all_linked
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleMachine.Machine use MayEnd, faulted, returned
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
+from native.Bool use ltb
+from std.Bool use false, true
+from RattleMachine.Statics use Placement
+from std.List use List, [], map, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+instance abbrev on_x86 : ThisTarget
+on_x86 = targeting x86_64
+
+-- A thread has no system calls.
+abbrev gpu : Host
+gpu = record { target = x86_64; limits = record { max_type_depth = 128 }; system_calls = λ _. none }
+
+x86_64_is_valid : IsValidTarget x86_64
+x86_64_is_valid = record {
+  pointer_align = (3, refl);
+  int_max_align = (4, refl);
+  max_atomic_size = (3, refl);
+  page_size = (12, refl);
+  pointers_fit = omega;
+  has_futexes = omega;
+}
+
+abbrev known_gpu : KnownHost gpu
+known_gpu = record {
+  valid = x86_64_is_valid;
+  foreign = nothing_foreign;
+  loading = no_loader;
+  facts = [
+    record {
+      id = 0;
+      Holds = Supports;
+      proof = record { aligns_atomics = omega; aligns_pages = refl };
+    },
+    record {
+      id = 1;
+      Holds = SupportsAtomicPointers;
+      proof = record { aligned = refl; wide = omega; aligns_words = omega };
+    },
+    record { id = 3; Holds = HasTarget on_x86; proof = record { it = refl } },
+  ];
+}
+
+abbrev the_kernel : FunctionContract
+the_kernel = contracts.walk-contract
+
+-- What the compiler proves of the three, word for word.
+abbrev WalkIsProved : Type (𝓁 + 2)
+WalkIsProved =
+    ((R : Resources) (S : Setting ⦃R = R⦄) → goals.step ⦃R = R⦄ ⦃S = S⦄)
+    × ((R : Resources) (S : Setting ⦃R = R⦄) → goals.begin ⦃R = R⦄ ⦃S = S⦄)
+    × ((R : Resources) (S : Setting ⦃R = R⦄) → goals.walk ⦃R = R⦄ ⦃S = S⦄)
+
+-- `Code` has the MIR and the numbers that the compiler has.
+same_code : (src.walk ≡ walk-mir) × (src.begin ≡ begin-mir) × (src.step ≡ step-mir) × (mir.Place ≡ place)
+same_code = (refl, refl, refl, refl)
+
+same_ids : (the_kernel.id ≡ walk_id) × (contracts.begin-contract.id ≡ begin_id) × (contracts.step-contract.id ≡ step_id)
+same_ids = (refl, refl, refl)
+
+abbrev only : List RankedFunction → CrateProofs
+only functions = record {
+  functions = functions;
+  more_specs = [];
+  copies = [];
+  statics = [];
+  weakenings = [];
+  laws = [];
+  rules = [];
+  height = 1;
+}
+
+threads_proof : ProvedRule
+threads_proof = rule_by_fields (contracts.Place-type no_layout) contracts.Place-threads-rule [] false λ _ _. refl
+
+abbrev kernel : Contents
+kernel =
+    contents_of
+      (record {
+        types = [ (place_id, mir.Place) ];
+        impls = [];
+        functions = [ (the_kernel.id, src.walk), (contracts.begin-contract.id, src.begin), (contracts.step-contract.id, src.step) ];
+        statics = [];
+        thread_locals = [];
+      })
+      [] [ rule_item contracts.Place-ownership contracts.Place-threads-rule [] ]
+      (joined [
+        [ mir_type place_id mir.Place, contracts.Place-ownership ],
+        contracts.Place-impl-Copy-uses,
+        [ rule_use contracts.Place-threads-rule ],
+      ])
+
+abbrev kernel-uses : List Use
+kernel-uses = joined [ target_uses, linked_uses, [ type_depth 128 ] ]
+
+kernel_is_proved : WalkIsProved → CrateIsProved kernel kernel-uses [ calls_function the_kernel ]
+unfolding threads_proof
+kernel_is_proved (step, begin, walk) =
+    crate_is_proved _ _ _
+      (record (only [
+        ranked 2 goals.walk-uses src.walk (by_contract 0 the_kernel none) walk,
+        ranked 1 goals.begin-uses src.begin (by_contract 0 contracts.begin-contract none) begin,
+        ranked 0 goals.step-uses src.step (by_contract 0 contracts.step-contract none) step,
+      ]) {
+        copies = contracts.Place-impl-Copy-proofs;
+        rules = [ threads_proof ];
+        height = 3;
+      }) refl
+
+-- ## A program for one launch, one index and one result
+
+-- The compiler numbers its items by hashes, and the numbers here are apart from them.
+abbrev shown : (id n : ℕ) (ty : Ty) (value : Value) → AnyStatic
+shown id n ty value = record {
+  mir = a_number id n ty;
+  type = λ _. Scalar ty;
+  model = number n;
+  constant = none;
+  value = some λ _. value;
+}
+
+mod _ ⦃D : Declarations⦄ where
+  with_model : (kind : IntTy) {value : Value} (n : ℕ)
+      → HasType (int_type kind) value
+      → scalar_model value ≡ number n
+      → value ≡ Value.int kind (pos n)
+  with_model kind {value} n typed e =
+      let shape = (typed_int typed).0 in
+      shape ∙ by_sign (integer_of value) (ap scalar_model (sym shape) ∙ e)
+    where
+      by_sign : (z : ℤ) → scalar_model (Value.int kind z) ≡ number n → Value.int kind z ≡ Value.int kind (pos n)
+      by_sign (pos k) h = ap (λ (m : Model). Value.int kind (pos (number_of m))) h
+      by_sign (negsuc _) h = absurd cc
+
+mod _ ⦃D : Declarations⦄ where
+  with_number : {value : Value} {m : Model} (n : ℕ)
+      → HasType (int_type u64) value
+      → scalar_model value ≡ m
+      → number_of m ≡ n
+      → value ≡ Value.int u64 (pos n)
+  with_number {value} {m} n typed is_model is_n =
+      let shape = typed_int typed in
+      shape.0 ∙ by_sign (integer_of value) shape.1 (ap scalar_model (sym shape.0) ∙ is_model)
+    where
+      by_sign : (z : ℤ)
+          → fits u64 z ≡ true
+          → scalar_model (Value.int u64 z) ≡ m
+          → Value.int u64 z ≡ Value.int u64 (pos n)
+      by_sign (pos k) _ h = ap (λ k. Value.int u64 (pos k)) (ap number_of h ∙ is_n)
+      by_sign (negsuc _) in_range _ = absurd (grind only in_range)
+
+equal : (a b : ℕ) → eqb_ℤ (pos b) (pos a) ≡ true → a ≡ b
+equal a b same = grind only same
+
+fits_32 : (n : ℕ) → n < 2 ^ 32 → fits u32 (pos n) ≡ true
+fits_32 n small = (fits_iff u32 (pos n)).1 (omega, omega small)
+
+fits_64 : (n : ℕ) → n < 2 ^ 64 → fits u64 (pos n) ≡ true
+fits_64 n small = (fits_iff u64 (pos n)).1 (omega, omega small)
+
+in_range : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true
+in_range kind n small = grind only small
+
+constant_is : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → fits kind (pos n) ≡ true
+    → constant_value (Ty.int kind) n ≡ some (Value.int kind (pos n))
+constant_is kind n small fit =
+    let below : ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true = grind only small in
+    rw (below, fit) refl
+
+mod _ (c i v : ℕ) (small : (c < 2 ^ 32) × (i < 2 ^ 32) × (v < 2 ^ 64)) where
+  -- If it returns 1, the result is right.
+  abbrev the_main : MainContract {0, 0}
+  the_main = record {
+    id = 104;
+    wanted = record { is_total = false; may_panic = false; limit = none };
+    clauses = without_io λ _ status. status ≡ 1 → v ≡ walked c i;
+  }
+
+  abbrev main-contract : FunctionContract
+  main-contract = main_function the_main 0
+
+  abbrev context : AnyStatic
+  context = shown 101 c (Ty.int u32) (Value.int u32 (pos c))
+
+  abbrev main-uses : List Use
+  main-uses = [ calls_function the_kernel, a_static 101 context.type context.model ]
+
+  mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+    main-proof : Goal main-uses (main-mir i v) main-contract none
+    main-proof G B g uses met _ =
+        let instance builtins = G.runtime.builtins in
+        let instance globals = G.runtime.globals in
+        implementing (main-mir i v) [] (goal_contract main-contract none B g)
+          (known_by G B.callees main-uses uses) refl refl
+          λ a τ t lasts offers. do
+            let ϝ = B.witnesses.during
+            let it =
+                called {is_total = B.wanted.is_total} G the_kernel record {}
+                  (at_height B ϝ B.witnesses.level 0) uses.0 tt tt
+            p ← finding_static {id = 101} {T = Scalar (Ty.int u32)} {m = number c} t
+                (record { listed = (uses.1).0.found }) "context" refl
+            computing {types = [ int_type u32 ]} {c = int_type u32}
+                {result = some (Value.int u32 (pos i))} {v = Value.int u32 (pos i)}
+                (rw (in_range u32 i small.1, fits_32 i small.1) refl) refl
+            let may = covers_height B ϝ 1
+            _ ←
+                invoking τ t (declared_at B.wanted it)
+                  (record {
+                    ghost = (λ _. [], tt);
+                    models = pair (number c) (pair (number i) nil);
+                    values =
+                        next_value (Value.ptr p) (next_value (Value.int u32 (pos i)) no_values);
+                  },
+                    tt)
+                  ⦃calm = may_enter_at B.wanted (own_floor B) _ t offers⦄ [ "context", "pre" ] "post"
+                  refl
+                  (⊑_meet ⊑_static lasts) (may.offers t offers) may.fold (
+                    mono
+                      (ref_in _ _ _ (Value.ptr p)
+                        ⨾ alone
+                        ⨾ mono itself (scalar_in (Ty.int u32) (Value.int u32 (pos i)) ⨾ alone))
+                      (second _
+                        ⨾ observed_mono λ π h.
+                            (tt, λ _. tt, h.2, tt)))
+            m ← obtain "post" itself
+            have [ "post" ] [ "result", "ensures" ] itself
+            is_model ← learn [ "result" ] (scalar_out _ _ _)
+            facts ← learn [ "ensures" ] (observed_possible _)
+            typed ← typing 2 refl
+            let is_product = with_number (walked c i) typed is_model facts.1.lower
+            rewriting 2 refl is_product
+            computing {types = [ int_type u64 ]} {c = int_type u64}
+                {result = some (Value.int u64 (pos v))} {v = Value.int u64 (pos v)}
+                (rw (in_range u64 v small.2, fits_64 v small.2) refl) refl
+            computing refl refl
+            differs ← branching refl λ same. do
+                returning refl
+                leaving [] refl (
+                    choosing _ (number 1) (
+                      add_emp
+                      ⨾ mono (scalar_in (Ty.int u8) (Value.int u8 (pos 1)))
+                          (observed_always λ _. record { lower = λ _. equal v (walked c i) same })))
+            returning refl
+            leaving [] refl (
+                choosing _ (number 0) (
+                  add_emp
+                  ⨾ mono (scalar_in (Ty.int u8) (Value.int u8 (pos 0)))
+                      (observed_always λ _. record { lower = λ never. absurd (grind only never) })))
+
+  number_starts : (id n : ℕ) (kind : IntTy) ⦃R : Resources⦄ ⦃S : Setting⦄
+      → Basics → CanStart (shown id n (Ty.int kind) (Value.int kind (pos n)))
+  number_starts id n kind G p = by do
+    begin [ "at", "place" ]
+    is_place ← learn [ "place" ] (points_place _ _ _ _)
+    update [ "place" ] [ "place" ]
+        ((scalar_freezes ⦃B = G.runtime.builtins⦄ (Ty.int kind) (Value.int kind (pos n))).shares _
+          p)
+    finish [ "at", "place" ] (choosing _ (p, place_non_null is_place) itself)
+
+  abbrev caller : Contents
+  caller = record no_contents {
+    functions = [ (104, main-mir i v) ];
+    statics = [ context ];
+  }
+
+  caller_is_proved : CrateIsProved caller [ calls_function the_kernel, marker_rule 0 always ]
+      [ calls_function main-contract ]
+  caller_is_proved =
+      crate_is_proved _ _ _
+        (record (only
+          [ ranked 1 main-uses (main-mir i v) (by_contract 0 main-contract none)
+              λ R S. main-proof ⦃R = R⦄ ⦃S = S⦄ ]) {
+                statics = [
+                  proved_static [] context
+                    λ R S G _ _. number_starts 101 c u32 ⦃R = R⦄ ⦃S = S⦄ G,
+                ];
+                height = 2;
+              })
+        refl
+
+  abbrev crates : WalkIsProved → List StagedCrate
+  crates proved = [
+    record {
+      contents = caller;
+      imports = [ calls_function the_kernel, marker_rule 0 always ];
+      exports = leaf [ calls_function main-contract ];
+      theorem = caller_is_proved;
+      ids = [ 101, 104 ];
+      has_ids = refl;
+    },
+    record {
+      contents = kernel;
+      imports = kernel-uses;
+      exports = leaf [ calls_function the_kernel ];
+      theorem = kernel_is_proved proved;
+      ids = [ step_id, place_id, walk_id, begin_id ];
+      has_ids = refl;
+    },
+  ]
+
+  abbrev the_code : List CrateCode
+  the_code = [ code_of caller, code_of kernel ]
+
+  values_are : (proved : WalkIsProved) (placement : Placement x86_64)
+      → let whole = all_contents (all_linked (crates proved)) in
+        map (loaded_values gpu known_gpu.valid whole the_main (launch_of no_loader tt) placement)
+          whole.statics
+        ≡ map (first_values x86_64) whole.statics
+  values_are proved placement =
+      rw (constant_is u32 c small.0 (fits_32 c small.0), fits_32 c small.0) refl
+
+  closes : (proved : WalkIsProved) → ProgramIsCorrect no_loader.launcher gpu the_code the_main
+  closes proved =
+      staged_is_correct gpu known_gpu (crates proved) the_main the_code 0
+        (λ k. (code_of (all_contents (all_linked (crates proved))), true,
+            λ _ placement. values_are proved placement k, [], true))
+        refl (refl, (refl, tt)) refl
+        (no_loader.loads (link x86_64 gpu.limits gpu.system_calls the_code)
+          (refl, tt) refl λ more placement.
+            rw (constant_is u32 c small.0 (fits_32 c small.0), fits_32 c small.0, fits_32 c small.0) refl)
+        refl
+
+  -- ## What that says of runs
+
+  abbrev the_program : Program
+  the_program = with_statics [] (link x86_64 gpu.limits gpu.system_calls the_code)
+
+  every_run : WalkIsProved → IsCorrect the_program 104 (claim_of the_main nil)
+  every_run proved =
+      let it = (closes proved).correct in
+      it.given tt it.starts.1
+
+  -- `Code` has the same program, for the theorems about a thread (launch/thread).
+  same_program : the_program ≡ program c i v
+  same_program = refl
+
+  -- The machine finds `walk`'s own MIR.
+  finds_walk : the_program.functions walk_id ≡ some walk-mir
+  finds_walk = refl
+
+  -- No run does anything undefined.
+  pub never_faults : WalkIsProved
+      → (trace : List Event) → MayEnd the_program (main_call 104) faulted trace → ⊥
+  never_faults proved trace run =
+      ∥∥₁_elim ((every_run proved).ends_well faulted trace run) (λ a _. absurd a)
+        λ never. never.lower
+
+  abbrev number_shown : Value → ℕ
+  number_shown value = number_of (scalar_model value)
+
+  -- A run that ends with 1 shows that `v` is a right result.
+  pub gives_the_contract : WalkIsProved
+      → (trace : List Event)
+      → MayEnd the_program (main_call 104) (returned (Value.int u8 (pos 1))) trace
+      → v ≡ walked c i
+  gives_the_contract proved trace run =
+      ∥∥₁_elim ((every_run proved).ends_well (returned (Value.int u8 (pos 1))) trace run) hlevel
+        λ it. it.3 (ap number_shown it.2)
+
+  pub gives_a_byte : WalkIsProved
+      → (value : Value) (trace : List Event)
+      → MayEnd the_program (main_call 104) (returned value) trace
+      → ∥ ((code : ℕ) × (Value.int u8 (pos code) ≡ value)) ∥₁
+  gives_a_byte proved value trace run = ∥∥₁_map ((every_run proved).ends_well (returned value) trace run) λ it. (it.0, it.2)
+
+-- All three, for the program as `Code` has it.
+pub contract_of_runs : WalkIsProved → (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → GivesTheContract c i
+contract_of_runs proved c i small_c small_i v small = gives_the_contract c i v (small_c, small_i, small) proved
+
+pub no_run_faults : WalkIsProved → (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → NeverFaults c i
+no_run_faults proved c i small_c small_i v small = never_faults c i v (small_c, small_i, small) proved
+
+pub bytes_of_runs : WalkIsProved → (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → GivesAByte c i
+bytes_of_runs proved c i small_c small_i v small = gives_a_byte c i v (small_c, small_i, small) proved

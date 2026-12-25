@@ -91,6 +91,10 @@ python3 launch/thread/check.py out/refinement out/launch_thread
 
 It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leaves.
 
+## After an optimizer
+
+[`optimized/`](optimized/README.md) asks whether the same proof can be had for a kernel that upstream's MIR optimizer has changed (E141). It can, if the new functions are what upstream's theorem calls derived from the old ones. For `walk` of `kernels/calls` AnTT checks that, from the bytes that the optimizer wrote (E143). For the ray tracer nothing shows it yet.
+
 ## The ray tracer
 
 `ray_tracer/` does the same for `pixel_kernel`. The context is a scene with any number of things and any noise.

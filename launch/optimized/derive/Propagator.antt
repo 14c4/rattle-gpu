@@ -1,0 +1,310 @@
+-- Whether one body is what propagation may make of another, in the sense of upstream's `Propagated`, as a test that a computer can run. `Propagates` proves that a yes is right, so
+-- nothing here has to be trusted.
+--
+-- It goes through both bodies at once and keeps what is known of each local. A fact has the time at which it was learnt, and each local the time at which it last changed. So
+-- when a local changes, the facts that mention it needn't be looked for: they are older than the change, and count no more.
+
+mod Propagator where
+from Derive.Copier use callees_match, compare_kinds
+from Derive.Forms use are_pairs, compare_operands, is_same, rvalues_match
+from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
+from Derive.Tables use Table, empty, get, put
+from Derive.Views use is_equal, is_same_value
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Context use Context, concrete, type_layout
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Syntax use
+    Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, assign, block, call, constant, construct, copy, default_repr, deref,
+    element_of, exit, extract, field_of, further, generic, label, load, loop, operand, return, skip, store, unaligned, unreachable, usize, variant_at, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Environment, compare_numbers, instance_of, variants_of
+from RattleMirOptimizer.Propagate use Fact, can_branch_on, equals, has_count, has_field, has_variant, points_to, type_of_place
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.HLevel use Discrete
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, some
+
+pub record Entry : Type 0 where
+  pub changed : ℕ
+  pub facts : List (ℕ × Fact)  -- each with the time at which it was learnt
+
+pub record Known : Type 0 where
+  pub now : ℕ
+  pub table : Table Entry
+
+abbrev pub nothing_known : Known
+nothing_known = record { now = 0; table = empty }
+
+mod _ (known : Known) where
+  abbrev pub changed_at : Local → ℕ
+  changed_at x = elim (get known.table x) [ some entry ↦ entry.changed | none ↦ 0 ]
+
+  abbrev pub facts_of : Local → List (ℕ × Fact)
+  facts_of x = elim (get known.table x) [ some entry ↦ entry.facts | none ↦ [] ]
+
+  -- Whether nothing that it mentions has changed since
+  mod _ (time : ℕ) where
+    abbrev pub operand_stands : Operand → Bool
+    operand_stands (copy y) = leb (changed_at y) time
+    operand_stands _ = true
+
+    abbrev pub place_stands : Place → Bool
+    place_stands (deref a _) = operand_stands a
+    place_stands (field_of place _ _) = place_stands place
+    place_stands (element_of place a) = place_stands place && operand_stands a
+    place_stands (further place a) = place_stands place && operand_stands a
+    place_stands (unaligned place) = place_stands place
+
+    -- The checker learns no fact of the other kinds.
+    abbrev pub stands : Fact → Bool
+    stands (equals a) = operand_stands a
+    stands (points_to place) = place_stands place
+    stands (has_variant _) = true
+    stands (has_count _) = true
+    stands (has_field _ _ a) = operand_stands a
+    stands _ = false
+
+  -- Whether something of this kind is known of a local
+  abbrev pub some_fact : (Fact → Bool) → List (ℕ × Fact) → Bool
+  some_fact _ [] = false
+  some_fact test ((time, fact) ∷ rest) = (test fact && stands time fact) || some_fact test rest
+
+  abbrev pub value_in : List (ℕ × Fact) → Option Operand
+  value_in [] = none
+  value_in ((time, equals a) ∷ rest) = cond (operand_stands time a) (some a) (value_in rest)
+  value_in (_ ∷ rest) = value_in rest
+
+-- Assigning a local, of which only this is known from then on. If a fact mentions the local itself, it is about the value before, and is too old at once.
+abbrev pub learnt : Known → Local → List Fact → Known
+learnt known x facts = record {
+  now = suc known.now;
+  table = put known.table x (some (record { changed = suc known.now; facts = map (λ fact. (known.now, fact)) facts }));
+}
+
+abbrev pub forgetting_all : List Local → Known → Known
+forgetting_all [] known = known
+forgetting_all (x ∷ rest) known = forgetting_all rest (learnt known x [])
+
+-- In an arm of a branch, what was tested is known.
+abbrev pub in_arm : (new_type_of : Local → Option Ty) → Known → Operand → (bits : ℕ) → Known
+in_arm new_type_of known (copy x) bits = elim (new_type_of x) [
+  | some ty ↦
+      cond (can_branch_on ty)
+        (record known {
+          table = put known.table x (some (record { changed = changed_at known x; facts = (known.now, equals (constant ty bits)) ∷ facts_of known x }));
+        })
+        known
+  | none ↦ known
+]
+in_arm _ known _ _ = known
+
+-- The locals that a body assigns, before those in the list
+abbrev mutual
+  pub assigned_in : Body → List Local → List Local
+  assigned_in skip others = others
+  assigned_in (s ⨾ rest) others = assigned_by s (assigned_in rest others)
+
+  pub assigned_by : Statement → List Local → List Local
+  assigned_by (assign x _) others = x ∷ others
+  assigned_by (call x _ _) others = x ∷ others
+  assigned_by (with_storage x _ body) others = x ∷ assigned_in body others
+  assigned_by (Statement.cond _ on_true on_false) others = assigned_in on_true (assigned_in on_false others)
+  assigned_by (block body) others = assigned_in body others
+  assigned_by (loop body) others = assigned_in body others
+  assigned_by _ others = others
+
+-- Where control goes on from, with what is known there and what is left of the new body. It goes nowhere after a `return` or an `exit`, say.
+abbrev pub Onward : Type 0
+Onward = Option Known × Body
+
+-- What an expression gives, as facts about the local that gets it
+abbrev pub fields_from : (variant index : ℕ) → List Operand → List Fact
+fields_from _ _ [] = []
+fields_from variant index (a ∷ rest) = has_field variant index a ∷ fields_from variant (suc index) rest
+
+abbrev pub yielded : Rvalue → List Fact
+yielded (operand a) = [ equals a ]
+yielded (address_of place) = [ points_to place ]
+yielded (construct _ variant fields) = has_variant variant ∷ has_count (length fields) ∷ fields_from variant 0 fields
+yielded _ = []
+
+abbrev pub compare_places : Discrete Place
+compare_places = hlevel compare_numbers
+
+abbrev pub compare_reprs : Discrete Repr
+compare_reprs = hlevel compare_numbers
+
+-- One variant with a field, and no wish of its layout
+abbrev pub is_struct : TypeDefinition → Bool
+is_struct definition = elim definition.variants [ (_ ∷ _) ∷ [] ↦ is_same compare_reprs definition.repr default_repr | _ ↦ false ]
+
+abbrev pub is_aligned : Place → Bool
+is_aligned (deref _ _) = true
+is_aligned (field_of place _ _) = is_aligned place
+is_aligned (element_of place _) = is_aligned place
+is_aligned (further place _) = is_aligned place
+is_aligned (unaligned _) = false
+
+abbrev pub is_number : Operand → ℕ → Bool
+is_number (constant usize bits) index = eqb bits index
+is_number _ _ = false
+
+-- The term that has this value, from the place `at` on
+abbrev pub term_for : (at : ℕ) → Environment → Concrete → Option Ty
+term_for _ [] _ = none
+term_for at (first ∷ rest) own = cond (is_same_value first (some own)) (some (generic at)) (term_for (suc at) rest own)
+
+-- `count` is how many locals the old function has.
+mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option Ty) where
+  mod _ (known : Known) where
+    -- Whether one operand may stand for another
+    abbrev pub is_replaced : Operand → Operand → Bool
+    is_replaced (copy x) b =
+        ltb x count && (is_same compare_operands (copy x) b || some_fact known (λ fact. elim fact [ equals a ↦ is_same compare_operands a b | _ ↦ false ]) (facts_of known x))
+    is_replaced (constant ty bits) b = is_same compare_operands (constant ty bits) b
+
+    -- The locals that stand for this operand: itself, and the one that it is known to equal
+    abbrev pub by_a_local : (Local → Bool) → Operand → Bool
+    by_a_local test (copy x) = ltb x count && (test x || elim (value_in known (facts_of known x)) [ some (copy y) ↦ test y | _ ↦ false ])
+    by_a_local _ _ = false
+
+    -- Whether the first field of a struct of this type has the other type. The struct has one variant, and leaves its layout to the compiler.
+    abbrev pub starts_with : (outer inner : Ty) → Bool
+    starts_with outer inner = elim (concrete context outer) [
+      | some (instance_of id arguments) ↦
+          elim (context.declarations.types id) [
+            | some definition ↦
+                is_struct definition
+                && is_same_value
+                  (bind (variants_of context.declarations (instance_of id arguments)) λ variants. bind (get_elem? variants 0) λ fields. get_elem? fields 0)
+                  (concrete context inner)
+                && is_some (type_layout context outer)
+            | none ↦ false
+          ]
+      | _ ↦ false
+    ]
+
+    -- Whether the new place is where the old one leads
+    abbrev pub is_base : (fuel : ℕ) → Operand → Ty → Place → Bool
+    is_base zero _ _ _ = false
+    is_base (suc fuel) a ty new =
+        elim new [ deref b ty' ↦ is_replaced a b && is_equal ty ty' | _ ↦ false ]
+        || by_a_local (λ x. some_fact known (λ fact. elim fact [ points_to base ↦ is_same compare_places base new | _ ↦ false ]) (facts_of known x)) a
+          && is_aligned new && is_same_value (type_of_place context new) (concrete context ty)
+        || elim new [
+          | field_of place zero zero ↦
+            -- The struct whose first field this is
+            elim (bind (type_of_place context place) (term_for 0 context.environment)) [ some outer ↦ starts_with outer ty && is_base fuel a outer place | none ↦ false ]
+          | _ ↦ false
+        ]
+
+    -- Both rules for a place in one: each operand of the old one may be replaced, and an address may be followed to the place that it is of.
+    abbrev pub is_place_for : Place → Place → Bool
+    is_place_for (deref a ty) new = is_base 8 a ty new
+    is_place_for (field_of p variant index) (field_of q variant' index') = is_place_for p q && eqb variant variant' && eqb index index'
+    is_place_for (element_of p a) (element_of q b) = is_place_for p q && is_replaced a b
+    is_place_for (element_of p a) (field_of q zero index) = is_place_for p q && is_replaced a (constant usize index)
+    is_place_for (further p a) (further q b) = is_place_for p q && is_replaced a b
+    is_place_for (unaligned p) (unaligned q) = is_place_for p q
+    is_place_for _ _ = false
+
+    abbrev pub is_simpler : Rvalue → Rvalue → Bool
+    is_simpler (load p) (load q) = is_place_for p q
+    is_simpler (address_of p) (address_of q) = is_place_for p q
+    is_simpler (variant_at p) (variant_at q) = is_place_for p q
+    is_simpler (extract a variant index) (operand b) =
+        by_a_local (λ x. some_fact known (λ fact. elim fact [
+          | has_field variant' index' c ↦ eqb variant variant' && eqb index index' && is_same compare_operands b c
+          | _ ↦ false
+        ]) (facts_of known x)) a
+    is_simpler (address_of (deref a _)) (operand b) = is_replaced a b
+    is_simpler _ _ = false
+
+    -- Those with a place are up to `is_simpler`.
+    abbrev pub is_simplified : Rvalue → Rvalue → Bool
+    is_simplified e f = rvalues_match is_replaced is_equal (λ _ _. false) e f || is_simpler e f
+
+    -- The constant that a test is known to be
+    abbrev pub known_bits : Operand → Option ℕ
+    known_bits (constant _ bits) = some bits
+    known_bits (copy x) = cond (ltb x count) (elim (value_in known (facts_of known x)) [ some (constant _ bits) ↦ some bits | _ ↦ none ]) none
+
+  -- ## The test
+
+  -- `again` is the test itself, for smaller bodies.
+  mod _ (again : Known → Body → Body → Option Onward) (known : Known) where
+    -- For a body inside a statement, which has to use up all of the new one: where control goes on from its end
+    abbrev pub whole : Known → Body → Body → Option (Option Known)
+    whole known old new = bind (again known old new) λ found. if_so (is_empty found.1) (some found.0)
+
+    abbrev pub goes_on : Known → Body → Option Onward
+    goes_on after left = some (some after, left)
+
+    abbrev pub stops : Body → Option Onward
+    stops left = some (none, left)
+
+    -- An assignment that changes nothing may go.
+    abbrev pub left_out : Local → Rvalue → Body → Option Onward
+    left_out x e new = if_so (is_simplified known e (operand (copy x))) (goes_on known new)
+
+    -- `x = e` may become `y = f; x = y`, for a new local `y`.
+    abbrev pub by_fresh : Local → Rvalue → Local → Rvalue → Body → Option Onward
+    by_fresh x e y f rest = bind (as_move rest) λ moved.
+        if_so
+          (eqb y moved.1 && eqb x moved.0 && leb count y && is_simplified known e f
+            && elim (type_of x) [ some s ↦ elim (new_type_of y) [ some t ↦ is_equal s t | none ↦ false ] | none ↦ false ])
+          (goes_on (learnt (learnt known y (yielded f)) x [ equals (copy y) ]) moved.2)
+
+    abbrev pub assigned : Local → Rvalue → Body → Option Onward
+    assigned x e new = elim (as_assign new) [
+      | some (y, f, rest) ↦
+          cond (eqb x y && is_simplified known e f) (goes_on (learnt known x (yielded f)) rest)
+            (elim (by_fresh x e y f rest) [ some found ↦ some found | none ↦ left_out x e new ])
+      | none ↦ left_out x e new
+    ]
+
+    -- After a branch, what one arm alone knows if the other goes nowhere, and else what held before it and no arm has changed
+    abbrev pub joined : (on_true on_false : Body) → (one other : Option Known) → Option Known
+    joined _ _ none other = other
+    joined _ _ one none = one
+    joined on_true on_false (some _) (some _) = some (forgetting_all (assigned_in on_true (assigned_in on_false [])) known)
+
+    abbrev pub branched : Operand → Body → Body → Body → Option Onward
+    branched a on_true on_false new = elim (known_bits known a) [
+      | some bits ↦ again known (cond (eqb bits 1) on_true on_false) new
+      | none ↦
+          bind (as_cond new) λ found.
+            if_so (is_replaced known a found.0)
+              (bind (whole (in_arm new_type_of known found.0 1) on_true found.1) λ one.
+                bind (whole (in_arm new_type_of known found.0 0) on_false found.2) λ other.
+                  some (joined found.1 found.2 one other, found.3))
+    ]
+
+    abbrev pub first_propagated : Statement → Body → Option Onward
+    first_propagated (assign x e) new = assigned x e new
+    first_propagated (store p a) new = bind (as_store new) λ found. if_so (is_place_for known p found.0 && is_replaced known a found.1) (goes_on known found.2)
+    first_propagated (call x name olds) new = bind (as_call new) λ found.
+        if_so (eqb x found.0 && callees_match name found.1 && are_pairs (is_replaced known) olds found.2) (goes_on (learnt known x []) found.3)
+    first_propagated (return a) new = bind (as_return new) λ found. if_so (is_replaced known a found.0) (stops found.1)
+    first_propagated (exit levels) new = bind (as_exit new) λ found. if_so (eqb levels found.0) (stops found.1)
+    first_propagated (abort kind) new = bind (as_abort new) λ found. if_so (is_same compare_kinds kind found.0) (stops found.1)
+    first_propagated unreachable new = bind (as_unreachable new) stops
+    first_propagated (label _) new = goes_on known new
+    first_propagated (Statement.cond a on_true on_false) new = branched a on_true on_false new
+    first_propagated (with_storage x ty body) new = bind (as_storage new) λ found.
+        if_so (eqb x found.0 && is_equal ty found.1) (bind (whole (learnt known x []) body found.2) λ after. some (after, found.3))
+    -- What holds after a block is what held before it and nothing in it has changed. So it holds at each of its exits.
+    first_propagated (block body) new = bind (as_block new) λ found.
+        bind (whole known body found.0) λ _. goes_on (forgetting_all (assigned_in found.0 []) known) found.1
+    -- The same goes for the top of a loop.
+    first_propagated (loop body) new = bind (as_loop new) λ found.
+        bind (whole (forgetting_all (assigned_in found.0 []) known) body found.0) λ _. stops found.1
+    first_propagated _ _ = none
+
+  -- **The test.** The fuel has to be more than the statements on any way through the bodies. A no says nothing.
+  abbrev pub propagated : (fuel : ℕ) → Known → Body → Body → Option Onward
+  propagated zero _ _ _ = none
+  propagated (suc _) known skip new = some (some known, new)
+  propagated (suc fuel) known (s ⨾ old) new = bind (first_propagated (propagated fuel) known s new) λ found.
+      elim found.0 [ some after ↦ propagated fuel after old found.1 | none ↦ some found ]

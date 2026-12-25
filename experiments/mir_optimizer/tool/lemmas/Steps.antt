@@ -1,0 +1,65 @@
+-- What upstream's theorems say of the steps of tools/mir_optimize, in their order: `rewrite`, `apply`, `fold_loads`.
+--
+-- The three premises are what upstream's contracts ensure of those three functions, word for word (`rewrite` in optimize/src/waves.rt, `apply` in optimize/apply/src/lib.rt
+-- and `fold_loads` in statics/pass/src/program.rt). **They stay premises here:** nothing says that they hold of any run of the tool. The tool reads its input and writes
+-- its output besides, and this says nothing of that.
+
+from Prim.Native.Nat use ℕ
+from Rattle.codegen.specs.Crate use Crate
+from Rattle.codegen.specs.Internal.Index use Every
+from Rattle.codegen.specs.Program use code_of, program_of
+from Rattle.folded.specs.Folded use AreFolded
+from Rattle.folded.specs.Lemmas.Crates use is_folded
+use Rattle.folded.specs.Lemmas.Crates as Folding
+from Rattle.rewrite.specs.Internal.Applied use Applies, program_in
+from Rattle.rewrite.specs.Internal.Rewrite use IsRewrite
+from Rattle.rewrite.specs.Rewrite use Rewrite
+from Rattle.rewrite_theory.specs.Lemmas.Joining use after, nothing, passes
+use Rattle.rewrite_theory.specs.Lemmas.Joining as Joining
+from RattleBehavior.Behavior use Source
+from RattleBehavior.Budget use RuntimeConfig
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleGuarantees.Guarantee use main_call
+from RattleLanguage.Limits use CompilationConfig
+from RattleMirOptimizer.Foreign use no_code_is_tame
+from RattleMirOptimizer.Proofs.BlockIds.Linux use linux_ignores_ids
+from RattleMirOptimizer.Proofs.Optimized use optimizing_composes
+from RattleMirOptimizer.Proofs.Programs.Theorem use source_of
+from RattleStaticReads.Folded use Explains
+from RattleStaticReads.Proofs.Theorem use folding_composes
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym
+
+then : {first second third : Source}
+    → Explains first second
+    → Explains second third
+    → Explains first third
+then one other safe =
+    let (safer, back) = one safe in
+    let (safest, further) = other safer in
+    (safest, λ may_hang behavior allowed. back may_hang behavior (further may_hang behavior allowed))
+
+-- If the whole program can't go wrong, the new one can't either, and does only what the old one may do. `main` takes no arguments.
+pub steps_compose :
+    (limits : CompilationConfig) (config : RuntimeConfig) (source applied folded : List Crate) (run : Rewrite) (main : ℕ)
+    → IsRewrite run
+    → Applies limits source [ run ] applied
+    → AreFolded applied folded
+    → Explains
+        (source_of (program_in limits source) (main_call main) config)
+        (source_of (program_in limits folded) (main_call main) config)
+steps_compose limits config source applied folded run main is_rewrite applies folds =
+    let all : Every IsRewrite [ run ] = record {
+      each = λ _ listed. elim listed [ inl same ↦ subst IsRewrite (sym same) is_rewrite | inr never ↦ absurd never ];
+    } in
+    let under = λ (program : Program). source_of program (main_call main) config in
+    let optimized =
+      optimizing_composes config (program_in limits source) (after nothing all applies) (main_call main) (passes nothing all applies) (λ _. refl)
+        linux_ignores_ids in
+    let then_folded =
+      folding_composes config (program_in limits applied) (program_in limits folded).functions (main_call main)
+        (is_folded no_foreign_code limits applied folded folds no_code_is_tame) (λ _. refl) linux_ignores_ids in
+    then
+      (subst (λ program. Explains (under (program_in limits source)) (under program)) (sym (Joining.same_rest nothing all applies)) optimized)
+      (subst (λ program. Explains (under (program_in limits applied)) (under program)) (sym (Folding.same_rest no_foreign_code limits applied folded folds)) then_folded)
