@@ -1,6 +1,6 @@
 # Upstream's MIR optimizer, step by step
 
-What `tools/mir_optimize` does to a verdict's MIR, and which of upstream's proofs about it pass here. The results are E140 in [EVIDENCE.md](../../docs/EVIDENCE.md). Nothing here connects the optimized MIR to the verdict's.
+What `tools/mir_optimize` does to a verdict's MIR, and which of upstream's proofs about it pass here. The results are E140 in [EVIDENCE.md](../../docs/EVIDENCE.md). Nothing here connects the optimized MIR to the verdict's. For `walk`, [`launch/optimized/derive`](../../launch/optimized/derive/README.md) does, from the steps that `hooks/` prints as bytes if `RECORD` is set.
 
 | File | What it is |
 |---|---|

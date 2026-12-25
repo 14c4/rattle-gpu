@@ -144,10 +144,14 @@ def stories(path, out, kernel):
         if one.read() != other.read():
             sys.exit("the tool with hooks gave another program than build/mir-optimize")
     trace = tracing.Trace(f"{out}/trace.txt", kernel)
-    found = [Story(id, trace.names[id], trace.given[id][1], trace.steps[id][-1]) for id in trace.before if id in trace.given and id in trace.steps]
+    ids = {name: id for id, (name, _) in trace.given.items()}
+    # An instance of a generic function has an id that the program doesn't have, and the function's name before a `#`.
+    source = lambda id: trace.given[id if id in trace.given else ids[trace.names[id].split("#")[0]]][1]
+    found = [Story(id, trace.names[id], source(id), trace.steps[id][-1]) for id in trace.before if id in trace.steps]
     with open(f"{out}/trace.txt") as file:
         text = file.read()
-    found.sort(key=lambda story: text.index(story.finished))
+    ended = {id: at for at, id in enumerate(re.findall(r"^-- finish\n@id ItemId \{ hash: (\d+) \}", text, re.M))}
+    found.sort(key=lambda story: ended[story.id])
     done = {}
     for story in found:
         story.inline(done)

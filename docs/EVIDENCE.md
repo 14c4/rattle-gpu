@@ -82,6 +82,9 @@ CLAIMS.md.
 
 - [E140](#e140-from-the-verdicts-mir-to-the-optimized-mir-step-by-step-m10a). From the verdict's MIR to the optimized MIR, step by step (M10a)
 - [E141](#e141-from-upstreams-optimizer-theorem-to-a-launchs-proof-for-walk-m10). From upstream's optimizer theorem to a launch's proof, for `walk` (M10)
+- [E142](#e142-the-optimizer-on-a-kernel-without-its-main-m10). The optimizer on a kernel without its `main` (M10)
+- [E143](#e143-what-the-optimizer-wrote-for-walk-is-derived-checked-in-antt-m10). What the optimizer wrote for `walk` is derived, checked in AnTT (M10)
+- [E144](#e144-what-that-costs-for-the-f32-kernel-m10). What that costs for the `f32` kernel (M10)
 
 **Proofs from MIR to PTX**
 
@@ -3646,3 +3649,89 @@ function that the run read, as it was (`Suits`). The same goes for the static th
 **For the `f32` kernel** the join stays as it is. It needs its own program that asks about a color, with Rattle's proof (C35 has none), the optimizer's run on that program, M6's checks of the new functions, and `AreDerived` for 803 steps by five relations, where this example has one step by one. The README has the list.
 
 Rerun, after `scripts/check.sh`: `python3.13 launch/optimized/check.py out/refinement out/launch_optimized`
+
+## E142. The optimizer on a kernel without its `main` (M10)
+
+E141 left this open: a launch's proof needs `AreDerived` in the programs for all answers, `main` has the answer as a constant, and what upstream promises of a run holds only in programs that have every function that the run read. **The optimizer can run on the kernel's functions alone, and its
+result fits all of those programs.**
+
+`launch/optimized/derive/cut.py` makes a file of MIR that has `walk`, `begin`, `step` and the type `Place`, and nothing else: no `main`, no static. The unchanged `build/mir-optimize` takes it. **It writes the same three functions, byte for byte, as from the whole verdict** with its 298 functions.
+The programs for all contexts, indexes and answers have these three functions and this type, the same limits, and no function with another id that the run could have made.
+
+That the result fits isn't only argued: E143 has it from AnTT, with the context, the index and the answer as unknowns.
+
+The file keeps the verdict's hints of what is good to inline. They have copies of functions in them, but only choose what to do, and E143 doesn't rest on them.
+
+Rerun: the first line of E143's check.
+
+## E143. What the optimizer wrote for `walk` is derived, checked in AnTT (M10)
+
+The trial of option C of E140. **`AreDerived` is proved for the optimizer's real output on `walk`,** in the program that asks about its result, for every context, index and answer (`are_derived` in `launch/optimized/derive/Walked.antt`). With E141's join, `IsProved` holds of the optimized program
+(`optimized_is_proved`). For the context 40 and the index 21 nothing is left open (`optimized_example`). No trusted file changed.
+
+**How:** AnTT decodes the bytes that the optimizer wrote and those of its versions on the way, and runs two checkers on them, one for each relation that `walk` needs. They are proved right once, for all functions: a yes gives upstream's `Copies` and `Propagated`, and a function whose steps pass is
+`Derived`. The README beside them says how they work. They have 4,000 lines with their proofs.
+
+| What | Result |
+|---|---|
+| Without `main`, the unchanged optimizer writes the same three functions (E142) | yes |
+| The checkers are right, and what they say of `walk`'s 12 steps | accepted, no axioms, from an empty cache. Running them takes 114,000 of the kernel's steps, of the 50,000,000 that AnTT allows for one declaration |
+| Each of the 392 bytes of the optimized functions, changed by one | all refused |
+| `walk` with a step left out, with the steps called by another relation's name, or before `begin` or `step` is done | refused, 7 ways |
+| 14 checkers and proofs with one thing left out, such as that a fact is forgotten when a local changes, or that an inlined function gets locals of its own | refused, each where the proof needs it |
+| Another file as the optimizer's output, and an axiom in place of the result | refused |
+
+`check.py` takes 25 s on 4 cores and ends with `ALL PASS`. In its first run three of the 16 last ones were refused elsewhere than expected: two had the wrong place written down, and one had a mistake of its own and was replaced.
+
+**What is trusted now, for `walk`'s MIR:** AnTT, upstream's model of MIR and its definition of the format, that the bytes in the proof are those of the optimizer's file, and Rattle's proof of the program before the optimizer. **Nothing of the optimizer.** This is the "done when" of M10 for the step from
+the verdict's MIR to the optimized one, for `walk` only.
+
+**Not shown:** anything of PTX or a launch of `walk`. The proofs of E108 and M6 would have to be made for it.
+
+Rerun, after `scripts/check.sh` and `tools/mir_optimize/build.py`: `python3.13 launch/optimized/derive/check.py out/refinement out/proved/calls/calls.mir out/launch_derive`
+
+## E144. What that costs for the `f32` kernel (M10)
+
+The checkers of E143 on the steps of E108's run, each step by itself (`launch/optimized/derive/measure.py`). **This proves nothing of the kernel.** It says which steps the checkers take, and how long.
+
+**The largest steps** are those of `pixel_kernel` itself, on one core:
+
+| Step | Statements | AnTT's steps | Time |
+|---|---|---|---|
+| inline | 1,869 | 5.1 million | 1.1 s |
+| propagate | 1,869 | 5.3 million | 1.0 s |
+| sweep | 1,869 | 5.0 million | 1.0 s |
+| finish | 1,841 | 5.4 million | 1.2 s |
+
+All four are taken. 36 versions of the first three with one byte changed are refused.
+
+**All steps of the two relations,** 741 of the 803:
+
+| | Taken | Statements | Time on one core |
+|---|---|---|---|
+| specialize | 141 of 159 | 1,430 | 9 s |
+| inline | 107 of 110 | 11,219 | 11 s |
+| propagate | 138 of 147 | 15,348 | 9 s |
+| separate | 23 of 23 | 640 | 1 s |
+| sweep | 140 of 143 | 15,781 | 9 s |
+| finish | 157 of 159 | 10,212 | 13 s |
+| **together** | **706 of 741** | **54,630** | **51 s** |
+| that all locals have layouts, once for each function | 159 of 159 | | 18 s |
+
+The times are from one run on 4 cores. Two others gave 61 s and 76 s for the 51 s here, with more running beside it. The numbers of steps were the same. The whole script takes a minute. The most for one function is 22 million steps, below AnTT's limit of 50 million.
+
+The 35 that aren't taken: 13 with a `switch`, 11 instances of generic functions and 6 functions that call one with generic arguments, and 5 where the optimizer computed with constants. The checkers don't have these rules yet.
+
+**The estimate for all 803 steps: 90 to 130 s on one core, or about half a minute on 4.** That is the 69 s above, or 94 s in the slowest run, and 20 to 30 s for the other 97 steps, if a statement costs the same there, 1 to 1.4 ms. The 62 steps of the other three relations have 15,800 statements.
+
+**What the estimate leaves out:**
+
+1. **Whether the other three relations cost the same.** `IsSplit`, `IsPromotion` and `Rearranges` have no checker, so their cost per statement is a guess. Promotion has to follow each address through the whole body, and may cost more.
+2. **The work itself:** those three checkers with their proofs, and rules for the 35 steps above. It isn't in the estimate.
+3. **The kernel that a launch needs.** Without its `main` the kernel comes out otherwise, with 6 functions and not 5 (E140). So the steps are others, about as many and somewhat smaller, and its PTX needs a new proof.
+4. What E141 lists for the `f32` kernel: a program that asks about a color, with Rattle's proof, and M6's checks of the new functions.
+5. AnTT's check of the checkers themselves, about 10 s, and its start for each file.
+
+**So the computation isn't what decides about C.** Its cost grows in proportion to the statements, and the kernel's largest function is far below the limit. What decides is the work for the three other relations.
+
+Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 launch/optimized/derive/measure.py out/launch_derive out/f32_pixel out/f32_steps`
