@@ -24,8 +24,7 @@ has the `.entry` around each of them (C34). The launch is proved for the pixel k
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md. The numbers are names,
 not a sequence.
 
-**M10 to M16 are plans.** Nothing in them is shown yet, and the trusted parts that they name are only the likely ones until a first step has shown
-what is feasible. **A change to a trusted file needs the project owner's OK first.** Those are the six files that
+The trusted parts that M10 to M16 name are only the likely ones until a first step has shown what is feasible. **A change to a trusted file needs the project owner's OK first.** Those are the six files that
 [refinement/README.md](../refinement/README.md#what-is-trusted) lists, and those in `launch/` whose first lines say that they are trusted.
 
 | Milestone | Status |
