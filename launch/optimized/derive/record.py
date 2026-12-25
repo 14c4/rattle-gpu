@@ -47,6 +47,8 @@ def pairs(olds, news):
 def meanings(text):
     """Each term with the terms that it names written out, so that equal ones are equal text."""
     found = []
+    # In a generic function the first terms are its parameters, and the list has only the others. Nothing here is generic, and such a list matches nothing.
+    of = lambda number: found[int(number)] if int(number) < len(found) else "?"
     depth, start = 0, 0
     parts = []
     for at, letter in enumerate(text + ","):
@@ -55,8 +57,8 @@ def meanings(text):
             start = at + 1
         depth += (letter in "([{") - (letter in ")]}")
     for part in filter(None, parts):
-        part = re.sub(r"Term\((\d+)\)", lambda it: f"<{found[int(it[1])]}>", part)
-        found.append(re.sub(r"\[([\d, ]*)\]\)$", lambda it: "[" + ", ".join(f"<{found[int(x)]}>" for x in it[1].split(", ") if x) + "])", part))
+        part = re.sub(r"Term\((\d+)\)", lambda it: f"<{of(it[1])}>", part)
+        found.append(re.sub(r"\[([\d, ]*)\]\)$", lambda it: "[" + ", ".join(f"<{of(x)}>" for x in it[1].split(", ") if x) + "])", part))
     return found
 
 
@@ -157,12 +159,7 @@ def renames(names, types):
             + "; types = " + lines([f"({old}, {new})" for old, new in sorted(types.items())]) + " }")
 
 
-def outers_of(header):
-    """The terms that name a type, any of which may be a struct whose first field a pointer is used for."""
-    return lines([f"generic {n}" for n in range(header)])
-
-
-def written(story, outers=()):
+def written(story):
     """The story as a term of `Stories.Story`."""
     first = story.versions[0]
     versions, before = [], first
@@ -171,7 +168,7 @@ def written(story, outers=()):
             dead = sorted(assigned_in(before.text) - read_in(version.text)) if version.name == "sweep" else []
             step = f"copying {numbers(dead)}"
         elif version.name in ("propagate", "separate"):
-            step = "propagating " + lines([f"generic {n}" for n in outers])
+            step = "propagating"
         else:
             return None
         versions.append(f"record {{ step = {step}; count = {version.count}; bytes = {version.data} }}")

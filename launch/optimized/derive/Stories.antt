@@ -31,7 +31,7 @@ pub record Renames : Type 0 where
 
 pub data Step : Type 0 where
   copying : (dead : List Local) → Step  -- inlining or sweeping
-  propagating : (outers : List Ty) → Step
+  propagating : Step
 
 pub record Version : Type 0 where
   pub step : Step  -- from the version before
@@ -133,8 +133,8 @@ mod _ (declarations : Declarations) where
       → Step → (count new_count : ℕ) → (old new : Body) → Bool
   is_step closed terms all_types inlined (copying dead) count new_count old new =
       is_copy (up_to new_count all_types) (offered closed terms inlined) (kept_view terms (up_to count all_types) count dead) old new
-  is_step _ terms all_types _ (propagating outers) count new_count old new =
-      elim (propagated (in_terms terms) count (up_to count all_types) (up_to new_count all_types) outers enough nothing_known old new) [
+  is_step _ terms all_types _ propagating count new_count old new =
+      elim (propagated (in_terms terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known old new) [
         | some (_, left) ↦ is_empty left
         | none ↦ false
       ]

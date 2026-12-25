@@ -12,11 +12,11 @@ from Derive.Tables use Table, empty, get, put
 from Derive.Views use is_equal, is_same_value
 from Prim.Native.Nat use suc, zero, ℕ
 from RattleDenotation.Context use Context, concrete, type_layout
-from RattleLanguage.Options use any, bind, is_some
+from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use
     Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, assign, block, bool, call, constant, construct, copy, default_repr, deref, element_of, exit,
-    extract, field_of, further, label, load, loop, operand, return, skip, store, unaligned, unit, unreachable, usize, variant_at, with_storage, ◌⨾◌
-from RattleLanguage.Types use Concrete, compare_numbers, instance_of, variants_of
+    extract, field_of, further, generic, label, load, loop, operand, return, skip, store, unaligned, unit, unreachable, usize, variant_at, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Environment, compare_numbers, instance_of, variants_of
 from RattleMirOptimizer.Propagate use
     Fact, can_branch_on, equals, has_count, has_field, has_lanes, has_numbers, has_variant, is_address, is_further, is_scaled, points_to, type_of_place
 from native.Bool use eqb, leb, ltb
@@ -151,8 +151,13 @@ abbrev pub is_number : Operand → ℕ → Bool
 is_number (constant usize bits) index = eqb bits index
 is_number _ _ = false
 
--- `count` is how many locals the old function has. `outers` are types of structs, of which a pointer may be used as one to the first field.
-mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option Ty) (outers : List Ty) where
+-- The term that has this value, from the place `at` on
+abbrev pub term_for : (at : ℕ) → Environment → Concrete → Option Ty
+term_for _ [] _ = none
+term_for at (first ∷ rest) own = cond (is_same_value first (some own)) (some (generic at)) (term_for (suc at) rest own)
+
+-- `count` is how many locals the old function has.
+mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option Ty) where
   mod _ (known : Known) where
     -- Whether one operand may stand for another
     abbrev pub is_replaced : Operand → Operand → Bool
@@ -171,10 +176,11 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
       | some (instance_of id arguments) ↦
           elim (context.declarations.types id) [
             | some definition ↦
-                is_struct definition && is_some (type_layout context outer)
+                is_struct definition
                 && is_same_value
                   (bind (variants_of context.declarations (instance_of id arguments)) λ variants. bind (get_elem? variants 0) λ fields. get_elem? fields 0)
                   (concrete context inner)
+                && is_some (type_layout context outer)
             | none ↦ false
           ]
       | _ ↦ false
@@ -187,7 +193,12 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
         elim new [ deref b ty' ↦ is_replaced a b && is_equal ty ty' | _ ↦ false ]
         || by_a_local (λ x. some_fact known (λ fact. elim fact [ points_to base ↦ is_same compare_places base new | _ ↦ false ]) (facts_of known x)) a
           && is_aligned new && is_same_value (type_of_place context new) (concrete context ty)
-        || elim new [ field_of place zero zero ↦ any (λ outer. starts_with outer ty && is_base fuel a outer place) outers | _ ↦ false ]
+        || elim new [
+          | field_of place zero zero ↦
+            -- The struct whose first field this is
+            elim (bind (type_of_place context place) (term_for 0 context.environment)) [ some outer ↦ starts_with outer ty && is_base fuel a outer place | none ↦ false ]
+          | _ ↦ false
+        ]
 
     -- Both rules for a place in one: each operand of the old one may be replaced, and an address may be followed to the place that it is of.
     abbrev pub is_place_for : Place → Place → Bool
