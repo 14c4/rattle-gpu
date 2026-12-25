@@ -1,0 +1,274 @@
+-- Whether two expressions have the same form, as a test, and a proof that a yes gives upstream's `SameRvalue` (for a copy) and `RvalueBy` (for what propagation replaces).
+--
+-- An expression comes apart into its types, its operands and its place. Two match if these match one by one, and the old expression with the new one's parts is the new
+-- one. So the proof has a case for each kind of expression, and not one for each pair of kinds.
+
+mod Forms where
+from RattleLanguage.Syntax use
+    Operand, Place, Rvalue, Ty, address_of, align_of, binary, bit_cast, cast, choose_bits, construct, deref, element_of, extract, field_of, further, load, mul_add, operand,
+    rounding_cast, saturating_cast, size_of, static_pointer, truncating_cast, unaligned, unary, variant_at, variant_of
+from RattleLanguage.Types use compare_numbers
+from RattleMirOptimizer.Matching use
+    Matching, Pairs, SamePlace, SameRvalue, next_pair, no_pairs, same_address_of, same_align_of, same_binary, same_bit_cast, same_cast, same_choose_bits, same_construct,
+    same_deref, same_element, same_extract, same_field, same_further, same_load, same_mul_add, same_operand, same_rounding_cast, same_saturating_cast, same_size_of,
+    same_static_pointer, same_truncating_cast, same_unaligned, same_unary, same_variant_at, same_variant_of
+from RattleMirOptimizer.Operands use
+    EachBy, PlaceBy, RvalueBy, both_empty, both_next, in_address_of, in_align_of, in_binary, in_bit_cast, in_cast, in_choose_bits, in_construct, in_deref, in_element,
+    in_extract, in_field, in_further, in_load, in_mul_add, in_operand, in_rounding_cast, in_saturating_cast, in_size_of, in_static_pointer, in_truncating_cast, in_unaligned,
+    in_unary, in_variant_at, in_variant_of
+from RattlePtx.Code use both
+from RattlePtx.Names use compare_names
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
+from std.Path use subst, ◌≡◌
+
+-- ## Tests
+
+abbrev pub is_same : {A : Type 0} → Discrete A → A → A → Bool
+is_same decide a b = elim (decide a b) [ yes _ ↦ true | no _ ↦ false ]
+
+pub are_same : {A : Type 0} (decide : Discrete A) (a b : A) → is_same decide a b ≡ true → a ≡ b
+are_same {A} decide a b = by_answer (decide a b)
+  where
+    by_answer : (it : Dec (a ≡ b)) → (elim it [ yes _ ↦ true | no _ ↦ false ]) ≡ true → a ≡ b
+    by_answer (yes same) _ = same
+    by_answer (no _) never = absurd (false≢true never)
+
+abbrev pub compare_types : Discrete Ty
+compare_types = hlevel compare_numbers
+
+abbrev pub compare_operands : Discrete Operand
+compare_operands = hlevel compare_numbers
+
+abbrev pub compare_rvalues : Discrete Rvalue
+compare_rvalues = hlevel (compare_numbers, compare_names)
+
+mod _ {A : Type 0} (test : A → A → Bool) where
+  abbrev pub are_pairs : List A → List A → Bool
+  are_pairs [] [] = true
+  are_pairs (a ∷ olds) (b ∷ news) = test a b && are_pairs olds news
+  are_pairs _ _ = false
+
+  pub pairs_are : {R : A → A → Type 0} → ((a b : A) → test a b ≡ true → R a b) → (olds news : List A) → are_pairs olds news ≡ true → Pairs R olds news
+  pairs_are _ [] [] _ = no_pairs
+  pairs_are sound (a ∷ olds) (b ∷ news) passes =
+      let (first, rest) = both (test a b) _ passes in
+      next_pair (sound a b first) (pairs_are sound olds news rest)
+  pairs_are _ [] (_ ∷ _) never = absurd (false≢true never)
+  pairs_are _ (_ ∷ _) [] never = absurd (false≢true never)
+
+pub each_by : {A : Type 0} {R : A → A → Type 0} {olds news : List A} → Pairs R olds news → EachBy R olds news
+each_by no_pairs = both_empty
+each_by (next_pair first rest) = both_next first (each_by rest)
+
+-- ## Places
+
+mod _ (operands : Operand → Operand → Bool) (types : Ty → Ty → Bool) where
+  abbrev pub places_match : Place → Place → Bool
+  places_match (deref a s) (deref b t) = operands a b && types s t
+  places_match (field_of p variant index) (field_of q variant' index') = eqb variant variant' && eqb index index' && places_match p q
+  places_match (element_of p a) (element_of q b) = places_match p q && operands a b
+  places_match (further p a) (further q b) = places_match p q && operands a b
+  places_match (unaligned p) (unaligned q) = places_match p q
+  places_match _ _ = false
+
+  pub same_places : (m : Matching)
+      → ((a b : Operand) → operands a b ≡ true → m.Operands a b)
+      → ((s t : Ty) → types s t ≡ true → m.Types s t)
+      → (p q : Place) → places_match p q ≡ true → SamePlace m p q
+  same_places _ of_operands of_types (deref a s) (deref b t) passes =
+      let (first, second) = both (operands a b) _ passes in same_deref (of_operands a b first) (of_types s t second)
+  same_places m of_operands of_types (field_of p variant index) (field_of q variant' index') passes =
+      let (rest, third) = both (eqb variant variant' && eqb index index') _ passes in
+      let (first, second) = both (eqb variant variant') _ rest in
+      subst (λ v. SamePlace m (field_of p variant index) (field_of q v index')) ((eqb-eq-true_iff variant variant').0 first)
+        (subst (λ i. SamePlace m (field_of p variant index) (field_of q variant i)) ((eqb-eq-true_iff index index').0 second)
+          (same_field (same_places m of_operands of_types p q third)))
+  same_places m of_operands of_types (element_of p a) (element_of q b) passes =
+      let (first, second) = both (places_match p q) _ passes in same_element (same_places m of_operands of_types p q first) (of_operands a b second)
+  same_places m of_operands of_types (further p a) (further q b) passes =
+      let (first, second) = both (places_match p q) _ passes in same_further (same_places m of_operands of_types p q first) (of_operands a b second)
+  same_places m of_operands of_types (unaligned p) (unaligned q) passes = same_unaligned (same_places m of_operands of_types p q passes)
+  same_places _ _ _ _ _ never = absurd (false≢true never)
+
+-- Upstream's `PlaceBy` asks the same of a place, but the types have to be the same as they are written.
+pub places_by : {R : Operand → Operand → Type 0} {p q : Place} → SamePlace (record { Operands = R; Types = λ s t. s ≡ t; Terms = λ i j. i ≡ j }) p q → PlaceBy R p q
+places_by {R} (same_deref {a} {b} {s} {t} first same) = subst (λ t. PlaceBy R (deref a s) (deref b t)) same (in_deref s first)
+places_by (same_field {variant} {index} rest) = in_field variant index (places_by rest)
+places_by (same_element rest a) = in_element (places_by rest) a
+places_by (same_further rest a) = in_further (places_by rest) a
+places_by (same_unaligned rest) = in_unaligned (places_by rest)
+
+-- ## Expressions
+
+pub record Parts : Type 0 where
+  pub types : List Ty
+  pub operands : List Operand
+  pub places : List Place
+
+abbrev typed : List Ty → List Operand → Parts
+typed types operands = record { types = types; operands = operands; places = [] }
+
+abbrev placed : Place → Parts
+placed place = record { types = []; operands = []; places = [ place ] }
+
+abbrev pub parts_of : Rvalue → Parts
+parts_of (operand a) = typed [] [ a ]
+parts_of (unary _ t a) = typed [ t ] [ a ]
+parts_of (binary _ t a b) = typed [ t ] [ a, b ]
+parts_of (mul_add _ t a b c) = typed [ t ] [ a, b, c ]
+parts_of (cast s t a) = typed [ s, t ] [ a ]
+parts_of (truncating_cast s t a) = typed [ s, t ] [ a ]
+parts_of (saturating_cast s t a) = typed [ s, t ] [ a ]
+parts_of (bit_cast s t a) = typed [ s, t ] [ a ]
+parts_of (rounding_cast _ s t a) = typed [ s, t ] [ a ]
+parts_of (choose_bits _ a) = typed [] [ a ]
+parts_of (construct t _ fields) = typed [ t ] fields
+parts_of (extract a _ _) = typed [] [ a ]
+parts_of (variant_of a) = typed [] [ a ]
+parts_of (load p) = placed p
+parts_of (address_of p) = placed p
+parts_of (variant_at p) = placed p
+parts_of (size_of t) = typed [ t ] []
+parts_of (align_of t) = typed [ t ] []
+parts_of _ = typed [] []
+
+-- The kinds of expression that this covers. It takes no other, even with itself.
+abbrev pub is_covered : Rvalue → Bool
+is_covered (operand _) = true
+is_covered (unary _ _ _) = true
+is_covered (binary _ _ _ _) = true
+is_covered (mul_add _ _ _ _ _) = true
+is_covered (cast _ _ _) = true
+is_covered (truncating_cast _ _ _) = true
+is_covered (saturating_cast _ _ _) = true
+is_covered (bit_cast _ _ _) = true
+is_covered (rounding_cast _ _ _ _) = true
+is_covered (choose_bits _ _) = true
+is_covered (construct _ _ _) = true
+is_covered (extract _ _ _) = true
+is_covered (variant_of _) = true
+is_covered (load _) = true
+is_covered (address_of _) = true
+is_covered (variant_at _) = true
+is_covered (size_of _) = true
+is_covered (align_of _) = true
+is_covered (static_pointer _) = true
+is_covered _ = false
+
+-- The expression with other parts. If they are of another number, it doesn't matter what this is.
+abbrev pub with_parts : Rvalue → Parts → Rvalue
+with_parts e it = filled e it.types it.operands it.places
+  where
+    filled : Rvalue → List Ty → List Operand → List Place → Rvalue
+    filled (operand _) _ (a ∷ _) _ = operand a
+    filled (unary op _ _) (t ∷ _) (a ∷ _) _ = unary op t a
+    filled (binary op _ _ _) (t ∷ _) (a ∷ b ∷ _) _ = binary op t a b
+    filled (mul_add mode _ _ _ _) (t ∷ _) (a ∷ b ∷ c ∷ _) _ = mul_add mode t a b c
+    filled (cast _ _ _) (s ∷ t ∷ _) (a ∷ _) _ = cast s t a
+    filled (truncating_cast _ _ _) (s ∷ t ∷ _) (a ∷ _) _ = truncating_cast s t a
+    filled (saturating_cast _ _ _) (s ∷ t ∷ _) (a ∷ _) _ = saturating_cast s t a
+    filled (bit_cast _ _ _) (s ∷ t ∷ _) (a ∷ _) _ = bit_cast s t a
+    filled (rounding_cast mode _ _ _) (s ∷ t ∷ _) (a ∷ _) _ = rounding_cast mode s t a
+    filled (choose_bits format _) _ (a ∷ _) _ = choose_bits format a
+    filled (construct _ variant _) (t ∷ _) fields _ = construct t variant fields
+    filled (extract _ variant index) _ (a ∷ _) _ = extract a variant index
+    filled (variant_of _) _ (a ∷ _) _ = variant_of a
+    filled (load _) _ _ (p ∷ _) = load p
+    filled (address_of _) _ _ (p ∷ _) = address_of p
+    filled (variant_at _) _ _ (p ∷ _) = variant_at p
+    filled (size_of _) (t ∷ _) _ _ = size_of t
+    filled (align_of _) (t ∷ _) _ _ = align_of t
+    filled e _ _ _ = e
+
+-- If the parts match, so does the whole.
+with_same_parts : (m : Matching) (e : Rvalue) (it : Parts)
+    → is_covered e ≡ true
+    → Pairs m.Types (parts_of e).types it.types
+    → Pairs m.Operands (parts_of e).operands it.operands
+    → Pairs (SamePlace m) (parts_of e).places it.places
+    → SameRvalue m e (with_parts e it)
+with_same_parts _ (operand _) _ _ no_pairs (next_pair a no_pairs) no_pairs = same_operand a
+with_same_parts _ (unary _ _ _) _ _ (next_pair t no_pairs) (next_pair a no_pairs) no_pairs = same_unary t a
+with_same_parts _ (binary _ _ _ _) _ _ (next_pair t no_pairs) (next_pair a (next_pair b no_pairs)) no_pairs = same_binary t a b
+with_same_parts _ (mul_add _ _ _ _ _) _ _ (next_pair t no_pairs) (next_pair a (next_pair b (next_pair c no_pairs))) no_pairs = same_mul_add t a b c
+with_same_parts _ (cast _ _ _) _ _ (next_pair s (next_pair t no_pairs)) (next_pair a no_pairs) no_pairs = same_cast s t a
+with_same_parts _ (truncating_cast _ _ _) _ _ (next_pair s (next_pair t no_pairs)) (next_pair a no_pairs) no_pairs = same_truncating_cast s t a
+with_same_parts _ (saturating_cast _ _ _) _ _ (next_pair s (next_pair t no_pairs)) (next_pair a no_pairs) no_pairs = same_saturating_cast s t a
+with_same_parts _ (bit_cast _ _ _) _ _ (next_pair s (next_pair t no_pairs)) (next_pair a no_pairs) no_pairs = same_bit_cast s t a
+with_same_parts _ (rounding_cast _ _ _ _) _ _ (next_pair s (next_pair t no_pairs)) (next_pair a no_pairs) no_pairs = same_rounding_cast s t a
+with_same_parts _ (choose_bits _ _) _ _ no_pairs (next_pair a no_pairs) no_pairs = same_choose_bits a
+with_same_parts _ (construct _ _ _) _ _ (next_pair t no_pairs) fields no_pairs = same_construct t fields
+with_same_parts _ (extract _ _ _) _ _ no_pairs (next_pair a no_pairs) no_pairs = same_extract a
+with_same_parts _ (variant_of _) _ _ no_pairs (next_pair a no_pairs) no_pairs = same_variant_of a
+with_same_parts _ (load _) _ _ no_pairs no_pairs (next_pair p no_pairs) = same_load p
+with_same_parts _ (address_of _) _ _ no_pairs no_pairs (next_pair p no_pairs) = same_address_of p
+with_same_parts _ (variant_at _) _ _ no_pairs no_pairs (next_pair p no_pairs) = same_variant_at p
+with_same_parts _ (size_of _) _ _ (next_pair t no_pairs) no_pairs no_pairs = same_size_of t
+with_same_parts _ (align_of _) _ _ (next_pair t no_pairs) no_pairs no_pairs = same_align_of t
+with_same_parts _ (static_pointer _) _ _ no_pairs no_pairs no_pairs = same_static_pointer
+with_same_parts _ _ _ never _ _ _ = absurd (false≢true never)
+
+mod _ (operands : Operand → Operand → Bool) (types : Ty → Ty → Bool) (places : Place → Place → Bool) where
+  -- **The test:** the parts match, and nothing but the parts differs.
+  abbrev pub rvalues_match : Rvalue → Rvalue → Bool
+  rvalues_match e f =
+      let new = parts_of f in
+      let old = parts_of e in
+      is_covered e && are_pairs types old.types new.types && are_pairs operands old.operands new.operands && are_pairs places old.places new.places
+      && is_same compare_rvalues (with_parts e new) f
+
+  pub same_rvalues : (m : Matching)
+      → ((a b : Operand) → operands a b ≡ true → m.Operands a b)
+      → ((s t : Ty) → types s t ≡ true → m.Types s t)
+      → ((p q : Place) → places p q ≡ true → SamePlace m p q)
+      → (e f : Rvalue) → rvalues_match e f ≡ true → SameRvalue m e f
+  same_rvalues m of_operands of_types of_places e f passes =
+      let new = parts_of f in
+      let (four, whole) = both _ (is_same compare_rvalues (with_parts e new) f) passes in
+      let (three, fourth) = both _ (are_pairs places (parts_of e).places new.places) four in
+      let (two, third) = both _ (are_pairs operands (parts_of e).operands new.operands) three in
+      let (first, second) = both (is_covered e) _ two in
+      subst (SameRvalue m e) (are_same compare_rvalues _ f whole)
+        (with_same_parts m e new first (pairs_are types of_types _ _ second) (pairs_are operands of_operands _ _ third) (pairs_are places of_places _ _ fourth))
+
+  pub match_is_covered : (e f : Rvalue) → rvalues_match e f ≡ true → is_covered e ≡ true
+  match_is_covered e f passes = (both (is_covered e) _ (both _ _ (both _ _ (both _ _ passes).0).0).0).0
+
+-- For propagation, whose rules ask for the same types and not only for types that are equal in value
+abbrev pub exactly : (Operand → Operand → Type 0) → Matching
+exactly R = record { Operands = R; Types = λ s t. s ≡ t; Terms = λ i j. i ≡ j }
+
+pub rvalues_by : {R : Operand → Operand → Type 0} {e f : Rvalue} → is_covered e ≡ true → SameRvalue (exactly R) e f → RvalueBy R e f
+rvalues_by _ (same_operand a) = in_operand a
+rvalues_by {R} _ (same_unary {op} {s} {a} {b} t first) = subst (λ t. RvalueBy R (unary op s a) (unary op t b)) t (in_unary op s first)
+rvalues_by {R} _ (same_binary {op} {s} {a} {b} {a'} {b'} t first second) = subst (λ t. RvalueBy R (binary op s a a') (binary op t b b')) t (in_binary op s first second)
+rvalues_by {R} _ (same_mul_add {mode} {s} {a} {b} {a'} {b'} {a''} {b''} t first second third) =
+    subst (λ t. RvalueBy R (mul_add mode s a a' a'') (mul_add mode t b b' b'')) t (in_mul_add mode s first second third)
+rvalues_by {R} _ (same_cast {s} {s'} {a} {b} t t' first) =
+    subst (λ t. RvalueBy R (cast s s' a) (cast t _ b)) t (subst (λ t'. RvalueBy R (cast s s' a) (cast s t' b)) t' (in_cast s s' first))
+rvalues_by {R} _ (same_truncating_cast {s} {s'} {a} {b} t t' first) =
+    subst (λ t. RvalueBy R (truncating_cast s s' a) (truncating_cast t _ b)) t
+      (subst (λ t'. RvalueBy R (truncating_cast s s' a) (truncating_cast s t' b)) t' (in_truncating_cast s s' first))
+rvalues_by {R} _ (same_saturating_cast {s} {s'} {a} {b} t t' first) =
+    subst (λ t. RvalueBy R (saturating_cast s s' a) (saturating_cast t _ b)) t
+      (subst (λ t'. RvalueBy R (saturating_cast s s' a) (saturating_cast s t' b)) t' (in_saturating_cast s s' first))
+rvalues_by {R} _ (same_bit_cast {s} {s'} {a} {b} t t' first) =
+    subst (λ t. RvalueBy R (bit_cast s s' a) (bit_cast t _ b)) t (subst (λ t'. RvalueBy R (bit_cast s s' a) (bit_cast s t' b)) t' (in_bit_cast s s' first))
+rvalues_by {R} _ (same_rounding_cast {mode} {s} {s'} {a} {b} t t' first) =
+    subst (λ t. RvalueBy R (rounding_cast mode s s' a) (rounding_cast mode t _ b)) t
+      (subst (λ t'. RvalueBy R (rounding_cast mode s s' a) (rounding_cast mode s t' b)) t' (in_rounding_cast mode s s' first))
+rvalues_by _ (same_choose_bits {format} first) = in_choose_bits format first
+rvalues_by {R} _ (same_construct {s} {variant} {olds} {news} t fields) =
+    subst (λ t. RvalueBy R (construct s variant olds) (construct t variant news)) t (in_construct s variant (each_by fields))
+rvalues_by _ (same_extract {variant} {index} first) = in_extract variant index first
+rvalues_by _ (same_variant_of first) = in_variant_of first
+rvalues_by _ (same_load place) = in_load (places_by place)
+rvalues_by _ (same_address_of place) = in_address_of (places_by place)
+rvalues_by _ (same_variant_at place) = in_variant_at (places_by place)
+rvalues_by {R} _ (same_size_of {s} t) = subst (λ t. RvalueBy R (size_of s) (size_of t)) t (in_size_of s)
+rvalues_by {R} _ (same_align_of {s} t) = subst (λ t. RvalueBy R (align_of s) (align_of t)) t (in_align_of s)
+rvalues_by _ (same_static_pointer {id}) = in_static_pointer id
+rvalues_by never _ = absurd (false≢true never)

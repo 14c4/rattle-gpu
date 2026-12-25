@@ -21,7 +21,7 @@ from RattleLanguage.Layout use layout_of
 from RattleLanguage.Layout.Scalars use
     Layout, float_layout, int_layout, maybe_nan_layout, scalar_layout
 use RattleLanguage.Options
-from RattleLanguage.Options use is_some, only_if
+from RattleLanguage.Options use all, is_some, only_if
 from RattleLanguage.Proofs.Options use bind_found, only_if_found
 from RattleLanguage.Syntax use IntTy, Ty, TypeDefinition, TypeId, i32, i64, u16, u32, u64, u8
 from RattleLanguage.Target use x86_64
@@ -48,8 +48,8 @@ from RattlePtx.Machine use
     passes_nothing, ptx, same_item, target_in, with_number
 use RattlePtx.Meaning
 from RattlePtx.Proved use
-    Claim, accepts_claims, contents_in, parts_of, places_of, refines_with, same_texts,
-    tables_are_right, texts_as
+    Claim, a_list, accepts_claims, contents_in, part_of, part_so, parts_of, places_of, refines_with,
+    same_texts, tables_are_right, texts_as
 use RattlePtx.Sound
 from RattlePtx.Statement use
     Contains, Part, Table, callee_of, declaring, decode_types, depth, file_of, texts_of, written
@@ -62,7 +62,8 @@ from RattlePtx.Syntax use
 use RattlePtx.Text
 from RattlePtx.Thread use
     Alone, HasEnded, HasResult, IsSite, Launch, RunsKernel, RunsThread, RunsThreads, Starts,
-    arrives as is_done, element_of, index_of, moves, result_type, with_entry
+    all_texts, arrives as is_done, element_of, index_of, moves, prototypes_of, result_type,
+    with_entry
 from RattlePtx.Types use concretes, instantiates, layouts_so
 from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, length
@@ -2080,18 +2081,52 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
     | none ↦ false
   ]
 
+  -- The whole file's texts, by the claims.
+  abbrev pub prototypes_as : List Claim → List String
+  prototypes_as [] = []
+  prototypes_as (first ∷ rest) = Text.prototype first.code ∷ prototypes_as rest
+
+  abbrev pub all_as : List String
+  all_as =
+      Text.header ∷ texts_as function_bytes tables []
+      ++ prototypes_as claims
+      ++ texts_as function_bytes [] claims
+      ++ [ Text.entry (entry_of name callee result) ]
+
+  same_prototypes : (claims : List Claim) (parts : List Part)
+      → parts_of function_bytes claims ≡ some parts
+      → prototypes_as claims ≡ prototypes_of parts
+  same_prototypes [] parts same = ap prototypes_of (some-injective [] parts same)
+  same_prototypes (claim ∷ claims) parts same =
+      let (first, is_first, then) = bind_found (part_of function_bytes claim) _ same in
+      let (more, are_more, joined) =
+        bind_found (parts_of function_bytes claims) (λ found. a_list function_bytes (first ∷ found))
+          then in
+      ap₂ (λ (code : Function) rest. Text.prototype code ∷ rest)
+        (sym (part_so function_bytes claim first is_first).0) (same_prototypes claims more are_more)
+      ∙ ap prototypes_of (some-injective (first ∷ more) parts joined)
+
+  same_all : (parts : List Part)
+      → parts_of function_bytes claims ≡ some parts
+      → all_as ≡ all_texts tables parts (entry_of name callee result)
+  same_all parts are_parts =
+      rw (same_texts function_bytes tables [] [] refl, same_prototypes claims parts are_parts,
+          same_texts function_bytes [] claims parts are_parts)
+        refl
+
   threads_of : {ptx_file : String} (parts : List Part) (others : List String)
-      → ptx_file ≡ written others
-          (texts_of tables parts ++ [ Text.entry (entry_of name callee result) ])
+      → ptx_file ≡ written others (all_texts tables parts (entry_of name callee result))
+      → all (Text.are_comments 0) others ≡ true
       → accept_all its_types tables parts parts (places_of function_bytes claims) ≡ true
       → accepts_entry its_types tables parts callee result ≡ true
       → RunsThreads ptx_file type_bytes tables parts
-  threads_of parts others has_text passes fits =
+  threads_of parts others has_text has_no_more passes fits =
       let it = fits_so its_types tables parts callee result fits in
       record {
         entry = entry_of name callee result;
         others = others;
         has_code = has_text;
+        has_no_more = has_no_more;
         kernel = it.kernel;
         is_kernel = (it.index, it.is_kernel);
         runs =
@@ -2114,8 +2149,8 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
 
   mod _ {ptx_file : String} (others others_too : List String)
       (has_text : ptx_file ≡ written others (texts_as function_bytes tables claims))
-      (has_text_too : ptx_file ≡ written others_too
-          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
+      (has_text_too : ptx_file ≡ written others_too all_as)
+      (has_no_more : all (Text.are_comments 0) others_too ≡ true)
       (right : tables_are_right ptx_file type_bytes tables ≡ true)
       (contents : (program : Program) (placement : Placement program.declarations.target)
         → map (contents_in program placement type_bytes) tables
@@ -2140,20 +2175,16 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
             contents;
       has_entry =
           threads_of parts others_too
-            (has_text_too
-              ∙ ap
-                  (λ texts.
-                    written others_too (texts ++ [ Text.entry (entry_of name callee result) ]))
-                  (same_texts function_bytes tables claims parts are_parts))
-            passes fits;
+            (has_text_too ∙ ap (written others_too) (same_all parts are_parts)) has_no_more passes
+            fits;
     }
 
   -- The last line of a proof that rattle-ptx writes for a kernel with this entry. The first two texts cut the file for the functions, and for the
   -- functions and the entry.
   pub runs_kernel : {ptx_file : String} (others others_too : List String)
       → ptx_file ≡ written others (texts_as function_bytes tables claims)
-      → ptx_file ≡ written others_too
-          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ])
+      → ptx_file ≡ written others_too all_as
+      → all (Text.are_comments 0) others_too ≡ true
       → accepts_claims function_bytes type_bytes tables claims ≡ true
       → fits_entry ≡ true
       → tables_are_right ptx_file type_bytes tables ≡ true
@@ -2161,8 +2192,8 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
           → map (contents_in program placement type_bytes) tables
             ≡ map (λ table. some (table.align, table.bytes)) tables)
       → RunsKernel ptx_file function_bytes type_bytes
-  runs_kernel others others_too has_text has_text_too accepted fitting right contents =
-      by_parts others others_too has_text has_text_too right contents
+  runs_kernel others others_too has_text has_text_too has_no_more accepted fitting right contents =
+      by_parts others others_too has_text has_text_too has_no_more right contents
         (parts_of function_bytes claims) refl accepted fitting
 
   -- `RunsKernel` says that there are such functions, and an entry for one of them. This says which: those of the claims, and the one that the entry calls.
@@ -2178,17 +2209,19 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
   pub is_named :
       {ptx_file : String} (others others_too : List String)
       (has_text : ptx_file ≡ written others (texts_as function_bytes tables claims))
-      (has_text_too : ptx_file ≡ written others_too
-          (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
+      (has_text_too : ptx_file ≡ written others_too all_as)
+      (has_no_more : all (Text.are_comments 0) others_too ≡ true)
       (accepted : accepts_claims function_bytes type_bytes tables claims ≡ true)
       (fitting : fits_entry ≡ true) (right : tables_are_right ptx_file type_bytes tables ≡ true)
       (contents : (program : Program) (placement : Placement program.declarations.target)
         → map (contents_in program placement type_bytes) tables
           ≡ map (λ table. some (table.align, table.bytes)) tables)
-      → IsNamed
-          (runs_kernel others others_too has_text has_text_too accepted fitting right contents)
+      → IsNamed (
+          runs_kernel others others_too has_text has_text_too has_no_more accepted fitting right
+            contents)
   unfolding runs_kernel by_parts threads_of
-  is_named {ptx_file} others others_too has_text has_text_too accepted fitting right contents =
+  is_named {ptx_file} others others_too has_text has_text_too has_no_more accepted fitting right
+        contents =
       named (parts_of function_bytes claims) refl accepted fitting
     where
       named :
@@ -2204,8 +2237,8 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
           ])
             ≡ true)
           → IsNamed (
-              by_parts others others_too has_text has_text_too right contents found is_found passes
-                fits)
+              by_parts others others_too has_text has_text_too has_no_more right contents found
+                is_found passes fits)
       named none _ never _ = absurd (false≢true never)
       named (some parts) are_parts passes fits = record {
         are_tables = refl;

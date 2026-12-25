@@ -1,0 +1,182 @@
+-- What the test refuses: each version of the optimizer's output with one byte changed, and wrong ways to tell its steps. AnTT runs it on all of them.
+--
+-- That a yes is right is proved (`Derives`). This shows that the test looks at everything in the output.
+
+mod Refusals where
+use Derive.Given
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from Derive.Stories use Story, Version, all_told, copying, propagating
+from OptimizedLaunch.Code use program
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from RattlePtx.Statement use decode_function
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+-- The list with one more in one place
+abbrev changed_at : ℕ → List ℕ → List ℕ
+changed_at _ [] = []
+changed_at zero (byte ∷ rest) = (byte + 1) % 256 ∷ rest
+changed_at (suc at) (byte ∷ rest) = byte ∷ changed_at at rest
+
+abbrev passes : List (ℕ × List ℕ) → List Story → Bool
+passes made stories = all_told (program 40 21 35).declarations (decode_function Given.functions) (decode_function made) (λ _. none) stories
+
+-- The places below `n` where a change goes unseen
+abbrev unseen : (n : ℕ) → (ℕ → Bool) → List ℕ
+unseen zero _ = []
+unseen (suc n) test = cond (test n) (n ∷ unseen n test) (unseen n test)
+
+-- In what the optimizer wrote for the function at this place of the list
+abbrev in_function : ℕ → (at : ℕ) → List (ℕ × List ℕ) → List (ℕ × List ℕ)
+in_function _ _ [] = []
+in_function zero at ((id, bytes) ∷ rest) = (id, changed_at at bytes) ∷ rest
+in_function (suc which) at (first ∷ rest) = first ∷ in_function which at rest
+
+abbrev size_of : ℕ → List (ℕ × List ℕ) → ℕ
+size_of _ [] = 0
+size_of zero ((_, bytes) ∷ _) = length bytes
+size_of (suc which) (_ ∷ rest) = size_of which rest
+
+abbrev unseen_in : ℕ → List ℕ
+unseen_in which = unseen (size_of which Given.optimized) λ at. passes (in_function which at Given.optimized) Given.stories
+
+-- ## Wrong ways to tell it
+
+abbrev without : ℕ → List Story → List Story
+without _ [] = []
+without zero (_ ∷ rest) = rest
+without (suc which) (first ∷ rest) = first ∷ without which rest
+
+abbrev by_versions : (List Version → List Version) → ℕ → List Story → List Story
+by_versions _ _ [] = []
+by_versions change zero (story ∷ rest) = record story { versions = change story.versions } ∷ rest
+by_versions change (suc which) (first ∷ rest) = first ∷ by_versions change which rest
+
+abbrev no_version : ℕ → List Version → List Version
+no_version _ [] = []
+no_version zero (_ ∷ rest) = rest
+no_version (suc which) (first ∷ rest) = first ∷ no_version which rest
+
+-- Every step as if it were a copy in which nothing goes
+abbrev all_copies : List Version → List Version
+all_copies [] = []
+all_copies (version ∷ rest) = record version { step = copying [] } ∷ all_copies rest
+
+abbrev all_propagations : List Version → List Version
+all_propagations [] = []
+all_propagations (version ∷ rest) = record version { step = propagating } ∷ all_propagations rest
+
+abbrev any : List Bool → Bool
+any [] = false
+any (first ∷ rest) = cond first true (any rest)
+
+-- Unchanged, it passes.
+it_passes : passes Given.optimized Given.stories ≡ true
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+it_passes = refl
+
+walk_as_written : unseen_in 0 ≡ []
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+walk_as_written = refl
+
+begin_as_written : unseen_in 1 ≡ []
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+begin_as_written = refl
+
+step_as_written : unseen_in 2 ≡ []
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+step_as_written = refl
+
+-- `walk` can't inline `begin` or `step` before they are done, nor skip a step, nor call one by another's name.
+told_wrongly : any [
+      passes Given.optimized (without 0 Given.stories),
+      passes Given.optimized (without 1 Given.stories),
+      passes Given.optimized (by_versions (no_version 0) 2 Given.stories),
+      passes Given.optimized (by_versions (no_version 1) 2 Given.stories),
+      passes Given.optimized (by_versions (no_version 2) 2 Given.stories),
+      passes Given.optimized (by_versions all_copies 2 Given.stories),
+      passes Given.optimized (by_versions all_propagations 2 Given.stories)
+    ]
+      ≡ false
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+told_wrongly = refl

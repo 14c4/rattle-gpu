@@ -1,0 +1,406 @@
+-- All runs of the program that asks about `walk`, for the context 40 and the index 21, wherever its context is put: each ends with 1 for the right answer, 35, with 0 for
+-- another, or out of stack. So `IsProved` holds of it with no premise, for the example.
+--
+-- For any context and index that is what Rattle proves (walk/proofs/Launch). This is by hand, step by step, so that the example rests on nothing.
+
+mod AllRuns where
+from LaunchThread.Double use after_load, loaded, loads_context, reads_c
+from LaunchThread.Main use Node', Tree', after_call, after_room, after_static
+from LaunchThread.Memory use context_block
+from OptimizedLaunch.Code use GivesAByte, GivesTheContract, NeverFaults, begin_id, place_id, program, step_id, walk_id, walked
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌
+from RattleDenotation.Operations use Invocation, Room, abort, call, for_frame, for_tables, on_memory, on_world, plain, reserve
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.Bytes use Bytes, range
+from RattleLanguage.MemoryOp use MemoryAnswer, find_static, load
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use AbortKind, Ty, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, instance_of, scalar, to_args
+from RattleLanguage.Value use Value, aggregate, fits, int, next_value, no_values, ptr
+from RattleMachine.History use Access, empty_history, record_access
+from RattleMachine.Machine use
+    MayEnd, Outcome, State, Step, StepBy, Steps, aborted, cleans_up, exhausts, first_step, halted, halts, is_asleep, moves,
+    no_steps, pauses, performs, returned, running, schedules, start, violates, wakes_up
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMachine.Thread use Thread, at_node, calls, reserves, returns
+from RattleMachine.World use World, perform_plain
+from RattleMemory.Memory use Memory, MemoryChoice, pointer_into
+from RattleMemory.Result use Result, done, impossible, undefined
+from RattleMemory.ThreadLocals use cleanup
+from RattleTrees.Node use fault, op, ret
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, pure, root
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, none-ne-some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## A program with one thread that ends soon
+
+abbrev IfDone : {A : Type 0} → (A → Type 0) → Result A → Type 0
+IfDone P (done a) = P a
+IfDone _ undefined = ⊥
+IfDone _ impossible = Unit
+
+abbrev HasNoThreadLocals : World → Type 0
+HasNoThreadLocals world = (id : ℕ) → bind (get_elem? world.memory id) (cleanup 0 id) ≡ none
+
+-- This and what follows it are upstream's `Settling` (the tests of its optimizer), cut to what is needed, and for a program that starts with something in memory.
+mod _ (program : Program) (Codes : ℕ → Type 0) where
+  abbrev IsResult : Value → Type 0
+  IsResult value = (code : ℕ) × (int u8 (pos code) ≡ value) × Codes code
+
+  -- Whatever the machine chooses, the thread returns one of these codes within so many steps, or runs out of stack.
+  abbrev Settles : (steps : ℕ) → Thread → World → Type 0
+  Settles (suc n) (at_node (op (inr invocation) next) callers) world = Settles n (at_node (root (enter program invocation)) (next ∷ callers)) world
+  Settles (suc n) (at_node (op (inl (reserve _)) next) callers) world = Settles n (at_node (root (next tt)) callers) world
+  Settles (suc n) (at_node (op (inl (on_world (plain o))) next) callers) world =
+      (choice : MemoryChoice o)
+      → IfDone (λ (it : MemoryAnswer o × World). (it.1.sleepers ≡ []) × Settles n (at_node (root (next it.0)) callers) it.1)
+          (perform_plain program.declarations.target 0 o choice world)
+  Settles (suc n) (at_node (ret value) (caller ∷ callers)) world = Settles n (at_node (root (caller value)) callers) world
+  Settles (suc _) (at_node (ret value) []) world = IsResult value × HasNoThreadLocals world
+  Settles _ _ _ = ⊥
+
+  abbrev Invariant : State → Type 0
+  Invariant (running [ thread ] world) = (world.sleepers ≡ []) × (steps : ℕ) × Settles steps thread world
+  Invariant (running _ _) = ⊥
+  Invariant (halted outcome _) =
+      ((value : Value) × (returned value ≡ outcome) × IsResult value) ⊎ ((kind : AbortKind) × (aborted kind ≡ outcome))
+
+  after_own : (n : ℕ) (alone : Thread) {thread : Thread} {after : State} (world : World)
+      → StepBy program [ alone ] world 0 thread after
+      → world.sleepers ≡ []
+      → Settles (suc n) thread world
+      → Invariant after
+  after_own n _ _ (moves (calls _ _ _)) awake it = (awake, n, it)
+  after_own n _ _ (moves (reserves _ _ _)) awake it = (awake, n, it)
+  after_own n _ _ (moves (returns _ _ _)) awake it = (awake, n, it)
+  after_own n _ _ (performs (plain o) next callers choice answer after p) _ it =
+      let later =
+        subst
+          (IfDone λ (result : MemoryAnswer o × World).
+            (result.1.sleepers ≡ []) × Settles n (at_node (root (next result.0)) callers) result.1)
+          p (it choice) in
+      (later.0, n, later.1)
+  after_own n _ _ (violates (plain o) next callers choice p) _ it =
+      absurd (
+        subst
+          (IfDone λ (result : MemoryAnswer o × World).
+            (result.1.sleepers ≡ []) × Settles n (at_node (root (next result.0)) callers) result.1)
+          p (it choice))
+  after_own _ _ _ (halts (at_node (ret value) []) outcome ends) _ it = inl (value, some-injective (returned value) outcome ends, it.0)
+  after_own _ _ _ (halts (at_node (op (inl (abort _)) _) _) _ _) _ never = absurd never
+  after_own _ _ _ (halts (at_node fault _) _ _) _ never = absurd never
+  after_own _ _ _ (halts _ outcome never) _ _ = absurd (none-ne-some outcome never)
+  after_own _ _ _ (exhausts {kind} _ _) _ _ = inr (kind, refl)
+  after_own _ _ _ (cleans_up _ id o p) _ it = absurd (none-ne-some o (sym (it.1 id) ∙ p))
+  after_own _ _ _ _ _ never = absurd never
+
+  after_step : {a b : State} → Step program a b → Invariant a → Invariant b
+  after_step (schedules [ alone ] world zero thread found _ step) (awake, suc n, it) =
+      after_own n alone world step awake (subst (λ t. Settles (suc n) t world) (some-injective alone thread found) it)
+  after_step (schedules [ _ ] _ zero _ _ _ _) (_, zero, never) = absurd never
+  after_step (schedules [ _ ] _ (suc _) thread never _ _) _ = absurd (none-ne-some thread never)
+  after_step (wakes_up [ _ ] world id asleep) it =
+      absurd (false≢true ((λ i. is_asleep (record world { sleepers = sym it.0 i }) id) ∙ asleep))
+  after_step (pauses _) it = it
+  after_step _ never = absurd never
+
+  after_steps : {a b : State} → Steps program a b → Invariant a → Invariant b
+  after_steps (no_steps _) it = it
+  after_steps (first_step step more) it = after_steps more (after_step step it)
+
+-- ## The program's memory
+
+abbrev world_with : Memory → World
+world_with memory = record { memory = memory; history = empty_history; sleepers = []; trace = [] }
+
+mod _ (v : ℕ) (small : v < 2 ^ 64) where
+  abbrev its : Program
+  its = program 40 21 v
+
+  -- A 1 says that the answer is right.
+  abbrev Codes : ℕ → Type 0
+  Codes code = code ≡ 1 → v ≡ walked 40 21
+
+  -- The context is where the linker put it, if that is a place for it. Otherwise the program doesn't start.
+  abbrev HasPlace : ℕ → Type 0
+  HasPlace at = (0 < at) × (at % 4 ≡ 0) × (at + 4 < 2 ^ 64)
+
+  loads_or_not : (placement : Placement x86_64)
+      → (HasPlace (placement.of_static 101) × (initial_memory its placement ≡ done [ context_block 40 (placement.of_static 101) ]))
+        ⊎ (initial_memory its placement ≡ impossible)
+  loads_or_not placement =
+      let at = placement.of_static 101 in
+      by_tests (leb 1 at) (eqb (at % 4) 0) (ltb (at + 4) (2 ^ 64)) refl refl refl
+    where
+      by_tests : (a b d : Bool)
+          → let at = placement.of_static 101 in
+            leb 1 at ≡ a → eqb (at % 4) 0 ≡ b → ltb (at + 4) (2 ^ 64) ≡ d
+          → (HasPlace at × (initial_memory its placement ≡ done [ context_block 40 at ])) ⊎ (initial_memory its placement ≡ impossible)
+      by_tests true true true p q r = inl ((grind only p, grind only q, grind only r), simp (p, q, r) refl)
+      by_tests false _ _ p _ _ = inr (simp p refl)
+      by_tests true false _ p q _ = inr (simp (p, q) refl)
+      by_tests true true false p q r = inr (simp (p, q, r) refl)
+
+  -- ## The thread
+
+  -- `Node'`s that come one after another. `walk`, `begin` and `step` name a type by a term, so each asks for room for tables too.
+  mod _ (at : ℕ) (has_place : HasPlace at) where
+    abbrev context : Value
+    context = ptr (pointer_into 0 at)
+
+    abbrev index : Value
+    index = int u32 (pos 21)
+
+    abbrev a_place : (far turns : ℕ) → Value
+    a_place far turns = aggregate (instance_of place_id (to_args [])) 0 (next_value (int u64 (pos far)) (next_value (int u32 (pos turns)) no_values))
+
+    abbrev place : Concrete
+    place = instance_of place_id (to_args [])
+
+    abbrev calling : (id : ℕ) → List Value → Concrete → Invocation
+    calling id arguments result = call (record { id = id; generic_args = [] }) arguments result
+
+    -- `main` up to its call
+    abbrev main_1 : Node'
+    main_1 = root (enter its (main_call 104))
+
+    abbrev main_2 : Node'
+    main_2 = after_room main_1
+
+    abbrev main_3 : Node'
+    main_3 = after_static main_2 (pointer_into 0 at)
+
+    -- `walk` up to its first call, and to its second
+    abbrev walk_1 : Node'
+    walk_1 = root (enter its (calling walk_id [ context, index ] (scalar (Ty.int u64))))
+
+    abbrev walk_2 : Node'
+    walk_2 = after_room walk_1
+
+    abbrev walk_3 : Node'
+    walk_3 = after_room walk_2
+
+    abbrev walk_4 : Node'
+    walk_4 = root (after_call walk_3 (a_place 20 16))
+
+    -- `begin` up to its load, and to its call
+    abbrev begin_1 : Node'
+    begin_1 = root (enter its (calling begin_id [ context, index ] place))
+
+    abbrev begin_2 : Node'
+    begin_2 = after_room begin_1
+
+    abbrev begin_3 : Node'
+    begin_3 = after_room begin_2
+
+    abbrev begin_4 : Node'
+    begin_4 = root (after_load begin_3 (loaded 40 at))
+
+    abbrev step_1 : (far turns by : ℕ) → Node'
+    step_1 far turns by = root (enter its (calling step_id [ a_place far turns, int u32 (pos by) ] place))
+
+    main_1_is : main_1 ≡ op (inl (reserve for_frame)) λ _. node main_2
+    main_1_is = simp (root-node, node-bind) refl
+
+    main_2_is : main_2 ≡ op (inl (on_memory (find_static 101))) λ pointer. node (after_static main_2 pointer)
+    main_2_is = simp (root-node, node-bind) refl
+
+    a : ltb 0 at ≡ true
+    a = grind only has_place.0
+
+    b : ltb at (2 ^ 64) ≡ true
+    b = grind only has_place.2
+
+    main_3_is : main_3 ≡ op (inr (calling walk_id [ context, index ] (scalar (Ty.int u64)))) (after_call main_3)
+    main_3_is = simp (a, b, root-node, node-bind) refl
+
+    walk_1_is : walk_1 ≡ op (inl (reserve for_frame)) λ _. node walk_2
+    walk_1_is = simp (root-node, node-bind) refl
+
+    walk_2_is : walk_2 ≡ op (inl (reserve for_tables)) λ _. node walk_3
+    walk_2_is = simp (root-node, node-bind) refl
+
+    walk_3_is : walk_3 ≡ op (inr (calling begin_id [ context, index ] place)) (after_call walk_3)
+    walk_3_is = simp (a, b, root-node, node-bind) refl
+
+    begin_1_is : begin_1 ≡ op (inl (reserve for_frame)) λ _. node begin_2
+    begin_1_is = simp (root-node, node-bind) refl
+
+    begin_2_is : begin_2 ≡ op (inl (reserve for_tables)) λ _. node begin_3
+    begin_2_is = simp (root-node, node-bind) refl
+
+    begin_3_is : begin_3 ≡ op (inl (on_memory (load (pointer_into 0 at) 4 4))) (after_load begin_3)
+    begin_3_is = simp (a, b, root-node, node-bind) refl
+
+    begin_4_is : begin_4 ≡ op (inr (calling step_id [ a_place 40 21, int u32 (pos 5) ] place)) (after_call begin_4)
+    begin_4_is = simp (a, b, reads_c 40 at omega, root-node, node-bind) refl
+
+    step_a_is : step_1 40 21 5 ≡ op (inl (reserve for_frame)) λ _. node (after_room (step_1 40 21 5))
+    step_a_is = simp (root-node, node-bind) refl
+
+    step_a_goes : after_room (step_1 40 21 5) ≡ op (inl (reserve for_tables)) λ _. node (after_room (after_room (step_1 40 21 5)))
+    step_a_goes = simp (root-node, node-bind) refl
+
+    step_a_gives : after_room (after_room (step_1 40 21 5)) ≡ ret (a_place 20 16)
+    step_a_gives = simp (root-node, node-bind) refl
+
+    begin_gives : root (after_call begin_4 (a_place 20 16)) ≡ ret (a_place 20 16)
+    begin_gives = simp (a, b, reads_c 40 at omega, root-node, node-bind) refl
+
+    walk_4_is : walk_4 ≡ op (inr (calling step_id [ a_place 20 16, index ] place)) (after_call walk_4)
+    walk_4_is = simp (a, b, root-node, node-bind) refl
+
+    step_b_is : step_1 20 16 21 ≡ op (inl (reserve for_frame)) λ _. node (after_room (step_1 20 16 21))
+    step_b_is = simp (root-node, node-bind) refl
+
+    step_b_goes : after_room (step_1 20 16 21) ≡ op (inl (reserve for_tables)) λ _. node (after_room (after_room (step_1 20 16 21)))
+    step_b_goes = simp (root-node, node-bind) refl
+
+    step_b_gives : after_room (after_room (step_1 20 16 21)) ≡ ret (a_place 10 5)
+    step_b_gives = simp (root-node, node-bind) refl
+
+    walk_gives : root (after_call walk_4 (a_place 10 5)) ≡ ret (int u64 (pos 35))
+    walk_gives = simp (a, b, root-node, node-bind) refl
+
+    main_gives : (same : Bool) → eqb_ℤ (pos 35) (pos v) ≡ same → root (after_call main_3 (int u64 (pos 35))) ≡ ret (int u8 (pos (cond same 1 0)))
+    main_gives same is_same =
+        let d : ltb v (2 ^ 64) ≡ true = grind only small in
+        let e : fits u64 (pos v) ≡ true = grind only small in
+        by_test same is_same d e
+      where
+        by_test : (same : Bool) → eqb_ℤ (pos 35) (pos v) ≡ same → ltb v (2 ^ 64) ≡ true → fits u64 (pos v) ≡ true
+            → root (after_call main_3 (int u64 (pos 35))) ≡ ret (int u8 (pos (cond same 1 0)))
+        by_test true s d e = simp (a, b, d, e, s, root-node, node-bind) refl
+        by_test false s d e = simp (a, b, d, e, s, root-node, node-bind) refl
+
+    -- ## All of it, one stage after another
+
+    abbrev memory : Memory
+    memory = [ context_block 40 at ]
+
+    abbrev before_load : World
+    before_load = world_with memory
+
+    abbrev the_access : Access
+    the_access = record { location = record { block = 0; addresses = range at 4 }; writes = false; is_atomic = false }
+
+    abbrev after_the_load : World
+    after_the_load = record before_load { history = elim (record_access 0 the_access empty_history) [ done history ↦ history | _ ↦ empty_history ] }
+
+    load_is : perform_plain x86_64 0 (load (pointer_into 0 at) 4 4) tt before_load ≡ done (loaded 40 at, after_the_load)
+    load_is = rw (loads_context 40 at has_place.1) refl
+
+    -- `Settles` for a thread at a node, and how each kind of node leads to the next
+    record Ends (steps : ℕ) (at_it : Node') (callers : List (Value → Tree')) (world : World) : Type 0 where
+      settles : Settles its Codes steps (at_node at_it callers) world
+
+    as_is : {steps : ℕ} {one other : Node'} {callers : List (Value → Tree')} {world : World} → one ≡ other → Ends steps other callers world → Ends steps one callers world
+    as_is {steps} {callers = callers} {world} same = subst⁻¹ (λ it. Ends steps it callers world) same
+
+    rooms : {steps : ℕ} {here next : Node'} {room : Room} {callers : List (Value → Tree')} {world : World}
+        → here ≡ op (inl (reserve room)) (λ _. node next) → Ends steps next callers world → Ends (suc steps) here callers world
+    rooms {next} same rest = as_is same (record { settles = (as_is (root-node next) rest).settles })
+
+    calling_it : {steps : ℕ} {here : Node'} {invocation : Invocation} {next : Value → Tree'} {callers : List (Value → Tree')} {world : World}
+        → here ≡ op (inr invocation) next → Ends steps (root (enter its invocation)) (next ∷ callers) world → Ends (suc steps) here callers world
+    calling_it same rest = as_is same (record { settles = rest.settles })
+
+    giving : {steps : ℕ} {here : Node'} {value : Value} {caller : Value → Tree'} {callers : List (Value → Tree')} {world : World}
+        → here ≡ ret value → Ends steps (root (caller value)) callers world → Ends (suc steps) here (caller ∷ callers) world
+    giving same rest = as_is same (record { settles = rest.settles })
+
+    no_thread_locals : HasNoThreadLocals after_the_load
+    no_thread_locals zero = refl
+    no_thread_locals (suc _) = refl
+
+    is_code : (same : Bool) → eqb_ℤ (pos 35) (pos v) ≡ same → Codes (cond same 1 0)
+    is_code true same _ = grind only same
+    is_code false _ never = absurd (omega only never)
+
+    -- From the load on
+    abbrev outer : List (Value → Tree')
+    outer = [ after_call main_3, pure ]
+
+    last_part : Ends 3 (root (after_call walk_4 (a_place 10 5))) outer after_the_load
+    last_part =
+        giving walk_gives (
+          giving (main_gives (eqb_ℤ (pos 35) (pos v)) refl) (
+            as_is (root-node _) (record {
+              settles = ((cond (eqb_ℤ (pos 35) (pos v)) 1 0, refl, is_code (eqb_ℤ (pos 35) (pos v)) refl), no_thread_locals);
+            })))
+
+    from_the_load : Ends 12 begin_4 (after_call walk_3 ∷ outer) after_the_load
+    from_the_load =
+        calling_it begin_4_is (
+          rooms step_a_is (rooms step_a_goes (
+            giving step_a_gives (
+              giving begin_gives (
+                calling_it walk_4_is (rooms step_b_is (rooms step_b_goes (giving step_b_gives last_part))))))))
+
+    its_load : Ends 13 begin_3 (after_call walk_3 ∷ outer) before_load
+    its_load =
+        as_is begin_3_is (record {
+          settles = λ _.
+              subst⁻¹
+                (IfDone λ (it : Bytes × World).
+                  (it.1.sleepers ≡ []) × Settles its Codes 12 (at_node (root (after_load begin_3 it.0)) (after_call walk_3 ∷ outer)) it.1)
+                load_is (refl, from_the_load.settles);
+        })
+
+    from_the_call : Ends 19 main_3 [ pure ] before_load
+    from_the_call = calling_it main_3_is (rooms walk_1_is (rooms walk_2_is (calling_it walk_3_is (rooms begin_1_is (rooms begin_2_is its_load)))))
+
+    all_of_it : Ends 22 (op (inr (main_call 104)) pure) [] before_load
+    all_of_it =
+        calling_it refl (
+          rooms main_1_is (
+            as_is main_2_is (record { settles = λ _. (refl, (as_is (root-node main_3) from_the_call).settles) })))
+
+  -- ## What `IsProved` asks
+
+  ends_so : {outcome : Outcome} {trace : List Event} → MayEnd its (main_call 104) outcome trace → Invariant its Codes (halted outcome trace)
+  ends_so (first, (placement, starts), steps) = after_steps its Codes steps (at_first (loads_or_not placement))
+    where
+      at_first :
+          (HasPlace (placement.of_static 101) × (initial_memory its placement ≡ done [ context_block 40 (placement.of_static 101) ]))
+          ⊎ (initial_memory its placement ≡ impossible)
+          → Invariant its Codes first
+      at_first (inl (has_place, loads)) =
+          subst (Invariant its Codes)
+            (some-injective _ first (ap (start (main_call 104)) (sym loads) ∙ starts))
+            (refl, 22, (all_of_it (placement.of_static 101) has_place).settles)
+      at_first (inr never) = absurd (none-ne-some first (ap (start (main_call 104)) (sym never) ∙ starts))
+
+pub right : GivesTheContract 40 21
+right v small trace run = elim (ends_so v small run) [
+  | inl (value, is_yes, (code, is_value, holds)) ↦ holds (is_one is_yes is_value)
+  | inr (_, never) ↦ absurd (grind_qf only never)
+]
+  where
+    is_one : {value : Value} {code : ℕ} → returned value ≡ returned (int u8 (pos 1)) → int u8 (pos code) ≡ value → code ≡ 1
+    is_one is_yes is_value = grind_qf only (is_yes, is_value)
+
+pub fine : NeverFaults 40 21
+fine v small trace run = elim (ends_so v small run) [
+  | inl (_, never, _) ↦ absurd (grind_qf only never)
+  | inr (_, never) ↦ absurd (grind_qf only never)
+]
+
+pub byte : GivesAByte 40 21
+byte v small value trace run = elim (ends_so v small run) [
+  | inl (its, is_its, (code, is_value, _)) ↦ ∣ (code, is_value ∙ same_value is_its) ∣₁
+  | inr (_, never) ↦ absurd (grind_qf only never)
+]
+  where
+    same_value : {one other : Value} → returned one ≡ returned other → one ≡ other
+    same_value same = grind_qf only same

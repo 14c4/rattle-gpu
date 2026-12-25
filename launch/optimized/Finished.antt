@@ -1,0 +1,232 @@
+-- A finished run of a program, as upstream's `Allows` sees it, and back.
+--
+-- Upstream's theorems about its optimizer compare what can be seen of two programs from outside, by endless runs: a program that has ended does nothing from then on.
+-- `is_allowed` makes such a run of a finished one. `ended_so` goes back: if the exit code 1 may be seen of a program without system calls, some run of it returned 1.
+
+mod Finished where
+from LaunchThread.Stored use yes
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.String use String
+from RattleBehavior.Behavior use MayAsk, at_most, takes_at_most, Allows, Behavior, HangingCalls, Shows, has_aborted, has_exited, has_returned, Snapshot, Status, exited, refusals_in
+from RattleBehavior.Budget use RuntimeConfig, usage
+from RattleBehavior.Proofs.Behavior use keeps_safety
+from RattleDenotation.Operations use Invocation, abort
+from RattleDenotation.Platform use Event, calls_in, map_refused, spawn_refused
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use all
+from RattleLanguage.Syntax use u8, user_abort
+from RattleLanguage.Value use Value
+from RattleMachine.Fairness use IsFair, MayHang, Run, access_count, in_calls, is_runnable, missed_writes
+from RattleMachine.History use Message
+from RattleMachine.Machine use
+    MayEnd, Outcome, Starts, State, Step, StepBy, Steps, aborted, calls_platform, cleans_up, ending, exhausts, faulted, first_step,
+    halted, halts, misuses_platform, moves, no_steps, pauses, performs, returned, schedules, spawn_fails, spawns, start, stopped,
+    trace_of, violates, wakes_up
+from RattleMachine.Statics use initial_memory
+from RattleMachine.Thread use Thread, at_node
+from RattleMachine.World use World, start_call
+from RattleMemory.Memory use Memory, ThreadId
+from RattleMemory.Result use Result, done, impossible, undefined
+from RattleMirOptimizer.Proofs.Programs.Theorem use source_of
+from RattleTrees.Node use fault, op, ret
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, ∥∥₁_map
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What upstream's theorem takes besides a program. It sets limits on what a program may ask of the operating system, which one without system calls never does.
+abbrev pub some_config : RuntimeConfig
+some_config = record { stack_size = 0; thread_overhead = 0; table_space = 0; uses_avx512 = false; inputs = none }
+
+abbrev pub nothing_hangs : HangingCalls
+nothing_hangs _ _ = false
+
+at_most_one : (b : Bool) → cond b 1 0 ≤ 1
+at_most_one true = omega
+at_most_one false = omega
+
+mod _ (program : Program) (last_outcome : Outcome) (last_trace : List Event) where
+  abbrev last : State
+  last = halted last_outcome last_trace
+
+  -- An endless run that is at its end from some time on
+  record EndsFrom (first : State) : Type 0 where
+    run : Run program
+    starts : first ≡ run.state 0
+    since : ℕ
+    rests : (time : ℕ) → since ≤ time → (run.state time ≡ last) × (missed_writes (run.step time) ≡ [])
+
+  at_end : EndsFrom last
+  at_end = record {
+    run = record { state = λ _. last; step = λ _. pauses _ };
+    starts = refl;
+    since = 0;
+    rests = λ _ _. (refl, refl);
+  }
+
+  mod _ (before : State) (run : Run program) (first : Step program before (run.state 0)) where
+    abbrev longer_states : ℕ → State
+    longer_states zero = before
+    longer_states (suc time) = run.state time
+
+    abbrev longer : Run program
+    longer = record { state = longer_states; step = elim [ zero ↦ first | suc time ↦ run.step time ] }
+
+  as_a_run : {first after : State} → Steps program first after → EndsFrom after → EndsFrom first
+  as_a_run (no_steps _) rest = rest
+  as_a_run {first} (first_step step more) rest =
+      let it = as_a_run more rest in
+      record {
+        run = longer first it.run (subst (Step program first) it.starts step);
+        starts = refl;
+        since = suc it.since;
+        rests = elim [
+          | zero ↦ λ never. absurd (omega only never)
+          | suc time ↦ λ late. it.rests time (omega only late)
+        ];
+      }
+
+  is_fair : (may_hang : MayHang) {first : State} (it : EndsFrom first) → IsFair may_hang it.run
+  is_fair may_hang it = record {
+    to_threads = λ id now. (now + it.since, omega,
+        λ runnable. absurd (false≢true (sym (ap (λ state. is_runnable may_hang state id) (it.rests (now + it.since) omega).0) ∙ runnable)));
+    to_writes = λ now. (it.since,
+        λ time late.
+          ap (all λ (write : Message). leb (access_count (it.run.state now)) write.access) (it.rests time late).1);
+  }
+
+  -- As often as the operating system refused something in that run
+  abbrev shows : Status → Snapshot
+  shows status = record {
+    status = status;
+    trace = calls_in last_trace;
+    ledger = record {
+      asked = λ _. 0;
+      refused_maps = λ has_size. refusals_in has_size (λ _. false) last_trace;
+      refused_threads = refusals_in (λ _. false) (λ _. true) last_trace;
+    };
+  }
+
+  few_refusals : (has_size counts : ℕ → Bool) (trace : List Event)
+      → refusals_in has_size counts trace ≤ refusals_in has_size (λ _. false) trace + refusals_in (λ _. false) (λ _. true) trace
+  few_refusals _ _ [] = omega
+  few_refusals has_size counts (first ∷ rest) = by_event first (few_refusals has_size counts rest)
+    where
+      by_event : (event : Event)
+          → refusals_in has_size counts rest ≤ refusals_in has_size (λ _. false) rest + refusals_in (λ _. false) (λ _. true) rest
+          → refusals_in has_size counts (event ∷ rest)
+            ≤ refusals_in has_size (λ _. false) (event ∷ rest) + refusals_in (λ _. false) (λ _. true) (event ∷ rest)
+      by_event (map_refused _) less = omega only less
+      by_event (spawn_refused asked) less = omega only (less, at_most_one (counts asked))
+      by_event _ less = omega only less
+
+  -- Whatever a finished run shows is allowed.
+  pub is_allowed : (main : Invocation) (status : Status) {trace : List Event}
+      → Shows last status trace
+      → MayEnd program main last_outcome last_trace
+      → Allows (source_of program main some_config) nothing_hangs λ _. record (shows status) { trace = trace }
+  is_allowed main status {trace} shown (first, starts, steps) =
+      let it = as_a_run steps at_end in
+      ∣ record {
+        run = it.run;
+        starts = subst (Starts program main) it.starts starts;
+        is_fair = is_fair (in_calls nothing_hangs) it;
+        clock = λ time. it.since + time;
+        never_goes_back = λ _. omega;
+        never_stops = λ target. (target, omega);
+        explains = λ time.
+            let is_last = sym (it.rests (it.since + time) omega).0 in
+            (subst (λ (state : State). Shows state status trace) is_last shown,
+              subst (λ (state : State). MayAsk some_config state (usage some_config it.run (it.since + time)) (λ _. 0)) is_last tt,
+              λ has_size. subst (λ (state : State). refusals_in has_size (λ _. false) (trace_of state) ≤ refusals_in has_size (λ _. false) last_trace) is_last omega,
+              λ most.
+                subst
+                  (λ (state : State).
+                    refusals_in (at_most most) (takes_at_most some_config most) (trace_of state)
+                    ≤ refusals_in (at_most most) (λ _. false) last_trace + refusals_in (λ _. false) (λ _. true) last_trace)
+                  is_last (few_refusals (at_most most) (takes_at_most some_config most) last_trace));
+      } ∣₁
+
+-- ## Back, for a program that has no system calls
+
+-- Only the request to exit ends a program so.
+abbrev NotStopped : State → Type 0
+NotStopped (halted stopped _) = ⊥
+NotStopped _ = Unit
+
+undefined_ne_done : {A : Type 0} {a : A} → undefined ≡ done a → ⊥
+undefined_ne_done same = subst (λ it. elim it [ undefined ↦ Unit {0} | _ ↦ ⊥ ]) same tt
+
+mod _ (program : Program) (has_none : (name : String) → program.system_calls name ≡ none) where
+  after_own : {threads : List Thread} {world : World} {me : ThreadId} {before : Thread} {after : State}
+      → StepBy program threads world me before after → NotStopped after
+  after_own (moves _) = tt
+  after_own {world} {me} (halts thread outcome ends) = by_node thread outcome ends
+    where
+      because : (one other : Outcome) → some one ≡ some other → NotStopped (halted one world.trace) → NotStopped (halted other world.trace)
+      because one other same = subst (λ it. NotStopped (halted it world.trace)) (some-injective one other same)
+
+      by_main : (is_main : Bool) (value : Value) (outcome : Outcome)
+          → cond is_main (some (returned value)) none ≡ some outcome → NotStopped (halted outcome world.trace)
+      by_main true value outcome same = because (returned value) outcome same tt
+      by_main false _ outcome never = absurd (none-ne-some outcome never)
+
+      by_node : (thread : Thread) (outcome : Outcome) → ending me thread ≡ some outcome → NotStopped (halted outcome world.trace)
+      by_node (at_node (ret value) []) outcome same = by_main (eqb me 0) value outcome same
+      by_node (at_node (op (inl (abort kind)) _) _) outcome same = because (aborted kind) outcome same tt
+      by_node (at_node fault _) outcome same = because faulted outcome same tt
+      by_node _ outcome never = absurd (none-ne-some outcome never)
+  after_own (performs _ _ _ _ _ _ _) = tt
+  after_own (violates _ _ _ _ _) = tt
+  after_own {world} {me} (calls_platform name operands _ _ junk it after opened) =
+      let shut = ap (λ found. start_call program.declarations.target me found name operands junk world) (has_none name) in
+      absurd (undefined_ne_done (sym shut ∙ opened))
+  after_own (misuses_platform _ _ _ _ _ _) = tt
+  after_own (exhausts _ _) = tt
+  after_own (cleans_up _ _ _ _) = tt
+  after_own (spawns _ _ _) = tt
+  after_own (spawn_fails _ _ _) = tt
+
+  after_step : {before after : State} → Step program before after → NotStopped before → NotStopped after
+  after_step (schedules _ _ _ _ _ _ step) _ = after_own step
+  after_step (wakes_up _ _ _ _) _ = tt
+  after_step (pauses _) still = still
+
+  after_steps : {before after : State} → Steps program before after → NotStopped before → NotStopped after
+  after_steps (no_steps _) still = still
+  after_steps (first_step step more) still = after_steps more (after_step step still)
+
+  at_first : (main : Invocation) (memory : Result Memory) (first : State) → start main memory ≡ some first → NotStopped first
+  at_first _ (done _) first starts = subst NotStopped (some-injective _ first starts) tt
+  at_first _ undefined first starts = subst NotStopped (some-injective _ first starts) tt
+  at_first _ impossible first never = absurd (none-ne-some first never)
+
+  pub never_stops : (main : Invocation) (trace : List Event) → MayEnd program main stopped trace → ⊥
+  never_stops main trace (first, (placement, starts), steps) =
+      after_steps steps (at_first main (initial_memory program placement) first starts)
+
+  -- If the exit code 1 may be seen, `main` may return 1.
+  pub ended_so : (main : Invocation) (behavior : Behavior) (time : ℕ)
+      → (behavior time).status ≡ exited 1
+      → Allows (source_of program main some_config) nothing_hangs behavior
+      → ∥ ((trace : List Event) × MayEnd program main yes trace) ∥₁
+  ended_so main behavior time says_one allowed = ∥∥₁_map allowed λ why.
+      let (first, last, starts, steps, shown) = keeps_safety why time in
+      by_state last (behavior time).status (behavior time).trace shown says_one (first, starts, steps)
+    where
+      is_one : {code : ℕ} → exited code ≡ exited 1 → code ≡ 1
+      is_one same = grind_qf only same
+
+      by_state : (last : State) (status : Status) (seen : List Event)
+          → Shows last status seen
+          → status ≡ exited 1
+          → (first : State) × Starts program main first × Steps program first last
+          → (trace : List Event) × MayEnd program main yes trace
+      by_state _ _ _ (has_returned {code} {trace}) same run =
+          (trace, subst (λ code. MayEnd program main (returned (Value.int u8 (pos code))) trace) (is_one same) run)
+      by_state _ _ _ (has_exited trace id last _) _ run = absurd (never_stops main _ run)
+      by_state _ _ _ (has_aborted {kind = user_abort}) never _ = absurd (grind_qf only never)
+      by_state _ _ _ _ never _ = absurd (grind_qf only never)

@@ -1,0 +1,153 @@
+-- The MIR of a program that asks about one result of `walk` (kernels/calls), and of `walk` with the two functions that it calls. In the form of double/proofs/Code.
+
+mod Code where
+from RattleDenotation.Program use Program
+from RattleDenotation.Platform use Event
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattleLanguage.Syntax use
+    Function, Static, Ty, TypeDefinition, add, assign, binary, bit_xor, call, construct, default_repr, div, extract, generic, named_term, cast, cond, constant, copy, deref, eq, function, int, load, non_null, operand, raw_pointer,
+    return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit, usize, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use x86_64
+from Prim.Native.Nat use bit_xor as xor, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- The compiler's numbers for the three functions and for their type.
+abbrev pub walk_id : ℕ
+walk_id = 10469781780127312963
+
+abbrev pub begin_id : ℕ
+begin_id = 16824517978317534113
+
+abbrev pub step_id : ℕ
+step_id = 5896097181706821754
+
+abbrev pub place_id : ℕ
+place_id = 7736409682346738751
+
+-- struct Place { far: u64, turns: u32 }
+abbrev pub place : TypeDefinition
+place = record {
+  generics = record { parameter_count = 0; terms = [] };
+  variants = [ [ int u64, int u32 ] ];
+  repr = default_repr;
+  hides_niche = false;
+}
+
+-- `Launch` compares these with what the compiler has.
+abbrev pub step-mir : Function
+step-mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term place_id [] ] };
+  parameters = [ generic 0, int u32 ];
+  result = generic 0;
+  variables = [ generic 0, int u64, int u32, int u64, int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 5 (extract (copy 0) 0 0)
+      ⨟ assign 3 (binary (div strict) (int u64) (copy 5) (constant (int u64) 2))
+      ⨟ assign 6 (extract (copy 0) 0 1)
+      ⨟ assign 4 (binary bit_xor (int u32) (copy 6) (copy 1))
+      ⨟ assign 2 (construct (generic 0) 0 [ copy 3, copy 4 ])
+      ⨟ return (copy 2)
+      ⨟ skip;
+}
+
+abbrev pub begin-mir : Function
+begin-mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term place_id [] ] };
+  parameters = [ non_null, int u32 ];
+  result = generic 0;
+  variables = [ generic 0, generic 0, int u64, int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 5 (load (deref (copy 0) (int u32)))
+      ⨟ assign 4 (cast (int u32) (int u64) (copy 5))
+      ⨟ assign 3 (construct (generic 0) 0 [ copy 4, copy 1 ])
+      ⨟ call 2 (function step_id []) [ copy 3, constant (int u32) 5 ]
+      ⨟ return (copy 2)
+      ⨟ skip;
+}
+
+abbrev pub walk-mir : Function
+walk-mir = record {
+  generics = record { parameter_count = 0; terms = [ named_term place_id [] ] };
+  parameters = [ non_null, int u32 ];
+  result = int u64;
+  variables = [ int u64, generic 0, generic 0, int u64, int u64, int u64, int u64, int u32, non_null, non_null, usize, int u32, unit, raw_pointer,
+      non_null, non_null ];
+  body =
+      call 3 (function begin_id []) [ copy 0, copy 1 ]
+      ⨟ call 4 (function step_id []) [ copy 3, copy 1 ]
+      ⨟ assign 6 (extract (copy 3) 0 0)
+      ⨟ assign 8 (extract (copy 4) 0 0)
+      ⨟ assign 5 (binary (add strict) (int u64) (copy 6) (copy 8))
+      ⨟ assign 9 (extract (copy 4) 0 1)
+      ⨟ assign 7 (cast (int u32) (int u64) (copy 9))
+      ⨟ assign 2 (binary (add strict) (int u64) (copy 5) (copy 7))
+      ⨟ return (copy 2)
+      ⨟ skip;
+}
+
+-- static CONTEXT: u32 = c;    It is all that the program has in memory, as a thread on the GPU finds it.
+abbrev pub a_number : (id n : ℕ) (ty : Ty) → Static
+a_number id n ty = record {
+  id = id;
+  terms = [];
+  type = ty;
+  initial = scalar_constant ty n;
+  writable = false;
+}
+
+-- fn main() -> u8 { (walk(&CONTEXT, i) == v) as u8 }
+abbrev pub main-mir : (i v : ℕ) → Function
+main-mir i v = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool ];
+  body =
+      assign 0 (static_pointer 101)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function walk_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (operand (constant (Ty.int u64) v))
+      ⨟ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨟ cond (copy 4) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}
+
+-- The program for one call: whether `walk` gives `v` for the context `c` and the index `i`. A thread has no system calls.
+abbrev pub program : (c i v : ℕ) → Program
+program c i v =
+    link x86_64 (record { max_type_depth = 128 }) (λ _. none)
+      [ record {
+        types = [ (place_id, place) ];
+        impls = [];
+        functions = [ (104, main-mir i v), (walk_id, walk-mir), (begin_id, begin-mir), (step_id, step-mir) ];
+        statics = [ a_number 101 c (Ty.int u32) ];
+        thread_locals = [];
+      } ]
+
+-- What `walk`'s contract in kernels/calls says of its result
+abbrev pub walked : (c i : ℕ) → ℕ
+walked c i = c / 2 + c / 2 / 2 + xor (xor i 5) i
+
+-- What `Launch` proves of that program's runs, for every `v` of 64 bits. The join (../Walk) starts from these three.
+abbrev pub GivesTheContract : (c i : ℕ) → Type 0
+GivesTheContract c i =
+    (v : ℕ) → v < 2 ^ 64
+    → (trace : List Event) → MayEnd (program c i v) (main_call 104) (returned (Value.int u8 (pos 1))) trace → v ≡ walked c i
+
+abbrev pub NeverFaults : (c i : ℕ) → Type 0
+NeverFaults c i =
+    (v : ℕ) → v < 2 ^ 64 → (trace : List Event) → MayEnd (program c i v) (main_call 104) faulted trace → ⊥
+
+abbrev pub GivesAByte : (c i : ℕ) → Type 0
+GivesAByte c i =
+    (v : ℕ) → v < 2 ^ 64
+    → (value : Value) (trace : List Event) → MayEnd (program c i v) (main_call 104) (returned value) trace
+    → ∥ ((code : ℕ) × (Value.int u8 (pos code) ≡ value)) ∥₁

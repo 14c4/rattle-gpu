@@ -17,11 +17,12 @@
 #      with a GPU (tests/gpu_model)
 #   6. the MIR of a proved build gives the same PTX, and broken kernels get no verdict (tests/proved)
 #   7. AnTT accepts the proofs that rattle-ptx writes for the small kernels there and for functions of the pixel
-#      kernel, and refuses changed ones (tests/refinement/run.py). The pixel kernel's functions with a proof are
-#      those of golden/pixel_proofs.txt (survey.py)
+#      kernel, and refuses changed ones (tests/refinement/run.py). A kernel's proof covers its whole .ptx file. The
+#      pixel kernel's functions with a proof are those of golden/pixel_proofs.txt (survey.py)
 #   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
 #   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
-#      proof for these files (gpu/launch.py)
+#      proof for these files (gpu/launch.py). The .ptx file in the pixel kernel's proof has the SHA-256 that the launcher
+#      asks for (gpu/ptx_hash.py)
 #  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
 #      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
 #  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
@@ -181,6 +182,13 @@ if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
     pass "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
   else
     fail "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
+  fi
+fi
+if [ $proved_status = 0 ]; then
+  if python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files; then
+    pass "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
+  else
+    fail "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
   fi
 fi
 if wait "$model"; then

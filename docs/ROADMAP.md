@@ -24,6 +24,9 @@ has the `.entry` around each of them (C34). The launch is proved for the pixel k
 Each milestone ends on its completion criterion. Record what it shows in CLAIMS.md and EVIDENCE.md. The numbers are names,
 not a sequence.
 
+The trusted parts that M10 to M16 name are only the likely ones until a first step has shown what is feasible. **A change to a trusted file needs the project owner's OK first.** Those are the six files that
+[refinement/README.md](../refinement/README.md#what-is-trusted) lists, and those in `launch/` whose first lines say that they are trusted.
+
 | Milestone | Status |
 |---|---|
 | M1. First light on the GPU | done (E16, E18) |
@@ -32,16 +35,31 @@ not a sequence.
 | M4. A test suite beyond one kernel | done (E90, E91): 74 of 296 upstream programs passed in the simulator and none was wrong. The 222 that were refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
 | M6. Level 1 | done (E67 to E69, E73 to E79, E82 and E83) |
-| M7. Fast | open |
+| M7. Fast | open. The `f32` kernel is proved (C35) and timed (E109), and so is one with a BVH (C37, C38, E119). Next: a CUDA or OptiX baseline |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
+| M10. The optimized kernel, from the verdict to the launch | planned |
+| M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
+| M12. A two-pass image blur | planned |
+| M13. Reductions over several launches | planned |
+| M14. Shared memory and barriers | planned, to be decided after M12 |
+| M15. Atomics | planned, to be decided after M12 |
+| M16. Other GPUs | an idea to explore |
 
 ### What comes next
 
-After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5, M6 and M8 are done. The order:
+After M2 there were two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5, M6 and M8 are done. The order now:
 
-1. M9. It depends on none of the others, so it can go at any point.
-2. M7. It comes last: its new kernel needs a proof of its own.
+1. M7's speed test of a BVH on a GPU, which is done (E114), and beside it M10a, the investigation of upstream's optimizer.
+2. The rest of M7, which is the baseline, and in parallel M13.
+3. The rest of M10: close any gap that M10a finds, then M10b, the launch of the kernel that M7 ends with.
+4. The rest of M11.
+5. M12, then the project's first release.
+6. M14, then M15. Whether to start them is decided after M12.
+
+M9 depends on none of the others. Its first part is done (E130 to E133), and the rest goes on beside them as time allows. M16 has no place in the order yet.
+
+These are priorities. Each open milestone lists what it really depends on under **Needs**. The mathematics of M13 depends on no open milestone, so it can begin earlier.
 
 ### How M8 got here
 
@@ -105,7 +123,10 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 - So far: an unproven `f32` kernel with `fast`'s formulas, and no BVH, is 62 times as fast as the proved one at 320×240, and the same source in `f64` 12 times (E102).
   `fast`'s proofs of where a ray meets a shape hold for one lane, which rattle-ptx can compile (E103).
   `kernels/f32_pixel` is a whole `f32` kernel with a proved contract, without a BVH (E104), and 24 times as fast as the `f64` one at 320×240 (E105). Upstream's MIR optimizer, as a step before rattle-ptx, inlines what ptxas doesn't (E106), and with it the `f32` kernel is 393 times as fast as the `f64` one at 320×240 (E109). The optimized kernel's PTX has a proof from its optimized MIR (E108), and a GPU agrees with the model's rules for `f32` (E109). Next: the BVH. At 320×240 an unproven kernel with a tree is 31 times as fast as the optimized `f32` one on `town`, 6,251 things, and 1.1 times on `stairs`, 27 things (E114). The proof that rattle-ptx writes covers the PTX of two of its three trees (E113). `kernels/bvh_pixel` is the fastest of them, `tree_4`, with a proved contract (E117) and a proof of its optimized PTX (E118). On a GPU it is 33 times as fast as the `f32` kernel without a tree on `town` at 320×240, and as fast on `stairs` (E119). Next: the baseline.
-- **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
+- **Needs** no open milestone. The baseline needs an NVIDIA GPU, and CUDA's toolkit or OptiX. M10b waits for the kernel that this milestone ends with, `kernels/bvh_pixel`.
+- **Checked by** a verdict with no axioms, AnTT on the proof that rattle-ptx writes, wrong versions of both that are refused, and a GPU run that gives the CPU's bytes.
+- **Done when** Rattle proves the BVH kernel's contract, with a verdict that rests on no axioms, its PTX has a proof from its optimized MIR, and it's timed against a CUDA or OptiX baseline on upstream's scenes,
+  with the method recorded. Connecting the optimized MIR to the verdict's is part of M10.
 
 ### M8. Level 2: translation validation (done, E66 and E81)
 - A formal semantics in AnTT for the PTX subset rattle-ptx emits, validated by running random instruction
@@ -124,14 +145,96 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 - Done: bulk copies, with fills and comparisons (E130), and statics that point to statics (E131). Their test kernels passed on a GPU (E133). They freed those 8 programs, so 82 of 296 pass
   in the simulator and none is wrong (E132). The heap, printing and 128-bit division are left. So is a proof from MIR to PTX of functions that use either.
 - Measure again with `tests/upstream/run.py`, and run the programs that pass on a GPU. So far they ran in the simulator only.
+- **Needs** no open milestone.
 - **Done when** rattle-ptx compiles all five, the new pass rate is in EVIDENCE.md with no wrong result, and the passing programs
   gave the CPU's answer on a GPU.
 
+### M10. The optimized kernel, from the verdict to the launch
+- C36 is about the MIR that upstream's optimizer writes, and the verdict covers the MIR before it. That the optimized MIR does only what the verdict's allows rests on upstream's theorem, which was read and not checked
+  here, and on an unproved build of the optimizer (E106, E108). Nothing is proved of a launch of the `f32` kernel (E110).
+- **M10a. Investigate.** Follow one small kernel with a call, such as `walk`, through `tools/mir_optimize`. List each step from the verdict's MIR to the optimized one, with what upstream's theorem covers and what is
+  only trusted. The tool also folds loads from statics after the optimizer has run, so that belongs on the list. M10a ends with the list in EVIDENCE.md. It doesn't connect the two by itself.
+- **Close the gap,** if M10a finds one. This is a step of its own, before M10b, and the list says what it has to prove. If it needs a change upstream, that goes to the fork.
+- **M10b. The launch.** Reuse M6's launch proof for the final `f32` kernel. What `launch/thread/` proves for any kernel carries over. What M6 proved about the scene in memory has to be done for `World`, which also has
+  boxes, surfaces and a table of sines. `launcher/pixel_launch.c` builds only a `Scene`. The launcher for this kernel also takes only the PTX file that AnTT checked, by its hash, as in M11a.
+- **Needs:** M10a needs no open milestone. Closing the gap needs M10a. M10b needs that step, the final kernel of M7, and M11a, so that the launch's proof is made only once.
+- **Likely trusted:** the statement of how a `World` lies in memory, the statement of when the launcher may report success, and the launcher.
+- **Checked by** AnTT, and `antt-core` for the final theorem, as `link.sh` does for the `f64` kernel, with wrong versions that are refused. Then a GPU run that gives the CPU's bytes.
+- **Done when** AnTT proves for the final `f32` kernel what P14 and P15 say of the `f64` one, for the contract that the verdict covers, and a proof checked here connects the optimized MIR to the verdict's.
+  It isn't done while that connection is only trusted, unless the project's owner accepts that and CLAIMS.md says so.
+
+### M11. Let others check it
+- **M11a. The complete file (done, E150 to E152).** The theorem said that the `.ptx` file has the text of the proved tables and functions, with any other text around them. So a proved function inside a comment passed (E150), and the file that
+  is loaded wouldn't have had it. Now each piece of a kernel's file is proved text or something that the claim names: the header, a prototype of each function, empty lines and `//` comments ([the whole file](../refinement/README.md#the-whole-file)). AnTT
+  refuses a file with a proved function or the `.entry` in a comment, or with code that no proof covers (E151).
+  - **The file that is loaded** has to be exactly the one that AnTT checked. `launcher/pixel_launch.c` refuses a file whose SHA-256 isn't the recorded one, and `gpu/ptx_hash.py` checks that the file in the proof and
+    `golden/pixel.ptx` have the same hash. This is a tested check in a trusted launcher, and not a proof. The final `f32` kernel gets the same in M10b.
+  - **Needs** no open milestone. **Likely trusted:** the theorem's statement, how PTX is written as text, and the launcher, as today.
+  - **Checked by** `tests/refinement/run.py`, with new wrong files: a proved function in a comment, the `.entry` in one, and code that no proof covers. The check of the hash has to fail if one
+    byte differs in the proof's file.
+  - **Done when** AnTT accepts the new theorem for the pixel kernel, the 45 small kernels and the optimized `f32` kernel, and refuses those files, the launch's proof has been made again on top of it, and
+    the pixel kernel's file has one hash in the proof, in `golden/` and in the launcher.
+- **M11b. Reproduction and audit.** Make all proofs again on a clean machine with one command, with the compiler bootstrapped from upstream's source. Today `scripts/setup.sh` takes an unofficial build (E63), and the launch's proof is checked
+  by hand and needs 25 GB of disk. Then audit what is still assumed, and compare it with the ladder's Level 2. That row doesn't name the launcher, the model of a launch or excluded middle, and P15 rests on all three.
+  - **Needs** M11a, and M10 for the launch of the `f32` kernel to be part of it. **Likely trusted:** nothing new.
+  - **Checked by** a run on a machine that has none of the project's files, if possible by someone who hasn't worked on the project.
+  - **Done when** that run is in EVIDENCE.md with its command, CLAIMS.md lists every assumption that is left, and this page says which level the pixel kernel is at and why.
+
 ## Beyond map kernels
 
-In order of difficulty: reductions (a fold contract with per-block partials), then shared memory and
-`bar.sync`, then atomics under PTX's scoped memory model, then SPIR-V/Vulkan (looser float precision, so
-re-proven error bounds), then AMD (the route to Level 3).
+M6 covers one launch, whose threads work independently. M12 and M13 run several such launches, one after another. From M14 on, the threads of one launch work together.
+
+### M12. A two-pass image blur
+- An integer blur in two launches, first along the rows and then along the columns. The second reads what the first wrote. With integers the contract is exact, rounding and edges included.
+  `kernels/filter` is another filter: `f32`, one launch, and tested without a proof (C18).
+- The proof of the `.entry` doesn't cover a result of 8 or 16 bits yet. So each pass gives a `u32` or a struct of bytes, as the ray tracer does, or that proof has to grow.
+- **Needs** M13's composition of launches.
+- **Likely trusted:** what M13 adds to the model of a launch, and a launcher for this program.
+- **Checked by** Rattle's verdict, AnTT, wrong versions that are refused, such as a wrong weight or a wrong edge, and a GPU run that gives the CPU's bytes.
+- **Done when** AnTT proves that the two launches leave the picture that the blur's contract asks for, for every picture that fits a launch, by M13's composition and not by a proof of its own.
+
+### M13. Reductions over several launches
+- First the sum of a slice of bytes, as a `u64`. In the first launch each thread sums its own part. Each later launch sums the results of the one before, until one is left. All are map kernels, so this needs no shared memory and no barrier.
+- **To prove:** each byte is in exactly one part. The rounds come to an end. No sum overflows, which holds up to 2^56 bytes. Each launch finds what the one before left, as a lemma for any two kernels.
+- M6's theorems speak of a launch that has ended, and don't say that it ends. The first step settles whether M13 can prove that too, or only that the number of launches is finite.
+- **Needs** no open milestone. It builds on M6.
+- **Likely trusted:** the model of a launch, for what stays in memory between two, and the launcher.
+- **Checked by** Rattle's verdict, AnTT, wrong versions that are refused, such as parts that overlap or miss a byte, and a GPU run against the CPU: for no bytes, for one byte, with a last part that isn't full, and with more than two rounds.
+- **Done when** AnTT proves that the launches give the sum of the bytes, for every slice up to a stated length, the lemma stands by itself so that M12 can use it, and CLAIMS.md says what is proved and what is assumed about launches ending.
+
+### M14. Shared memory and barriers
+- A block's threads sum their part together, in shared memory, and wait for each other at `bar.sync`. What a thread reads then depends on the others. So M6's argument, that no thread touches what another writes, holds
+  at most between two barriers.
+- **The first step is feasibility:** how a kernel says this in Rattle, since `fn(&Context, u32) -> T` can't, and what upstream's semantics of MIR gives for it. Report before going on.
+- **Needs** M13, for what a reduction's contract says and to join the blocks' sums, and the decision after M12.
+- **To prove,** besides the sum: two separate claims about waiting.
+  - **No deadlock.** Until all threads have ended, some thread can always go on. This should need no assumption about fairness.
+  - **Termination.** Every thread ends, under an assumption about scheduling or fairness that is stated explicitly and listed as trusted. A lemma of its own comes first: each thread runs a bounded number of instructions
+    between two barriers, and reaches a bounded number of barriers. That lemma may not assume that any thread ends.
+- **Likely trusted:** the model of PTX, with shared memory and barriers, the model of a launch, in which threads now wait, and the assumption about scheduling. The simulator needs shared memory and barriers too, and runs
+  one thread at a time today.
+- **Checked by** random programs with both features, on a GPU against the model, broken models, which these tests have to find, AnTT, and a GPU run against the CPU.
+- **Done when** AnTT proves for every order of the threads that a block gives the sum of its part, that no two threads race and that there is no deadlock, and proves termination under the stated assumption, which CLAIMS.md
+  lists. And a GPU gives the CPU's sums.
+
+### M15. Atomics
+- A histogram with a fixed number of bins, which all threads add to at the same time. The input is bounded, so no bin overflows. rattle-ptx refuses atomics today.
+- PTX gives each atomic operation a scope and an order, and promises no more than those say. The model takes only the operations and scopes that the histogram needs.
+- **The first step is the model.** In today's model of a launch (`launch/thread/Model.antt`) the threads' instructions go one at a time, and each is done at once. PTX's memory model allows more executions than that, so
+  today's model may not be enough. Settle this before any proof, and report. The histogram has to be right in every execution that the modeled PTX memory semantics allows, and so does the read of the bins after the launch.
+- **Needs** M14's model of threads that affect each other, and the decision after M12.
+- **Likely trusted:** the model of PTX, now with a part of its memory model, and the model of a launch, with what a read after the launch may see.
+- **Checked by** small programs that test the order of memory operations on a GPU, AnTT, wrong versions that are refused, such as a load and a store in place of the atomic, and a GPU run against the CPU, also with every input in one bin.
+- **Done when** AnTT proves, for every input up to the bound and every execution that the modeled memory semantics allows, that a read after the launch finds in each bin the number of inputs that belong in it, and a GPU gives
+  the CPU's bins. A proof only for instructions that go one at a time isn't enough.
+
+### M16. Other GPUs
+- To explore, with no promise to build it. **SPIR-V/Vulkan** would run on more GPUs. Its float precision is looser, so error bounds have to be proved again. **AMD** has a published ISA, so its machine code could be checked. That is
+  the route to Level 3.
+- **Needs** no open milestone. M11b's audit would show what rests on NVIDIA.
+- **Likely trusted:** a model of the other instructions, and one of its launch.
+- **Checked by** one small kernel, such as `double`, written by hand for each and run on that hardware or a simulator of it. That is a test and proves nothing.
+- **Done when** EVIDENCE.md says for each what a proof would cover, what would stay trusted and what it would cost, and the project's owner has decided whether one becomes a milestone.
 
 ## Risks
 
@@ -144,3 +247,5 @@ re-proven error bounds), then AMD (the route to Level 3).
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |
 | The stack overflows with recursion | `cuCtxSetLimit`, measured with `ptxas -v`; M3; removing recursion in M7 |
 | f64 is slow on consumer GPUs | M7 |
+| The fast kernel rests on an optimizer whose theorem nobody checked here | M10a lists what is only trusted, and M10 isn't done until that is proved or accepted |
+| Threads that work together may need more than Rattle's contracts and MIR can say | M14 begins with that question, and nothing before it depends on the answer |

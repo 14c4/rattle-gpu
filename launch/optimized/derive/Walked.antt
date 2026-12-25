@@ -1,0 +1,178 @@
+-- **What tools/mir_optimize really wrote for `walk` is `AreDerived`,** in the program that asks about any index and any answer, for any context.
+--
+-- `Given` has the bytes of `walk`, `begin` and `step` in the verdict's file and in the optimizer's, and the optimizer's steps. AnTT decodes them and runs the test on them.
+
+mod Walked where
+use Derive.Given
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from Derive.Derives use all_derived, no_instances
+from Derive.Stories use all_told
+from LaunchThread.Stored use IsProved
+from OptimizedLaunch.AllRuns use byte, fine, right
+from OptimizedLaunch.Code use GivesAByte, GivesTheContract, NeverFaults, begin-mir, begin_id, main-mir, place, place_id, program, step-mir, step_id, walk-mir, walk_id
+from OptimizedLaunch.Join use with_these
+from OptimizedLaunch.Walk use Allowed, around, question, walk_keeps_proof
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use Function, FunctionId
+from RattleMirOptimizer.Foreign use no_code_is_tame
+from RattleMirOptimizer.Inlined use Functions, plain_callee
+from RattleMirOptimizer.Optimized use AreDerived, Derived
+from RattlePtx.Machine use number_at
+from RattlePtx.Statement use decode_function, decode_types
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The functions that the optimizer wrote
+abbrev pub kernel : Functions
+kernel = decode_function Given.optimized
+
+abbrev given : Functions
+given = decode_function Given.functions
+
+-- `Code` has the verdict's functions and its type.
+are_theirs : (given walk_id ≡ some walk-mir) × (given begin_id ≡ some begin-mir) × (given step_id ≡ some step-mir) × (decode_types Given.types place_id ≡ some place)
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+are_theirs = (refl, refl, refl, refl)
+
+-- Each function that the list has, by its id
+one_of_three : {A : Type 0} (list : ℕ → Option A) (first second third : Option A)
+    → ((id : ℕ) → list id ≡ cond (eqb walk_id id) first (cond (eqb begin_id id) second (cond (eqb step_id id) third none)))
+    → (id : ℕ) (it : A) → list id ≡ some it → (id ≡ walk_id) ⊎ ((id ≡ begin_id) ⊎ (id ≡ step_id))
+one_of_three list first second third is_list id it found =
+    by_tests (eqb walk_id id) (eqb begin_id id) (eqb step_id id) refl refl refl (sym (is_list id) ∙ found)
+  where
+    by_tests : (a b c : Bool) → eqb walk_id id ≡ a → eqb begin_id id ≡ b → eqb step_id id ≡ c → cond a first (cond b second (cond c third none)) ≡ some it
+        → (id ≡ walk_id) ⊎ ((id ≡ begin_id) ⊎ (id ≡ step_id))
+    by_tests true _ _ same _ _ _ = inl (sym ((eqb-eq-true_iff walk_id id).0 same))
+    by_tests false true _ _ same _ _ = inr (inl (sym ((eqb-eq-true_iff begin_id id).0 same)))
+    by_tests false false true _ _ same _ = inr (inr (sym ((eqb-eq-true_iff step_id id).0 same)))
+    by_tests false false false _ _ _ bad = absurd (none-ne-some it bad)
+
+mod _ (c index answer : ℕ) where
+  are_given : (id : FunctionId) (f : Function) → given id ≡ some f → (program c index answer).functions id ≡ some f
+  are_given id f found = elim (one_of_three given (given walk_id) (given begin_id) (given step_id) (λ _. refl) id f found) [
+    | inl same ↦ at_id walk_id walk-mir same are_theirs.0 refl
+    | inr (inl same) ↦ at_id begin_id begin-mir same are_theirs.1 refl
+    | inr (inr same) ↦ at_id step_id step-mir same are_theirs.2 refl
+  ]
+    where
+      at_id : (known : FunctionId) (own : Function) → id ≡ known → given known ≡ some own → (program c index answer).functions known ≡ some own → (program c index answer).functions id ≡ some f
+      at_id known own same is_own is_there = ap (program c index answer).functions same ∙ is_there ∙ sym is_own ∙ ap given (sym same) ∙ found
+
+  -- **The checkers run here,** with the index, the answer and the context unknown.
+  accepted : all_told (program c index answer).declarations given kernel (λ _. none) Given.stories ≡ true
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  accepted = refl
+
+  each_derived : (id : FunctionId) → IsIn id [ step_id, begin_id, walk_id ] → (f : Function) × (kernel id ≡ some f) × Derived (program c index answer) no_instances (plain_callee id) f
+  each_derived = all_derived (program c index answer) given kernel are_given Given.stories (λ _. none) (λ _ f bad. absurd (none-ne-some f bad)) accepted
+
+  pub are_derived : AreDerived (program c index answer) (around kernel index answer)
+  are_derived = record {
+    instances = no_instances;
+    are_new = λ _ callee nowhere. absurd (none-ne-some callee nowhere);
+    are_unused = λ _ _ _. refl;
+    changed = [ step_id, begin_id, walk_id ];
+    shared = [];
+    others = λ id. other id (eqb 104 id) (eqb walk_id id) (eqb begin_id id) (eqb step_id id) refl refl refl refl;
+    derived = λ id listed.
+        let (f, is_f, derived) = each_derived id listed in
+        (f, (elim listed [
+            | inl same ↦ not_main id step_id same refl
+            | inr (inl same) ↦ not_main id begin_id same refl
+            | inr (inr (inl same)) ↦ not_main id walk_id same refl
+            | inr (inr (inr nowhere)) ↦ absurd nowhere
+          ]) ∙ is_f, derived);
+    still_shared = λ _ nowhere. absurd nowhere;
+    is_tame = no_code_is_tame;
+  }
+    where
+      not_main : (id known : FunctionId) → id ≡ known → around kernel index answer known ≡ kernel known → around kernel index answer id ≡ kernel id
+      not_main id known same there = ap (around kernel index answer) same ∙ there ∙ ap kernel (sym same)
+
+      -- The functions that aren't listed are the program's own: `main`, and none.
+      other : (id : FunctionId) (m a b s : Bool) → eqb 104 id ≡ m → eqb walk_id id ≡ a → eqb begin_id id ≡ b → eqb step_id id ≡ s
+          → IsIn id [ step_id, begin_id, walk_id ] ⊎ ((no_instances id ≡ none) × (IsIn id [] ⊎ (around kernel index answer id ≡ (program c index answer).functions id)))
+      other id _ true _ _ _ same _ _ = inl (inr (inr (inl (sym ((eqb-eq-true_iff walk_id id).0 same)))))
+      other id _ false true _ _ _ same _ = inl (inr (inl (sym ((eqb-eq-true_iff begin_id id).0 same))))
+      other id _ false false true _ _ _ same = inl (inl (sym ((eqb-eq-true_iff step_id id).0 same)))
+      other id m false false false is_m is_a is_b is_s = inr (refl, inr (
+          (λ i. cond (is_m i) (some (main-mir index answer)) (nowhere is_a is_b is_s i)) ∙ by_main m ∙ sym (own_so is_m is_a is_b is_s)))
+        where
+          nowhere : eqb walk_id id ≡ false → eqb begin_id id ≡ false → eqb step_id id ≡ false → kernel id ≡ none
+          nowhere is_a is_b is_s = λ i. cond (is_a i) (kernel walk_id) (cond (is_b i) (kernel begin_id) (cond (is_s i) (kernel step_id) none))
+
+          own : Bool → Option Function
+          own true = some (main-mir index answer)
+          own false = none
+
+          by_main : (m : Bool) → cond m (some (main-mir index answer)) none ≡ own m
+          by_main true = refl
+          by_main false = refl
+
+          own_so : eqb 104 id ≡ m → eqb walk_id id ≡ false → eqb begin_id id ≡ false → eqb step_id id ≡ false → (program c index answer).functions id ≡ own m
+          own_so is_m is_a is_b is_s =
+              (λ i. elim (is_m i) [
+                | true ↦ some (main-mir index answer)
+                | false ↦
+                    elim (is_a i) [
+                      | true ↦ some walk-mir
+                      | false ↦ elim (is_b i) [ true ↦ some begin-mir | false ↦ elim (is_s i) [ true ↦ some step-mir | false ↦ none ] ]
+                    ]
+              ])
+              ∙ as_own m
+            where
+              as_own : (m : Bool) → (elim m [ true ↦ some (main-mir index answer) | false ↦ none ]) ≡ own m
+              as_own true = refl
+              as_own false = refl
+
+-- ## What a launch's proof asks for, of the functions that the optimizer really wrote
+
+-- For any context and index: from the three facts that Rattle proves of the program with the verdict's MIR (launch/optimized/walk/proofs)
+pub optimized_is_proved : (c index : ℕ) → GivesTheContract c index → NeverFaults c index → GivesAByte c index
+    → IsProved (with_these (question c) (around kernel)) index (Allowed c index)
+optimized_is_proved c index right fine byte = walk_keeps_proof c index right fine byte kernel λ bytes _ at. are_derived c index (number_at 8 bytes at)
+
+-- For the context 40 and the index 21, where AllRuns has these facts, nothing is left open.
+pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)
+optimized_example = optimized_is_proved 40 21 right fine byte

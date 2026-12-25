@@ -1,0 +1,86 @@
+-- Tables from numbers to anything, for the checkers of this folder: a tree with a branch for each bit of the key. A list would make them slow.
+
+mod Tables where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.Option use Option, none
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+pub data Table (A : Type 0) : Type 0 where
+  empty : Table A
+  fork : (here : Option A) (odd even : Table A) → Table A
+
+mod _ {A : Type 0} where
+  abbrev pub get : Table A → ℕ → Option A
+  get empty _ = none
+  get (fork here _ _) zero = here
+  get (fork _ odd even) (suc n) = cond (eqb (n % 2) 0) (get odd (n / 2)) (get even (n / 2))
+
+  -- The fuel has to be more than the key.
+  abbrev pub put_by : (fuel : ℕ) → Table A → ℕ → Option A → Table A
+  put_by zero table _ _ = table
+  put_by (suc _) empty zero it = fork it empty empty
+  put_by (suc fuel) empty (suc n) it = cond (eqb (n % 2) 0) (fork none (put_by fuel empty (n / 2) it) empty) (fork none empty (put_by fuel empty (n / 2) it))
+  put_by (suc _) (fork _ odd even) zero it = fork it odd even
+  put_by (suc fuel) (fork here odd even) (suc n) it = cond (eqb (n % 2) 0) (fork here (put_by fuel odd (n / 2) it) even) (fork here odd (put_by fuel even (n / 2) it))
+
+  abbrev pub put : Table A → ℕ → Option A → Table A
+  put table n it = put_by (suc n) table n it
+
+  halves : (n m : ℕ) → n % 2 ≡ m % 2 → eqb (n / 2) (m / 2) ≡ eqb (suc n) (suc m)
+  halves n m same = grind
+
+  never_zero : (n : ℕ) → eqb (suc n) 0 ≡ false
+  never_zero n = grind
+
+  zero_never : (n : ℕ) → eqb 0 (suc n) ≡ false
+  zero_never n = grind
+
+  -- One step of `get_put_by`. `odd'` and `even'` are the branches with `it` put in.
+  in_branch : (n : ℕ) (here it : Option A) (odd even odd' even' : Table A)
+      → ((k : ℕ) → get odd' k ≡ cond (eqb (n / 2) k) it (get odd k))
+      → ((k : ℕ) → get even' k ≡ cond (eqb (n / 2) k) it (get even k))
+      → (p : Bool) → eqb (n % 2) 0 ≡ p
+      → (m : ℕ) → get (cond p (fork here odd' even) (fork here odd even')) m ≡ cond (eqb (suc n) m) it (get (fork here odd even) m)
+  in_branch n here it _ _ _ _ _ _ true _ zero = λ i. cond (sym (never_zero n) i) it here
+  in_branch n here it _ _ _ _ _ _ false _ zero = λ i. cond (sym (never_zero n) i) it here
+  in_branch n here it odd even odd' even' first second p is_p (suc m) = by_parity p (eqb (m % 2) 0) is_p refl
+    where
+      by_parity : (p q : Bool) → eqb (n % 2) 0 ≡ p → eqb (m % 2) 0 ≡ q
+          → get (cond p (fork here odd' even) (fork here odd even')) (suc m) ≡ cond (eqb (suc n) (suc m)) it (cond (eqb (m % 2) 0) (get odd (m / 2)) (get even (m / 2)))
+      by_parity true true is_p is_q = rw is_q (first (m / 2) ∙ λ i. cond (halves n m (grind only (is_p, is_q)) i) it (get odd (m / 2)))
+      by_parity false false is_p is_q = rw is_q (second (m / 2) ∙ λ i. cond (halves n m (grind only (is_p, is_q)) i) it (get even (m / 2)))
+      by_parity true false is_p is_q =
+          let differ : eqb (suc n) (suc m) ≡ false = grind only (is_p, is_q) in
+          rw is_q λ i. cond (sym differ i) it (get even (m / 2))
+      by_parity false true is_p is_q =
+          let differ : eqb (suc n) (suc m) ≡ false = grind only (is_p, is_q) in
+          rw is_q λ i. cond (sym differ i) it (get odd (m / 2))
+
+  nothing_in : (m : ℕ) → get (fork none empty empty) m ≡ none
+  nothing_in zero = refl
+  nothing_in (suc m) = by_parity (eqb (m % 2) 0)
+    where
+      by_parity : (b : Bool) → cond b (get empty (m / 2)) (get empty (m / 2)) ≡ none
+      by_parity true = refl
+      by_parity false = refl
+
+  get_put_by : (fuel : ℕ) (table : Table A) (n m : ℕ) (it : Option A) → n < fuel → get (put_by fuel table n it) m ≡ cond (eqb n m) it (get table m)
+  get_put_by zero _ _ _ _ below = absurd (omega only below)
+  get_put_by (suc _) empty zero zero _ _ = refl
+  get_put_by (suc _) empty zero (suc m) it _ = nothing_in (suc m) ∙ λ i. cond (sym (zero_never m) i) it none
+  get_put_by (suc _) (fork _ _ _) zero zero _ _ = refl
+  get_put_by (suc _) (fork here odd even) zero (suc m) it _ = λ i. cond (sym (zero_never m) i) it (get (fork here odd even) (suc m))
+  get_put_by (suc fuel) empty (suc n) m it below =
+      in_branch n none it empty empty (put_by fuel empty (n / 2) it) (put_by fuel empty (n / 2) it)
+        (λ k. get_put_by fuel empty (n / 2) k it (omega only below)) (λ k. get_put_by fuel empty (n / 2) k it (omega only below))
+        (eqb (n % 2) 0) refl m
+      ∙ λ i. cond (eqb (suc n) m) it (nothing_in m i)
+  get_put_by (suc fuel) (fork here odd even) (suc n) m it below =
+      in_branch n here it odd even (put_by fuel odd (n / 2) it) (put_by fuel even (n / 2) it)
+        (λ k. get_put_by fuel odd (n / 2) k it (omega only below)) (λ k. get_put_by fuel even (n / 2) k it (omega only below))
+        (eqb (n % 2) 0) refl m
+
+  pub get_put : (table : Table A) (n m : ℕ) (it : Option A) → get (put table n it) m ≡ cond (eqb n m) it (get table m)
+  get_put table n m it = get_put_by (suc n) table n m it omega

@@ -51,4 +51,6 @@ The nodes in memory and the pictures are `tree_4`'s to the byte, so `gpu/` has t
 | `helpers/count_steps.py` | a simulated pixel's loads and stores by kind |
 | `helpers/compare_rays.py` | each ray through a tree of `experiments/bvh_speed` and through the loop, on the CPU |
 
-**Not proved:** that the optimized MIR does what the verdict's MIR does, which is upstream's theorem about its optimizer, as for `kernels/f32_pixel`. Nor the launch.
+The proof of the PTX covers all of `gpu/tree_proved.ptx`: nothing else is in the file but its header, a prototype of each function, and comments (docs/EVIDENCE.md, E151 and E120).
+
+**Not proved:** that the optimized MIR does what the verdict's MIR does. As for `kernels/f32_pixel`, upstream's theorem about its optimizer passes here, but it is about whole programs, and the build that wrote this MIR is unproved (E140). Nor the launch.

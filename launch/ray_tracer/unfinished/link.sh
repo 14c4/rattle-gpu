@@ -21,6 +21,9 @@ python3 launch/thread/check.py "$refined" "$out/launch_thread" | grep -v "refuse
 python3 launch/ray_tracer/statics.py "$proved/pixel" "$out/launch_statics" | tail -1
 python3 launch/ray_tracer/thread/check.py "$refined" "$out/launch_statics" "$out/launch_thread" "$out/pixel_thread" | grep -v "refused.*: ok$"
 
+# The launcher loads only the file that this proof is about.
+python3 gpu/ptx_hash.py "$out/pixel_thread/kernel/files"
+
 echo "== the crates, from source"
 crates=$work/source/rattle/gpu
 rm -rf "$crates/ask" "$crates/one_call" "$crates/gpu"
