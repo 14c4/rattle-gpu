@@ -2729,7 +2729,7 @@ might leave the proofs as they are. `experiments/one_lane/check.py` makes that c
 
 | Crate | What changed | Rattle's theorem and typing steps |
 |---|---|---|
-| `lanes` | `MaybeNan<f32>`, `bool` and `usize` in place of vectors. 12 functions that tell lanes apart are gone. No contract that is left has changed, and no proof is written by hand | pass |
+| `lanes` | `MaybeNan<f32>`, `bool` and `usize` in place of vectors. 14 functions that tell lanes apart are gone. No contract that is left has changed, and no proof is written by hand | pass |
 | `fast` | 22 files as upstream has them, and 8 cut, of which none has a new lemma. The code: where a ray is aimed, meets a ball or a block, and lands on it, with a box around each shape, and a thing's surface | pass |
 
 So about 2,000 lines of proof hold for one lane. They check in seconds.
