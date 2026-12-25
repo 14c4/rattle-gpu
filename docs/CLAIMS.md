@@ -34,6 +34,7 @@ full statement is the one that counts.
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
 | C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
+| C35 | **An `f32` pixel kernel gives a color that upstream's spec allows,** with a slack of 3/100,000 and the 289 throws of the `f64` kernel, for every scene and pixel, and it ends and doesn't panic | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. The simulated PTX gives the CPU's bytes for 3 pixels | E104, `kernels/f32_pixel/check.py` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -99,7 +100,7 @@ assumption about ptxas, the driver and the GPU.
 
 ## Not claimed
 
-- That an `f32` kernel is proved. Upstream's proofs of where a ray meets a shape hold for one lane (E103), and the rest of the kernel has none.
+- That the PTX of the `f32` kernel of C35 does what its MIR says, or anything of its launch. It hasn't run on a GPU either.
 - Anything of the kernels in `experiments/f32_speed` but their times (E102). They are unproven.
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 

@@ -1,7 +1,7 @@
-# UNPROVEN: is `f32` faster on a GPU?
+# Is `f32` faster on a GPU? Two UNPROVEN kernels, beside two that have a proof
 
-A speed test for M7, and nothing else. **No contract, no proof and no claim about the picture covers these kernels**, so they aren't in `golden/`.
-The question is whether an `f32` kernel is worth a proof.
+A speed test for M7, and nothing else. **No contract, no proof and no claim about the picture covers the kernels in this folder**, so they aren't in `golden/`.
+The question was whether an `f32` kernel is worth a proof. It has one since (`kernels/f32_pixel`), and is timed here too.
 
 ```bash
 experiments/f32_speed/run.sh
@@ -18,6 +18,7 @@ Each kernel renders upstream's `stairs`, 27 things, at 64×48 and at 320×240, w
 | `old_f64` | `f64` | `golden/pixel.ptx`, the proved kernel: upstream's `plain` |
 | `new_f64` | `f64` | `kernel/`: those of upstream's `fast`, for one ray in place of eight |
 | `new_f32` | `f32` | the same source as `new_f64` |
+| `proved_f32` | `f32` | `kernels/f32_pixel/gpu`: nearly those of `new_f32`, with a proof of the contract |
 
 - **`new_f64` against `new_f32` shows what `f32` gives.** They differ in `real.rs` and the digits of a table, which `build.sh` writes.
 - **`old_f64` against `new_f64` shows what the formulas give.** The new ones find the point and the normal only for the thing that a ray hits first, stop

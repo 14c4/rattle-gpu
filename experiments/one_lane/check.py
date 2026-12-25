@@ -197,19 +197,29 @@ BROKEN = [
 ]
 
 
-def refused(work, number):
-    what, path, old, new = BROKEN[number]
+def refused(work, number, broken=BROKEN):
+    """Checks a broken version, in a folder that has links to what it doesn't change, and removes the folder."""
+    what, path, old, new = broken[number]
     folder = f"{work}/broken/{number}"
-    for name in [*BELOW, "out"]:
+    changed = path.split("/")[0]
+    again = [name for name in BELOW if name == changed or changed in BELOW[name]]
+    for name in BELOW:
         shutil.copytree(f"{work}/{name}", f"{folder}/{name}")
+    os.makedirs(f"{folder}/out")
+    for file in os.listdir(f"{work}/out"):
+        if file.split(".")[0] not in again:
+            os.symlink(f"{work}/out/{file}", f"{folder}/out/{file}")
     text = open(f"{folder}/{path}").read()
     assert text.count(old) == 1, old
     write(f"{folder}/{path}", text.replace(old, new))
-    for name in ["lanes", "fast"] if path.startswith("lanes") else ["fast"]:
-        failed = check(folder, name)
-        if failed:
-            return f"  {what}: refused, at {name}'s {failed[0]}", failed[0] == "theorem"
-    return f"  {what}: ACCEPTED", False
+    try:
+        for name in again:
+            failed = check(folder, name)
+            if failed:
+                return f"  {what}: refused, at {name}'s {failed[0]}", failed[0] == "theorem"
+        return f"  {what}: ACCEPTED", False
+    finally:
+        shutil.rmtree(folder)
 
 
 def main():

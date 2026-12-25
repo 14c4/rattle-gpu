@@ -70,6 +70,7 @@ CLAIMS.md.
 - [E101](#e101-two-reported-faults-of-nvidias-compiler). Two reported faults of NVIDIA's compiler
 - [E102](#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7). The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
 - [E103](#e103-upstreams-proofs-about-shapes-hold-for-one-lane-m7). Upstream's proofs about shapes hold for one lane (M7)
+- [E104](#e104-an-f32-pixel-kernel-with-a-proof-of-its-contract-m7). An `f32` pixel kernel with a proof of its contract (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3248,3 +3249,29 @@ Each is refused at the theorem.
 - Anything of PTX. `refinement/` has no `f32`.
 
 Rerun: `experiments/one_lane/check.py --broken` (a little over a minute on 4 cores)
+
+## E104. An `f32` pixel kernel with a proof of its contract (M7)
+
+`kernels/f32_pixel` has a kernel `fn(&World, u32) -> Color` in `f32`. Its contract is that of `plain_gpu::pixel_kernel` with a slack of 3/100,000 in place of 1/1,000,000,000, and the same 289 throws. It
+says `∥ result ∈ … ∥₁` where the other says `result ∈ …`, as upstream's `fast` does.
+
+| Check | Result |
+|---|---|
+| Rattle, a program that calls the kernel | a verdict with no axioms |
+| rattle-ptx, on that verdict's MIR | 166 functions, nothing refused, no recursion |
+| ptxas 12.9, for sm_75 and sm_89 | no warnings, and 1,776 bytes of stack for a thread. No loop with a call changes a uniform register |
+| The simulator, pixels 0, 2285 and 2395 of `stairs` at 64×48 | the CPU's bytes |
+| The CPU's picture against `new_f32` of E100 | the same bytes at 64×48, and 2 of 230,400 differ, by 1, at 320×240 |
+
+**Broken on purpose,** in six ways, one at a time, all in the code that is new here: the first thing is never tried, the sun has the sky's color, one path is missing, the tone curve is that of 256 paths, a bounce takes another's die, and the
+table of sines is a little off. Each is refused at the theorem. E103 has eight more for the shapes.
+
+**What carried over.** Upstream's `fast` proves one lane of a packet at a time, so its proofs of a path hold as they are but for the number of a throw. The sum had room for 289 in a row in place of 256 in eight lanes. New are the search
+for the nearest thing without a tree, the table of dice for `plain`'s pattern, and the loop over bounces.
+
+**It runs more instructions than the speed test's kernel:** 98.7 million steps of the simulator for pixel 2285, where `new_f32` takes 37.9 million and `golden/pixel.ptx` 43.0 million. (E100 leaves out labels and declarations, so its counts are lower.) It has a
+struct for each float, and a ray with more than eight numbers is in memory. What that costs on a GPU isn't known.
+
+**Not covered:** a GPU, the launch, and that the PTX does what the MIR says.
+
+Rerun: `kernels/f32_pixel/check.py --broken`, then `kernels/f32_pixel/make_gpu_files.py`, and on a machine with an NVIDIA GPU `experiments/f32_speed/run.sh`

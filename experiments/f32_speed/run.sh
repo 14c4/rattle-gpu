@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# UNPROVEN: a speed test of f32 against f64 on this machine's NVIDIA GPU, and checks for two faults of NVIDIA's compiler.
+# A speed test of f32 against f64 on this machine's NVIDIA GPU, and checks for two faults of NVIDIA's compiler. UNPROVEN, but for the kernels
+# old_f64 and proved_f32, whose MIR has a proof.
 #
 #   experiments/f32_speed/run.sh          prints a report, and writes it to out/f32_speed/report.txt
 #
@@ -23,7 +24,7 @@ cc -O2 -o build/gpu_run launcher/gpu_run.c -ldl || exit 2
 
 say() { printf "$@" | tee -a "$report"; }
 : > "$report"
-say 'rattle-gpu, f32 speed test: UNPROVEN\n'
+say 'rattle-gpu, f32 speed test: UNPROVEN, but for old_f64 and proved_f32\n'
 say 'date    %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
 say 'commit  %s\n' "$(git rev-parse --short HEAD 2> /dev/null || echo unknown)$(git diff --quiet HEAD 2> /dev/null || echo ', with changes')"
 say 'kernel  %s\n' "$(uname -sr)"
@@ -70,16 +71,21 @@ for name in nan_compare odd_square bare_nan_compare bare_nan_compare_bits bare_o
   say '  %-35s %-11s %s\n' "$name" "$first" "$said"
 done
 
-names="old_f64 new_f64 new_f32"
+names="old_f64 new_f64 new_f32 proved_f32"
+proved=kernels/f32_pixel/gpu
 for size in 64x48 320x240; do
   for real in f64 f32; do
     { grep -v '^pixels ' "golden/stairs_$size.dump"; gzip -dc "$here/new_$real.$size.pixels.gz"; } > "$out/new_$real.$size.dump"
   done
+  # The proved kernel's context is a World, which points to golden's things and noise.
+  { gzip -dc "$proved/$size.gz" | grep -v '^pixels '; sed -n '5,8p' "golden/stairs_$size.dump"; gzip -dc "$proved/$size.gz" | grep '^pixels '; } > "$out/proved_f32.$size.dump"
   for name in $names; do : > "$out/$name.$size.times"; done
   for ((round = 1; round <= rounds; round++)); do
     for name in $names; do
       if [ $name = old_f64 ]; then
         launch golden/pixel.ptx pixel "golden/stairs_$size.dump" --runs "$runs"
+      elif [ $name = proved_f32 ]; then
+        launch "$proved/pixel_f32.ptx" pixel_f32 "$out/$name.$size.dump" --runs "$runs" --out "$out/$name.$size.ppm"
       else
         launch "experiments/f32_speed/$name.ptx" $name "$out/$name.$size.dump" --runs "$runs" --out "$out/$name.$size.ppm"
       fi
@@ -105,7 +111,7 @@ for size in 64x48 320x240; do
     say '  %-14s %8.3f %10.3f %10.3f   %s\n' $name "$middle" "$(sort -n "$out/$name.$size.times" | head -1)" \
       "$(sort -n "$out/$name.$size.times" | tail -1)" "$(awk -v a="${old:-0}" -v b="$middle" 'BEGIN { if (a > 0 && b > 0) printf "%.2f", a / b; else printf "-" }')"
   done
-  for name in $names; do say '  all of %-8s %s\n' $name "$(tr '\n' ' ' < "$out/$name.$size.times")"; done
+  for name in $names; do say '  all of %-10s %s\n' $name "$(tr '\n' ' ' < "$out/$name.$size.times")"; done
 done
 
 if [ $bad = 0 ]; then
