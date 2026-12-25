@@ -85,9 +85,11 @@ assumption about ptxas, the driver and the GPU.
 | T3 | `radiance`'s frame is 536 bytes, from 1,320 before small structs were kept in registers, so a thread needs about 5 KB of stack | the frame is shown, as ptxas 12.9 reports it for sm_89. The stack is a sum of such figures, not measured | E26 |
 | T4 | `cvt.rzi.sat` from `f64` saturates on real hardware. What it gives for a NaN no longer matters (E11) | shown on an RTX 4080 SUPER, for the inputs of `saturating_casts` | E16 |
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
+| T6 | ptxas 12.9 optimizes `abs.f32` of a number, compared with -1 by `setp.ge.f32`, to "true", which is wrong for a NaN. With the sign bit cleared by `and.b32`, as rattle-ptx writes `abs`, the comparison stays | shown by reading the machine code for sm_89. Whether a driver does the same is open | E101 |
 
 ## Not claimed
 
+- Anything of the `f32` kernel in `experiments/f32_speed`. It is an unproven speed test (E100).
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 
 ## Full statements

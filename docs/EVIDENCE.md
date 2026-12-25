@@ -63,6 +63,11 @@ CLAIMS.md.
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 - [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 
+**An unproven `f32` kernel, for M7**
+
+- [E100](#e100-an-unproven-f32-kernel-for-a-speed-test-m7). An unproven `f32` kernel for a speed test (M7)
+- [E101](#e101-two-reported-faults-of-nvidias-compiler). Two reported faults of NVIDIA's compiler
+
 **Proofs from MIR to PTX**
 
 - [E20](#e20-a-toy-function-proved-from-mir-to-ptx). A toy function proved from MIR to PTX
@@ -2629,3 +2634,46 @@ Where rattle-ptx says only "this intrinsic" or "this rvalue", the function's MIR
 - The two types with no layout are futures that hold themselves. Upstream expects both to abort.
 
 Rerun: as E90, which prints these tables. `out/upstream/refusals.txt` then has every refusal, in rattle-ptx's words.
+
+## E100. An unproven `f32` kernel for a speed test (M7)
+
+`experiments/f32_speed` has a pixel kernel with the formulas of upstream's `fast`, for one ray in place of eight, and no contract and no proof. It is built twice from
+one source, with `f32` and with `f64`, to be timed beside `golden/pixel.ptx`. Its README says what differs. **It hasn't run on a GPU yet, so there is no time here.**
+
+| Check | Result |
+|---|---|
+| rattle-ptx | nothing refused: 104 functions with `f32`, 80 with `f64` |
+| ptxas 12.9, for sm_75 and sm_89 | accepts both without warnings. No loop with a call changes a uniform register (`tools/uniform.py`) |
+| The simulator, pixels 0, 2285 and 2395 of `stairs` at 64×48 | the CPU's bytes, for both |
+| `run.sh` on the fake driver | passes with the right pictures, and fails with one wrong byte |
+
+**The pictures,** all from the CPU at 320×240: of `f32` and `f64`, more than 99.9% of the bytes are the same, and the largest difference is 3. Of `f32` and `golden/`, 92.5% are the same, and the largest is 16.
+
+**What the simulator counts,** for pixel 2285 (pixel 0 has the same shares, to 0.1%):
+
+| Kernel | PTX instructions | `f64` arithmetic, with roots |
+|---|---|---|
+| `golden/pixel.ptx` | 38.1 million | 4.0% |
+| new, `f64` | 32.0 million | 3.2% |
+| new, `f32` | 32.0 million | 85 instructions, for five sines |
+
+So most of what runs isn't arithmetic, and nothing here says how much faster `f32` is.
+
+Rerun: `experiments/f32_speed/build.sh`, and on a machine with an NVIDIA GPU `experiments/f32_speed/run.sh`
+
+## E101. Two reported faults of NVIDIA's compiler
+
+The Rattle Foundation's tests (github.com/rattle-foundation/rattle at `f71a64f2b`, `rattle/tests/ptx/README.md`) report three pieces of code that an RTX 5070 Ti with driver 621.47 gets wrong, and right without the
+driver's optimizer, and say that ptxas 13.5 does the same. That is the driver version of E28. Two of the three are small, and are tried here with ptxas 12.9.86, for sm_89, by reading the machine code:
+
+| Code | As a whole kernel by hand | As rattle-ptx writes it |
+|---|---|---|
+| `x.abs() >= -1.0`, false for a NaN | **wrong with `abs.f32`**: the kernel stores 1 and never loads `x`. Right with `and.b32` in place of `abs.f32`, and with `-O0` | right: the comparison is there |
+| `(x \| 1) * (x \| 1) & 1`, always 1 | right: it stores 1 | right |
+
+- **rattle-ptx never writes `abs.f32`,** since MIR says what `abs` does to a NaN's sign (DESIGN.md, 4.4). That avoids this fault too, which nobody knew then.
+- The same comparison is missing for sm_75, sm_86 and sm_90.
+- **Not known:** what the driver on the RTX 4080 SUPER does. `experiments/f32_speed/run.sh` asks it, with the optimizer and without. The third fault needs that project's random kernels, and wasn't tried.
+- It is a fault in what C25 and C26 assume, for an instruction that no proof here has.
+
+Rerun: `ptxas -arch=sm_89 -o out/bare.cubin experiments/f32_speed/faults/bare_nan_compare.ptx && nvdisasm -c out/bare.cubin`, which has no `FSETP`; with `-O0` it has one.

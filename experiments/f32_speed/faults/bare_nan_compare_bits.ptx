@@ -1,0 +1,33 @@
+// UNPROVEN, and written by hand: the magnitude by clearing the sign bit, as rattle-ptx does, but with no function around it.
+.version 8.5
+.target sm_75
+.address_size 64
+// For the index of each thread that is below p2: the result for number `index` of p0 goes into the array at p1.
+.visible .entry bare_nan_compare_bits(.param .b64 p0, .param .b64 p1, .param .b32 p2)
+{
+    .reg .b32 %r<9>;
+    .reg .b64 %rd<6>;
+    .reg .f32 %f<3>;
+    .reg .pred %p<3>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b32 %r1, [p2];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $L0;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 4, %rd2;
+    mad.lo.u64 %rd5, %rd3, 4, %rd1;
+    ld.f32 %f1, [%rd5];
+    mov.b32 %r7, %f1;
+    and.b32 %r7, %r7, 0x7fffffff;
+    mov.b32 %f2, %r7;
+    setp.ge.f32 %p2, %f2, 0fbf800000;
+    selp.b32 %r6, 1, 2, %p2;
+    st.u32 [%rd4], %r6;
+$L0:
+    ret;
+}

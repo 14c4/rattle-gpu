@@ -137,7 +137,7 @@ Most of that half hour goes into breaking the proofs on purpose, to see that AnT
 | [`tests/`](tests/README.md) | What `check.sh` runs |
 | [`tools/`](tools) | The demo, the PTX simulator (`ptxsim.py`), and scripts that inspect PTX, machine code and MIR |
 | [`golden/`](golden/README.md) | Committed reference output: PTX, the CPU's results, and the list of proved functions |
-| [`experiments/`](experiments) | How a proved Rattle program can call the GPU, and hand-written PTX. Not part of the compiler |
+| [`experiments/`](experiments) | How a proved Rattle program can call the GPU, hand-written PTX, and an unproven speed test of `f32`. Not part of the compiler |
 
 ## Contributing
 
