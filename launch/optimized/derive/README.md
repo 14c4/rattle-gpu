@@ -24,9 +24,13 @@ A no says that the checker doesn't see why a step is right, not that it is wrong
 | `Propagator.antt`, `Learning.antt`, `Propagates.antt` | the second, what it knows held against upstream's list of facts, and that a yes is right |
 | `Stories.antt`, `Derives.antt` | a function's whole way from the source to the output, and that it is `Derived` |
 | `Walked.antt` | **the result for `walk`** |
+| `Pieces.antt` | a function's whole way again, in pieces that are declarations of their own. AnTT allows 50 million steps for one, and a large function can need more |
+| `Assembled.antt` | from functions that are derived one by one to `AreDerived`, for any program and any list of functions |
+| `WalkedInPieces.antt` | the claim of `Walked` once more, by those two |
 | `Refusals.antt` | what the checkers refuse |
 | `cut.py`, `record.py` | give the optimizer only the kernel, and write its steps down for AnTT. Neither is trusted: if one is wrong, AnTT refuses |
-| `check.py`, `measure.py` | check all of this, and time it on the `f32` kernel |
+| `check.py` | checks all of this |
+| `coverage.py` | how far it gets with a renderer |
 
 ## Without `main`
 
@@ -42,18 +46,38 @@ source ~/rattle-gpu-env/env.sh
 python3.13 launch/optimized/derive/check.py out/refinement out/proved/calls/calls.mir out/launch_derive
 ```
 
-It takes 25 s on 4 cores and ends with `ALL PASS`. For the times on the `f32` kernel, after `kernels/f32_pixel/check.py` too:
+It takes 20 s on 4 cores and ends with `ALL PASS`. A wrong version counts as refused only if the types don't fit in the lemma that needs what it leaves out. One that AnTT can't make sense of would test nothing.
+
+## The renderers
+
+After `kernels/f32_pixel/check.py` and `kernels/bvh_pixel/check.py` too:
 
 ```bash
-python3.13 launch/optimized/derive/measure.py out/launch_derive out/f32_pixel out/f32_steps
+python3.13 launch/optimized/derive/coverage.py f32_pixel out/coverage_f32 --changed --long
+python3.13 launch/optimized/derive/coverage.py bvh_pixel out/coverage_bvh --changed
 ```
 
-Neither is part of `scripts/check.sh`.
+Each takes one to two minutes on 4 cores. None of this is part of `scripts/check.sh`. It tells four things apart, and none stands for another:
+
+| | What it says | How | `f32_pixel` | `bvh_pixel` |
+|---|---|---|---|---|
+| **Steps** | a checker takes this step of the optimizer, by itself | AnTT, a declaration for each | 706 of 803 | 753 of 929 |
+| **Functions** | this function is `Derived` all the way from the verdict's bytes to the optimizer's, with all that it inlines | AnTT, `Together` in the output folder | 100 of 159 | 102 of 179 |
+| **The verdict** | the source bytes in AnTT are those of the verdict's file | this script compares them. That a program has them is a premise, `HasSources` | yes | yes |
+| **The PTX** | rattle-ptx makes the committed `.ptx` file of this output, byte for byte | this script. No theorem joins the two proofs | yes | yes |
+
+**So nothing is proved of either renderer as a whole.** None of the functions that are left after the optimizer is done, and the kernel itself isn't.
+
+For each step that isn't taken it prints the function, upstream's relation and what the checkers lack there. If one is refused without such a reason, or if the counts change, it ends with 1.
 
 ## What isn't covered
 
-- **Three of upstream's relations:** `IsSplit`, `IsPromotion` and `Rearranges`. `walk` has no such step.
-- In the two that are: `switch`, vectors, bulk copies, intrinsics, computations on constants that the optimizer did, calls with generic arguments, and instances of generic functions. None is in `walk`. The checkers refuse them.
+- **Three of upstream's relations:** `IsSplit`, `IsPromotion` and `Rearranges`. `walk` has no such step. That a checker for `IsPromotion` can rest on upstream's theorem about plans is shown on one step
+  ([`experiments/promotion_gate`](../../../experiments/promotion_gate/Develop.antt), E147).
+- In the two that are: `switch`, vectors, bulk copies, intrinsics, computations on constants that the optimizer did, the value of a generic constant and the size of a type, a variant that is known, calls with generic arguments or by a trait, and instances of
+  generic functions. None is in `walk`. The checkers refuse them. The renderers have no vectors and no bulk copies.
+- **A program with more types than the kernel's file.** For the renderers the checkers compute with the declarations of the verdict's file, and what comes out is about programs that have just these. A launch's program is linked and may have more. That AnTT computes the same with
+  more is shown for the proofs of the PTX (`refinement/src/Types.antt`), and not used here yet. The verdict's impls aren't given to the checkers either.
 - `fold_loads` has a theorem of its own. For `walk` it changes nothing: the bytes that are checked are those that the whole tool wrote, after it.
 
 ## What stays trusted
