@@ -90,6 +90,7 @@ CLAIMS.md.
 - [E117](#e117-the-f32-kernel-with-a-tree-has-a-proof-of-its-contract-m7). The `f32` kernel with a tree has a proof of its contract (M7)
 - [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
 - [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
+- [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3775,6 +3776,20 @@ Every picture is the CPU's, byte for byte.
 - This compares the project's own kernels with each other. It is no baseline against CUDA or OptiX, which M7 still needs.
 
 Rerun, on a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
+
+## E120. Both `f32` kernels under the theorem about the whole file (M7, M11a)
+
+M11a made a kernel's `entry_theorem` cover its complete `.ptx` file (E151). The kernel with a tree (E118) was proved on another branch, before that. After both were merged, `kernels/f32_pixel/prove_ptx.py`, which `kernels/bvh_pixel/prove_ptx.py` uses too, checks the stronger theorem for both:
+
+| | `optimized_f32.ptx` | `tree_proved.ptx` |
+|---|---|---|
+| Proved, with no axioms | 5 functions, 5,892 instructions, the entry and the whole file | 6 functions, 7,925 instructions, the entry and the whole file |
+| Files with something else in them than what is proved | 13 of 13 refused, each for that reason | 13 of 13 refused, each for that reason |
+| Wrong versions of one instruction | 74 of 74 refused | 74 of 74 refused |
+
+Neither `.ptx` file changed, so the GPU runs of E109 and E119 are about these files. The scripts fail if a wrong version or a wrong file isn't refused.
+
+Rerun: `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 
