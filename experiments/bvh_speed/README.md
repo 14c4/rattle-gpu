@@ -25,6 +25,10 @@ There is no recursion. A pixel makes one stack of 64 entries for all its rays: w
 The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each round starts each kernel once, in turn, and runs it four times.
 The first run also moves the scene to the GPU, so it doesn't count. Every run's picture has to be the CPU's, byte for byte, where the CPU ran the same source.
 
+## What came of it
+
+`tree_4` is the fastest tree on an RTX 4080 SUPER. At 320×240 it is 31 times as fast as `loop` on `town` and 1.1 times on `stairs`. At 64×48 it takes 14% longer than `loop` on `stairs` (E114).
+
 ## The pictures
 
 The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes differ for `stairs`, and up to 215 for `town`, by at most 6 of 255. A ray that meets two things at the same time gets the one that was tried first, and that is all that differs in the rays that were compared (E111, E112).

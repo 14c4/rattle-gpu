@@ -104,7 +104,7 @@ assumption about ptxas, the driver and the GPU.
 
 - That the PTX of the `f32` kernel of C35 does what the verdict's MIR says: C36 is about the MIR after upstream's optimizer. Nor anything of its launch.
 - Anything of the kernels in `experiments/f32_speed` but their times (E102, E107, E109). They are unproven.
-- Anything of the `tree_` kernels in `experiments/bvh_speed` but the times of their first version (E112), and that a proof covers the step from `tree_2`'s and `tree_4`'s optimized MIR to PTX (E113). Their contract is unproven.
+- Anything of the `tree_` kernels in `experiments/bvh_speed` but their times (E112, E114), and that a proof covers the step from `tree_2`'s and `tree_4`'s optimized MIR to PTX (E113). Their contract is unproven.
 - That an optimized kernel's PTX rests on a proof all the way. The verdict covers the MIR before upstream's optimizer (E106).
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 

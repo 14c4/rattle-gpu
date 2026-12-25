@@ -84,6 +84,7 @@ CLAIMS.md.
 - [E111](#e111-a-speed-test-for-a-tree-built-and-not-yet-run-on-a-gpu-m7). A speed test for a tree, built and not yet run on a GPU (M7)
 - [E112](#e112-a-gpu-runs-the-trees-much-faster-on-a-big-scene-slower-on-a-small-one-m7). A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
 - [E113](#e113-the-proof-of-ptx-covers-a-tree-with-its-stack-in-the-frame-m7). The proof of PTX covers a tree, with its stack in the frame (M7)
+- [E114](#e114-a-gpu-runs-the-changed-trees-31-times-as-fast-on-a-big-scene-and-no-slower-on-a-small-one-m7). A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3563,6 +3564,47 @@ The question was whether the proof that rattle-ptx writes can cover a kernel wit
 - For pixel 2285 of `stairs` at 64×48, `tree_4` now takes 7.0 million steps in the simulator, where the version of E111 took 8.7 million and the loop takes 10.0 million. **It hasn't run on a GPU.**
 
 Rerun: `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
+
+## E114. A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
+
+`experiments/bvh_speed/run.sh` at commit `8eac1e9`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as loop
+  loop            0.01347    0.01280    0.01478   1.00
+  tree_2          0.01961    0.01891    0.02150   0.69
+  tree_4          0.01531    0.01516    0.01599   0.88
+  tree_8          0.02256    0.02194    0.02270   0.60
+
+stairs 320x240   median s      least       most   times as fast as loop
+  loop            0.04019    0.03856    0.04186   1.00
+  tree_2          0.04760    0.04581    0.04927   0.84
+  tree_4          0.03604    0.03535    0.03630   1.12
+  tree_8          0.04833    0.04720    0.05055   0.83
+
+town   64x48     median s      least       most   times as fast as loop
+  loop            8.82530    8.79272    8.86749   1.00
+  tree_2          0.13898    0.13792    0.13944   63.50
+  tree_4          0.11446    0.11393    0.11641   77.10
+  tree_8          0.17006    0.16969    0.17294   51.90
+
+town   320x240   median s      least       most   times as fast as loop
+  loop           17.10023   16.35762   17.29423   1.00
+  tree_2          0.64972    0.63327    0.67477   26.32
+  tree_4          0.55163    0.54909    0.56179   31.00
+  tree_8          0.60668    0.58884    0.62134   28.19
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **`tree_4` is the fastest tree in all four.** The headline is about 320×240: at 64×48 it takes 14% longer than the loop on `stairs`.
+- On `stairs` at 320×240 `tree_4` took 0.315 s in E112 and takes 0.036 s now. Two things changed since: one stack for a pixel (E112), and the code that the proof of PTX covers (E113). Which gave how much wasn't measured.
+- `tree_8` differs from the others in its builder, its layout and its order of visits, and not only in its width.
+- **The `tree_` kernels are unproven.**
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 
