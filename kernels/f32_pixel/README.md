@@ -25,5 +25,5 @@ kernels/f32_pixel/check.py --broken        # after scripts/setup.sh, scripts/bui
 kernels/f32_pixel/prove_ptx.py             # after check.py; a minute and a half. It breaks the code in some 70 ways too
 ```
 
-**Not proved:** that the optimized MIR does what the verdict's MIR does. That is upstream's theorem about its optimizer, which was read and not checked here, and `tools/mir_optimize` is an unproved build of it.
+**Not proved:** that the optimized MIR does what the verdict's MIR does. Upstream has a theorem about its optimizer, which passes here, but `tools/mir_optimize` is an unproved build of it, and the theorem is about whole programs (E140).
 Nor the launch, which has a proof only for `golden/pixel.ptx`. `gpu/pixel_f32.ptx`, which isn't optimized, has no proof as a whole: 153 of its 159 functions have one (E108).

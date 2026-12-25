@@ -21,8 +21,8 @@ statics=//compiler/backend/passes/statics
 crates=("$optimizer:mir_optimizer_test" "$optimizer/apply:apply_test" "$optimizer/rewrite:rewrite_test" "$statics/pass:static_loads_test" //compiler/backend/build/theory:rewrite_theory_test //gpu/tool:optimizer_steps_test)
 case $2 in
   theory) targets=() ;;
-  contracts) targets=(--norun_validations "${crates[@]}") ;;
-  all) targets=("${crates[@]}") ;;
+  contracts) targets=("${crates[@]}") ;;
+  all) targets=() ;;
   *) echo "theory, contracts or all?" >&2; exit 2 ;;
 esac
 
@@ -46,6 +46,37 @@ cp -r "$here/tool" "$work/source/rattle/gpu/tool"
 
 cd "$work/source/rattle"
 registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc
+if [ $2 = all ]; then
+  # Upstream's crates have `proves_on_build = False`, so nothing proves one unless its own test is named.
+  mapfile -t targets < <(python3.13 - "${crates[@]}" <<'PY'
+import re, sys
+tests = {}
+
+def visit(label):
+    package, _, name = label[2:].partition(":")
+    name = name or package.split("/")[-1]
+    if package.startswith("library/") or f"//{package}:{name}" in tests:
+        return
+    with open(f"{package}/BUILD.bazel") as file:
+        rules = re.findall(r"^\w+\((.*?)^\)", file.read(), re.S | re.M)
+    rule = next(rule for rule in rules if f'name = "{name}"' in rule)
+    proofs = [re.search(r'name = "([^"]+)"', it)[1] for it in rules if f'crate = ":{name}"' in it]
+    if not proofs and "proves_on_build" in rule:
+        sys.exit(f"nothing proves //{package}:{name}")
+    # A crate without a test is proved when it is built.
+    tests[f"//{package}:{name}"] = f"//{package}:{(proofs or [name])[0]}"
+    below = re.search(r"(?<!\w)deps = \[(.*?)\]", rule, re.S)
+    for dep in re.findall(r'"([^"]+)"', below[1] if below else ""):
+        visit(dep if dep.startswith("//") else f"//{package}{dep}")
+
+for test in sys.argv[1:]:
+    visit(test.removesuffix("_test"))
+print("\n".join(tests.values()))
+PY
+  )
+  [ ${#targets[@]} -gt ${#crates[@]} ]
+  echo "${#targets[@]} crates"
+fi
 if [ $2 != theory ]; then
   exec "$work/bazel" --output_user_root="$work/root" build --define checked=take --lockfile_mode=off --color=no --curses=no --show_timestamps --registry=$registry "${targets[@]}"
 fi
