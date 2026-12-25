@@ -65,4 +65,6 @@ source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/chec
 
 `out/launch_thread` and `out/pixel_thread` are the folders that `launch/thread/check.py` and `launch/ray_tracer/thread/check.py` were given. After a change in either, delete `thread_cache` and `need` first.
 
+`Final.picture` is only the text of the claim about a whole launch, which has no proof yet. `--show Final.example_launch` shows a launch that meets what it assumes.
+
 With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. With `--wrong pixel`, `ask` or `order` after `join.py`, it has to refuse `Final.runs`, `Final.is_ask` or `Final.scene_statics`. For these, leave out `--show`, since what it names isn't there.

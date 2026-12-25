@@ -21,7 +21,7 @@ import run as refinement
 
 MODULES = ["Code", "Statement", "Example", "Following", "Memory", "Main", "Double", "Start", "Quiet", "Ending", "Ready", "Theorem", "Touching",
            "Entering", "Model", "Together", "Launches", "LaunchExample", "LaunchTheorem", "Calling", "Blocks", "Kept", "Asking", "Trees",
-           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Answered", "StoredExample", "AnsweredExample"]
+           "CallingExample", "Starting", "Reaching", "Placed", "Started", "Naming", "StartingExample", "Resting", "Stored", "Answered", "StoredExample", "AnsweredExample", "Launching", "LaunchingExample"]
 FILES = {module: f"{root}/launch/double/proofs/Code.antt" if module == "Code" else f"{here}/{module}.antt" for module in MODULES}
 # What is wrong, the file, the text in it, what takes its place, and what an error has to be about.
 WRONG = [
@@ -99,6 +99,13 @@ stores_right k q placement globals it first start ended Allowed has_proof is_ker
      """axiom pub stores_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (globals : Globals) (it : Launch) (first : Memory)
     (start ended : Cpu Registers) (Allowed : q.Answer → Type ℓ) → StoresRight k q placement globals it first start ended Allowed""",
      "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Answered.stores_right`"),
+    ("the array of a launch lies where a static is", "LaunchingExample", "it = record { context = 8192; results = 20480; count = 3 }", "it = record { context = 8192; results = 16376; count = 3 }", "in `is_a_launch`"),
+    ("two threads of a launch have one number", "LaunchingExample", "thread = who % 2;", "thread = 0;", "in `is_a_launch`"),
+    ("a launch has fewer threads than results", "LaunchingExample", "  blocks = 2;", "  blocks = 1;", "in `is_a_launch`"),
+    ("a thread may read its stack only", "Launching", "in_range (grid.globals who).stack address || any (has_byte address) statics", "in_range (grid.globals who).stack address && any (has_byte address) statics", "in `touch_only_theirs`"),
+    ("a thread may write only another's element", "Launching", "ltb who it.count && in_range (element who) address", "ltb who it.count && in_range (element (who + 1)) address", "in `touch_only_theirs`"),
+    ("the launch stops one round early", "LaunchingExample", "rounds 57 [ 0, 1, 2 ]", "rounds 56 [ 0, 1, 2 ]", "in `all_have_ended`"),
+    ("the launch leaves 52", "LaunchingExample", "20496 ≡ 51)", "20496 ≡ 52)", "in `leaves`"),
     ("an axiom about the start", "Started", """pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
     (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
     → StartsWell k program main placement position globals it first start

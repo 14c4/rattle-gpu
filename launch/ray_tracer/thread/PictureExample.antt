@@ -1,0 +1,106 @@
+-- A launch that meets all that `Pictures` assumes: the scene of `Example`, a picture of four pixels, and one block of 128 threads, as launcher/pixel_launch.c starts them.
+-- 124 of them have no pixel. It can't be run here, since each of the four takes millions of instructions.
+
+mod PictureExample where
+from LaunchThread.Launching use IsALaunch, file
+from LaunchThread.Model use Grid, State, seen_by, threads_in
+from LaunchThread.Starting use IsLaunched
+from LaunchThread.Stored use asks
+from PixelThread.Bits use ColorBits
+from PixelThread.Example use bytes, first as its_statics, globals, is_launched, launch, low, memory, placement, same_memory, start
+from PixelThread.Joined use question
+from PixelThread.Linked use SceneStatics, pixel
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌
+from RattleFunction.Agreement use Encodes, has_byte
+from RattleGuarantees.Crates use CrateCode
+from RattleLanguage.Bytes use in_range, range
+from RattleMachine.Statics use initial_memory
+from RattleMemory.Memory use Block, Memory
+from RattleMemory.Result use done
+from RattlePtx.Thread use index_of
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Option use some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub grid : Grid
+grid = record {
+  blocks = 1;
+  block_size = 128;
+  globals = λ who. record globals { thread = who % 128; block = who / 128; block_size = 128 };
+}
+
+-- Shared memory has the scene and the tables, and each stack is full of zeros.
+abbrev pub before : State
+before = record {
+  registers = λ _. start.registers;
+  shared = bytes;
+  stacks = λ _ _. 0;
+}
+
+-- If the linked program's statics load to that memory, which `antt-core` computes (join.py)
+mod _ (below : List CrateCode) (s : SceneStatics)
+    (loads : (index : ℕ) (wanted : ColorBits) → initial_memory (asks (question below s) index wanted) placement ≡ done memory) where
+  abbrev seen : (who address : ℕ) → ℕ
+  seen who = (seen_by (file pixel (question below s) placement memory grid launch) grid before who).bytes
+
+  same_off : (who address : ℕ) → in_range (range 2097152 16384) address ≡ false → bytes address ≡ seen who address
+  same_off who address off = rw off refl
+
+  its_range : (address : ℕ) (block : Block) → has_byte address block ≡ true → in_range block.addresses address ≡ true
+  its_range address block there = grind only there
+
+  starts : (who : ℕ) → who < threads_in grid → (wanted : ColorBits)
+      → IsLaunched pixel (asks (question below s) (index_of (grid.globals who)) wanted) placement (grid.globals who) launch memory
+          (seen_by (file pixel (question below s) placement memory grid launch) grid before who)
+  starts who _ wanted =
+      let its = is_launched in
+      record {
+        is_at_entry = its.is_at_entry;
+        is_at_first = its.is_at_first;
+        has_no_caller = its.has_no_caller;
+        has_no_frame = its.has_no_frame;
+        has_context = its.has_context;
+        has_results = its.has_results;
+        has_count = its.has_count;
+        few = its.few;
+        is_context = its.is_context;
+        are_bytes = λ address. either (in_range (range 2097152 16384) address) (bytes address) (its.are_bytes address);
+        holds = record {
+          loads = loads (index_of (grid.globals who)) wanted;
+          has_bytes = subst⁻¹
+              (λ (all : Memory). (id : ℕ) (block : Block) (address : ℕ) → get_elem? all id ≡ some block → has_byte address block ≡ true
+                → Encodes (λ _. Unit {0}) all (block.contents address) (seen who address))
+              same_memory
+              λ id block address found there.
+                subst (Encodes (λ _. Unit {0}) its_statics (block.contents address))
+                  (same_off who address (its.holds.are_apart id block address found (its_range address block there))) (its.holds.has_bytes id block address found there);
+          are_mapped = λ id block found. its.holds.are_mapped id block (ap (λ (all : Memory). get_elem? all id) (sym same_memory) ∙ found);
+          are_apart = λ id block address found. its.holds.are_apart id block address (ap (λ (all : Memory). get_elem? all id) (sym same_memory) ∙ found);
+          has_tables = its.holds.has_tables;
+        };
+        stack_is_mapped = its.stack_is_mapped;
+        results_are_aligned = its.results_are_aligned;
+        results_end = its.results_end;
+      }
+    where
+      either : (b : Bool) (other : ℕ) → other < 256 → cond b 0 other < 256
+      either true _ _ = omega
+      either false _ small = small
+
+  -- **The driver's part for this scene's picture**
+  pub is_a_launch : IsALaunch pixel (question below s) placement memory grid launch before
+  is_a_launch = record {
+    has_thread = λ _ _. refl;
+    has_block = λ _ _. refl;
+    has_block_size = λ _ _. refl;
+    are_enough = omega;
+    are_few = omega;
+    starts = starts;
+    statics_are_apart = λ id block address found inside.
+        let its = low id block (ap (λ (all : Memory). get_elem? all id) (sym same_memory) ∙ found) in
+        let far : address < 1060000 = grind only (inside, its.1) in
+        grind only far;
+    stacks_are_apart = λ _ _ address inside. grind only inside;
+  }

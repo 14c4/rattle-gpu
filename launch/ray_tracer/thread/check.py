@@ -25,7 +25,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Joined", "Example"]
+FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Joined", "Pictures", "Example", "PictureExample"]
 # What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
 BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
                     "noise_constant"),
@@ -51,6 +51,8 @@ WRONG = [
     ("nothing says that the crates below have the kernel's functions", "Joined", "are_functions : found_in (all_code below).functions mir ≡ what_is mir", "are_functions : found_in (all_code below).functions mir ≡ found_in (all_code below).functions mir", "in `is_linked`"),
     ("nothing says that their functions pass the test", "Joined", "all_quiet (all_code below).functions ≡ true", "all_quiet (all_code below).functions ≡ all_quiet (all_code below).functions", "in `is_linked`"),
     ("a thread may have an index that isn't in the picture", "Joined", "→ it.count ≤ pixels\n", "→ it.count ≤ it.count\n", "in `threads_are_right`"),
+    ("the picture has more pixels than there are threads", "PictureExample", "block_size = 128;\n  globals", "block_size = 3;\n  globals", "in `is_a_launch`"),
+    ("every thread of the launch has the number 0", "PictureExample", "thread = who % 128;", "thread = 0;", "in `is_a_launch`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 

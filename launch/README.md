@@ -80,7 +80,9 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Stored.antt` | **for any kernel:** what a thread leaves in its element of the array, the claim |
 | `thread/Resting.antt`, `Answered.antt` | the proof: nothing changes after a thread's end, and the claim for any kernel (E77) |
 | `thread/StoredExample.antt`, `AnsweredExample.antt` | a thread of a small kernel with its whole run of 67 instructions, and the theorem applied to it |
-| `thread/check.py` | checks all of it, and that fifty-four changed versions are refused |
+| `thread/Launching.antt` | **for any kernel:** what a whole launch leaves in memory, and what its threads touch. **The claims aren't proved yet** |
+| `thread/LaunchingExample.antt` | a launch of a small kernel that meets all that they assume, with its whole run: 4 threads, 3 results, 211 instructions |
+| `thread/check.py` | checks all of it, and that sixty-one changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
@@ -106,7 +108,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses eighteen changed versions. `Joined.antt` takes the linker's program to it (E78) |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses twenty changed versions. `Joined.antt` takes the linker's program to it (E78). `Pictures.antt` has the claim about a whole launch, **not proved yet** |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -220,6 +222,16 @@ It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/st
 - `check.py` has AnTT decode the kernel's MIR once and writes it down as `Decoded`, since `antt-core` can't open the decoder. AnTT checks that it is that MIR.
 
 **What is left for step 4:** the launch, from one thread to all, and `scene_of` against `SceneBits`.
+
+### A launch of the ray tracer
+
+`thread/Launching.antt` states it for any kernel, and `ray_tracer/thread/Pictures.antt` for `pixel_kernel`, **for the project's owner to review**. No proof has begun. It says of any kernel what `Launches.antt` says of `double`, over the same `Model.antt`.
+
+- **What comes out (`GivesAll`):** when all threads have ended, in whatever order they went, each element holds an answer that the contract allows for its index, and nothing else in shared memory has changed.
+- **What happens on the way (`IsFine`):** no thread traps, and each touches only its own stack, the program's statics and its own element. So none touches what another writes.
+- **`IsALaunch` is trusted.** Besides each thread's `IsLaunched` it asks that the threads have their own numbers, that there are enough and at most 2^32, and that the array is apart from the statics and the stacks.
+- `LaunchingExample.antt` runs a launch of `outer`. Its first version had the scene of `StartingExample`, for which `outer` is defined at the index 21 only. Its threads read outside the table, and the test of what they touch found that.
+- `PictureExample.antt` has a launch of 128 threads for the four pixels of the example's scene, which meets `IsALaunch`. `antt-core` accepts that for the linked program (`Final.example_launch`), and the claim's text (`Final.picture`).
 
 ### What stays assumed
 

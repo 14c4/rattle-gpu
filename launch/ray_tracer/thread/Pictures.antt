@@ -1,0 +1,56 @@
+-- What a whole launch of the ray tracer's kernel leaves in memory: the claim, with no proof yet. `Launching` of launch/thread says what each part means.
+--
+-- **Trusted:** `PictureIsRight`, with `color_at` of `Stores` and what `Launching` lists.
+
+mod Pictures where
+from LaunchThread.Launching use IsALaunch, array, file, may_read, may_write
+from LaunchThread.Model use AllHaveEnded, Grid, HasEnded, RunsTo, State, seen_by, threads_in
+from LaunchThread.Statement use Launch
+from PixelThread.Bits use ColorBits
+from PixelThread.Joined use question
+from PixelThread.Linked use SceneStatics, pixel
+from PixelThread.Stores use color_at
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from RattleFunction.Processor use plain
+from RattleGuarantees.Crates use CrateCode
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Target use x86_64
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use File, Runs
+from std.Bool use false
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The linker's program: `main` and the scene's statics, with the crates below. The contract allows these colors for each index of a picture with so many pixels.
+mod _ {ℓ} (below : List CrateCode) (s : SceneStatics) (pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ) where
+  mod _ (placement : Placement x86_64) (statics : Memory) (grid : Grid) (it : Launch) (first : State) where
+    abbrev its_file : File
+    its_file = file pixel (question below s) placement statics grid it
+
+    -- When all threads have ended, in whatever order they went, each three bytes of the array are a color that the contract allows for that pixel, and shared memory is as it
+    -- was everywhere else.
+    abbrev pub GivesThePicture : Type ℓ
+    GivesThePicture =
+        (last : State) → RunsTo its_file grid first last → AllHaveEnded its_file grid last
+        → ((index : ℕ) → index < it.count → Allowed index (color_at last.shared (it.results + index * 3)))
+          × ((address : ℕ) → in_range (array pixel (question below s) placement statics grid it) address ≡ false → last.shared address ≡ first.shared address)
+
+    -- At each moment, each thread has ended, or its next instruction is defined and touches only its stack, the statics and its own three bytes.
+    abbrev pub GoesWell : Type 0
+    GoesWell =
+        (now : State) → RunsTo its_file grid first now
+        → (who : ℕ) → who < threads_in grid
+        → HasEnded its_file grid (seen_by its_file grid now who)
+          ⊎ Runs its_file
+              (plain (may_read pixel (question below s) placement statics grid it who) (may_write pixel (question below s) placement statics grid it who))
+              (seen_by its_file grid now who)
+
+  -- **The claim,** for each launch that the driver started for no more results than the picture has pixels
+  abbrev pub PictureIsRight : Type ℓ
+  PictureIsRight =
+      (placement : Placement x86_64) (statics : Memory) (grid : Grid) (it : Launch) (first : State)
+      → it.count ≤ pixels
+      → IsALaunch pixel (question below s) placement statics grid it first
+      → GivesThePicture placement statics grid it first × GoesWell placement statics grid it first

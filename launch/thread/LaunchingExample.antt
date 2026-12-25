@@ -1,0 +1,333 @@
+-- A launch of `outer`, the small kernel of `StoredExample`, that meets all that `Launching` assumes, with a whole run of it: 2 blocks of 2 threads, for 3 results. The
+-- threads take turns, one instruction each, through two calls with a stack block each. Thread 3 has no result to compute. It leaves 49, 50 and 51.
+--
+-- The scene is another than in `StartingExample`. `outer` works out `slope * index + start - 42` and reads a table there. With the slope 2 and the start 1 of that scene, MIR
+-- defines it for the index 21 only. Here the slope is 0 and the start 42, so each index reads the table's first number.
+
+mod LaunchingExample where
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Launching use IsALaunch, file, may_read, may_write
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State, after_thread, goes, is_there, seen_by
+from LaunchThread.Starting use IsLaunched
+use LaunchThread.StartingExample as Starts'
+from LaunchThread.StartingExample use kernel, placement
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use Question, asks
+from LaunchThread.StoredExample use question
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Encodes, has_byte
+from RattleFunction.Processor use Access, Cpu, reads, updates, writes
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Syntax use Static, Ty, aggregate_constant, next_constant, no_constants, scalar_constant, u32, u64
+from RattleLanguage.Value use uninit
+from RattleMachine.Statics use initial_memory
+from RattleMemory.Memory use Block, Memory, new_block, static
+from RattleMemory.Result use done
+from RattlePtx.Abi use nothing, stored as a_cell
+use RattlePtx.Example as Example
+from RattlePtx.Machine use File, Globals, GoesOn, HasRoom, Registers, Unknown, Window, access_of, execute, fetched, frame_in, in_frames, number_at
+from RattlePtx.Syntax use Function, Instruction, call, check_local, integer, ret, trap
+from RattlePtx.Thread use index_of
+from native.Bool use eqb, leb, ltb
+from native.Decide use ℕ_discrete
+from native.List use get_elem?, get_or, length
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, subst⁻¹, ◌≡◌
+
+-- ## The launch
+
+abbrev grid : Grid
+grid = record {
+  blocks = 2;
+  block_size = 2;
+  globals = λ who. record Example.globals { thread = who % 2; block = who / 2; block_size = 2 };
+}
+
+abbrev it : Launch
+it = record { context = 8192; results = 20480; count = 3 }
+
+-- static SCENE: Line = Line { slope: 0, start: 42 };
+abbrev scene : Static
+scene = record Starts'.scene {
+  initial =
+      aggregate_constant (Ty.generic 0) 0
+        (next_constant (scalar_constant (Ty.int u32) 0) (next_constant (scalar_constant (Ty.int u32) 42) no_constants));
+}
+
+abbrev asked : Question
+asked = record question { statics = [ scene, Starts'.table ] }
+
+abbrev statics : Memory
+statics = elim (initial_memory (asks asked 0 0) placement) [ done memory ↦ memory | _ ↦ [] ]
+
+nowhere : Block
+nowhere = new_block (static 0) (range 0 0) λ _. uninit
+
+-- What holds of the two blocks holds of whichever is found.
+each_block : (P : Block → Type 0) → P (get_or statics 0 nowhere) → P (get_or statics 1 nowhere)
+    → (id : ℕ) (block : Block) → get_elem? statics id ≡ some block → P block
+each_block P one _ zero block same = subst P (some-injective _ block same) one
+each_block P _ two (suc zero) block same = subst P (some-injective _ block same) two
+each_block _ _ _ (suc (suc _)) block never = absurd (none-ne-some block never)
+
+-- The bytes of the two
+abbrev byte_at : (address : ℕ) → ℕ
+byte_at address = cond (eqb address 8196) 42 (cond (eqb address 16384) 7 (cond (eqb address 16392) 100 0))
+
+abbrev window : Window
+window = record Starts'.start.registers.now {
+  parameters = λ n.
+      cond (eqb n 0) (a_cell (integer u64) 0 8192 nothing)
+        (cond (eqb n 1) (a_cell (integer u64) 0 it.results nothing) (cond (eqb n 2) (a_cell (integer u32) 0 3 nothing) nothing));
+}
+
+-- The statics' bytes, and 7 in each byte of the array and after it. All stacks have the same addresses, and other bytes.
+abbrev first : State
+first = record {
+  registers = λ _. record { now = window; callers = [] };
+  shared = λ address. cond (ltb address 20480) (byte_at address) 7;
+  stacks = λ who _. who % 256;
+}
+
+abbrev the_file : File
+the_file = file kernel asked placement statics grid it
+
+-- All below a number, one by one
+abbrev AllBelow : ℕ → (ℕ → Type 0) → Type 0
+AllBelow zero _ = Unit
+AllBelow (suc n) P = P n × AllBelow n P
+
+all_below_so : (n : ℕ) (P : ℕ → Type 0) → AllBelow n P → (at : ℕ) → at < n → P at
+all_below_so zero _ _ _ never = absurd omega
+all_below_so (suc n) P (last, rest) at small =
+    elim (ℕ_discrete at n) [ yes same ↦ subst⁻¹ P same last | no other ↦ all_below_so n P rest at (omega (small, other)) ]
+
+-- Each thread sees the statics' bytes.
+agrees : (who : ℕ) (block : Block) (start size : ℕ)
+    → AllBelow size (λ at. Encodes (λ _. Unit {0}) statics (block.contents (start + at)) ((seen_by the_file grid first who).bytes (start + at)))
+    → (address : ℕ) → in_range (range start size) address ≡ true
+    → Encodes (λ _. Unit {0}) statics (block.contents address) ((seen_by the_file grid first who).bytes address)
+agrees who block start size all address inside =
+    let within : (start ≤ address) × (address < start + size) = grind only inside in
+    subst (λ it. Encodes (λ _. Unit {0}) statics (block.contents it) ((seen_by the_file grid first who).bytes it)) omega
+      (all_below_so size (λ at. Encodes (λ _. Unit {0}) statics (block.contents (start + at)) ((seen_by the_file grid first who).bytes (start + at))) all (address - start)
+        omega)
+
+all_bytes : (who address : ℕ) → (seen_by the_file grid first who).bytes address < 256
+all_bytes who address =
+    either (in_range (range 65536 4096) address) _ _ (mod-lt who omega) (
+      either (ltb address 20480) _ _ (
+        either (eqb address 8196) _ _ omega (either (eqb address 16384) _ _ omega (either (eqb address 16392) _ _ omega omega))) omega)
+  where
+    either : (b : Bool) (one other : ℕ) → one < 256 → other < 256 → cond b one other < 256
+    either true _ _ small _ = small
+    either false _ _ _ small = small
+
+starts : (who : ℕ) → who < 4 → (answer : ℕ)
+    → IsLaunched kernel (asks asked (index_of (grid.globals who)) answer) placement (grid.globals who) it statics (seen_by the_file grid first who)
+starts who _ answer = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  few = omega;
+  is_context = refl;
+  are_bytes = all_bytes who;
+  holds = record {
+    loads = refl;
+    has_bytes = λ id block address found there. each_block
+        (λ it. has_byte address it ≡ true → Encodes (λ _. Unit {0}) statics (it.contents address) ((seen_by the_file grid first who).bytes address))
+        (λ has. agrees who (get_or statics 0 nowhere) 8192 8 ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), tt)))))))) address (grind only has))
+        (λ has. agrees who (get_or statics 1 nowhere) 16384 16 ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), ((refl, tt), tt)))))))))))))))) address (grind only has))
+        id block found there;
+    are_mapped = each_block (λ it. (4096 ≤ it.addresses.start) × (end_of it.addresses + 4096 ≤ 2 ^ 47)) (omega, omega) (omega, omega);
+    are_apart = λ id block address found. each_block
+        (λ it. in_range it.addresses address ≡ true → in_range (range 65536 4096) address ≡ false) (λ here. grind only here) (λ here. grind only here) id block found;
+    has_tables = Starts'.holds.has_tables;
+  };
+  stack_is_mapped = (omega, omega);
+  results_are_aligned = refl;
+  results_end = omega;
+}
+
+is_a_launch : IsALaunch kernel asked placement statics grid it first
+is_a_launch = record {
+  has_thread = λ _ _. refl;
+  has_block = λ _ _. refl;
+  has_block_size = λ _ _. refl;
+  are_enough = omega;
+  are_few = omega;
+  starts = starts;
+  statics_are_apart = λ id block address found. each_block
+      (λ block. in_range block.addresses address ≡ true → in_range (range it.results 24) address ≡ false) (λ here. grind only here) (λ here. grind only here) id block found;
+  stacks_are_apart = λ _ _ address inside. grind only inside;
+}
+
+-- ## The run
+
+-- What the model leaves open: a call's frame is above those of the calls around it.
+abbrev fresh : Registers → Unknown
+fresh registers = record { window = record Example.caller { frame = range (2048 + 16 * length registers.callers) 16 }; nan = 0 }
+
+abbrev or_trap : Option Instruction → Instruction
+or_trap (some instruction) = instruction
+or_trap none = trap
+
+abbrev does : (who : ℕ) → State → Cpu Registers
+does who now =
+    execute (grid.globals who) the_file (fresh (now.registers who)) (or_trap (fetched the_file (now.registers who).now)) (seen_by the_file grid now who)
+
+abbrev next : (who : ℕ) → State → State
+next who now = after_thread the_file grid now who (does who now)
+
+abbrev after : (turns : List ℕ) → State → State
+after [] now = now
+after (who ∷ turns) now = after turns (next who now)
+
+-- ## Whether a call finds room, as a test
+
+abbrev all_below : (start : ℕ) (globals : Globals) → List Window → Bool
+all_below _ _ [] = true
+all_below start globals (window ∷ rest) = leb (end_of (frame_in globals window)) start && all_below start globals rest
+
+abbrev has_room : Globals → Option Function → (now : Window) → List Window → Bool
+has_room _ none _ _ = false
+has_room globals (some f) now callers =
+    leb globals.stack.start (frame_in globals now).start && (leb ((frame_in globals now).start + f.frame) (end_of globals.stack)
+      && (eqb ((frame_in globals now).start % 16) 0 && (eqb now.frame.size f.frame && all_below (frame_in globals now).start globals callers)))
+
+none_above : (globals : Globals) (start address : ℕ) → start ≤ address → (callers : List Window) → all_below start globals callers ≡ true
+    → in_frames globals callers address ≡ false
+none_above _ _ _ _ [] _ = refl
+none_above globals start address above (window ∷ rest) all =
+    let later = none_above globals start address above rest (right_of (leb (end_of (frame_in globals window)) start) all) in
+    let here : in_range (frame_in globals window) address ≡ false = grind only (left_of {a = leb (end_of (frame_in globals window)) start} all, above) in
+    grind only (here, later)
+
+finds_room : (globals : Globals) (f : Function) (now : Window) (callers : List Window) → has_room globals (some f) now callers ≡ true → HasRoom globals f now callers
+finds_room globals f now callers all =
+    let start = (frame_in globals now).start in
+    let above : leb globals.stack.start start ≡ true = left_of all in
+    let rest_1 = right_of (leb globals.stack.start start) all in
+    let below : leb (start + f.frame) (end_of globals.stack) ≡ true = left_of rest_1 in
+    let rest_2 = right_of (leb (start + f.frame) (end_of globals.stack)) rest_1 in
+    let aligned : eqb (start % 16) 0 ≡ true = left_of rest_2 in
+    let rest_3 = right_of (eqb (start % 16) 0) rest_2 in
+    let sized : eqb now.frame.size f.frame ≡ true = left_of rest_3 in
+    (grind only above, grind only below, grind only aligned, grind only sized,
+      λ address inside. none_above globals start address (grind only inside) callers (right_of (eqb now.frame.size f.frame) rest_3))
+
+-- What a step asks, from the test of one instruction
+abbrev passes : (who : ℕ) → State → Option Instruction → Bool
+passes who now o = elim o [
+  | some (call _ _ _) ↦ has_room (grid.globals who) (get_elem? the_file (does who now).registers.now.own) (does who now).registers.now (does who now).registers.callers
+  | some (check_local _ _) ↦ false
+  | some ret ↦ elim (now.registers who).callers [ [] ↦ false | _ ∷ _ ↦ true ]
+  | some _ ↦ true
+  | none ↦ false
+]
+
+abbrev may_go : ℕ → State → Bool
+may_go who now = ltb who 4 && passes who now (fetched the_file (now.registers who).now)
+
+abbrev all_may_go : List ℕ → State → Bool
+all_may_go [] _ = true
+all_may_go (who ∷ turns) now = may_go who now && all_may_go turns (next who now)
+
+is_there_so : (who : ℕ) (now : State) (o : Option Instruction) → passes who now o ≡ true → o ≡ some (or_trap o)
+is_there_so _ _ (some _) _ = refl
+is_there_so _ _ none never = absurd (false≢true never)
+
+not_the_end : (who : ℕ) (now : State) (o : Option Instruction) → passes who now o ≡ true → ((now.registers who).callers ≡ []) × (o ≡ some ret) → ⊥
+not_the_end who now o may (nobody, at_ret) =
+    false≢true (
+      subst (λ callers. elim callers [ [] ↦ false | _ ∷ _ ↦ true ] ≡ true) nobody (subst (λ o. passes who now o ≡ true) at_ret may))
+
+goes_on_so : (who : ℕ) (now : State) (o : Option Instruction) → passes who now o ≡ true → GoesOn (grid.globals who) the_file (or_trap o) (does who now).registers
+goes_on_so who now (some (call _ _ _)) may = by_function (get_elem? the_file (does who now).registers.now.own) refl may
+  where
+    by_function : (found : Option Function) → get_elem? the_file (does who now).registers.now.own ≡ found
+        → has_room (grid.globals who) found (does who now).registers.now (does who now).registers.callers ≡ true
+        → (f : Function) × (get_elem? the_file (does who now).registers.now.own ≡ some f)
+          × HasRoom (grid.globals who) f (does who now).registers.now (does who now).registers.callers
+    by_function none _ never = absurd (false≢true never)
+    by_function (some f) same all = (f, same, finds_room (grid.globals who) f (does who now).registers.now (does who now).registers.callers all)
+goes_on_so _ _ (some (check_local _ _)) never = absurd (false≢true never)
+goes_on_so _ _ none never = absurd (false≢true never)
+goes_on_so _ _ (some _) _ = tt
+
+go : (turns : List ℕ) (now : State) → all_may_go turns now ≡ true → {end : State} → RunsTo the_file grid (after turns now) end → RunsTo the_file grid now end
+go [] _ _ rest = rest
+go (who ∷ turns) now may rest =
+    let here = left_of {a = may_go who now} may in
+    let o = fetched the_file (now.registers who).now in
+    let fits : passes who now o ≡ true = right_of (ltb who 4) here in
+    goes
+      (record {
+        who = who;
+        is_thread = grind only (left_of {a = ltb who 4} here);
+        goes_on = not_the_end who now o fits;
+        instruction = or_trap o;
+        is_next = is_there_so who now o fits;
+        unknown = fresh (now.registers who);
+        sees = does who now;
+        is_done = refl;
+        has_room = goes_on_so who now o fits;
+        is_after = refl;
+      })
+      (go turns (next who now) (right_of (may_go who now) may) rest)
+
+-- Ten rounds of all four, after which thread 3 has ended, and 57 of the three others
+abbrev rounds : ℕ → List ℕ → List ℕ
+rounds zero _ = []
+rounds (suc n) turns = turns ++ rounds n turns
+
+abbrev all_turns : List ℕ
+all_turns = rounds 10 [ 0, 1, 2, 3 ] ++ rounds 57 [ 0, 1, 2 ]
+
+abbrev last : State
+last = after all_turns first
+
+runs : RunsTo the_file grid first last
+runs = go all_turns first refl is_there
+
+all_have_ended : AllHaveEnded the_file grid last
+all_have_ended = elim [
+  | zero ↦ λ _. (refl, refl)
+  | suc zero ↦ λ _. (refl, refl)
+  | suc (suc zero) ↦ λ _. (refl, refl)
+  | suc (suc (suc zero)) ↦ λ _. (refl, refl)
+  | suc (suc (suc (suc _))) ↦ λ less. absurd omega
+]
+
+-- `42 + 7 + index` for the three indices, and nothing after them
+leaves : (number_at 8 last.shared 20480 ≡ 49) × (number_at 8 last.shared 20488 ≡ 50) × (number_at 8 last.shared 20496 ≡ 51) × (last.shared 20504 ≡ 7)
+    × (last.shared 8196 ≡ 42)
+leaves = (refl, refl, refl, refl, refl)
+
+-- ## What they touch
+
+-- The second claim of `Launching`, tried on this run: each byte that an instruction reads or writes is one that its thread may.
+abbrev all_of : (size : ℕ) → (ℕ → Bool) → Bool
+all_of zero _ = true
+all_of (suc n) test = test n && all_of n test
+
+abbrev is_allowed : (who : ℕ) → Option Access → Bool
+is_allowed _ none = true
+is_allowed who (some (reads part)) = all_of part.size λ at. may_read kernel asked placement statics grid it who (part.start + at)
+is_allowed who (some (writes part)) = all_of part.size λ at. may_write kernel asked placement statics grid it who (part.start + at)
+is_allowed _ (some (updates _)) = false
+
+abbrev all_allowed : List ℕ → State → Bool
+all_allowed [] _ = true
+all_allowed (who ∷ turns) now =
+    is_allowed who (access_of (or_trap (fetched the_file (now.registers who).now)) (seen_by the_file grid now who)) && all_allowed turns (next who now)
+
+touch_only_theirs : all_allowed all_turns first ≡ true
+touch_only_theirs = refl

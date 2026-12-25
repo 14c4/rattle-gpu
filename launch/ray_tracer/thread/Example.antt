@@ -59,7 +59,7 @@ listed (id ∷ rest) = elim (decode_static Given'.types id) [ some static ↦ st
 abbrev table_statics : List Static
 table_statics = listed [ 16365006328240479391, 15866877614435849560 ]
 
-abbrev its : Program
+abbrev pub its : Program
 its =
     any_program (decode_types Given'.types) (λ _. none) 0 (λ _. none) functions
       (things_static a_scene.things ∷ noise_static a_scene.noise ∷ scene_static a_scene ∷ table_statics) (λ _. none) no_foreign_code
@@ -110,7 +110,7 @@ scene_bytes = [
 abbrev table_bytes : ℕ → List ℕ
 table_bytes n = elim (get_elem? tables n) [ some table ↦ table.bytes | none ↦ [] ]
 
-abbrev bytes : (address : ℕ) → ℕ
+abbrev pub bytes : (address : ℕ) → ℕ
 bytes address =
     cond (ltb address 1048832) (get_or things_bytes (address - 1048576) 0) (
       cond (ltb address 1049088) (get_or noise_bytes (address - 1048832) 0) (
@@ -226,7 +226,7 @@ are_low = elim [
   | suc (suc (suc (suc (suc _)))) ↦ λ never. absurd omega
 ]
 
-low : (id : ℕ) (block : Block) → get_elem? first id ≡ some block → (1048576 ≤ block.addresses.start) × (end_of block.addresses ≤ 1060000)
+pub low : (id : ℕ) (block : Block) → get_elem? first id ≡ some block → (1048576 ≤ block.addresses.start) × (end_of block.addresses ≤ 1060000)
 unfolding is_low
 low = each_block (λ block. (1048576 ≤ block.addresses.start) × (end_of block.addresses ≤ 1060000)) λ id few block found.
     let its : is_low block ≡ true = subst (λ it. elim it [ some block ↦ is_low block | none ↦ false ] ≡ true) found (are_low id few) in
@@ -392,7 +392,7 @@ all_bytes address =
     either true _ _ small _ = small
     either false _ _ _ small = small
 
-is_launched : IsLaunched pixel its placement globals launch first start
+pub is_launched : IsLaunched pixel its placement globals launch first start
 is_launched = record {
   is_at_entry = are_88;
   is_at_first = refl;
@@ -498,7 +498,7 @@ memory =
         placement)
       [ done found ↦ found | _ ↦ [] ]
 
-same_memory : memory ≡ first
+pub same_memory : memory ≡ first
 unfolding decoding
 same_memory = refl
 

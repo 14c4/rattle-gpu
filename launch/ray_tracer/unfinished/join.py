@@ -9,6 +9,8 @@ usage: join.py [--wrong pixel|ask|order] >> trimmed.core.antt
   - Final.same_program: the program that `Joined` speaks of is the one that `Final.alone` speaks of
   - Final.runs: what `Final.alone` has of its runs
   - Final.threads: **for every scene that fits, a thread that the driver started and that has ended has left a color that the contract allows**
+  - Final.picture: what is claimed of a whole launch, for a scene (`Pictures`). **It has no proof yet**
+  - Final.example_launch: a launch of 128 threads for the four pixels of the example's scene, on the linked program, meets what that claim assumes
   - Final.example_thread: the same for the thread of `Example.antt` in launch/ray_tracer/thread, with nothing of the driver's part assumed
 
 With --wrong, one of these has to be refused: the claim is about another pixel (Final.runs), the crate of `ask` isn't there (Final.is_ask), or two of the scene's statics are
@@ -104,4 +106,18 @@ print(f"""
 "Final.example_thread" : (ended : {CPU}) → (runs : "LaunchThread.Stored.RunsTo" {PLACE("globals")} {FILE} {PLACE("start")} ended) → (has_ended : "LaunchThread.Stored.HasEnded" {PLACE("globals")} {FILE} ended) → {allowed(example)} (\\nat 3) {stored}
 
 "Final.example_thread" = {PLACE("this_thread")} {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} ({same(true)}) "Final.example_loads_here" ("Final.threads" {example} {is_small}.things {is_small}.noise {is_small}.sixteen ({P}Loads.example_fits" {{1}} {T}))
+""")
+LOADED = f'("RattleMemory.Result.done" {PLACE("memory")})'
+print(f"""
+"Final.picture" : {SCENE} → Type 1
+
+"Final.picture" = λ s. {J}Pictures.PictureIsRight" {{1}} "Final.code" ("Final.scene_statics" s) ("Final.pixels" s) ("Final.Allowed" s)
+
+"Final.picture_loads" : (index : {NAT}) → (wanted : {COLOR}) → "std.Path.◌≡◌" {{0}} ("RattleMemory.Result.Result" "RattleMemory.Memory.Memory") ("RattleMachine.Statics.initial_memory" ("LaunchThread.Stored.asks" ({J}Joined.question" "Final.code" {statics(example)}) index wanted) {PLACE("placement")}) {LOADED}
+
+"Final.picture_loads" = λ index wanted. {same(LOADED)}
+
+"Final.example_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {statics(example)}) {PLACE("placement")} {PLACE("memory")} {J}PictureExample.grid" {PLACE("launch")} {J}PictureExample.before"
+
+"Final.example_launch" = {J}PictureExample.is_a_launch" "Final.code" {statics(example)} "Final.picture_loads"
 """)
