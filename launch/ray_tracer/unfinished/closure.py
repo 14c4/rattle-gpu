@@ -12,7 +12,7 @@ bin_dir, out, term, *cache = sys.argv[1:]
 LIBRARY = ["core", "os", "access", "heap", "global", "alloc", "std"]
 folders = [f"library/{c}/{c}.{s}.cache" for c in LIBRARY for s in ("contracts", "theorem")]
 folders += [f"gpu/{c}/{c}.{s}.cache" for c in ("optics", "lemmas", "plain_gpu", "ask") for s in ("contracts", "theorem")]
-folders += ["gpu/one_call/one_call.theorem.cache", "gpu/one_call/one_call.verdict.cache"]
+folders += ["gpu/gpu/gpu.contracts.cache", "gpu/one_call/one_call.theorem.cache", "gpu/one_call/one_call.verdict.cache"]
 folders = [f"{bin_dir}/{folder}" for folder in folders] + cache
 where, imports, clash = {}, {}, []  # each module's file and hash, what it imports, and what is there in two versions
 for folder in folders:

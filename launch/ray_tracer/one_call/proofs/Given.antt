@@ -1,0 +1,118 @@
+-- How a `Scene` stands in memory: each number as its bits, in the statics of `Numbers`. The claim, with no proof yet: Rattle reads the same scene back from them.
+--
+-- **Trusted, down to `NumbersFit`,** for a launch from `gpu/`: launcher/pixel_launch.c has to put `scene_bits` of the scene in the GPU's memory that its arguments stand for.
+
+mod Given {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.one_call.crate.proofs.Example {𝓁} use a_scene, gray
+from Rattle.one_call.crate.proofs.Launch {𝓁} use its_scene
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use ColorBits, PointBits, SceneBits, ShapeBits, Sixteen, ThingBits, ball, block
+from Rattle.optics.types use Ball, Block, Camera, Color, Point, Scene, Shape, Sun, Thing
+from RattleGenerated.Prelude use ThisTarget
+from RattleIntegers.Integer use negsuc, pos
+from RattleLanguage.Syntax use i16
+from RattleLanguage.Value use fits, to_bits
+from std.Bool use true
+from std.List use List, [], map, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ## A scene's bits
+
+-- A coordinate has 16 bits, in two's complement.
+abbrev pub point_bits : Point → PointBits
+point_bits p = record { x = to_bits i16 p.x; y = to_bits i16 p.y; z = to_bits i16 p.z }
+
+abbrev pub color_bits : Color → ColorBits
+color_bits c = record { red = c.red; green = c.green; blue = c.blue }
+
+abbrev pub shape_bits : Shape → ShapeBits
+shape_bits (Ball center radius) = ball (point_bits center) (to_bits i16 radius)
+shape_bits (Block low high) = block (point_bits low) (point_bits high)
+
+abbrev pub thing_bits : Thing → ThingBits
+thing_bits t = record { shape = shape_bits t.shape; color = color_bits t.color; gloss = t.gloss; glow = color_bits t.glow }
+
+abbrev pub scene_bits : Scene → SceneBits
+scene_bits s = record {
+  things = map thing_bits s.things;
+  sun_center = point_bits s.sun.center;
+  sun_radius = to_bits i16 s.sun.radius;
+  sun_color = color_bits s.sun.color;
+  sky = color_bits s.sky;
+  eye = point_bits s.camera.eye;
+  corner = point_bits s.camera.corner;
+  right = point_bits s.camera.right;
+  down = point_bits s.camera.down;
+  width = s.width;
+  height = s.height;
+  noise = s.noise;
+}
+
+-- ## What Rust's types say of a scene's numbers
+
+abbrev pub PointIsSmall : Point → Type 0
+PointIsSmall p = (fits i16 p.x ≡ true) × (fits i16 p.y ≡ true) × (fits i16 p.z ≡ true)
+
+abbrev pub ColorIsSmall : Color → Type 0
+ColorIsSmall c = (c.red < 2 ^ 8) × (c.green < 2 ^ 8) × (c.blue < 2 ^ 8)
+
+abbrev pub ShapeIsSmall : Shape → Type 0
+ShapeIsSmall (Ball center radius) = PointIsSmall center × (fits i16 radius ≡ true)
+ShapeIsSmall (Block low high) = PointIsSmall low × PointIsSmall high
+
+abbrev pub ThingIsSmall : Thing → Type 0
+ThingIsSmall t = ShapeIsSmall t.shape × ColorIsSmall t.color × (t.gloss < 2 ^ 8) × ColorIsSmall t.glow
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All _ [] = Unit {0}
+All P (one ∷ rest) = P one × All P rest
+
+pub record NumbersFit (s : Scene) : Type 0 where
+  pub things : All ThingIsSmall s.things
+  pub sun : PointIsSmall s.sun.center × (fits i16 s.sun.radius ≡ true) × ColorIsSmall s.sun.color
+  pub sky : ColorIsSmall s.sky
+  pub camera : PointIsSmall s.camera.eye × PointIsSmall s.camera.corner × PointIsSmall s.camera.right × PointIsSmall s.camera.down
+  pub sizes : (s.width < 2 ^ 16) × (s.height < 2 ^ 16)
+  -- A throw of noise is a `[u16; 16]`.
+  pub noise : Sixteen s.noise × All (All λ n. n < 2 ^ 16) s.noise
+
+-- ## The claim
+
+-- **What Rattle reads from these statics is the scene.** `its_scene` is what `main`'s contract speaks of (E69). It is the same for each index and color.
+abbrev pub ReadsTheScene : Type 0
+ReadsTheScene = (s : Scene) → NumbersFit s → (at : ℕ) (color : ColorBits) → its_scene (scene_bits s) at color ≡ s
+
+-- ## Tried on the scene of `Example`
+
+abbrev pub gray_color : Color
+gray_color = record { red = 128; green = 128; blue = 128 }
+
+abbrev pub example : Scene
+example = record {
+  things = [
+    record { shape = Ball (record { x = pos 0; y = pos 0; z = pos 0 }) (pos 8192); color = gray_color; gloss = 0; glow = gray_color },
+    record {
+      shape = Block (record { x = pos 100; y = pos 0; z = negsuc 0 }) (record { x = pos 200; y = pos 10; z = pos 3 });
+      color = gray_color; gloss = 255; glow = gray_color
+    },
+  ];
+  sun = record { center = record { x = pos 0; y = pos 16384; z = pos 16384 }; radius = pos 512; color = gray_color };
+  sky = gray_color;
+  camera = record {
+    eye = record { x = pos 0; y = pos 0; z = pos 24576 };
+    corner = record { x = negsuc 8191; y = pos 8192; z = negsuc 16383 };
+    right = record { x = pos 16384; y = pos 0; z = pos 0 };
+    down = record { x = pos 0; y = negsuc 16383; z = pos 0 };
+  };
+  width = 2;
+  height = 2;
+  noise = [ [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65535 ] ];
+}
+
+-- Its bits are those of `Example`, whose bytes stand in launch/ray_tracer/thread, with the numbers below zero as 65535, 57344, 49152 and 49152.
+its_bits : scene_bits example ≡ a_scene
+its_bits = refl
+
+-- And Rattle reads it back.
+is_read : its_scene a_scene 3 gray ≡ example
+is_read = refl

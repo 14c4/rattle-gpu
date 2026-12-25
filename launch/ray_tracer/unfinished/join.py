@@ -13,6 +13,8 @@ usage: join.py [--wrong pixel|ask|order|picture] >> trimmed.core.antt
   - Final.pictures: **that claim, for every scene that fits.** A launch leaves the picture, and no thread traps or touches what another writes
   - Final.example_picture: the same for the launch below, with nothing of the driver's part assumed
   - Final.example_launch: a launch of 128 threads for the four pixels of the example's scene, on the linked program, meets what that claim assumes
+  - Final.LaunchPixels: **what the axiom in gpu/src/lib.rt says of `launch_pixels`,** if it gives 0 only when `Promises` allows it. The claim. **It has no proof yet**
+  - Final.example_given: what `launch_pixels` gets for the example's scene stands for that scene, and the launch below is about its bits
   - Final.example_thread: the same for the thread of `Example.antt` in launch/ray_tracer/thread, with nothing of the driver's part assumed
 
 With --wrong, one of these has to be refused: the claim is about another pixel (Final.runs), the crate of `ask` isn't there (Final.is_ask), two of the scene's statics are
@@ -131,4 +133,46 @@ print(f"""
 "Final.example_picture" : {{0 : {J}Pictures.GivesThePicture" {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} {THIS}; 1 : {J}Pictures.GoesWell" {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} {THIS}}}
 
 "Final.example_picture" = {J}PictureExample.this_picture" {{1}} "Final.code" {statics(example)} "Final.picture_loads" {pixels(example)} {allowed(example)} ({same(true)}) ("Final.pictures" {example} {is_small}.things {is_small}.noise {is_small}.sixteen ({P}Loads.example_fits" {{1}} {T}))
+""")
+G, GIVEN = '"Rattle-gpu-specs.', f'{P}Given.'
+THINGS, NOISE, VIEW, OUT = '("std.List.Defs.List" {0} "Rattle-gpu-types.RawThing")', f'("std.List.Defs.List" {{0}} ("std.List.Defs.List" {{0}} {NAT}))', '"Rattle-gpu-types.RawView"', '("std.List.Defs.List" {0} "Rattle-gpu-types.RawColor")'
+SCENE_OF = f'({G}scene_of" things noise view)'
+BITS = lambda scene: f'("Final.scene_statics" ({GIVEN}scene_bits" {{1}} {T} {scene}))'
+colors = f'("std.List.Defs.map" {{0, 0}} "Rattle-gpu-types.RawColor" {COLOR} (λ c. record {{red = c.red; green = c.green; blue = c.blue}}) out)'
+def listed(kind, items):
+    text = f'("std.List.Defs.[]")'
+    for one in reversed(items): text = f'("std.List.Defs.◌∷◌" {one} {text})'
+    return text
+whole = lambda n: f'("RattleIntegers.Integer.pos" (\\nat {n}))' if n >= 0 else f'("RattleIntegers.Integer.negsuc" (\\nat {-n - 1}))'
+raw_point = lambda x, y, z: f"(record {{x = {whole(x)}; y = {whole(y)}; z = {whole(z)}}})"
+raw_gray = "(record {red = \\nat 128; green = \\nat 128; blue = \\nat 128})"
+raw_thing = lambda low, high, radius, is_ball, gloss: f"(record {{low = {raw_point(*low)}; high = {raw_point(*high)}; radius = {whole(radius)}; is_ball = {true if is_ball else false}; gloss = \\nat {gloss}; color = {raw_gray}; glow = {raw_gray}}})"
+# The arguments of launch/ray_tracer/given.py, which has launcher/pixel_launch.c put them in memory
+raw_things = listed(0, [raw_thing((0, 0, 0), (0, 0, 0), 8192, True, 0), raw_thing((100, 0, -1), (200, 10, 3), 0, False, 255)])
+raw_noise = listed(0, [listed(0, [f"(\\nat {n})" for n in [*range(1, 16), 65535]])])
+raw_view = f"(record {{eye = {raw_point(0, 0, 24576)}; corner = {raw_point(-8192, 8192, -16384)}; right = {raw_point(16384, 0, 0)}; down = {raw_point(0, -16384, 0)}; sun_center = {raw_point(0, 16384, 16384)}; sun_radius = {whole(512)}; width = \\nat 2; height = \\nat 2; sun_color = {raw_gray}; sky = {raw_gray}}})"
+print(f"""
+"Final.LaunchPixels" : Type 0
+
+"Final.LaunchPixels" = (things : {THINGS}) → (noise : {NOISE}) → (view : {VIEW}) → (out : {OUT}) → (fits : {GIVEN}NumbersFit" {{1}} {T} {SCENE_OF}) → (few_things : {few(length('"Rattle-gpu-types.RawThing"', "things"))}) → (few_noise : {few(length(f'("std.List.Defs.List" {{0}} {NAT})', "noise"))}) → (gave_zero : {J}Promises.MayGiveZero" "Final.code" {BITS(SCENE_OF)} ("Prim.Native.Nat.◌*◌" view.width view.height) {colors}) → {G}Launched" {SCENE_OF} out
+
+"Final.raw_things" : {THINGS}
+
+"Final.raw_things" = {raw_things}
+
+"Final.raw_noise" : {NOISE}
+
+"Final.raw_noise" = {raw_noise}
+
+"Final.raw_view" : {VIEW}
+
+"Final.raw_view" = {raw_view}
+
+"Final.example_given" : "std.Path.◌≡◌" {{0}} "Rattle-optics-types.Scene" ({G}scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view") ({GIVEN}example" {{1}} {T})
+
+"Final.example_given" = {same(f'({GIVEN}example" {{1}} {T})')}
+
+"Final.example_given_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {BITS(f'({G}scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view")')}) {THIS}
+
+"Final.example_given_launch" = "Final.example_launch"
 """)

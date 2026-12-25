@@ -4,7 +4,7 @@
 
 | File | What it is |
 |---|---|
-| `bazel/*/BUILD.bazel` | the rules for five crates, for a `gpu/` folder in a copy of upstream. All but the program are `sliced`, so a verdict takes only what is reached |
+| `bazel/*/BUILD.bazel` | the rules for six crates, for a `gpu/` folder in a copy of upstream. All but the program are `sliced`, so a verdict takes only what is reached |
 | `trim.py`, `printed.py` | write `trimmed.core.antt`: the crates without what allocates, the checks about them, and the theorem |
 | `join.py` | writes the join with a thread, to go after that. It needs what `launch/ray_tracer/thread/check.py` left |
 | `closure.py` | collects the checked files that this term reaches |
@@ -29,6 +29,7 @@ cp -rL ../examples/ray_tracer/plain plain_gpu && cp -rL ../examples/ray_tracer/o
 cat "$REPO/kernels/plain_gpu/pixel_kernel.rt" >> plain_gpu/src/lib.rt
 grep -rl "Rattle\.plain\." plain_gpu | xargs sed -i 's/\bRattle\.plain\./Rattle.plain_gpu./g'
 cp -r "$REPO/launch/ray_tracer/ask" "$REPO/launch/ray_tracer/one_call" .
+mkdir gpu && cp -r "$REPO"/gpu/{src,specs,proofs} gpu/
 cp -r "$REPO"/launch/ray_tracer/unfinished/bazel/* .
 ```
 
@@ -36,7 +37,7 @@ cp -r "$REPO"/launch/ray_tracer/unfinished/bazel/* .
 cd "$W/source/rattle"
 "$W/bazel" --output_user_root="$W/root" build --jobs=1 --lockfile_mode=off --color=no --curses=no \
   --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc \
-  //gpu/one_call
+  //gpu/gpu //gpu/one_call
 ```
 
 After a change in `one_call`, copy that folder and its `BUILD.bazel` again and repeat the last command. It takes a few seconds.
@@ -49,13 +50,13 @@ cd "$W/source/antt" && cargo build --release --locked --package antt-core
 
 ## 3. The check (1 to 2 minutes)
 
-It checks the logic, the 3,915 modules that the term reaches, and the term. For each that `--show` names it has to say `axioms: none`, and it ends with `passed`.
+It checks the logic, the 3,929 modules that the term reaches, and the term. For each that `--show` names it has to say `axioms: none`, but for `Final.LaunchPixels`, which names excluded middle, and it ends with `passed`.
 
 ```bash
 cd "$W" && source ~/rattle-gpu-env/env.sh
 B=$W/source/rattle/bazel-bin
 options=(-j 4 --step-limit 400000000000 --memory-limit 10GiB --arena-nodes 2000000000 --allow-native-ext nat,char,string
-  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example --show Final.checks --show Final.threads --show Final.example_thread --show Final.pictures --show Final.example_picture)
+  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example --show Final.checks --show Final.threads --show Final.example_thread --show Final.pictures --show Final.example_picture --show Final.LaunchPixels --show Final.example_given --show Final.example_given_launch)
 python3 "$REPO/launch/ray_tracer/unfinished/trim.py" "$B/gpu/one_call/one_call.verdict.cache" > trimmed.core.antt
 python3 "$REPO/launch/ray_tracer/unfinished/join.py" >> trimmed.core.antt
 for part in launch_thread pixel_thread; do ANTT_CACHE_DIR=$W/thread_cache antt check "$REPO/out/$part/right/src" | tail -1; done
