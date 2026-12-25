@@ -1,0 +1,149 @@
+//! One ray goes down a tree with four boxes to a node, the nearest first. `sealed.rt` checks a tree before a kernel gets it.
+
+use crate::boxes::Boxes;
+use crate::rays::{FAR, Rays, Wanted};
+
+ghost { from Rattle.single.specs.Trees use IsTree, IsWalked, Pushed, Visited };
+
+/// A link is 4 times an index, plus a kind. This kind leads to a node, a place in `nodes`.
+pub const NODE: u32 = 0;
+/// These two give the number of a thing, which fills the link's box.
+pub const BLOCK: u32 = 1;
+pub const BALL: u32 = 2;
+/// For a place in a node that has no box. No ray looks at it, nor at the ones after it.
+pub const NOTHING: u32 = 3;
+pub const WIDTH: usize = 4;
+const DEPTH: usize = 64;
+/// A ray that visits more nodes has to try every thing. So the walk ends in any tree.
+const STEPS: u32 = 1 << 20;
+
+#[derive(Clone, Copy)]
+pub struct Branch {
+    pub bounds: Boxes,
+    pub link: u32,
+}
+
+/// The root is the first node. If there is none, each ray has to try every thing.
+#[derive(Drop)]
+pub struct Tree {
+    pub nodes: Vec<[Branch; WIDTH]>,
+}
+
+/// A node that is yet to be visited, and when the ray enters its box.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub node: u32,
+    pub t: f32,
+}
+
+/// A pixel makes one, and all its rays use it. Making one for each ray costs more than the way down a small tree.
+pub type Stack = [Entry; DEPTH];
+
+pub fn stack() -> Stack {
+    [Entry { node: 0, t: 0.0 }; DEPTH]
+}
+
+/// What is left of the way: `next` if there is one, and what is on the stack below `depth`.
+#[derive(Clone, Copy)]
+pub struct Way {
+    pub next: Entry,
+    pub is_deeper: bool,
+    pub depth: usize,
+}
+
+impl<level l> Tree
+where
+    l >= 1,
+    logic l
+{
+    /// Shortens the ray to the thing in its way. If this gives false, the ray is as it was, and has to try every thing.
+    #[inline(always)]
+    pub fn walk(&self, rays: &mut Rays, wanted: Wanted, stack: &mut Stack) -> bool
+        ensures { (things : _) → IsTree things self.now → IsWalked things wanted rays.old rays.new result }
+    {
+        let mut ray = *rays;
+        let mut depth = 0;
+        let mut node = 0u32;
+        for _step in 0..STEPS {
+            let Some(found) = self.visit(node, &mut ray, wanted, stack, depth) else {
+                return false;
+            };
+            let mut way = found;
+            // The next one that isn't behind what the ray has met. Nothing is, once a shadow ray has met a thing, since its time is 0.
+            let t = ray.t.one();
+            while !(way.is_deeper && way.next.t < t) {
+                if way.depth == 0 {
+                    *rays = ray;
+                    return true;
+                }
+                let Some(place) = stack.get(way.depth - 1) else {
+                    return false;
+                };
+                way = Way { next: *place, is_deeper: true, depth: way.depth - 1 };
+            }
+            (node, depth) = (way.next.node, way.depth);
+        }
+        false
+    }
+
+    /// Tries what a node has, and puts the nodes below it on the way. Gives up if the stack is too small, or there is no such node.
+    #[inline(always)]
+    fn visit(&self, node: u32, ray: &mut Rays, wanted: Wanted, stack: &mut Stack, depth: usize) -> Option<Way>
+        ensures { Visited self.now node wanted depth ray.old ray.new stack.old stack.new result }
+    {
+        let Some(branches) = self.nodes.get(node as usize) else {
+            return None;
+        };
+        // The nearest of this node's goes next, with no turn on the stack. The others go there, in any order.
+        let mut way = Way { next: Entry { node: 0, t: FAR }, is_deeper: false, depth };
+        for lane in 0..WIDTH {
+            let Some(it) = branches.get(lane) else {
+                return None;
+            };
+            let link = it.link;
+            let kind = link % 4;
+            if kind == NOTHING {
+                break;
+            }
+            let bounds = it.bounds;
+            if kind == BALL {
+                ray.stop(bounds.meet_ball(ray), (link / 4) as usize, wanted);
+            } else {
+                let meeting = bounds.meet(ray);
+                if kind == BLOCK {
+                    ray.stop(meeting, (link / 4) as usize, wanted);
+                } else if meeting.met.one() {
+                    let Some(more) = push(stack, way, Entry { node: link / 4, t: meeting.t.one() }) else {
+                        return None;
+                    };
+                    way = more;
+                }
+            }
+        }
+        Some(way)
+    }
+}
+
+/// Of two that are next, the nearer stays.
+#[inline(always)]
+fn push<level l>(stack: &mut Stack, way: Way, it: Entry) -> Option<Way>
+where
+    l >= 1,
+    logic l
+    ensures { Pushed way it stack.old stack.new result }
+{
+    if !way.is_deeper {
+        return Some(Way { next: it, is_deeper: true, depth: way.depth });
+    }
+    let (mut next, mut later) = (way.next, it);
+    if later.t < next.t {
+        (next, later) = (later, next);
+    }
+    let Some(place) = stack.get_mut(way.depth) else {
+        return None;
+    };
+    // Between the place and the store, so that the optimizer keeps the place's address. The checker of the PTX's proof wants it in a register.
+    let more = Way { next, is_deeper: true, depth: way.depth + 1 };
+    *place = later;
+    Some(more)
+}

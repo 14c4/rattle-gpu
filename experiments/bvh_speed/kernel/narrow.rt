@@ -1,0 +1,105 @@
+//! UNPROVEN. One ray goes down a tree with `WIDTH` boxes to a node, the nearest first. build.py writes `width.rs`,
+//! and picks `branch.rt`: `full.rt` or `small.rt`.
+
+use crate::branch::Branch;
+use crate::rays::{FAR, Rays, Wanted};
+use crate::width::{DEPTH, WIDTH};
+
+/// A link is 4 times an index, plus a kind. This kind leads to a node, a place in `nodes`.
+pub const NODE: u32 = 0;
+/// These two give the number of a thing, which fills the link's box.
+pub const BLOCK: u32 = 1;
+pub const BALL: u32 = 2;
+/// For a place in a node that has no box. The ones after it have none either.
+pub const NOTHING: u32 = 3;
+
+#[derive(Drop)]
+pub struct Tree {
+    /// The root is the first. With an array for each node, no index has to be multiplied.
+    pub nodes: Vec<[Branch; WIDTH]>,
+}
+
+/// A node that is yet to be visited, and when the ray enters its box.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    node: u32,
+    t: f32,
+}
+
+/// A pixel makes one, and all its rays use it. Making one for each ray costs more than the way down a small tree.
+pub type Stack = [Entry; DEPTH];
+
+pub fn stack() -> Stack {
+    [Entry { node: 0, t: 0.0 }; DEPTH]
+}
+
+impl Tree {
+    /// Shortens the ray to the thing in its way. If this gives false, the ray is as it was, and has to try every thing: that is so if the
+    /// stack is too small. An index out of bounds would give false too, but there is none, so a proof has no panic to rule out.
+    #[inline(always)]
+    pub fn walk(&self, rays: &mut Rays, wanted: Wanted, stack: &mut Stack) -> bool {
+        let mut ray = *rays;
+        let mut depth = 0;
+        let mut node = 0u32;
+        loop {
+            // The nearest of this node's goes next, with no turn on the stack. The others go there, in any order.
+            let mut next = Entry { node: 0, t: FAR };
+            let mut is_deeper = false;
+            let Some(branches) = self.nodes.get(node as usize) else {
+                return false;
+            };
+            for lane in 0..WIDTH {
+                let Some(it) = branches.get(lane) else {
+                    return false;
+                };
+                let link = it.link;
+                let kind = link % 4;
+                if kind == NOTHING {
+                    break;
+                }
+                let bounds = it.bounds(kind);
+                if kind == BALL {
+                    ray.stop(bounds.meet_ball(&ray), (link / 4) as usize, wanted);
+                    continue;
+                }
+                let meeting = bounds.meet(&ray);
+                if kind == BLOCK {
+                    ray.stop(meeting, (link / 4) as usize, wanted);
+                    continue;
+                }
+                if !meeting.met.any() {
+                    continue;
+                }
+                let mut later = Entry { node: link / 4, t: meeting.t.get(0) };
+                if !is_deeper {
+                    next = later;
+                    is_deeper = true;
+                    continue;
+                }
+                if later.t < next.t {
+                    (next, later) = (later, next);
+                }
+                let Some(place) = stack.get_mut(depth) else {
+                    return false;
+                };
+                *place = later;
+                depth += 1;
+            }
+            // The next one that isn't behind what the ray has met. Nothing is, once a shadow ray has met a thing, since its time is 0.
+            let t = ray.t.get(0);
+            while !(is_deeper && next.t < t) {
+                if depth == 0 {
+                    *rays = ray;
+                    return true;
+                }
+                depth -= 1;
+                let Some(place) = stack.get(depth) else {
+                    return false;
+                };
+                next = *place;
+                is_deeper = true;
+            }
+            node = next.node;
+        }
+    }
+}

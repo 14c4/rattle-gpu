@@ -1,0 +1,180 @@
+//! Anything may propose a tree. This checks one, so that no proof has to say how it was made.
+
+use crate::boxes::Boxes;
+use crate::cast::Solid;
+use crate::tree::{BALL, BLOCK, Branch, NODE, NOTHING, Tree, WIDTH};
+use lanes::Floats;
+
+ghost { from Rattle.single.specs.Casts use AreSolids };
+ghost { from Rattle.single.specs.Trees use AreLinked, AreWithin, HasLeaves, HasPlaces, IsLeaf, IsTree, Sits, Spans };
+
+/// A lane of a node.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub node: u32,
+    pub lane: u32,
+}
+
+/// Nodes, and why they are a tree: the place that leads to each node but the first, and the place of each thing.
+pub struct Proposal {
+    pub nodes: Vec<[Branch; WIDTH]>,
+    pub parents: Vec<Place>,
+    pub places: Vec<Place>,
+}
+
+impl<level l> Tree
+where
+    l >= 1,
+    logic l
+{
+    /// The proposed tree if it is one for these things, and one with no nodes if it isn't.
+    pub fn sealed(proposal: Proposal, solids: &[Solid]) -> Tree
+        ensures { (things : _) → AreSolids things solids.now → IsTree things result }
+    {
+        let Proposal { nodes, parents, places } = proposal;
+        let tree = Tree { nodes };
+        if tree.has_leaves(solids) && tree.is_linked(&parents) && tree.has_places(solids, &places) {
+            return tree;
+        }
+        Tree { nodes: Vec::new() }
+    }
+}
+
+impl<level l> Tree
+where
+    l >= 1,
+    logic l
+{
+    /// What is at a place, if it and all before it in its node have a box. A ray stops at the first that has none.
+    fn find(&self, place: Place) -> Option<Branch>
+        ensures { (it : _) → result ≡ Some it → Sits self.now place.node place.lane it }
+    {
+        let row = self.nodes.get(place.node as usize)?;
+        for lane in 0..WIDTH {
+            let it = *row.get(lane)?;
+            if it.link % 4 == NOTHING {
+                return None;
+            }
+            if lane == place.lane as usize {
+                return Some(it);
+            }
+        }
+        None
+    }
+
+    /// Whether each link to a thing has that thing's box, and says which shape it is.
+    fn has_leaves(&self, solids: &[Solid]) -> bool
+        ensures { result ≡ true → HasLeaves self.now solids.now (length self.now.nodes) }
+    {
+        for node in 0..self.nodes.len() {
+            let Some(row) = self.nodes.get(node) else {
+                return false;
+            };
+            for lane in 0..WIDTH {
+                let Some(it) = row.get(lane) else {
+                    return false;
+                };
+                if !is_leaf(it, solids) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether each node but the first has a link to it, from a node before it, with a box around all of its own.
+    fn is_linked(&self, parents: &[Place]) -> bool
+        ensures { result ≡ true → AreLinked self.now (length self.now.nodes) }
+    {
+        for node in 1..self.nodes.len() {
+            let Some(place) = parents.get(node) else {
+                return false;
+            };
+            let Some(up) = self.find(*place) else {
+                return false;
+            };
+            if place.node as usize >= node || up.link % 4 != NODE || (up.link / 4) as usize != node {
+                return false;
+            }
+            let Some(row) = self.nodes.get(node) else {
+                return false;
+            };
+            for lane in 0..WIDTH {
+                let Some(it) = row.get(lane) else {
+                    return false;
+                };
+                if it.link % 4 != NOTHING && !spans(&up.bounds, &it.bounds) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether each thing that has points has a link to it.
+    fn has_places(&self, solids: &[Solid], places: &[Place]) -> bool
+        ensures { result ≡ true → HasPlaces self.now solids.now (length solids.now) }
+    {
+        for number in 0..solids.len() {
+            let solid = solids[number];
+            if solid.has_points {
+                let Some(place) = places.get(number) else {
+                    return false;
+                };
+                let Some(it) = self.find(*place) else {
+                    return false;
+                };
+                let kind = if solid.is_ball { BALL } else { BLOCK };
+                if it.link % 4 != kind || (it.link / 4) as usize != number {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn is_leaf(it: &Branch, solids: &[Solid]) -> bool
+    ensures { result ≡ true → IsLeaf solids.now it.now }
+{
+    let kind = it.link % 4;
+    if kind != BLOCK && kind != BALL {
+        return true;
+    }
+    let Some(solid) = solids.get((it.link / 4) as usize) else {
+        return false;
+    };
+    solid.has_points && solid.is_ball == (kind == BALL) && are_same(&it.bounds, &solid.bounds)
+}
+
+fn are_same(a: &Boxes, b: &Boxes) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    is_same(&a.low.x, &b.low.x) && is_same(&a.low.y, &b.low.y) && is_same(&a.low.z, &b.low.z)
+        && is_same(&a.high.x, &b.high.x) && is_same(&a.high.y, &b.high.y) && is_same(&a.high.z, &b.high.z)
+}
+
+fn is_same(a: &Floats, b: &Floats) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    a.one().to_bits() == b.one().to_bits()
+}
+
+fn spans<level l>(outer: &Boxes, inner: &Boxes) -> bool
+where
+    l >= 1,
+    logic l
+    ensures { result ≡ true → Spans outer.now inner.now }
+{
+    is_within(&outer.low.x, &inner.low.x, &inner.high.x, &outer.high.x)
+        && is_within(&outer.low.y, &inner.low.y, &inner.high.y, &outer.high.y)
+        && is_within(&outer.low.z, &inner.low.z, &inner.high.z, &outer.high.z)
+}
+
+/// Whether two numbers are between two others, which no box may have too large.
+fn is_within(least: &Floats, low: &Floats, high: &Floats, most: &Floats) -> bool
+    ensures { result ≡ true → AreWithin least.now low.now high.now most.now }
+{
+    let (a, b, c, d) = (least.one(), low.one(), high.one(), most.one());
+    -3.0 < a && a < 3.0 && -3.0 < d && d < 3.0 && !(b < a) && !(d < c)
+}

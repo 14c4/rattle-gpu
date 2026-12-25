@@ -1,0 +1,27 @@
+//! What a ray meets first, by the tree. A ray that can't get to the end of it tries every thing.
+
+use crate::cast::{Solid, cast};
+use crate::rays::{Rays, Wanted};
+use crate::tree::{Stack, Tree};
+
+ghost { from Rattle.single.specs.Casts use AreSolids, IsCast };
+ghost { from Rattle.single.specs.Trees use IsTree };
+
+/// Shortens the ray to the thing in its way. For a shadow, any thing in its way will do.
+#[inline(always)]
+pub fn search<level l>(tree: &Tree, solids: &[Solid], rays: &mut Rays, wanted: Wanted, stack: &mut Stack)
+where
+    l >= 1,
+    logic l
+    ensures {
+        (things : _) → AreSolids things solids.now → IsTree things tree.now → IsCast things wanted rays.old rays.new
+    }
+{
+    // Nothing is nearer than 0.
+    if !rays.t.is_positive().any() {
+        return;
+    }
+    if !tree.walk(rays, wanted, stack) {
+        cast(solids, rays, wanted);
+    }
+}

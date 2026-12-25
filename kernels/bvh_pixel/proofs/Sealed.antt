@@ -1,0 +1,244 @@
+-- A tree that passes the checks leads to every thing of the scene, and to nothing else.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sealed ⦃this_target : ThisTarget⦄ where
+from RattleLanguage.Target use address_space
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.lemmas.specs.Floats use IsFinite, lt_true, rat-neg, real
+from Rattle.lemmas.specs.Linear use atom, follows, linear, neg, ◌&◌, ◌≺◌
+from Rattle.lemmas.specs.Prelude use canonicalize, fin, lt, nan, whole
+from Rattle.optics.specs.Space use ℝ_field, ◌≤◌
+from Rattle.optics.types use Shape, Thing
+use Rattle.single.crate.needs
+from Rattle.single.crate.proofs.Cast use OfKind, either, kind_of, nowhere
+from Rattle.single.crate.proofs.Light.Surfaces use has
+from Rattle.single.crate.proofs.Ways use no_less
+from Rattle.single.specs.Casts use AreSolids, IsKind, Solid
+from Rattle.single.specs.Shapes use Encloses, IsBallOf, IsBlockOf, IsPlace, box
+from Rattle.single.specs.Trees use
+    AreLinked, Branch, HasLeaves, HasPlaces, Holds, IsLinked, IsSound, Shelters, Suits, Tree, by_place
+from RattleFloats.Value use val
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary32, inf
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Numbers and boxes
+
+pub sealed-is_same-returns {𝓁} : needs.sealed-is_same-returns-goal {𝓁}
+sealed-is_same-returns known same =
+    let a = known.one.result in
+    let b = known.one-2.result in
+    let bits : known.to_bits.result ≡ known.to_bits-2.result = grind in
+    let is : a ≡ b =
+      sym (of_bits-to_bits binary32 a known.one.range.0)
+      ∙ ap (of_bits binary32) (sym known.to_bits.ensures.value ∙ bits ∙ known.to_bits-2.ensures.value)
+      ∙ of_bits-to_bits binary32 b known.one-2.range.0 in
+    known.one.ensures.value ∙ ap (λ x. λ (_ : ℕ). canonicalize x) is ∙ sym known.one-2.ensures.value
+
+three : (real (fin false 3 (pos 0)) ≡ whole 3) × (neg (whole 3) ≤ real (fin true 3 (pos 0)))
+unfolding follows val
+three = (refl, rw rat-neg (linear tt (reify atom)))
+
+between : (a : Float)
+    → lt (of_bits binary32 3225419776) a ≡ true
+    → lt a (of_bits binary32 1077936128) ≡ true
+    → IsPlace (canonicalize a)
+unfolding follows
+between (fin s m e) above below =
+    let low = lt_true (fin true 3 (pos 0)) (fin s m e) tt tt above in
+    let high = rw three.0 at (lt_true (fin s m e) (fin false 3 (pos 0)) tt tt below) in
+    (tt, linear (three.1 & low & high) (reify atom))
+between (inf true) above _ = absurd (cc above)
+between (inf false) _ below = absurd (cc below)
+between (nan _ _ _) above _ = absurd (cc above)
+
+pub sealed-is_within-returns {𝓁} : needs.sealed-is_within-returns-goal {𝓁}
+sealed-is_within-returns known same i = elim known.after-if-a.branch [
+  | inl way ↦
+      let least = between known.one.result way.if-a.is way.if-a-lt.is in
+      let most = between known.one-4.result way.if-d.is way.if-d-lt.is in
+      rw (known.one.ensures.value, known.one-2.ensures.value, known.one-3.ensures.value,
+          known.one-4.ensures.value)
+        ((least, most),
+          (λ finite. no_less known.one-2.result known.one.result finite least.0 way.if-not-b-a.is,
+            λ finite. no_less known.one-4.result known.one-3.result most.0 finite way.if-not-d-c.is))
+  | inr way ↦ absurd (cc (same, way.value-is))
+]
+
+pub sealed-spans-returns {𝓁} : needs.sealed-spans-returns-goal {𝓁}
+unfolding follows
+sealed-spans-returns known same shape within i = elim known.after-if-is_within.branch [
+  | inl way ↦
+      let own = within i in
+      let x = known.is_within.ensures.value way.if-is_within.is i in
+      let y = way.is_within-then-is_within.ensures.value way.if-is_within-then-is_within.is i in
+      let z = way.is_within-then-is_within-2.ensures.value way.if-is_within-then-is_within-2.is i in
+      let (low, high) = own.sane in
+      let order =
+        x.1.0 low.0.0 & y.1.0 low.1.0 & z.1.0 low.2.0 & x.1.1 high.0.0 & y.1.1 high.1.0
+        & z.1.1 high.2.0 in
+      record {
+        sane = ((x.0.0, y.0.0, z.0.0), (x.0.1, y.0.1, z.0.1));
+        inside = λ p bare. linear (order & own.inside p bare) (reify atom);
+      }
+  | inr way ↦ absurd (cc (same, way.value-is))
+]
+
+-- ---- Links
+
+pub sealed-impl-Tree-2-is_linked-loop-node-preserved {𝓁} :
+    needs.sealed-impl-Tree-2-is_linked-loop-node-preserved-goal {𝓁}
+sealed-impl-Tree-2-is_linked-loop-node-preserved known =
+    let n = known.loop-node.node in
+    let next : (n Nat.+ 1) Nat.% address_space known.target ≡ suc n = grind_qf in
+    let place = known.in-Some.field-0.now in
+    let up = known.in-Some-find.field-0 in
+    let own : IsLinked known.args.self.now n =
+      (place.node, place.lane, up, known.if-node-node.is,
+        known.find-up.ensures.value up known.in-Some-find.is, (known.if-link-ne0.is, known.if-link-node.is),
+        λ row found lane it small.
+          let is : row ≡ known.in-Some-get.field-0.now = grind_qf in
+          rw is (known.loop-lane.invariant lane it (omega (small, known.loop-lane-test.is)))) in
+    rw next λ k above small.
+      let cases : (k ≡ n) ⊎ (k Nat.< n) = omega in
+      elim cases [
+        | inl same ↦ subst (IsLinked known.args.self.now) (sym same) own
+        | inr early ↦ known.loop-node.invariant k above early
+      ]
+
+raised : {tree : Tree} {shape : Shape} {node : ℕ}
+    → IsLinked tree node
+    → Holds tree shape node
+    → (above : ℕ) × (above Nat.< node) × Holds tree shape above
+raised {tree} {shape} (above, lane, up, lower, sits, (kind, link), around)
+  (by_place own it (row, found, (small, got, clear)) (shelters, suits) below) =
+    let here : Holds tree shape _ = by_place own it (row, found, (small, got, clear)) (shelters, suits) below in
+    let boxed : Shelters up.bounds shape =
+      around row found own it small got (clear own it omega got) shape shelters in
+    (above, lower,
+      by_place lane up sits (boxed, (λ k. absurd (omega (k, kind)), λ k. absurd (omega (k, kind))))
+        λ _. subst (Holds tree shape) (sym link) here)
+
+to_root : {tree : Tree} {shape : Shape} {count : ℕ}
+    → AreLinked tree count
+    → (fuel node : ℕ) → node Nat.≤ fuel → node Nat.< count
+    → Holds tree shape node
+    → Holds tree shape 0
+to_root {tree} {shape} _ zero node least _ holds =
+    let is : node ≡ 0 = omega in subst (Holds tree shape) is holds
+to_root {tree} {shape} linked (suc fuel) node least small holds =
+    let cases : (node ≡ 0) ⊎ (0 Nat.< node) = omega in
+    elim cases [
+      | inl is ↦ subst (Holds tree shape) is holds
+      | inr after ↦
+          let (above, lower, further) = raised (linked node after small) holds in
+          to_root linked fuel above (omega (lower, least)) (omega (lower, small)) further
+    ]
+
+-- ---- Things
+
+mod _ (things : List Thing) (solids : List Solid) (tree : Tree) (ready : AreSolids things solids) where
+  thing_of : (n : ℕ) (own : Solid)
+      → get_elem? solids n ≡ some own
+      → own.has_points ≡ true
+      → (thing : Thing) × (get_elem? things n ≡ some thing) × IsKind thing.shape own
+  thing_of n own got points =
+      let small : n Nat.< length things = omega (at_bound solids n got, ready.same) in
+      let (thing, found) = has things n small in
+      (thing, found, kind_of points (ready.each n thing own found got))
+
+  balls : {shape : Shape} (own : Solid)
+      → own.is_ball ≡ true
+      → IsKind shape own
+      → (i : ℕ) → IsBallOf (box own.bounds i) shape × Encloses (box own.bounds i) shape
+  unfolding IsKind
+  balls {shape} own is kind = subst (λ b. OfKind b shape own) is kind
+
+  blocks : {shape : Shape} (own : Solid)
+      → own.is_ball ≡ false
+      → IsKind shape own
+      → (i : ℕ) → IsBlockOf (box own.bounds i) shape × Encloses (box own.bounds i) shape
+  unfolding IsKind
+  blocks {shape} own is kind = subst (λ b. OfKind b shape own) is kind
+
+  mod _ (leaves : HasLeaves tree solids (length tree.nodes)) where
+    names_all : IsSound things tree
+    names_all node lane row it found small at =
+        let leaf = leaves node lane row it (at_bound _ _ found) found small at in
+        (λ kind.
+          let (own, got, (points, is, same)) = leaf.0 kind in
+          let (thing, there, solid) = thing_of _ own got points in
+          (thing, there, λ i. rw same (blocks own is solid i).0),
+          λ kind.
+            let (own, got, (points, is, same)) = leaf.1 kind in
+            let (thing, there, solid) = thing_of _ own got points in
+            (thing, there, λ i. rw same (balls own is solid i).0))
+
+    found_from : (places : HasPlaces tree solids (length solids)) (n : ℕ) (own : Solid) (thing : Thing)
+        → get_elem? solids n ≡ some own
+        → own.has_points ≡ true
+        → IsKind thing.shape own
+        → (node : ℕ) × (node Nat.< length tree.nodes) × Holds tree thing.shape node
+    found_from places n own thing got points solid =
+        let (node, lane, it, (row, found, (small, at, clear)), (kind, link)) =
+          places n own (at_bound _ _ got) got points in
+        let leaf = leaves node lane row it (at_bound _ _ found) found small at in
+        let holds : Shelters it.bounds thing.shape × Suits it thing.shape
+            → ¬ (it.link Nat.% 4 ≡ 0)
+            → Holds tree thing.shape node =
+          λ own_box other. by_place lane it (row, found, (small, at, clear)) own_box λ k. absurd (other k) in
+        (node, at_bound _ _ found, elim (either own.is_ball) [
+          | inl is ↦
+              let two : it.link Nat.% 4 ≡ 2 = rw is at kind in
+              let (other, there, (_, _, same)) = leaf.1 two in
+              let is_own : other ≡ own =
+                some-injective _ _ (sym there ∙ subst (λ k. get_elem? solids k ≡ some own) (sym link) got) in
+              let boxes = same ∙ ap (λ (s : Solid). s.bounds) is_own in
+              holds
+                (λ i. rw boxes (balls own is solid i).1,
+                  (λ k. absurd (omega (k, two)), λ _ i. rw boxes (balls own is solid i).0))
+                (λ k. absurd (omega (k, two)))
+          | inr is ↦
+              let one : it.link Nat.% 4 ≡ 1 = rw is at kind in
+              let (other, there, (_, _, same)) = leaf.0 one in
+              let is_own : other ≡ own =
+                some-injective _ _ (sym there ∙ subst (λ k. get_elem? solids k ≡ some own) (sym link) got) in
+              let boxes = same ∙ ap (λ (s : Solid). s.bounds) is_own in
+              holds
+                (λ i. rw boxes (blocks own is solid i).1,
+                  (λ _ i. rw boxes (blocks own is solid i).0, λ k. absurd (omega (k, one))))
+                (λ k. absurd (omega (k, one)))
+        ])
+
+pub sealed-impl-Tree-sealed-returns-then-has_places {𝓁} :
+    needs.sealed-impl-Tree-sealed-returns-then-has_places-goal {𝓁}
+sealed-impl-Tree-sealed-returns-then-has_places known things ready =
+    let tree : Tree = record { nodes = known.args.proposal.nodes } in
+    let solids = known.args.solids.now in
+    let leaves = known.has_leaves.ensures.value known.if-has_leaves.is in
+    let linked = known.is_linked.ensures.value known.if-is_linked.is in
+    let places = known.has_places.ensures.value known.if-has_places.is in
+    record {
+      sound = names_all things solids tree ready leaves;
+      complete = λ _ n thing found.
+          let small : n Nat.< length solids = omega (at_bound things n found, ready.same) in
+          let (own, got) = has solids n small in
+          let solid = ready.each n thing own found got in
+          elim (either own.has_points) [
+            | inl points ↦
+                let (node, inside, holds) =
+                  found_from things solids tree ready leaves places n own thing got points
+                    (kind_of points solid) in
+                inr (to_root linked node node omega inside holds)
+            | inr none ↦ inl (nowhere none solid)
+          ];
+    }

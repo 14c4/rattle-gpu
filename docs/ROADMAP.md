@@ -35,7 +35,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M4. A test suite beyond one kernel | done (E90, E91): 74 of 296 upstream programs passed in the simulator and none was wrong. The 222 that were refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
 | M6. Level 1 | done (E67 to E69, E73 to E79, E82 and E83) |
-| M7. Fast | open. The `f32` kernel is proved (C35) and timed (E109). Next: the BVH |
+| M7. Fast | open. The `f32` kernel is proved (C35) and timed (E109), and so is one with a BVH (C37, C38, E119). Next: a CUDA or OptiX baseline |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
 | M10. The optimized kernel, from the verdict to the launch | planned |
@@ -50,8 +50,8 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 
 After M2 there were two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5, M6 and M8 are done. The order now:
 
-1. M7's speed test of a BVH on a GPU, and beside it M10a, the investigation of upstream's optimizer.
-2. The rest of M7, and in parallel M13.
+1. M7's speed test of a BVH on a GPU, which is done (E114), and beside it M10a, the investigation of upstream's optimizer.
+2. The rest of M7, which is the baseline, and in parallel M13.
 3. The rest of M10: close any gap that M10a finds, then M10b, the launch of the kernel that M7 ends with.
 4. The rest of M11.
 5. M12, then the project's first release.
@@ -122,10 +122,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
 - So far: an unproven `f32` kernel with `fast`'s formulas, and no BVH, is 62 times as fast as the proved one at 320×240, and the same source in `f64` 12 times (E102).
   `fast`'s proofs of where a ray meets a shape hold for one lane, which rattle-ptx can compile (E103).
-  `kernels/f32_pixel` is a whole `f32` kernel with a proved contract, without a BVH (E104), and 24 times as fast as the `f64` one at 320×240 (E105). Upstream's MIR optimizer, as a step before rattle-ptx, inlines what ptxas doesn't (E106), and with it the `f32` kernel is 393 times as fast as the `f64` one at 320×240 (E109). The optimized kernel's PTX has a proof from its optimized MIR (E108), and a GPU agrees with the model's rules for `f32` (E109). Next: the BVH.
-- **First a speed test,** as E102 was for `f32`: an unproven kernel with a BVH, timed on a GPU beside the optimized `f32` kernel. It shows what a BVH gives before anything is proved of one.
-  Then the proof of its contract, the proof from its optimized MIR to PTX, and the baseline.
-- **Needs** no open milestone. The speed test needs an NVIDIA GPU, and the baseline CUDA's toolkit or OptiX. M10b waits for the kernel that this milestone ends with.
+  `kernels/f32_pixel` is a whole `f32` kernel with a proved contract, without a BVH (E104), and 24 times as fast as the `f64` one at 320×240 (E105). Upstream's MIR optimizer, as a step before rattle-ptx, inlines what ptxas doesn't (E106), and with it the `f32` kernel is 393 times as fast as the `f64` one at 320×240 (E109). The optimized kernel's PTX has a proof from its optimized MIR (E108), and a GPU agrees with the model's rules for `f32` (E109). Next: the BVH. At 320×240 an unproven kernel with a tree is 31 times as fast as the optimized `f32` one on `town`, 6,251 things, and 1.1 times on `stairs`, 27 things (E114). The proof that rattle-ptx writes covers the PTX of two of its three trees (E113). `kernels/bvh_pixel` is the fastest of them, `tree_4`, with a proved contract (E117) and a proof of its optimized PTX (E118). On a GPU it is 33 times as fast as the `f32` kernel without a tree on `town` at 320×240, and as fast on `stairs` (E119). Next: the baseline.
+- **Needs** no open milestone. The baseline needs an NVIDIA GPU, and CUDA's toolkit or OptiX. M10b waits for the kernel that this milestone ends with, `kernels/bvh_pixel`.
 - **Checked by** a verdict with no axioms, AnTT on the proof that rattle-ptx writes, wrong versions of both that are refused, and a GPU run that gives the CPU's bytes.
 - **Done when** Rattle proves the BVH kernel's contract, with a verdict that rests on no axioms, its PTX has a proof from its optimized MIR, and it's timed against a CUDA or OptiX baseline on upstream's scenes,
   with the method recorded. Connecting the optimized MIR to the verdict's is part of M10.

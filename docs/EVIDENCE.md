@@ -81,6 +81,16 @@ CLAIMS.md.
 - [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
+- [E111](#e111-a-speed-test-for-a-tree-built-and-not-yet-run-on-a-gpu-m7). A speed test for a tree, built and not yet run on a GPU (M7)
+- [E112](#e112-a-gpu-runs-the-trees-much-faster-on-a-big-scene-slower-on-a-small-one-m7). A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
+- [E113](#e113-the-proof-of-ptx-covers-a-tree-with-its-stack-in-the-frame-m7). The proof of PTX covers a tree, with its stack in the frame (M7)
+- [E114](#e114-a-gpu-runs-the-changed-trees-31-times-as-fast-on-a-big-scene-and-no-slower-on-a-small-one-m7). A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
+- [E115](#e115-two-changes-to-tree_4-built-and-not-yet-run-on-a-gpu-m7). Two changes to `tree_4`, built and not yet run on a GPU (M7)
+- [E116](#e116-a-gpu-times-the-two-changes-and-tree_4-stays-as-it-is-m7). A GPU times the two changes, and `tree_4` stays as it is (M7)
+- [E117](#e117-the-f32-kernel-with-a-tree-has-a-proof-of-its-contract-m7). The `f32` kernel with a tree has a proof of its contract (M7)
+- [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
+- [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
+- [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3477,6 +3487,313 @@ M6's proofs rest on the four files that E108 changed, so all of them were made a
 All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
+
+## E111. A speed test for a tree, built and not yet run on a GPU (M7)
+
+`experiments/bvh_speed` has the proved `f32` kernel's source with a tree in place of the loop over every thing: `tree_2` and `tree_4` with a builder of its own, and
+`tree_8` with the tree that upstream's `fast` builds. **They are unproven.** Each went through upstream's MIR optimizer, as `optimized_f32` did. ptxas 12.9 accepts all three for sm_75 and sm_89 without warnings.
+
+On the CPU, 4 cores:
+
+| | `stairs` 64×48, 27 things | `town` 64×48, 6,251 things |
+|---|---|---|
+| Bytes that differ from the proved kernel's picture, of 9,216 | 0 for all three | `tree_2` 16, `tree_4` 12, `tree_8` 14, each by 1 of 255 |
+| Time for `town`, the loop and a tree | | 48.7 s and 0.5 s |
+
+- At 320×240, of 230,400 bytes, `stairs` differs in 3, by up to 3, for `tree_2` alone. `town` differs in 344, 227 and 215, by up to 6.
+- **The differences are ties.** For 128 of the pixels of `town` at 64×48, each ray also went through the loop: 573,280 rays for each tree. The time that a ray meets something is the same to the bit for all of them, and for 491, 368 and 311 it is another thing at that same time.
+  This was a changed copy of the kernel, which isn't in the repository.
+- **The simulator gives the CPU's bytes** for pixels 1700 and 2285 of both scenes at 64×48, for all three.
+- **The stack:** each has 64 entries. At 32×24, with one pixel of 8, no ray needs more than 24. With 6 entries more than 5,000 rays of `town` run out in each tree and try every thing, and the picture stays the same. This is a sample, and no bound.
+- `run.sh` passes on `tests/launcher/fake_cuda.c` for both scenes, and fails if one bit is wrong. `gpu_run` now prints microseconds, and takes 16 regions in place of 8.
+
+Nothing here says how fast a tree is on a GPU.
+
+Rerun: `experiments/bvh_speed/build.py --quick`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`
+
+## E112. A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
+
+`experiments/bvh_speed/run.sh` at commit `a8d8575`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as loop
+  loop            0.01511    0.01395    0.01645   1.00
+  tree_2          0.04270    0.04184    0.04511   0.35
+  tree_4          0.03712    0.03648    0.03884   0.41
+  tree_8          0.04314    0.04145    0.04471   0.35
+
+stairs 320x240   median s      least       most   times as fast as loop
+  loop            0.04338    0.04255    0.04542   1.00
+  tree_2          0.30932    0.29106    0.33594   0.14
+  tree_4          0.31461    0.29636    0.33918   0.14
+  tree_8          0.75822    0.71460    0.80233   0.06
+
+town   64x48     median s      least       most   times as fast as loop
+  loop            9.60231    9.38111    9.70023   1.00
+  tree_2          0.23246    0.22820    0.24539   41.31
+  tree_4          0.20388    0.19933    0.21048   47.10
+  tree_8          0.24946    0.23136    0.26293   38.49
+
+town   320x240   median s      least       most   times as fast as loop
+  loop           17.58845   17.51887   17.77012   1.00
+  tree_2          1.11255    1.02979    1.13273   15.81
+  tree_4          0.93234    0.86141    0.93751   18.86
+  tree_8          1.40259    1.30735    1.44164   12.54
+
+Every picture is the CPU's, byte for byte.
+```
+
+**The likely cause of the slow `stairs`:** each ray made its own stack. That wrote all 64 entries and copied them once more, before the ray looked at a box. In the simulator, for pixel 2285 of `stairs` at 64×48:
+
+| | Instructions | Loads and stores of the thread's own frame |
+|---|---|---|
+| `loop` | 9.7 million | 476,000 |
+| `tree_4` as it was timed | 8.5 million | 1,047,000 |
+| `tree_4` now | 7.6 million | 252,000 |
+| `tree_8` as it was timed, and now | 9.7 and 8.9 million | 1,258,000 and 456,000 |
+
+So the kernels changed after this run. A pixel makes one stack for all its rays, as upstream's `fast` does, a ray stays in registers, and the narrow trees go to the nearest box without a turn on the stack. **The changed kernels haven't run on a GPU**, so that this was the cause isn't shown yet.
+
+What E111 says of the first version was checked again for the changed one. The simulator gives the CPU's bytes for the same pixels. The time that a ray meets something is the loop's for all of 573,280 rays for each tree, and 116, 179 and 311 of them meet another thing at that time.
+Of the 230,400 bytes of `town` at 320×240, 13, 112 and 215 differ from the loop's, by up to 6. No ray of the sample needs more than 24 entries.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E113. The proof of PTX covers a tree, with its stack in the frame (M7)
+
+The question was whether the proof that rattle-ptx writes can cover a kernel with a tree. Its stack is an array in the thread's frame, written and read at places that the code computes.
+
+**AnTT accepts the proof for `tree_2` and `tree_4`, with no axioms:** 9 functions each, and the `.entry`. Nothing in `refinement/` or rattle-ptx changed, so no trusted file did. The kernels had to change, in what the checker doesn't cover:
+
+| It has no | So the kernel has |
+|---|---|
+| overflow check of a product of two `usize` | an array for each node, so that no index is multiplied |
+| `None` as an argument, for the panic of an index out of bounds | `get`, and a ray that tries every thing if there is nothing there |
+| `u32 as usize` as ordinary Rust compiles it | the search in Rattle's dialect, where the cast is another one |
+
+**`tree_8` is refused.** The checker stops at the store of an entry of its stack, a `usize` and an `f32` with 4 bytes of padding. With a field in place of the padding it stops at the same store. To cover it takes a change to the checker, which isn't trusted.
+
+- The contract of these kernels is still **unproven**. This is about the step from optimized MIR to PTX alone.
+- No wrong version was tried here. `kernels/f32_pixel/prove_ptx.py` does that for the same checker and another kernel.
+- The changed kernels give the pictures of E112's second version, byte for byte, and pass its other checks again: the simulator for the same pixels, the 573,280 rays, and the stack.
+- For pixel 2285 of `stairs` at 64×48, `tree_4` now takes 7.0 million steps in the simulator, where the version of E111 took 8.7 million and the loop takes 10.0 million. **It hasn't run on a GPU.**
+
+Rerun: `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
+
+## E114. A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
+
+`experiments/bvh_speed/run.sh` at commit `8eac1e9`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as loop
+  loop            0.01347    0.01280    0.01478   1.00
+  tree_2          0.01961    0.01891    0.02150   0.69
+  tree_4          0.01531    0.01516    0.01599   0.88
+  tree_8          0.02256    0.02194    0.02270   0.60
+
+stairs 320x240   median s      least       most   times as fast as loop
+  loop            0.04019    0.03856    0.04186   1.00
+  tree_2          0.04760    0.04581    0.04927   0.84
+  tree_4          0.03604    0.03535    0.03630   1.12
+  tree_8          0.04833    0.04720    0.05055   0.83
+
+town   64x48     median s      least       most   times as fast as loop
+  loop            8.82530    8.79272    8.86749   1.00
+  tree_2          0.13898    0.13792    0.13944   63.50
+  tree_4          0.11446    0.11393    0.11641   77.10
+  tree_8          0.17006    0.16969    0.17294   51.90
+
+town   320x240   median s      least       most   times as fast as loop
+  loop           17.10023   16.35762   17.29423   1.00
+  tree_2          0.64972    0.63327    0.67477   26.32
+  tree_4          0.55163    0.54909    0.56179   31.00
+  tree_8          0.60668    0.58884    0.62134   28.19
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **`tree_4` is the fastest tree in all four.** The headline is about 320×240: at 64×48 it takes 14% longer than the loop on `stairs`.
+- On `stairs` at 320×240 `tree_4` took 0.315 s in E112 and takes 0.036 s now. Two things changed since: one stack for a pixel (E112), and the code that the proof of PTX covers (E113). Which gave how much wasn't measured.
+- `tree_8` differs from the others in its builder, its layout and its order of visits, and not only in its width.
+- **The `tree_` kernels are unproven.**
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E115. Two changes to `tree_4`, built and not yet run on a GPU (M7)
+
+`experiments/bvh_speed` has three variants of `tree_4`, **unproven** as it is: `tree_4_stack32` with 32 entries in the stack in place of 64, `tree_4_small` with a node in 64 bytes in place of 112, and `tree_4_both`.
+A scene's coordinates have 16 bits, so a small node has two in a word. The boxes of things are the same to the bit, and those of nodes a little larger. The builder checks both for each box that it makes. `tree_4.ptx` is the file that E114 timed.
+
+- **AnTT accepts the proof from optimized MIR to PTX for all three,** with no axioms, for 9 functions and the `.entry` each. Nothing in `refinement/` or rattle-ptx changed.
+- The CPU's pictures are `tree_4`'s, but for 3 bytes of 230,400 of `town` at 320×240 with small nodes, by up to 2. Of 573,280 rays, as in E111, all meet something at the same time as in the loop, and 186 meet another thing at that time. That was with small nodes that load each word twice, and the pictures stayed the same without that.
+- None of these rays needed more than 32 entries. In the frame, `ptxas` counts 2,272 bytes for a thread in place of 2,784.
+- In the simulator, all four give the CPU's bytes for pixel 2285 at 64×48 in both scenes. Its instructions for `town`:
+
+| | All | Loads from the scene |
+|---|---|---|
+| `tree_4`, `tree_4_stack32` | 12.5 million | 353,000 |
+| `tree_4_small`, `tree_4_both` | 16.1 million | 230,000 |
+
+So small nodes load less and compute more, and only a GPU can say which counts.
+
+Rerun: `experiments/bvh_speed/build.py --quick`, `experiments/bvh_speed/prove_ptx.py`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`
+
+## E116. A GPU times the two changes, and `tree_4` stays as it is (M7)
+
+`experiments/bvh_speed/run.sh` at commit `22ed9be`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48       median s      least       most   times as fast as tree_4
+  tree_4            0.01530    0.01513    0.01684   1.00
+  tree_4_stack32    0.01498    0.01484    0.01644   1.02
+  tree_4_small      0.02424    0.02417    0.02531   0.63
+  tree_4_both       0.02384    0.02380    0.02526   0.64
+
+stairs 320x240     median s      least       most   times as fast as tree_4
+  tree_4            0.03519    0.03458    0.03544   1.00
+  tree_4_stack32    0.03485    0.03441    0.03714   1.01
+  tree_4_small      0.05147    0.05080    0.05233   0.68
+  tree_4_both       0.05139    0.05075    0.05177   0.68
+
+town   64x48       median s      least       most   times as fast as tree_4
+  tree_4            0.11153    0.11088    0.11378   1.00
+  tree_4_stack32    0.11280    0.11175    0.11642   0.99
+  tree_4_small      0.12288    0.12147    0.13461   0.91
+  tree_4_both       0.12338    0.12234    0.13356   0.90
+
+town   320x240     median s      least       most   times as fast as tree_4
+  tree_4            0.51408    0.50128    0.52406   1.00
+  tree_4_stack32    0.51332    0.50892    0.54147   1.00
+  tree_4_small      0.34547    0.34216    0.35854   1.49
+  tree_4_both       0.34407    0.33783    0.36420   1.49
+
+Every picture is the CPU's, byte for byte.
+```
+
+The rule was set before the run: a change stays if `town` at 320×240 is at least 10% faster, `stairs` isn't slower, and AnTT accepts the proof of the PTX.
+
+- **Small nodes don't pass.** `town` at 320×240 is 1.49 times as fast, but `stairs` takes 46% to 58% longer, and `town` at 64×48 10% longer.
+- **A stack of 32 entries doesn't pass.** It changes no time by more than 2%.
+
+So `tree_4` is the kernel to prove, as E114 timed it. Small nodes may be worth another look for big scenes alone.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E117. The `f32` kernel with a tree has a proof of its contract (M7)
+
+`kernels/bvh_pixel` is `tree_4` of `experiments/bvh_speed`, as frozen in E116, with what a proof needs. Its contract is that of `kernels/f32_pixel` (C35), with the same 289 throws and 3/100,000 of slack. `check.py` compares the text of the contract and of the specs
+that it speaks of with that kernel's.
+
+| Check | Result |
+|---|---|
+| Rattle, a program that calls the kernel | a verdict with no axioms |
+| rattle-ptx on that verdict's MIR, and on what upstream's optimizer makes of it | 179 and 6 functions, nothing refused |
+| ptxas 12.9 on both, for sm_75 and sm_89 | no warnings |
+| Eleven broken versions | each refused at the theorem |
+| Trees with one thing wrong, for `stairs` and `town` | 195 of 195 and 865 of 865 rejected by the proved check, on the CPU |
+| The trees of the unproved builder, 13 and 2,750 nodes | taken |
+
+**The builder isn't proved.** `World::new` takes a proposed tree from anywhere, and `Tree::sealed` checks it. The proof says that a tree that passes leads to every thing of the scene that has points, through boxes that enclose it, and to nothing else. A tree that fails gives one with no
+nodes. Then each ray tries every thing by the loop of E104, whose proof is as it was. So does a ray whose stack of 64 is full, or that has visited 2^20 nodes.
+
+**Broken on purpose,** one at a time: in the check, a thing's box isn't compared, a node's box needn't be around its own, the links to nodes aren't checked, a thing may have no link, a link may go back up. In the walk, a lane is left out, too much is taken for behind the ray's end, the farther box is
+forgotten, a ball is taken for a block, a ray that gives up says that it is done, and one that gave up doesn't try every thing. Some are refused because a fact that the proof names is gone, and not because AnTT found the claim false.
+
+- **No trusted statement changed,** and nothing in `refinement/`, rattle-ptx or upstream.
+- **The contract says nothing of speed.** It would hold if every tree were rejected. That these two are taken is a test.
+- The program for the verdict proposes no tree. The contract is for every `World`, so for every proposal.
+
+Rerun: `kernels/bvh_pixel/check.py --broken`, then `kernels/bvh_pixel/make_gpu_files.py`
+
+## E118. The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
+
+`kernels/bvh_pixel/prove_ptx.py` does for this kernel what E108 did for the one without a tree:
+
+```
+  proved, with no axioms: 6 functions, 7925 instructions, and the entry
+  74 of 74 wrong versions refused
+```
+
+**The checker refused the first two versions of `push`.** It takes a store only if the address is in a register. Upstream's optimizer folds an address with an index into a store that comes right after it, and it had not done so in `tree_4`. `push` now makes the new `Way` between the two. Neither the checker nor
+rattle-ptx changed.
+
+**It does what `tree_4` does:**
+
+- The nodes and the rest of the scene in memory, for `stairs` and `town`, are `tree_4`'s to the byte. So are the CPU's pictures, at 64×48 and 320×240. Those of `town` differ from the loop's in 4 bytes of 9,216 and 112 of 230,400, as `tree_4`'s did in E112, where a ray meets two things at the same time.
+- The simulator gives the CPU's bytes for pixels 1700 and 2285 of both scenes at 64×48. Loads and stores are as many as `tree_4`'s, and all instructions 3.6% to 4.3% more:
+
+| Pixel, at 64×48 | `tree_4` | `tree_proved` |
+|---|---|---|
+| `stairs` 1700 | 4,769,458 | 4,940,680 |
+| `stairs` 2285 | 6,831,286 | 7,122,984 |
+| `town` 1700 | 18,091,723 | 18,863,681 |
+| `town` 2285 | 12,464,053 | 13,001,376 |
+
+- `run.sh` passes for it on `tests/launcher/fake_cuda.c` for both scenes, and fails if one bit is wrong.
+
+**Not known yet:** whether a GPU gives these pictures, and how fast. **Not proved:** that the optimized MIR does what the verdict's MIR does (E106), nor the launch.
+
+Rerun: `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. On a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
+
+## E119. A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
+
+`NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh` at commit `0f35e69`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48       median s      least       most   times as fast as loop
+  loop              0.01294    0.01283    0.01426   1.00
+  tree_4            0.01532    0.01525    0.01684   0.84
+  tree_proved       0.01560    0.01549    0.01647   0.83
+
+stairs 320x240     median s      least       most   times as fast as loop
+  loop              0.03930    0.03777    0.04128   1.00
+  tree_4            0.03470    0.03389    0.03506   1.13
+  tree_proved       0.03917    0.03775    0.04187   1.00
+
+town   64x48       median s      least       most   times as fast as loop
+  loop              8.65491    8.51439    8.82095   1.00
+  tree_4            0.11276    0.11068    0.12033   76.75
+  tree_proved       0.11578    0.11326    0.12477   74.75
+
+town   320x240     median s      least       most   times as fast as loop
+  loop             16.29582   16.05950   16.71658   1.00
+  tree_4            0.51608    0.49753    0.53015   31.58
+  tree_proved       0.48845    0.47636    0.50442   33.36
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **On `town`, 6,251 things, the proved kernel is 75 and 33 times as fast as the loop.** On `stairs`, 27 things, it is as fast as the loop at 320×240, and takes 21% longer at 64×48.
+- **Against `tree_4`,** which has no proof of its contract, it takes 5% less time on `town` at 320×240 and 13% longer on `stairs` at 320×240. At 64×48 it takes 2% and 3% longer. Why it is faster in one place and slower in another wasn't looked into.
+- This compares the project's own kernels with each other. It is no baseline against CUDA or OptiX, which M7 still needs.
+
+Rerun, on a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
+
+## E120. Both `f32` kernels under the theorem about the whole file (M7, M11a)
+
+M11a made a kernel's `entry_theorem` cover its complete `.ptx` file (E151). The kernel with a tree (E118) was proved on another branch, before that. After both were merged, `kernels/f32_pixel/prove_ptx.py`, which `kernels/bvh_pixel/prove_ptx.py` uses too, checks the stronger theorem for both:
+
+| | `optimized_f32.ptx` | `tree_proved.ptx` |
+|---|---|---|
+| Proved, with no axioms | 5 functions, 5,892 instructions, the entry and the whole file | 6 functions, 7,925 instructions, the entry and the whole file |
+| Files with something else in them than what is proved | 13 of 13 refused, each for that reason | 13 of 13 refused, each for that reason |
+| Wrong versions of one instruction | 74 of 74 refused | 74 of 74 refused |
+
+Neither `.ptx` file changed, so the GPU runs of E109 and E119 are about these files. The scripts fail if a wrong version or a wrong file isn't refused.
+
+The proofs of `tree_2`, `tree_4` and its three variants (E113, E115) hold under the stronger theorem too, for `.ptx` files that came out as they were. No wrong versions of those were tried. Their contract stays unproven.
+
+`scripts/check.sh --full` is GREEN on the merged tree, in 63 minutes on 4 cores.
+
+Rerun: `scripts/check.sh --full`, or `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. For the others `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

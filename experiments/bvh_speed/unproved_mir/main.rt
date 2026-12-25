@@ -1,0 +1,33 @@
+//! Compiles crates to the kind of file that `rattle verdict --mir` writes, and proves nothing: UNPROVEN. tools/mir_optimize reads such
+//! a file, and an unproven kernel has no verdict to give it. `front` and `options` are upstream's (compiler/cli/verified).
+#![targets("x86_64-linux")]
+
+mod front;
+mod options;
+
+use options::Options;
+use pool::Pool;
+use std::io::{Read, Write};
+use std::process::ExitCode;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let Some(options) = Options::parse(std::env::args()) else {
+        eprintln!("{}", options::USAGE);
+        return ExitCode::FAILURE;
+    };
+    let mut input = Vec::new();
+    if std::io::stdin().read_to_end(&mut input).is_err() {
+        return ExitCode::FAILURE;
+    }
+    match front::run(&options, input.as_slice(), &Pool::new(options.threads)) {
+        Ok(output) => match std::io::stdout().write_all(output.as_slice()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Err(reason) => {
+            eprintln!("{}", reason);
+            ExitCode::FAILURE
+        }
+    }
+}

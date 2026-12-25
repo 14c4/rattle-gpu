@@ -1,0 +1,272 @@
+-- One ray goes down the tree: the lanes of a node, what goes on the stack, and the way to the end.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Walk ⦃this_target : ThisTarget⦄ where
+from RattleLanguage.Target use address_space
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, ℕ
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.lemmas.specs.Prelude use canonicalize
+from Rattle.optics.specs.Solids use Ray
+from Rattle.optics.types use Shape, Thing
+use Rattle.single.crate.needs
+from Rattle.single.crate.proofs.Cast use ends
+from Rattle.single.crate.proofs.Ways use behind, stopping, turned
+from Rattle.single.specs.Refines use IsTime, Rays, Tracks, course
+from Rattle.single.specs.Shapes use Clears
+from Rattle.single.specs.Trees use
+    Branch, Holds, IsLater, IsOpen, OnStack, OnWay, Owes, Shelters, Suits, Tree, Walks, Way, by_place
+from native.List use get_elem?, length, set
+from std.Bool use false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The stack
+
+pub tree-push-returns {𝓁} : needs.tree-push-returns-goal {𝓁}
+tree-push-returns known new same tree r shape left =
+    let old = known.args.stack.old in
+    let n = known.args.way.depth in
+    let next = known.if-t-t.next in
+    let later = known.if-t-t.later in
+    let fits : n Nat.< length old = grind_qf in
+    let made : known.args.stack.new ≡ set old n later = grind_qf in
+    let way : Way = record { next = next; is_deeper = true; depth = n Nat.+ 1 } in
+    let on_next : Owes tree next r shape → OnWay tree way known.args.stack.new r shape =
+      λ owes. inr (refl, owes) in
+    let on_later : Owes tree later r shape → OnWay tree way known.args.stack.new r shape =
+      λ owes. inl (n, later, omega, made_at made (at_set_same old n later fits), owes) in
+    let all : OnWay tree way known.args.stack.new r shape = elim left [
+      | inl on ↦ elim on [
+        | inl (j, it, small, found, owes) ↦
+            inl (j, it, omega small,
+              made_at made (at_set_other old n j later (λ e. absurd (omega (e, small))) ∙ found), owes)
+        | inr (_, owes) ↦ elim known.if-t-t.branch [
+          | inl way ↦ on_later (rw way.later-is owes)
+          | inr way ↦ on_next (rw way.next-is owes)
+        ]
+      ]
+      | inr owes ↦ elim known.if-t-t.branch [
+        | inl way ↦ on_next (rw way.next-is owes)
+        | inr way ↦ on_later (rw way.later-is owes)
+      ]
+    ] in
+    subst (λ w. OnWay tree w known.args.stack.new r shape) (some-injective _ _ same) all
+  where
+    made_at : {A : Type 0} {new old : List A} {j : ℕ} {it : A}
+        → new ≡ old
+        → get_elem? old j ≡ some it
+        → get_elem? new j ≡ some it
+    made_at is found = rw is found
+
+-- ---- A node
+
+-- What a branch that leads to the shape says.
+abbrev Leads : Tree → Branch → Shape → Type 1
+Leads tree it shape =
+    (Shelters it.bounds shape × Suits it shape) × (it.link Nat.% 4 ≡ 0 → Holds tree shape (it.link Nat./ 4))
+
+opened : {tree : Tree} {shape : Shape} {node : ℕ} {row : List Branch}
+    → get_elem? tree.nodes node ≡ some row
+    → Holds tree shape node
+    → IsLater tree row 0 shape
+opened found (by_place lane it (row, is, place) own below) =
+    let same = some-injective _ _ (sym is ∙ found) in
+    (lane, it, omega,
+      subst (λ row. (lane Nat.< 4) × (get_elem? row lane ≡ some it) × IsOpen row lane) same place,
+      own, below)
+
+next_lane : {tree : Tree} {shape : Shape} {row : List Branch} (n : ℕ) {it : Branch}
+    → get_elem? row n ≡ some it
+    → IsLater tree row n shape
+    → Leads tree it shape ⊎ IsLater tree row (suc n) shape
+next_lane {tree} {shape} {row} n found (j, other, from, place, own, below) =
+    let cases : (j ≡ n) ⊎ (suc n Nat.≤ j) = omega in
+    elim cases [
+      | inl same ↦
+          let is = some-injective _ _ (sym place.1 ∙ subst (λ k. get_elem? row k ≡ some _) (sym same) found) in
+          inl (subst (λ it. Leads tree it shape) is (own, below))
+      | inr past ↦ inr (j, other, past, place, own, below)
+    ]
+
+pub tree-impl-Tree-visit-loop-lane-init {𝓁} : needs.tree-impl-Tree-visit-loop-lane-init-goal {𝓁}
+tree-impl-Tree-visit-loop-lane-init known things sound start i was =
+    let found : get_elem? known.args.self.now.nodes known.args.node ≡ some known.in-Some.field-0.now =
+      grind_qf in
+    turned
+      (λ _ r shape _ left. inr (elim left [
+        | inl on ↦ inl (inl on)
+        | inr holds ↦ inr (opened found holds)
+      ])) was
+
+pub tree-impl-Tree-visit-loop-lane-preserved {𝓁} :
+    needs.tree-impl-Tree-visit-loop-lane-preserved-goal {𝓁}
+tree-impl-Tree-visit-loop-lane-preserved known things sound start i before =
+    let tree = known.args.self.now in
+    let row = known.in-Some.field-0.now in
+    let it = known.in-Some-get.field-0.now in
+    let n = known.loop-lane.lane in
+    let ray = known.loop-lane.ray in
+    let next : (n Nat.+ 1) Nat.% address_space known.target ≡ suc n = grind_qf in
+    let node_is : get_elem? tree.nodes known.args.node ≡ some row = grind_qf in
+    let lane_is : get_elem? row n ≡ some it = grind_qf in
+    let names = sound known.args.node n row it node_is known.loop-lane-test.is lane_is in
+    let was = known.loop-lane.invariant things sound start i before in
+    rw next (elim known.if-kind-eq2.branch [
+      | inl way ↦
+          let kind : it.link Nat.% 4 ≡ 2 = omega (known.kind.is, way.if-kind-eq2.is) in
+          let (thing, found, is) = names.1 kind in
+          rw (way.ray-is, way.stack-is, way.way-is, way.stop.ensures.value)
+            (stopping ray way.meet_ball.result (it.link Nat./ 4) (way.meet_ball.ensures.value i)
+              (thing, found, is i) (λ _ is. (_, is.0))
+              (λ r shape left. elim left [
+                | inl on ↦ inr (inl on)
+                | inr later ↦ elim (next_lane n lane_is later) [
+                  | inl leads ↦ inl (leads.0.1.1 kind i)
+                  | inr later ↦ inr (inr later)
+                ]
+              ]) was)
+      | inr way ↦ rw (way.ray-is, way.stack-is, way.way-is) (elim way.if-kind-eq1.branch [
+        | inl block ↦
+            let kind : it.link Nat.% 4 ≡ 1 = omega (known.kind.is, block.if-kind-eq1.is) in
+            let (thing, found, is) = names.0 kind in
+            rw (block.ray-is, block.stack-is, block.way-is, block.stop-then-kind-eq1.ensures.value)
+              (stopping ray way.meet-meeting.result (it.link Nat./ 4) (way.meet-meeting.ensures.value i)
+                (thing, found, is i) (λ _ is. (_, is.0))
+                (λ r shape left. elim left [
+                  | inl on ↦ inr (inl on)
+                  | inr later ↦ elim (next_lane n lane_is later) [
+                    | inl leads ↦ inl (leads.0.0 i)
+                    | inr later ↦ inr (inr later)
+                  ]
+                ]) was)
+        | inr deeper ↦
+            let kind : it.link Nat.% 4 ≡ 0 =
+              omega (known.kind.is, known.if-kind-eq3.is, way.if-kind-eq2.is, deeper.if-kind-eq1.is) in
+            let meets = way.meet-meeting.ensures.value i in
+            rw (deeper.ray-is, deeper.stack-is, deeper.way-is) (elim deeper.if-one.branch [
+              | inl met ↦
+                  let is : way.meet-meeting.result.met i ≡ true =
+                    rw (deeper.one.ensures.value, met.if-one.is) refl in
+                  let t_is : way.meet-meeting.result.t i ≡ canonicalize met.one-then-one.result =
+                    rw met.one-then-one.ensures.value refl in
+                  let pushed =
+                    met.push-more.ensures.value met.in-Some-push.field-0 met.in-Some-push.is tree in
+                  rw (met.stack-is, met.way-is) (turned
+                    (λ time r shape tracks left. inr (elim left [
+                      | inl on ↦ inl (pushed r shape (inl on))
+                      | inr later ↦ elim (next_lane n lane_is later) [
+                        | inl leads ↦
+                            let here : Tracks (course ray i) r = rw was.same tracks in
+                            inl (pushed r shape (inr (leads.1 kind,
+                              rw (← t_is) ((meets time).sooner is).0,
+                              rw (← t_is) (rw is at ((meets time).clears r shape here (leads.0.0 i))))))
+                        | inr later ↦ inr later
+                      ]
+                    ])) was)
+              | inr missed ↦
+                  let is : way.meet-meeting.result.met i ≡ false =
+                    rw (deeper.one.ensures.value, missed.if-one.is) refl in
+                  rw (missed.stack-is, missed.way-is) (turned
+                    (λ time r shape tracks left. elim left [
+                      | inl on ↦ inr (inl on)
+                      | inr later ↦ elim (next_lane n lane_is later) [
+                        | inl leads ↦
+                            let here : Tracks (course ray i) r = rw was.same tracks in
+                            inl (rw is at ((meets time).clears r shape here (leads.0.0 i)))
+                        | inr later ↦ inr (inr later)
+                      ]
+                    ]) was)
+            ])
+      ])
+    ])
+
+pub tree-impl-Tree-visit-returns {𝓁} : needs.tree-impl-Tree-visit-returns-goal {𝓁}
+tree-impl-Tree-visit-returns known way same =
+    let row = known.in-Some.field-0.now in
+    let inside : known.args.node Nat.< length known.args.self.now.nodes = grind_qf in
+    (inside, λ things sound start i before.
+      let was = known.loop-lane.invariant things sound start i before in
+      rw (known.end-ray, known.end-stack, ← some-injective _ _ same) (turned
+        (λ _ r shape _ left. inr (elim left [
+          | inl on ↦ on
+          | inr (j, it, from, place, _, _) ↦ elim known.after-loop-lane.branch [
+            | inl stopped ↦
+                let found : get_elem? row known.loop-lane.lane ≡ some stopped.in-Some-get.field-0.now =
+                  grind_qf in
+                absurd (place.2 _ _ from found (omega (stopped.kind.is, stopped.if-kind-eq3.is)))
+            | inr past ↦ absurd (omega (from, place.0, past.loop-lane-test.is))
+          ]
+        ])) was))
+
+-- ---- The whole way
+
+pub tree-impl-Tree-walk-loop-_step-init {𝓁} : needs.tree-impl-Tree-walk-loop-_step-init-goal {𝓁}
+tree-impl-Tree-walk-loop-_step-init _ things _ i = record {
+  same = refl;
+  idle = λ h. h;
+  time = λ free. rw free ends.1.0;
+  cause = λ free _ _. inl free;
+  clears = λ _ _ _ _ holds. inr (inr holds);
+}
+
+pub tree-impl-Tree-walk-loop-way-init {𝓁} : needs.tree-impl-Tree-walk-loop-way-init-goal {𝓁}
+tree-impl-Tree-walk-loop-way-init known =
+    let (inside, moves) = known.visit-found.ensures.value known.in-Some.field-0 known.in-Some.is in
+    (omega inside, λ things sound i.
+      moves things sound known.args.rays.old i (known.loop-_step.invariant things sound i))
+
+pub tree-impl-Tree-walk-loop-way-preserved {𝓁} : needs.tree-impl-Tree-walk-loop-way-preserved-goal {𝓁}
+tree-impl-Tree-walk-loop-way-preserved known =
+    let depth = known.loop-way.way.depth in
+    let stack = known.borrow-visit-2.new in
+    let top : get_elem? stack (depth Nat.- 1) ≡ some known.in-Some-get.field-0.now = grind_qf in
+    (known.loop-way.invariant.0, λ things sound i. turned
+      (λ time r shape _ left. elim left [
+        | inl (j, it, small, found, owes) ↦
+            let cases : (j ≡ depth Nat.- 1) ⊎ (j Nat.< depth Nat.- 1) = omega in
+            inr (elim cases [
+              | inl same ↦
+                  let is = some-injective _ _ (sym found ∙ subst (λ k. get_elem? stack k ≡ some _) (sym same) top) in
+                  inr (refl, subst (λ it. Owes known.args.self.now it r shape) is owes)
+              | inr lower ↦ inl (j, it, lower, found, owes)
+            ])
+        | inr (deeper, owes) ↦ elim known.not-then-is_deeper.branch [
+          | inl way ↦ absurd (cc (deeper, way.if-is_deeper.is))
+          | inr way ↦
+              inl (rw known.one-t.ensures.value
+                (behind _ (rw known.one-t.ensures.value at time) way.if-t-t.is owes))
+        ]
+      ]) (known.loop-way.invariant.1 things sound i))
+
+pub tree-impl-Tree-walk-returns-then-depth-eq0 {𝓁} :
+    needs.tree-impl-Tree-walk-returns-then-depth-eq0-goal {𝓁}
+tree-impl-Tree-walk-returns-then-depth-eq0 known things whole =
+    (λ _ i.
+      let was = known.loop-way.invariant.1 things whole.sound i in
+      rw known.end-rays record {
+        same = was.same;
+        idle = was.idle;
+        finds = λ free r tracks. record {
+            time = was.time free;
+            cause = was.cause free r tracks;
+            clears = λ _ n thing small found.
+                elim (whole.complete known.loop-way.invariant.0 n thing found) [
+                  | inl bare ↦ λ s _ inside. absurd (bare _ inside)
+                  | inr holds ↦ elim (was.clears free r thing.shape tracks holds) [
+                    | inl clear ↦ clear
+                    | inr left ↦ elim left [
+                      | inl (_, _, small, _, _) ↦ absurd (omega (small, known.if-depth-eq0.is))
+                      | inr (deeper, owes) ↦ elim known.not-then-is_deeper.branch [
+                        | inl way ↦ absurd (cc (deeper, way.if-is_deeper.is))
+                        | inr way ↦
+                            rw known.one-t.ensures.value
+                              (behind _ (rw known.one-t.ensures.value at (was.time free)) way.if-t-t.is owes)
+                      ]
+                    ]
+                  ]
+                ];
+          };
+      }, λ no. absurd (cc no))

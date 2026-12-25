@@ -1,0 +1,61 @@
+-- What kernels/f32_pixel's file has, assemble.py keeps. This is what it adds.
+-- ---- Names
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.optics.types use Shape, Thing
+from Rattle.single.specs.Casts use Solid
+from Rattle.single.specs.Refines use Rays
+from Rattle.single.specs.Trees use
+    AreLinked, HasLeaves, HasLeavesTo, HasPlaces, Holds, IsAround, IsLater, IsLinked, IsOpen, IsSound, OnStack, OnWay, Walks
+from native.List use get_elem?, length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+-- ---- The invariants
+
+-- `node` is what the ray looks at next.
+abbrev pub tree-impl-Tree-walk {𝓁} : given.tree-impl-Tree-walk-given {𝓁, _}
+tree-impl-Tree-walk = record {
+  loop-_step = λ now.
+      (things : List Thing) → IsSound things now.self.now
+      → (i : ℕ)
+      → Walks now.self.now things now.wanted
+          (λ r shape. OnStack now.self.now now.stack.old now.depth r shape ⊎ Holds now.self.now shape now.node)
+          now.args.rays.old now.ray i;
+  loop-way = λ now.
+      (0 < length now.self.now.nodes)
+      × ((things : List Thing) → IsSound things now.self.now
+          → (i : ℕ)
+          → Walks now.self.now things now.wanted (OnWay now.self.now now.way now.stack.old) now.args.rays.old now.ray i);
+  loop-way-measure = λ now. now.way.depth;
+}
+
+abbrev pub tree-impl-Tree-visit {𝓁} : given.tree-impl-Tree-visit-given {𝓁, _}
+tree-impl-Tree-visit = record {
+  loop-lane = λ now.
+      (things : List Thing) → IsSound things now.self.now
+      → (start : Rays) (i : ℕ)
+      → Walks now.self.now things now.wanted
+          (λ r shape. OnStack now.self.now now.args.stack.old now.args.depth r shape ⊎ Holds now.self.now shape now.args.node)
+          start now.args.ray.old i
+      → Walks now.self.now things now.wanted
+          (λ r shape. OnWay now.self.now now.way now.stack.old r shape ⊎ IsLater now.self.now now.branches.now now.lane shape)
+          start now.ray.old i;
+}
+
+abbrev pub sealed-impl-Tree-2-find {𝓁} : given.sealed-impl-Tree-2-find-given {𝓁, _}
+sealed-impl-Tree-2-find = record { loop-lane = λ now. (k : ℕ) → k < now.lane → IsOpen now.row.now k; }
+
+abbrev pub sealed-impl-Tree-2-has_leaves {𝓁} : given.sealed-impl-Tree-2-has_leaves-given {𝓁, _}
+sealed-impl-Tree-2-has_leaves = record {
+  loop-node = λ now. HasLeaves now.self.now now.solids.now now.node;
+  loop-lane = λ now. HasLeavesTo now.solids.now now.row.now now.lane;
+}
+
+abbrev pub sealed-impl-Tree-2-is_linked {𝓁} : given.sealed-impl-Tree-2-is_linked-given {𝓁, _}
+sealed-impl-Tree-2-is_linked = record {
+  loop-node = λ now. AreLinked now.self.now now.node;
+  loop-lane = λ now. IsAround now.up now.row.now now.lane;
+}
+
+abbrev pub sealed-impl-Tree-2-has_places {𝓁} : given.sealed-impl-Tree-2-has_places-given {𝓁, _}
+sealed-impl-Tree-2-has_places = record { loop-number = λ now. HasPlaces now.self.now now.solids.now now.number; }

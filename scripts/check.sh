@@ -25,6 +25,7 @@
 #      asks for (gpu/ptx_hash.py)
 #  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
 #      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
+#  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -200,6 +201,12 @@ if python3.13 tools/mir_optimize/build.py && python3.13 kernels/f32_pixel/check.
   pass "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
 else
   fail "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
+fi
+if python3.13 kernels/bvh_pixel/check.py --broken && python3.13 kernels/bvh_pixel/make_gpu_files.py && python3.13 kernels/bvh_pixel/prove_ptx.py &&
+  git diff --quiet HEAD -- kernels/bvh_pixel/gpu; then
+  pass "the f32 pixel kernel with a tree is proved, and its optimized PTX does what its optimized MIR says"
+else
+  fail "the f32 pixel kernel with a tree is proved, and its optimized PTX does what its optimized MIR says"
 fi
 cat out/proved.log out/model.log
 [ ! -f out/refinement.log ] || cat out/refinement.log

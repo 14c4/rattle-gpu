@@ -1,0 +1,47 @@
+//! UNPROVEN. A branch in 16 bytes: a scene's coordinates have 16 bits, so two fit in a word. A thing's box is exactly that of `Boxes::around`,
+//! and a node's box is a little too large, never too small.
+
+#![dialect(Rust)]
+
+use crate::boxes::{Boxes, HALFWAY};
+use crate::tree::{BALL, BLOCK};
+use lanes::{Floats, Vectors};
+
+/// In a block's `words`: the lows of x and y, the low of z and the high of x, the highs of y and z. In a ball's: the center, and the radius
+/// in place of the high of x. A node's are as a block's, in steps twice as large. `builder` adds an offset so that none is negative.
+#[derive(Clone, Copy)]
+pub struct Branch {
+    pub first: u32,
+    pub second: u32,
+    pub third: u32,
+    pub link: u32,
+}
+
+/// The two halves of each word. Each is loaded once.
+#[inline(always)]
+fn halves(word: u32) -> (Floats, Floats) {
+    (Floats::all((word % 65536) as f32), Floats::all((word / 65536) as f32))
+}
+
+impl Branch {
+    /// No product or sum with a step rounds. Only the last sum of a thing's box does, which `Boxes::around` has too.
+    #[inline(always)]
+    pub fn bounds(&self, kind: u32) -> Boxes {
+        let Branch { first, second, third, .. } = *self;
+        let ((ax, ay), (az, bx), (by, bz)) = (halves(first), halves(second), halves(third));
+        let (low, end) = (Vectors { x: ax, y: ay, z: az }, Vectors { x: bx, y: by, z: bz });
+        if kind == BALL {
+            let step = Floats::all(1.0 / 32768.0);
+            let reach = bx * step + Floats::all(HALFWAY);
+            let (center, reach) = (low.mul_add(step, Vectors::all(-1.0)), Vectors { x: reach, y: reach, z: reach });
+            return Boxes { low: center - reach, high: center + reach };
+        }
+        if kind == BLOCK {
+            let step = Floats::all(1.0 / 32768.0);
+            let skin = Vectors::all(HALFWAY);
+            return Boxes { low: low.mul_add(step, Vectors::all(-1.0)) - skin, high: end.mul_add(step, Vectors::all(-1.0)) + skin };
+        }
+        let step = Floats::all(1.0 / 16384.0);
+        Boxes { low: low.mul_add(step, Vectors::all(-2.0)), high: end.mul_add(step, Vectors::all(-32767.0 / 16384.0)) }
+    }
+}

@@ -51,9 +51,10 @@ def wrong_versions(functions, rng):
             yield f"`{new}` for `{function.terms[at]}`", function, function.terms[:at] + [new] + function.terms[at + 1:]
 
 
-def main():
-    work = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{root}/out/f32_pixel")
-    out = f"{work}/ptx"
+def prove(work, kept, entry):
+    """Proves the PTX that rattle-ptx makes of WORK/optimized.mir, which has to be the file `kept`, and breaks it. Gives whether each broken one is refused,
+    and each file with something else in it than what is proved."""
+    out, name = f"{work}/ptx", os.path.basename(kept)[:-4]
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(f"{out}/mir")
     run.MOUNTS.update(run.libraries(f"{out}/libraries"))
@@ -66,11 +67,11 @@ def main():
 
     shutil.copy(f"{work}/optimized.mir", f"{out}/mir/f32.mir")
     subprocess.run([os.environ.get("RATTLE_PTX", f"{root}/build/rattle-ptx"), "--verdict", f"{work}/optimized.mir", "--kernel", "single::pixel_kernel",
-                    "--entry", "pixel_f32", "--output", f"{out}/optimized_f32.ptx", "--proof", f"{out}/proof.antt"], check=True)
-    with open(f"{out}/optimized_f32.ptx") as made, open(f"{here}/gpu/optimized_f32.ptx") as kept:
-        if made.read() != kept.read():
-            sys.exit("gpu/optimized_f32.ptx is another file: run make_gpu_files.py")
-    proof = run.Proof(out, "proof", "mir/f32", "optimized_f32")
+                    "--entry", entry, "--output", f"{out}/{name}.ptx", "--proof", f"{out}/proof.antt"], check=True)
+    with open(f"{out}/{name}.ptx") as made, open(kept) as file:
+        if made.read() != file.read():
+            sys.exit(f"gpu/{name}.ptx is another file: run make_gpu_files.py")
+    proof = run.Proof(out, "proof", "mir/f32", name)
     code, report = run.antt(f"{proof.lay_out(f'{out}/right')}/src", f"{out}/cache")
     if not run.accepted(code, report, "Proof") or "entry_theorem" not in proof.text:
         sys.exit(f"the proof: WRONG\n{report[:4000]}")
@@ -97,8 +98,9 @@ def main():
         answers = list(pool.map(is_refused, range(len(broken))))
     taken = [what for (what, _, _), refused in zip(broken, answers) if not refused]
     print(f"  {len(broken) - len(taken)} of {len(broken)} wrong versions refused" + "".join(f"\n  NOT refused: {what}" for what in taken))
-    sys.exit(1 if taken or problems else 0)
+    return not taken and not problems
 
 
 if __name__ == "__main__":
-    main()
+    place = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{root}/out/f32_pixel")
+    sys.exit(0 if prove(place, f"{here}/gpu/optimized_f32.ptx", "pixel_f32") else 1)
