@@ -68,6 +68,10 @@ mod _ (target : Target) (old_terms new_terms : Environment) where
   types_by table (generic index) t = elim (get table index) [ some ty ↦ is_equal ty t | none ↦ false ]
   types_by _ s t = is_flat s && is_equal s t
 
+abbrev pub swapped : List (Local × Local) → List (Local × Local)
+swapped [] = []
+swapped ((x, y) ∷ rest) = (y, x) ∷ swapped rest
+
 abbrev pub renamed_view :
     Target
     → (old_terms new_terms : Environment) (type_of new_type_of : Local → Option Ty) (names : List (Local × Local)) (types : List (TermIndex × Ty)) (dead : List Local) → View
@@ -85,7 +89,3 @@ renamed_view target old_terms new_terms type_of new_type_of names types dead =
       are_same_types = same;
       bound = none;
     }
-  where
-    swapped : List (Local × Local) → List (Local × Local)
-    swapped [] = []
-    swapped ((x, y) ∷ rest) = (y, x) ∷ swapped rest

@@ -12,7 +12,7 @@ from Derive.Views use is_equal, kept_view, numbered, renamed_view, right_types, 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use can_start
-from RattleLanguage.Options use bind, ◌>>=◌
+from RattleLanguage.Options use bind
 from RattleLanguage.Syntax use Arms, Body, Function, FunctionId, Local, Statement, TermIndex, Ty, block, local_types, loop, return, skip, with_storage, ◌⨾◌
 from RattleLanguage.Types use Declarations, Environment, instantiate
 from RattleMirOptimizer.Copying use to_caller
@@ -52,7 +52,11 @@ abbrev pub in_list : {A : Type 0} → List (ℕ × A) → ℕ → Option A
 in_list [] _ = none
 in_list ((key, it) ∷ rest) id = cond (eqb key id) (some it) (in_list rest id)
 
--- How many `return`s, up to two
+abbrev pub is_true : Option Bool → Bool
+is_true (some b) = b
+is_true none = false
+
+-- How many `return`s
 abbrev mutual
   returns_in : Body → ℕ
   returns_in skip = 0
@@ -90,6 +94,12 @@ in_version header count body = record header { variables = take (count - length 
 abbrev pub enough : ℕ
 enough = 1000000
 
+-- The parameters keep their numbers, and their types are the same in value.
+abbrev pub keeps_parameters : View → ℕ → List Ty → List Ty → Bool
+keeps_parameters _ _ [] [] = true
+keeps_parameters it at (s ∷ olds) (t ∷ news) = elim (it.new_name at) [ some y ↦ eqb at y | none ↦ false ] && it.are_same_types s t && keeps_parameters it (suc at) olds news
+keeps_parameters _ _ _ _ = false
+
 mod _ (declarations : Declarations) where
   abbrev pub in_terms : Environment → Context
   in_terms terms = record { declarations = declarations; environment = terms }
@@ -121,12 +131,6 @@ mod _ (declarations : Declarations) where
       let new_types = local_in (local_types new) in
       let it = renamed_view declarations.target old_terms new_terms own_types new_types names.locals names.types [] in
       keeps_parameters it 0 old.parameters new.parameters && it.are_same_types old.result new.result && is_copy new_types (λ _. none) it old.body new.body
-    where
-      keeps_parameters : View → ℕ → List Ty → List Ty → Bool
-      keeps_parameters _ _ [] [] = true
-      keeps_parameters it at (s ∷ olds) (t ∷ news) =
-          elim (it.new_name at) [ some y ↦ eqb at y | none ↦ false ] && it.are_same_types s t && keeps_parameters it (suc at) olds news
-      keeps_parameters _ _ _ _ = false
 
   -- One step in between
   abbrev pub is_step : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → List (FunctionId × List (TermIndex × Ty))
@@ -140,29 +144,34 @@ mod _ (declarations : Declarations) where
       ]
 
   -- All the steps between the first version and the last, which it gives
-  abbrev pub last_version : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → List (FunctionId × List (TermIndex × Ty))
+  abbrev pub last_version : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) (total : ℕ) → List (FunctionId × List (TermIndex × Ty))
       → List Version → (count : ℕ) (body : Body) → Option (ℕ × Body)
-  last_version _ _ _ _ [] count body = some (count, body)
-  last_version closed terms all_types inlined (next ∷ rest) count body = bind (decode next.bytes) λ f.
-      cond (leb count next.count && is_step closed terms all_types inlined next.step count next.count body f.body)
-        (last_version closed terms all_types inlined rest next.count f.body) none
+  last_version _ _ _ _ _ [] count body = some (count, body)
+  last_version closed terms all_types total inlined (next ∷ rest) count body = bind (decode next.bytes) λ f.
+      cond (leb count next.count && leb next.count total && is_step closed terms all_types inlined next.step count next.count body f.body)
+        (last_version closed terms all_types total inlined rest next.count f.body) none
 
   -- **The whole way.** `old` is the source's function, and `new` what the optimizer wrote.
   abbrev pub is_told : (closed : Functions) → Story → (old new : Function) → Bool
-  is_told closed story old new = holds (do
-      header ← decode story.header
-      first ← decode story.first_bytes
-      old_terms ← instantiate declarations old.generics []
-      terms ← instantiate declarations header.generics []
-      new_terms ← instantiate declarations new.generics []
-      let all_types = local_in (local_types header)
-      last ← last_version closed terms all_types story.inlined story.versions story.first_count first.body
-      some (
-          can_start (in_terms old_terms) old && can_start (in_terms terms) header && can_start (in_terms new_terms) new
-          && leb (length header.parameters) story.first_count
-          && is_renamed old_terms terms story.names old (in_version header story.first_count first.body)
-          && is_renamed terms new_terms story.last_names (in_version header last.0 last.1) new))
-    where
-      holds : Option Bool → Bool
-      holds (some b) = b
-      holds none = false
+  is_told closed story old new = is_true (
+      bind (decode story.header) λ header.
+        bind (decode story.first_bytes) λ first.
+          bind (instantiate declarations old.generics []) λ old_terms.
+            bind (instantiate declarations header.generics []) λ terms.
+              bind (instantiate declarations new.generics []) λ new_terms.
+                bind (last_version closed terms (local_in (local_types header)) (length (local_types header)) story.inlined story.versions story.first_count first.body) λ last.
+                  some (
+                      can_start (in_terms old_terms) old && can_start (in_terms terms) header && can_start (in_terms new_terms) new
+                      && leb (length header.parameters) story.first_count && leb story.first_count (length (local_types header))
+                      && is_renamed old_terms terms story.names old (in_version header story.first_count first.body)
+                      && is_renamed terms new_terms story.last_names (in_version header last.0 last.1) new))
+
+  -- The function with this id is done.
+  abbrev pub with_one : Functions → FunctionId → Function → Functions
+  with_one closed id f other = cond (eqb id other) (some f) (closed other)
+
+  -- All stories, each of which may inline what the ones before it are about
+  abbrev pub all_told : (given made : Functions) (closed : Functions) → List Story → Bool
+  all_told _ _ _ [] = true
+  all_told given made closed (story ∷ rest) = is_true (
+      bind (given story.id) λ old. bind (made story.id) λ new. some (is_told closed story old new && all_told given made (with_one closed story.id new) rest))
