@@ -33,12 +33,12 @@ what is feasible. **A change to a trusted file needs the project owner's OK firs
 | M1. First light on the GPU | done (E16, E18) |
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
-| M4. A test suite beyond one kernel | done (E90, E91): in the simulator, 74 of 296 upstream programs pass and none is wrong. The 222 that are refused are listed, and M9 is about them |
+| M4. A test suite beyond one kernel | done (E90, E91): 74 of 296 upstream programs passed in the simulator and none was wrong. The 222 that were refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
 | M6. Level 1 | done (E67 to E69, E73 to E79, E82 and E83) |
 | M7. Fast | open. The `f32` kernel is proved (C35) and timed (E109). Next: the BVH |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
-| M9. More of upstream's programs | open |
+| M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
 | M10. The optimized kernel, from the verdict to the launch | planned |
 | M11. Let others check it | planned |
 | M12. A two-pass image blur | planned |
@@ -59,7 +59,7 @@ After M2 there were two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M
 6. M12, then the project's first release.
 7. M14, then M15. Whether to start them is decided after M12.
 
-M9 depends on none of the others. Once its current work has merged, it goes on beside them as time allows. M16 has no place in the order yet.
+M9 depends on none of the others. Its first part is done (E130 to E133), and the rest goes on beside them as time allows. M16 has no place in the order yet.
 
 These are priorities. Each open milestone lists what it really depends on under **Needs**. The mathematics of M13 depends on no open milestone, so it can begin earlier.
 
@@ -146,6 +146,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 ### M9. More of upstream's programs
 - Implement what most of the 222 refused programs of E91 need: bulk copies, statics that point to statics, the heap, and
   printing. All four together free 71 programs, and the first two alone 8, by the causes in `tests/upstream/results.tsv`. Then 128-bit division.
+- Done: bulk copies, with fills and comparisons (E130), and statics that point to statics (E131). Their test kernels passed on a GPU (E133). They freed those 8 programs, so 82 of 296 pass
+  in the simulator and none is wrong (E132). The heap, printing and 128-bit division are left. So is a proof from MIR to PTX of functions that use either.
 - Measure again with `tests/upstream/run.py`, and run the programs that pass on a GPU. So far they ran in the simulator only.
 - **Needs** no open milestone.
 - **Done when** rattle-ptx compiles all five, the new pass rate is in EVIDENCE.md with no wrong result, and the passing programs
