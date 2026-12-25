@@ -40,7 +40,7 @@ what is feasible. **A change to a trusted file needs the project owner's OK firs
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
 | M10. The optimized kernel, from the verdict to the launch | planned |
-| M11. Let others check it | planned |
+| M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
 | M12. A two-pass image blur | planned |
 | M13. Reductions over several launches | planned |
 | M14. Shared memory and barriers | planned, to be decided after M12 |
@@ -52,12 +52,11 @@ what is feasible. **A change to a trusted file needs the project owner's OK firs
 After M2 there were two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5, M6 and M8 are done. The order now:
 
 1. M7's speed test of a BVH on a GPU, and beside it M10a, the investigation of upstream's optimizer.
-2. M11a, the check of the complete PTX file.
-3. The rest of M7, and in parallel M13.
-4. The rest of M10: close any gap that M10a finds, then M10b, the launch of the kernel that M7 ends with.
-5. The rest of M11.
-6. M12, then the project's first release.
-7. M14, then M15. Whether to start them is decided after M12.
+2. The rest of M7, and in parallel M13.
+3. The rest of M10: close any gap that M10a finds, then M10b, the launch of the kernel that M7 ends with.
+4. The rest of M11.
+5. M12, then the project's first release.
+6. M14, then M15. Whether to start them is decided after M12.
 
 M9 depends on none of the others. Its first part is done (E130 to E133), and the rest goes on beside them as time allows. M16 has no place in the order yet.
 
@@ -168,11 +167,11 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   It isn't done while that connection is only trusted, unless the project's owner accepts that and CLAIMS.md says so.
 
 ### M11. Let others check it
-- **M11a. The complete file.** Today's theorem says that the `.ptx` file has the text of the proved tables and functions, with any other text around them. So a proved function inside a comment would pass, and the file that
-  is loaded wouldn't have it ([what a proof doesn't say](../refinement/README.md#what-it-doesnt-say)). rattle-ptx writes no such file, and nothing checks that. Tie the proof to the complete file, so that each piece of
-  it is proved text or something that the claim names, such as the header.
-  - **The file that is loaded** has to be exactly the one that AnTT checked. `launcher/pixel_launch.c` already refuses a file whose SHA-256 isn't the recorded one, and `gpu/test.py` compares that hash with
-    `golden/pixel.ptx`. Add a check that the file in the proof has the same hash. This is a tested check in a trusted launcher, and not a proof. The final `f32` kernel gets the same in M10b.
+- **M11a. The complete file (done, E150 to E152).** The theorem said that the `.ptx` file has the text of the proved tables and functions, with any other text around them. So a proved function inside a comment passed (E150), and the file that
+  is loaded wouldn't have had it. Now each piece of a kernel's file is proved text or something that the claim names: the header, a prototype of each function, empty lines and `//` comments ([the whole file](../refinement/README.md#the-whole-file)). AnTT
+  refuses a file with a proved function or the `.entry` in a comment, or with code that no proof covers (E151).
+  - **The file that is loaded** has to be exactly the one that AnTT checked. `launcher/pixel_launch.c` refuses a file whose SHA-256 isn't the recorded one, and `gpu/ptx_hash.py` checks that the file in the proof and
+    `golden/pixel.ptx` have the same hash. This is a tested check in a trusted launcher, and not a proof. The final `f32` kernel gets the same in M10b.
   - **Needs** no open milestone. **Likely trusted:** the theorem's statement, how PTX is written as text, and the launcher, as today.
   - **Checked by** `tests/refinement/run.py`, with new wrong files: a proved function in a comment, the `.entry` in one, and code that no proof covers. The check of the hash has to fail if one
     byte differs in the proof's file.
