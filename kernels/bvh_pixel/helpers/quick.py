@@ -32,6 +32,8 @@ one_lane.BELOW.update({"optics": [], "lemmas": ["optics"], "lanes": [], "single"
 for name in crates:
     shutil.rmtree(f"{work}/{name}", ignore_errors=True)
 os.makedirs(work, exist_ok=True)
+if os.path.exists(f"{work}/quick.log"):
+    os.remove(f"{work}/quick.log")  # so that an old one isn't taken for this run's
 with contextlib.redirect_stdout(io.StringIO()):
     bvh.assemble(work)
 if "--all" not in words and os.path.exists(f"{work}/below_checked"):

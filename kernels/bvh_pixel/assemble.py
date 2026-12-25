@@ -37,6 +37,10 @@ ONES = {
 }
 
 
+# Lemmas of kernels/f32_pixel/proofs/Cast.antt that this folder's proofs use too.
+CITED = ["either", "listed", "Clears-sooner", "no_later", "if_first-either", "as_wanted", "kind_of", "nowhere"]
+
+
 def change(path, *swaps):
     with open(path) as file:
         text = file.read()
@@ -67,6 +71,9 @@ def assemble(out):
     names = sorted(name[:-5] for name in os.listdir(f"{crate}/specs") if name != "Lib.antt")
     with open(f"{crate}/specs/Lib.antt", "w") as file:
         file.write("".join(f"pub mod {name}\n" for name in names))
+    change(f"{crate}/proofs/Cast.antt", *((f"\n{name} :", f"\npub {name} :") for name in CITED),
+           ("\n  ends :", "\n  pub ends :"), ("\nonly {κ} :", "\npub only {κ} :"),
+           ("\nabbrev OfKind :", "\nabbrev pub OfKind :"))
     change(f"{crate}/proofs/Lib.antt", ("pub mod Cast\n", "pub mod Cast\nmod Ways\npub mod Walk\npub mod Sealed\n"))
     change(f"{crate}/src/lib.rt",
            ("place of eight, and tests every thing in place of a tree.", "place of eight. Its tree has four boxes to a node, and anything may propose it."),
