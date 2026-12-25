@@ -74,6 +74,7 @@ CLAIMS.md.
 - [E105](#e105-the-proved-f32-kernel-on-a-gpu-24-times-as-fast-m7). The proved `f32` kernel on a GPU: 24 times as fast (M7)
 - [E106](#e106-ptxas-inlines-nothing-and-upstreams-optimizer-does-m7). ptxas inlines nothing, and upstream's optimizer does (M7)
 - [E107](#e107-the-optimized-f32-kernel-on-a-gpu-324-times-as-fast-m7). The optimized `f32` kernel on a GPU: 324 times as fast (M7)
+- [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3375,3 +3376,32 @@ Every picture is the CPU's, byte for byte.
 - The faults of the driver are as in E102. The scene has 27 things and no BVH, and there is no other ray tracer here to compare with.
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E108. `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
+
+**`refinement/` has `f32`.** The project's owner agreed to this change of four trusted files. `Syntax`, `Text`, `Machine` and `Abi` have the `.f32` forms of what they had for `.f64`: registers, constants, loads, stores, calls, `add`, `sub`, `mul`,
+`div`, `sqrt`, `fma`, comparisons, moves to and from the bits, conversions from and to integers, and between the two sizes. No rule for `.f64` has another text. The new ones follow the PTX ISA 9.5 as read on NVIDIA's site: `.rn` is IEEE 754's rounding, subnormals are kept without `.ftz`,
+and which NaN comes out is unspecified, so the model leaves it open. The checker and its proof hold for either format. AnTT accepts all 1,881 declarations, with no axioms.
+
+The checker takes three more things, and none of them touches a trusted file: `&` and `!` on `bool`, and a NaN without bits that goes from a register into the frame.
+
+**The optimized `f32` kernel's PTX has a proof.** `kernels/f32_pixel/prove_ptx.py` checks the theorem from nothing and then what rattle-ptx writes:
+
+```
+  proved, with no axioms: 5 functions, 5892 instructions, and the entry
+  74 of 74 wrong versions refused
+```
+
+The wrong versions have one thing changed in one instruction of each kind on floats in the code: another operation, a wrong operand, or a wrong constant or offset. Of the kernel that isn't optimized, 153 of the 159 functions have a proof.
+
+**What it rests on:** the MIR is what upstream's optimizer made of the verdict's (E106). That step has upstream's theorem, which was read and not checked here, and an unproved build. The model's rules are an assumption about ptxas, the driver and the GPU, as for `.f64`. Nothing is proved of the launch.
+
+**The kernel changed for it.** `World` has the surface of each thing too, made once, with a proof. Before, the kernel copied a whole `Thing` at each hit, by an address that the checker doesn't follow. The contract is the same, the verdict has no axioms, eight broken versions are refused, and
+the pictures of `stairs` at 64×48 and 320×240 have the bytes that they had. In the simulator, pixel 2285 takes 10.0 million steps, 3% fewer than in E106.
+
+**The model and the simulator agree** on 700 random functions with all 295 kinds of instructions, 59,526 steps in all (`tests/refinement/model.py`), and with seven other seeds on 4,900 more. All broken models are found, 18 of them about `.f32`, such as a sum rounded twice, a fused product rounded before its sum, and
+an integer that becomes an `f64` on its way to `f32`. `tests/gpu_model/programs.tar.gz` has 539 such programs for a GPU, which record 30,886 results. ptxas 12.9 accepts them.
+
+**Not known yet:** whether a GPU agrees with the rules for `.f32`, and how fast the changed kernel is.
+
+Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/prove_ptx.py`, `tests/refinement/model.py out/model`. On a machine with an NVIDIA GPU: `tests/gpu_model/run.sh` and `experiments/f32_speed/run.sh`

@@ -7,7 +7,7 @@ A kernel is a function `fn(context: &C, index: u32) -> T`, and a launch runs it 
 | Folder | What | Proof from MIR to PTX |
 |---|---|---|
 | `plain_gpu/` | The ray tracer's pixel kernel. `pixel_kernel.rt` is added to a copy of upstream's `plain` crate, and `program/` is a small program around it that gets Rattle's verdict | all 88 functions |
-| `f32_pixel/` | The ray tracer's pixel in `f32`, with a proof of its contract. [Its README](f32_pixel/README.md) says more | Rattle's, of the contract. None from MIR to PTX |
+| `f32_pixel/` | The ray tracer's pixel in `f32`, with a proof of its contract. [Its README](f32_pixel/README.md) says more | Rattle's, of the contract, and one from the optimized MIR to PTX |
 | `filter/` | A bilateral image filter in ordinary Rust, with `f32`, closures and a `Vec` | none |
 
 ## The small kernels with proofs
