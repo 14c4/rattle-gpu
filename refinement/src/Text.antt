@@ -575,3 +575,32 @@ entry f =
     ++ registers b16 f.rs_count
     ++ instructions f.body
     ++ "}\n"
+
+-- ## The rest of a file
+
+-- What a function's text begins with, by itself. rattle-ptx writes these before the first function, since a call may come before the function
+-- that it calls. It says nothing that the function doesn't.
+abbrev pub prototype : Function → String
+prototype f =
+    ".func " ++ given f.result ++ name f.name ++ "(" ++ parameters 0 f.parameters ++ ");\n"
+
+-- The version of PTX, the oldest GPU that it is for, and that an address has 64 bits.
+abbrev pub header : String
+header = ".version 8.5\n.target sm_75\n.address_size 64\n"
+
+-- What a comment may have in it: what a name may, spaces, and `,`, `-`, `.`, `/` and `:`. So no other kind of comment can begin in one, no line goes on
+-- in the next, and the file has no character that ends it early.
+abbrev pub is_in_comment : Char → Bool
+is_in_comment c =
+    is_in_name c || eqb (code c) 32 || leb 44 (code c) && leb (code c) 47 || eqb (code c) 58
+
+-- Whether a text is nothing but empty lines and lines that begin with `//`, up to the end of its last line. The number is how many slashes the line has
+-- so far, with 2 for a comment.
+abbrev pub are_comments : (slashes : ℕ) → String → Bool
+are_comments zero String.[] = true
+are_comments (suc _) String.[] = false
+are_comments zero (String.◌∷◌ first rest) =
+    cond (eqb (code first) 10) (are_comments 0 rest) (eqb (code first) 47 && are_comments 1 rest)
+are_comments (suc zero) (String.◌∷◌ first rest) = eqb (code first) 47 && are_comments 2 rest
+are_comments (suc (suc _)) (String.◌∷◌ first rest) =
+    cond (eqb (code first) 10) (are_comments 0 rest) (is_in_comment first && are_comments 2 rest)

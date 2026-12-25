@@ -156,7 +156,7 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
   texts_as [] (claim ∷ claims) = Text.function claim.code ∷ texts_as [] claims
   texts_as [] [] = []
 
-  part_so : (claim : Claim) (part : Part)
+  pub part_so : (claim : Claim) (part : Part)
       → part_of claim ≡ some part
       → (part.code ≡ claim.code) × (decode_function function_bytes part.id ≡ some part.mir)
   part_so claim part same =
@@ -177,7 +177,7 @@ mod _ (function_bytes : List (ℕ × List ℕ)) where
       a_part : Part → Option Part
       a_part = some
 
-  abbrev a_list : List Part → Option (List Part)
+  abbrev pub a_list : List Part → Option (List Part)
   a_list = some
 
   -- The parts have the claims' text, and MIR from the file.
