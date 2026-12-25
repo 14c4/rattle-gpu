@@ -318,6 +318,8 @@ def width_of(scalar):
     """The register that Abi.antt has for a scalar."""
     if scalar in ("a_float", "a_maybe_nan"):
         return "f64"
+    if scalar in ("a_float_f32", "a_maybe_nan_f32"):
+        return "f32"
     return "b64" if scalar == "a_pointer" or scalar.endswith("64") else "b32"
 
 
@@ -332,14 +334,14 @@ class Function:
         self.result = None if result == "none" else re.fullmatch(r"some \((.*)\)", result)[1]
         listed = re.search(r"parameters = \[(.*)\];", text)[1].strip()
         self.parameters = listed.split(", ") if listed else []
-        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd")]
+        self.counts = [int(re.search(rf" {kind}_count = (\d+);", text)[1]) for kind in ("p", "rs", "r", "rd", "fd", "f")]
         self.frame = int(re.search(r"^    frame = (\d+);", text, re.M)[1])
         self.terms = [line.strip().rstrip(",") for line in text.split("    body = [\n")[1].split("    ];")[0].splitlines()]
         self.has_halves = "halves (" in text
         self.places = {(width_of(scalar), int(n)) for scalar, n in re.findall(r"\((an_integer \w+|a_\w+), (\d+)\)", text)}
 
     def text(self, terms=None):
-        return function_text(self.name, self.result, self.parameters, *self.counts, terms or self.terms, self.frame)
+        return function_text(self.name, self.result, self.parameters, *self.counts[:5], terms or self.terms, self.frame, self.counts[5])
 
     def end(self):
         """The last `ret` that anything leads to. rattle-ptx ends each function with a `trap` and a `ret` more."""
@@ -508,12 +510,12 @@ def changed_tables(proof):
 
 # ---- Changes to the code
 
-WRITES = {"B": "b", "S": "s", "R": "r", "D": "d", "W": "w"}
+WRITES = {"B": "b", "S": "s", "R": "r", "D": "d", "W": "w", "V": "v"}
 
 
 def changes(proof, function):
     """The function's instructions with one thing changed, up to its last `ret`."""
-    written = {kind: set() for kind in "bsrdw"}
+    written = {kind: set() for kind in "bsrdwv"}
     for at, term in enumerate(function.terms[:function.end()]):
         name, values = split(term)
 
@@ -546,7 +548,7 @@ def changes(proof, function):
             elif kind == "t":
                 news = [Name(other) for other in proof.statics]
             elif kind in WRITES:
-                news = range(min(3, function.counts["BSRDW".index(kind)]))
+                news = range(min(3, function.counts["BSRDWV".index(kind)]))
             else:
                 news = sorted(written["d" if kind == "a" else kind])
             for new in news:
@@ -560,7 +562,7 @@ def changes(proof, function):
 
 def otherwise(name):
     """A move of a constant that has it in decimal in place of base 16, or the other way round, which is no change."""
-    if name.startswith("mov_constant") and "f64" not in name:
+    if name.startswith("mov_constant") and "f64" not in name and "f32" not in name:
         return name.replace("digits", "decimal") if "digits" in name else name.replace("decimal", "digits")
     return None
 
@@ -800,7 +802,7 @@ def renumbered(function):
     """The same code with two registers exchanged that hold no local of MIR, or None if there aren't two."""
     split_terms = [split(term) for term in function.terms]
     kinds = [INSTRUCTIONS[name][1].split() if name in INSTRUCTIONS else [] for name, _ in split_terms]
-    for written, width, count in (("R", "b32", function.counts[2]), ("D", "b64", function.counts[3]), ("W", "f64", function.counts[4])):
+    for written, width, count in (("R", "b32", function.counts[2]), ("D", "b64", function.counts[3]), ("W", "f64", function.counts[4]), ("V", "f32", function.counts[5])):
         own = {written, written.lower()} | ({"a"} if written == "D" else set())
         free = [n for n in range(count) if (width, n) not in function.places]
         used = {v for (_, values), each in zip(split_terms, kinds) for v, kind in zip(values, each) if kind in own} & set(free)

@@ -34,6 +34,8 @@ full statement is the one that counts.
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
 | C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
+| C35 | **An `f32` pixel kernel gives a color that upstream's spec allows,** with a slack of 3/100,000 and the 289 throws of the `f64` kernel, for every scene and pixel, and it ends and doesn't panic | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. On an RTX 4080 SUPER that PTX, and the PTX of what upstream's MIR optimizer makes of the MIR, give the CPU's bytes for `stairs` at 64×48 and 320×240 | E104 to E108, `kernels/f32_pixel/check.py`, `experiments/f32_speed/run.sh` |
+| C36 | **The optimized `f32` pixel kernel's PTX does what its optimized MIR says,** for its 5 functions, with all calls, and for the `.entry` around them | **proven** in AnTT with no axioms, by the proof that rattle-ptx writes, under the assumptions of C20 and C25 with `.f32` too. That the optimized MIR does what the MIR of C35's verdict does rests on upstream's theorem about its optimizer, which wasn't checked here, and on an unproved build of it. On an RTX 4080 SUPER this PTX gives the CPU's bytes for `stairs` at 64×48 and 320×240 | E108, E109, `kernels/f32_pixel/prove_ptx.py` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -57,7 +59,7 @@ assumption about ptxas, the driver and the GPU.
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | [C25](#c25-floats) | `f64` arithmetic follows IEEE 754 | shown for the inputs tested, else assumed | E32, E33 |
-| [C26](#c26-integers-comparisons-and-conversions) | Integer operations, `f64` comparisons and conversions do what the PTX ISA says | shown for the inputs tested, else assumed | E34, E35 |
+| [C26](#c26-integers-comparisons-and-conversions) | Integer operations, `f64` comparisons and conversions do what the PTX ISA says | shown for the inputs tested, else assumed. **One sequence is wrong on that GPU** (T7) | E34, E35, E102 |
 | [C27](#c27-tables-on-the-gpu) | A table's name gives its address, and the driver has put the table's bytes there | shown for the tables tested, else assumed | E36 to E38 |
 | [C29](#c29-128-bit-arithmetic) | The instructions of 128-bit arithmetic do what the PTX ISA says | shown for the inputs tested, else assumed | E43, E47 |
 | [C30](#c30-frames-and-the-stack) | Frames overlap no other and are aligned, and every call finds room on the stack | the first two shown for the calls tested, else assumed. The room is assumed | E44, E47, E53, E56 |
@@ -94,9 +96,15 @@ assumption about ptxas, the driver and the GPU.
 | T3 | `radiance`'s frame is 536 bytes, from 1,320 before small structs were kept in registers, so a thread needs about 5 KB of stack | the frame is shown, as ptxas 12.9 reports it for sm_89. The stack is a sum of such figures, not measured | E26 |
 | T4 | `cvt.rzi.sat` from `f64` saturates on real hardware. What it gives for a NaN no longer matters (E11) | shown on an RTX 4080 SUPER, for the inputs of `saturating_casts` | E16 |
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
+| T6 | ptxas 12.9 optimizes `abs.f32` of a number, compared with -1 by `setp.ge.f32`, to "true", which is wrong for a NaN. With the sign bit cleared by `and.b32`, as rattle-ptx writes `abs`, the comparison stays | shown by reading the machine code for sm_89. Driver 621.47 does the same on an RTX 4080 SUPER | E101, E102 |
+| T7 | Driver 621.47 optimizes `(x \| 1) * (x \| 1) & 1`, by `or.b32`, `mul.lo.u32` and `and.b32`, to 0, which is always wrong | shown on an RTX 4080 SUPER. Without the driver's optimizer it is right | E102 |
+| T8 | ptxas 12.9 inlines none of the functions that rattle-ptx writes, at its default level | shown for two kernels, by reading the machine code for sm_89 | E106 |
 
 ## Not claimed
 
+- That the PTX of the `f32` kernel of C35 does what the verdict's MIR says: C36 is about the MIR after upstream's optimizer. Nor anything of its launch.
+- Anything of the kernels in `experiments/f32_speed` but their times (E102, E107, E109). They are unproven.
+- That an optimized kernel's PTX rests on a proof all the way. The verdict covers the MIR before upstream's optimizer (E106).
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 
 ## Full statements
@@ -219,7 +227,7 @@ Any set of PTX functions that the checker of `refinement/` accepts implements it
 
 **Status:** **proven** in AnTT with no axioms, under the same assumptions as C20.
 
-It accepts only integers up to 64 bits, `u128`s with `+`, `*` and shifts, `i128`s inside a function, `bool` with `|`, `f64`s, pointers, structs of them in registers, loads of one of these, elements of arrays, constant tables, calls by name, `if`s, blocks, loops, returns, memory in a frame, stores of what is in registers, loads of whole structs, enums in a frame of which at most two variants have a number, `switch`, whole arrays of scalars in a frame, those as slices and, but for floats, as a call's answer, and loads and moves of whole values there, and values made of others there: no `f32` or other 128-bit arithmetic.
+It accepts only integers up to 64 bits, `u128`s with `+`, `*` and shifts, `i128`s inside a function, `bool` with `|`, `&` and `!`, `f64`s, `f32`s, pointers, structs of them in registers, loads of one of these, elements of arrays, constant tables, calls by name, `if`s, blocks, loops, returns, memory in a frame, stores of what is in registers, loads of whole structs, enums in a frame of which at most two variants have a number, `switch`, whole arrays of scalars in a frame, those as slices and, but for floats, as a call's answer, and loads and moves of whole values there, and values made of others there: no other 128-bit arithmetic.
 
 A NaN may come out as any other. Functions may call themselves and each other.
 
@@ -255,19 +263,21 @@ Evidence: E21, E23, E30, E32, E34, E36, E39, E41, E43, E44, E46, E49, E50, E51, 
 
 ### C25. Floats
 
-A GPU's `add`, `sub`, `mul`, `div`, `sqrt` and `fma` with `.rn.f64` follow IEEE 754, subnormals included, up to which NaN they give, and its moves, loads and calls keep every bit of an `f64`. The proofs with floats rest on it.
+A GPU's `add`, `sub`, `mul`, `div`, `sqrt` and `fma` with `.rn.f64` follow IEEE 754, subnormals included, up to which NaN they give, and its moves, loads and calls keep every bit of an `f64`. The proofs with floats rest on it. That of the `f32` kernel (C36) rests on the same for `.f32`, and on `cvt.f64.f32` and `cvt.rn.f32.f64`.
 
-**Status:** **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs.
+**Status:** **shown on one GPU** (C9) for the inputs of `float_edges`, `fused_edges` and `float_bits`, which run each operation by itself on edge values. For `.f32`, shown on the same GPU by the random programs of E109. **Assumed** for all other inputs and GPUs.
 
-Evidence: E32, E33, `scripts/gpu_test.sh`.
+Evidence: E32, E33, E109, `scripts/gpu_test.sh`.
 
 ### C26. Integers, comparisons and conversions
 
 A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it.
 
+**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. No integer multiplication in `golden/` has the same register twice.
+
 **Status:** **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one.
 
-Evidence: E34, E35, `scripts/gpu_test.sh`.
+Evidence: E34, E35, E102, `scripts/gpu_test.sh`.
 
 ### C27. Tables on the GPU
 

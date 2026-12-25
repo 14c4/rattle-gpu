@@ -1,0 +1,76 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Changed for rattle-gpu, from upstream's `fast`: one path at a time.
+
+-- What a pixel's paths start from, and what holds between two steps of one.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.lanes.specs.Lanes use Vectors
+from Rattle.lemmas.specs.Picks use ◌allows◌
+from Rattle.optics.types use Scene
+from Rattle.single.specs.Casts use AreSolids
+from Rattle.single.specs.Dice use IsDie, IsSphere
+from Rattle.single.specs.Net use faces
+from Rattle.single.specs.Paths use
+    AreDone, AreFlying, AreSunward, HaveLanded, HaveLooked, IsColor, IsGathered, Packet, sample_of,
+    sunny
+from Rattle.single.specs.Refines use Rays, started, triple
+from Rattle.single.specs.Tables use AreDepicted, HasColor
+from Rattle.single.specs.Surfaces use surface
+from Rattle.single.specs.Views use IsView
+from Rattle.single.types use
+    dice-Die as Die, dice-Sphere as Sphere, paths-Paths as Paths, pixel-Tracer as Tracer
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use cond
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+pub record Slot : Type 0 where
+  pub paths : Paths
+  pub rays : Rays
+  pub sun : Rays
+
+abbrev pub holding : Paths → (rays sun : Rays) → Slot
+holding paths rays sun = record { paths = paths; rays = rays; sun = sun }
+
+-- What holds at every stage, and then the stage.
+abbrev pub IsLive : (Stage : Packet → ℕ → Paths → Rays → Type 1) (b : ℕ) (it : Packet) (s : Slot) → Type 1
+IsLive Stage b it s = AreSunward it s.sun.toward s.sun.inverse × Stage it b s.paths s.rays
+
+-- Its rays to the sun have started, and are idle where it isn't sunny.
+abbrev pub Seeks : Slot → Type 0
+Seeks s = s.sun ≡ started s.sun s.rays.from (sunny s.paths s.sun.toward)
+
+abbrev pub Basks : (b : ℕ) → Packet → Slot → Type 1
+Basks b it s = IsLive HaveLanded b it s × HaveLooked it s.paths s.rays.from s.sun
+
+abbrev pub Flies : (b : ℕ) → Packet → Slot → Type 1
+Flies b it s = cond (ltb b 4) (IsLive AreFlying b it s) (AreDone it s.paths)
+
+pub record AreRolls (noise : List (List ℕ)) (at : ℕ) (gloss : List Die) (scatter : List Sphere)
+    : Type 0 where
+  pub tosses :
+      (b : ℕ) (it : Die) → get_elem? gloss b ≡ some it → IsDie it (faces noise at (4 + 3 * b + 2))
+  pub scatters :
+      (b : ℕ) (it : Sphere)
+      → get_elem? scatter b ≡ some it
+      → IsSphere it (faces noise at (4 + 3 * b)) (faces noise at (4 + 3 * b + 1))
+
+pub record IsReady (it : Tracer) : Type 1 where
+  pub inside : it.at < it.scene.now.width * it.scene.now.height
+  pub solids : AreSolids it.scene.now.things it.solids.now
+  pub surfaces : AreDepicted it.scene.now.things it.surfaces.now
+  pub none : (i : ℕ) → HasColor (surface it.none.now i)
+  pub view : IsView it.scene.now it.at it.view
+  pub rolls : AreRolls it.scene.now.noise it.at it.gloss it.scatter
+  pub sky : IsColor it.sky it.scene.now.sky
+  pub sun : IsColor it.sun it.scene.now.sun.color
+
+abbrev pub nth : Tracer → (throw : ℕ) → Packet
+nth it throw = record { scene = it.scene.now; pixel = it.at; number = throw }
+
+-- Some run of the spec's path gives this light, or near it.
+abbrev pub Gives : Tracer → (throw : ℕ) → Vectors → Type 1
+Gives it throw light = ∥ sample_of (nth it throw) 0 allows IsGathered 12 (triple light 0) ∥₁

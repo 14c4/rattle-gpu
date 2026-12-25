@@ -2,7 +2,7 @@
  * gpu_run: runs a map kernel that rattle-ptx wrote, on an NVIDIA GPU, and checks it against the
  * CPU's answer.
  *
- *   gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]
+ *   gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--runs COUNT] [--no-optimizer] [--out FILE.ppm] [--dry-run]
  *
  * FILE.dump is one of two forms, which tools/ptxsim.py (class Dump) describes and reads too:
  *   - a scene, from tests/scene_dump (golden/stairs_64x48.dump, golden/stairs_320x240.dump): the
@@ -14,6 +14,9 @@
  * This program copies each region into fresh memory, rewrites the pointers that the dump lists in the first, runs the
  * kernel once for each index, and compares every byte with the CPU's. Any NaN equals any other, since
  * MIR lets arithmetic give any NaN, and x86's differs from NVIDIA's.
+ *
+ * --runs says how many times to run the kernel, which is twice if nothing else is said. --no-optimizer has the driver compile the
+ * PTX without optimizing it. If a wrong result is right then, the driver's optimizer is the first suspect.
  *
  * Memory: with HMM (CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS), the GPU reads plain malloc'd
  * memory, which is how a Rattle program would hand it its own &Scene. Without it, or with
@@ -48,6 +51,7 @@ typedef unsigned long long CUdeviceptr;
 #define CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES 4
 #define CU_JIT_ERROR_LOG_BUFFER 5
 #define CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES 6
+#define CU_JIT_OPTIMIZATION_LEVEL 7
 
 static CUresult (*cuInit)(unsigned int);
 static CUresult (*cuDeviceGet)(CUdevice *, int);
@@ -334,11 +338,11 @@ static char *read_file(const char *path) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--out FILE.ppm] [--dry-run]\n");
+        fprintf(stderr, "usage: gpu_run KERNEL.ptx ENTRY FILE.dump [--managed] [--stack BYTES] [--block THREADS] [--runs COUNT] [--no-optimizer] [--out FILE.ppm] [--dry-run]\n");
         return 2;
     }
     const char *ptx_path = argv[1], *entry = argv[2], *dump_path = argv[3], *out_path = NULL;
-    int force_managed = 0, dry_run = 0;
+    int force_managed = 0, dry_run = 0, no_optimizer = 0, runs = 2;
     size_t stack = 16384;
     unsigned block = 128;
     for (int i = 4; i < argc; i++) {
@@ -346,6 +350,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--dry-run") == 0) dry_run = 1;
         else if (strcmp(argv[i], "--stack") == 0 && i + 1 < argc) stack = strtoul(argv[++i], NULL, 10);
         else if (strcmp(argv[i], "--block") == 0 && i + 1 < argc) block = strtoul(argv[++i], NULL, 10);
+        else if (strcmp(argv[i], "--no-optimizer") == 0) no_optimizer = 1;
+        else if (strcmp(argv[i], "--runs") == 0 && i + 1 < argc && atoi(argv[i + 1]) > 0) runs = atoi(argv[++i]);
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
         else {
             fprintf(stderr, "gpu_run: unknown option %s\n", argv[i]);
@@ -388,12 +394,13 @@ int main(int argc, char **argv) {
 
     char info_log[8192] = "", error_log[8192] = "";
     int options[] = {CU_JIT_INFO_LOG_BUFFER, CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES, CU_JIT_ERROR_LOG_BUFFER,
-                     CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES};
-    void *values[] = {info_log, (void *)(uintptr_t)sizeof info_log, error_log, (void *)(uintptr_t)sizeof error_log};
+                     CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES, CU_JIT_OPTIMIZATION_LEVEL};
+    void *values[] = {info_log, (void *)(uintptr_t)sizeof info_log, error_log, (void *)(uintptr_t)sizeof error_log,
+                      (void *)(uintptr_t)0};
     CUmodule module;
     char *ptx = read_file(ptx_path);
     double t0 = seconds();
-    CUresult loaded = cuModuleLoadDataEx(&module, ptx, 4, options, values);
+    CUresult loaded = cuModuleLoadDataEx(&module, ptx, no_optimizer ? 5 : 4, options, values);
     if (info_log[0]) printf("JIT: %s\n", info_log);
     if (loaded != 0) {
         fprintf(stderr, "JIT error log: %s\n", error_log);
@@ -412,9 +419,9 @@ int main(int argc, char **argv) {
     void *params[] = {&context_pointer, &out_pointer, &n};
     unsigned grid = (n + block - 1) / block;
     size_t wrong = 0;
-    for (int run = 1; run <= 2 && wrong == 0; run++) {
+    for (int run = 1; run <= runs && wrong == 0; run++) {
         /* So that a result nobody wrote can't pass for the CPU's zero, nor for the last run's. */
-        memset(out, run == 1 ? 0xa5 : 0x5a, expected_length);
+        memset(out, run % 2 ? 0xa5 : 0x5a, expected_length);
         double t = seconds();
         check(cuLaunchKernel(function, grid, 1, 1, block, 1, 1, 0, NULL, params, NULL), "cuLaunchKernel");
         CUresult finished = cuCtxSynchronize();

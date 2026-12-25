@@ -1,0 +1,80 @@
+//! What a ray meets first, by trying every thing. Each has a box, which is made once for a scene.
+
+use crate::boxes::Boxes;
+use crate::rays::{Meeting, Rays, Wanted};
+use optics::{Shape, Thing};
+
+ghost { from Rattle.single.specs.Casts use AreSolids, IsCast, IsSolid };
+
+/// The box of a thing's shape, and which of the two shapes it is. A shape that is inside out has no points.
+#[derive(Clone, Copy)]
+pub struct Solid {
+    pub has_points: bool,
+    pub is_ball: bool,
+    pub bounds: Boxes,
+}
+
+impl Solid {
+    fn of<level l>(shape: Shape) -> Solid
+    where
+        l >= 1,
+        logic l
+        ensures { IsSolid shape result }
+    {
+        let Some(bounds) = Boxes::around(shape) else {
+            return Solid {
+                has_points: false,
+                is_ball: false,
+                bounds: Boxes::empty(),
+            }
+        };
+        let is_ball = match shape {
+            Shape::Ball { .. } => true,
+            Shape::Block { .. } => false
+        };
+        Solid {
+            has_points: true,
+            is_ball,
+            bounds,
+        }
+    }
+}
+
+pub fn solids<level l>(things: &[Thing]) -> Vec<Solid>
+where
+    l >= 1,
+    logic l
+    ensures { AreSolids things.now result }
+{
+    let mut solids = Vec::new();
+    for number in 0..things.len() {
+        solids.push(Solid::of(things[number].shape));
+    }
+    solids
+}
+
+/// Shortens the ray to the thing in its way. For a shadow, any thing in its way will do.
+pub fn cast<level l>(solids: &[Solid], rays: &mut Rays, wanted: Wanted)
+where
+    l >= 1,
+    logic l
+    ensures {
+        (things : _) → AreSolids things solids.now → IsCast things wanted rays.old rays.new
+    }
+{
+    for number in 0..solids.len() {
+        // Nothing is nearer than 0.
+        if !rays.t.is_positive().any() {
+            return;
+        }
+        let Solid {
+            has_points,
+            is_ball,
+            bounds,
+        } = solids[number];
+        if has_points {
+            let meeting = if is_ball { bounds.meet_ball(rays) } else { bounds.meet(rays) };
+            rays.stop(meeting, number, wanted);
+        }
+    }
+}

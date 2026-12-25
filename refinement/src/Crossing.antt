@@ -5,7 +5,7 @@ from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, 
 from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Processor use Encoding
 from RattleFunction.Proofs.Blocks use by_test
-from RattleIeee.Float use binary64
+from RattleIeee.Float use binary32, binary64
 from RattleIntegers.Integer use modulo
 from RattleIntegers.Proofs.Modulo use modulo-lt
 from RattleLanguage.Floats use forget_nan
@@ -25,9 +25,9 @@ from RattleLanguage.Value use
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
     AllLie, AreRepresented, Cells, Holds, HoldsHalves, IsScalar, Lies, LiesInBytes, Represents,
-    Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, are_apart, bits, bits_in, bytes_in,
-    crosses_in_bytes, fields_of, high_half, is_halved, item_in, item_of, low_half, offset_of,
-    only_variant, scalar_of, stored, unsigned
+    Scalar, a_bool, a_float, a_float_f32, a_maybe_nan, a_maybe_nan_f32, a_pointer, an_integer,
+    are_apart, bits, bits_in, bytes_in, crosses_in_bytes, fields_of, high_half, is_halved, item_in,
+    item_of, low_half, offset_of, only_variant, scalar_of, stored, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Expression, Home, Leaf, Sized, Step, Tree, Trees, all_apart, all_leaves_of, all_received_in,
@@ -44,8 +44,8 @@ use RattlePtx.Meaning
 from RattlePtx.Meaning use AllStand, Fine, Is, Stands, is_fine
 from RattlePtx.Statement use declaring, depth
 from RattlePtx.Syntax use
-    Function, Incoming, Item, Kind, Outgoing, Spot, Width, argument, b16, b32, b64, block, f64,
-    field, integer, pred, real, register_for, retval, whole, word
+    Function, Incoming, Item, Kind, Outgoing, Spot, Width, argument, b16, b32, b64, block, f32, f64,
+    field, integer, pred, real, real_f32, register_for, retval, whole, word
 from RattlePtx.Types use Below, binds, itself, shapes_so, variants_so
 from native.Bits use two-pow-pos
 from native.Bool use eqb, eqb-eq-true_iff, leb
@@ -73,27 +73,32 @@ has_bytes (integer i32) = omega
 has_bytes (integer i64) = omega
 has_bytes (integer i128) = omega
 has_bytes real = omega
+has_bytes real_f32 = omega
 
 unsigned_once : (item : Item) → unsigned (unsigned item) ≡ unsigned item
 unsigned_once (integer u8) = refl
 unsigned_once (integer _) = refl
 unsigned_once real = refl
+unsigned_once real_f32 = refl
 
 pub unsigned_size : (item : Item) → bits_in (unsigned item) ≡ bits_in item
 unsigned_size (integer u8) = refl
 unsigned_size (integer _) = refl
 unsigned_size real = refl
+unsigned_size real_f32 = refl
 
 item_size : (width : Width) (item : Item) → item_in width ≡ some item → bits_in item ≡ bits width
 item_size b32 item same = ap bits_in (sym (some-injective (integer u32) item same))
 item_size b64 item same = ap bits_in (sym (some-injective (integer u64) item same))
 item_size f64 item same = ap bits_in (sym (some-injective real item same))
+item_size f32 item same = ap bits_in (sym (some-injective real_f32 item same))
 item_size pred item never = absurd (none-ne-some item never)
 item_size b16 item never = absurd (none-ne-some item never)
 
 item_alike : (item : Item) → same_item item item ≡ true
 item_alike (integer type) = eqb_IntTy_refl type
 item_alike real = refl
+item_alike real_f32 = refl
 
 -- A number that isn't overlapped stays.
 stays_stored : (item : Item) (offset n : ℕ) (cells : Cells) (own : Item) (at m : ℕ)
@@ -202,6 +207,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       (pointer, same, address, (refl, public))
   sent_is_public a_float _ _ _ is_value = is_value
   sent_is_public a_maybe_nan _ _ _ is_value = is_value
+  sent_is_public a_float_f32 _ _ _ is_value = is_value
+  sent_is_public a_maybe_nan_f32 _ _ _ is_value = is_value
 
   pub public_is_sent : (found : Scalar) (size : ℕ) (value : Value) (n : ℕ)
       → IsScalar Sent found size value n
@@ -212,6 +219,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       (pointer, same, address, public)
   public_is_sent a_float _ _ _ is_value = is_value
   public_is_sent a_maybe_nan _ _ _ is_value = is_value
+  public_is_sent a_float_f32 _ _ _ is_value = is_value
+  public_is_sent a_maybe_nan_f32 _ _ _ is_value = is_value
 
   -- What is left of a register's number in a struct.
   pub packs : (found : Scalar) (value : Value) (n : ℕ)
@@ -232,6 +241,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       is_value ∙ ap (Value.float binary64) (sym (mod-eq_of_lt small))
   packs a_maybe_nan value n _ small is_value =
       is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
+  packs a_float_f32 value n _ small is_value =
+      is_value ∙ ap (Value.float binary32) (sym (mod-eq_of_lt small))
+  packs a_maybe_nan_f32 value n _ small is_value =
+      is_value ∙ ap (forget_nan binary32) (sym (mod-eq_of_lt small))
 
   -- And what a register gets of a number in a struct.
   unpacks : (found : Scalar) (value : Value) (n : ℕ)
@@ -259,6 +272,10 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
       is_value ∙ ap (Value.float binary64) (sym (mod-eq_of_lt small))
   unpacks a_maybe_nan value n small is_value =
       is_value ∙ ap (forget_nan binary64) (sym (mod-eq_of_lt small))
+  unpacks a_float_f32 value n small is_value =
+      is_value ∙ ap (Value.float binary32) (sym (mod-eq_of_lt small))
+  unpacks a_maybe_nan_f32 value n small is_value =
+      is_value ∙ ap (forget_nan binary32) (sym (mod-eq_of_lt small))
 
   -- The checker knows which types cross as the bytes that they have in memory.
   in_bytes_too : (type : Concrete) (answer : Bool)
@@ -425,6 +442,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
         not_aggregate a_pointer _ _ _ (_, never, _, _) = absurd (cc only never)
         not_aggregate a_float _ _ _ never = absurd (cc only never)
         not_aggregate a_maybe_nan _ _ _ never = absurd (cc only never)
+        not_aggregate a_float_f32 _ _ _ never = absurd (cc only never)
+        not_aggregate a_maybe_nan_f32 _ _ _ never = absurd (cc only never)
 
         by_value : (it : Value) → Is Public found it n → Lies encode here cells type it at
         by_value (aggregate concrete variant values) is_it =
@@ -1205,6 +1224,8 @@ mod _ (types : TypeId → Option TypeDefinition) (given : Declarations)
                   λ below. grind_qf only below
             by_width f64 same_item =
                 subst Whole (some-injective real item same_item) λ below. mod-eq_of_lt below
+            by_width f32 same_item =
+                subst Whole (some-injective real_f32 item same_item) λ below. mod-eq_of_lt below
             by_width pred never = absurd (none-ne-some item never)
             by_width b16 never = absurd (none-ne-some item never)
     received_so readable from (word _) _ unknown tree value _ same _ =

@@ -13,6 +13,7 @@ from RattlePtx.Entry use entry_at
 from RattlePtx.Machine use File, Globals, Registers, Unknown, Window, called, execute, fetched, find_function, get, into, jumped, put, returned_to, target_in
 from RattlePtx.Statement use Part
 from RattlePtx.Syntax use
+    f32, binary_f32, sqrt_f32, fma_f32, mov_b32_f32, mov_f32_b32, integer_to_f32, saturate_f32, f32_to_f64, f64_to_f32,
     Function, Instruction, Width, b16, b32, b64, f64, pred, add_u128, address_of_frame, address_of_global, begin_call, binary, binary_constant,
     binary_f64, bra, bra_if, bra_unless, call, check_local, convert, declare_answer, declare_argument, end_call,
     fma_f64, global_to_generic, integer_to_f64, label, ld, ld_param, local_to_generic, mad_lo_u32, mad_lo_u64,
@@ -41,6 +42,7 @@ put_keeps b16 _ _ _ = refl
 put_keeps b32 _ _ _ = refl
 put_keeps b64 _ _ _ = refl
 put_keeps f64 _ _ _ = refl
+put_keeps f32 _ _ _ = refl
 
 into_keeps : (w : Width) (to value : ℕ) (cpu : Cpu Registers) → bottom_of (into w to value cpu) ≡ bottom_of cpu
 into_keeps w to value cpu = ap (λ own. bottom own cpu.registers.callers) (put_keeps w to value cpu.registers.now)
@@ -70,6 +72,15 @@ keeps_bottom _ _ _ (mov_b64_f64 _ _) _ = refl
 keeps_bottom _ _ _ (mov_f64_b64 _ _) _ = refl
 keeps_bottom _ _ _ (integer_to_f64 _ _ _) _ = refl
 keeps_bottom _ _ _ (saturate_f64 type _ _) cpu = into_keeps (saturated_to type) _ _ (one_on cpu)
+keeps_bottom _ _ _ (binary_f32 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (sqrt_f32 _ _) _ = refl
+keeps_bottom _ _ _ (fma_f32 _ _ _ _) _ = refl
+keeps_bottom _ _ _ (mov_b32_f32 _ _) _ = refl
+keeps_bottom _ _ _ (mov_f32_b32 _ _) _ = refl
+keeps_bottom _ _ _ (integer_to_f32 _ _ _) _ = refl
+keeps_bottom _ _ _ (saturate_f32 type _ _) cpu = into_keeps (saturated_to type) _ _ (one_on cpu)
+keeps_bottom _ _ _ (f32_to_f64 _ _) _ = refl
+keeps_bottom _ _ _ (f64_to_f32 _ _) _ = refl
 keeps_bottom _ _ _ (address_of_global _ _) _ = refl
 keeps_bottom _ _ _ (global_to_generic _ _) _ = refl
 keeps_bottom _ _ _ (mad_lo_u64 _ _ _ _) _ = refl

@@ -1,0 +1,53 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Changed for rattle-gpu, from upstream's `fast`: one path in place of a set of packets.
+
+-- A cast takes a path from one stage to the next.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.lemmas.specs.Outcomes.Merely use ◌>>=◌
+from Rattle.single.specs.Casts use Any, First, IsCast
+from Rattle.single.specs.Paths use
+    AreFlying, AreSunward, HaveFlown, HaveLanded, HaveLooked, Packet, sun_of
+from Rattle.single.specs.Pixels use Basks, IsLive, Seeks, Slot, holding
+from Rattle.single.specs.Refines use AimsAt, Course, Rays, Triple
+from std.Logic use inl, inr
+from std.Path use ap, subst⁻¹
+
+mod _ (b : ℕ) (it : Packet) (s : Slot) where
+  unfolding AreFlying HaveFlown HaveLanded HaveLooked AreSunward
+
+  pub flown : {rays : Rays}
+      → IsLive AreFlying b it s
+      → IsCast it.scene.things First s.rays rays
+      → IsLive HaveFlown b it (holding s.paths rays s.sun)
+  flown live cast = (live.0,
+      λ i lane. do
+        (finish, carries, state) ← live.1 i lane
+        let step = cast i
+        ∣ (finish, carries,
+            elim state [
+              | inl (idle, dark) ↦ inl (step.idle idle, dark)
+              | inr (started, (r, tracks, _, rest)) ↦
+                  inr (r, rw step.same tracks, step.finds started r tracks, rest)
+            ]) ∣₁)
+
+  pub looked : {sun : Rays}
+      → IsLive HaveLanded b it s × Seeks s
+      → IsCast it.scene.things Any s.sun sun
+      → Basks b it (holding s.paths s.rays sun)
+  looked {sun} (live, started) cast =
+      let sunward : AreSunward it sun.toward sun.inverse = λ i lane.
+        subst⁻¹ (λ (c : Course). AimsAt c.toward c.inverse (sun_of it i)) (cast i).same
+          (live.0 i lane) in
+      ((sunward, live.1), (sunward,
+        λ i lane.
+          let step = rw started at (cast i) in
+          let same = ap (λ (c : Course). c.toward) step.same in
+          rw (ap (λ (v : Triple). v.x) same, ap (λ (v : Triple). v.y) same,
+              ap (λ (v : Triple). v.z) same)
+            (λ dark. step.idle (rw dark),
+              λ lit r from heads. step.finds (rw lit) r record {
+                from = from;
+                heads = rw (← ap (λ (c : Course). c.inverse) step.same) heads;
+              })))
