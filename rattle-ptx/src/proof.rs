@@ -51,6 +51,9 @@ pub struct Table<'t> {
 
 /// It as a term, by its text.
 fn table(table: &Table<'_>) -> Result<String, String> {
+    if table.text.contains("generic(") {
+        return no("a table that points to another", table.name);
+    }
     let parts = table.text.strip_prefix(".global .align ").and_then(|it| it.split_once(" .b8 ")).zip(table.text.split_once("= {"));
     let Some(((align, _), (_, bytes))) = parts else {
         return no("a table with no bytes", table.name);
@@ -237,7 +240,7 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str
         out.push_str(UNFOLDING);
         out.push_str("entry_theorem =\n    runs_kernel Given.functions Given.types tables claims");
         out.push_str(format!(" \"{}\" \"{}\" {} Given.others Given.others_too\n", name, callee, result).as_str());
-        out.push_str("      refl refl accepted refl refl λ _ _. refl\n");
+        out.push_str("      refl refl refl accepted refl refl λ _ _. refl\n");
         // `RunsKernel` says that there is an entry for one of the functions. Whoever uses it has to know which.
         out.push_str("\n-- Those are these tables and functions, and this is the function that the entry calls.\n");
         out.push_str("pub entry_names : IsNamed Given.functions Given.types tables claims");
@@ -245,7 +248,7 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str
         out.push_str(UNFOLDING.replacen("unfolding ", "unfolding entry_theorem ", 1).as_str());
         out.push_str("entry_names =\n    is_named Given.functions Given.types tables claims");
         out.push_str(format!(" \"{}\" \"{}\" {} Given.others Given.others_too\n", name, callee, result).as_str());
-        out.push_str("      refl refl accepted refl refl λ _ _. refl\n");
+        out.push_str("      refl refl refl accepted refl refl λ _ _. refl\n");
     }
     Ok(out)
 }
@@ -314,6 +317,9 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             let line = line.trim_end_matches(';');
             if let Some(variable) = line.strip_prefix(".param ") {
                 remember(variable, &mut numbers);
+            }
+            if line.contains("$Bulk") {
+                return no("a bulk copy, fill or comparison", line);
             }
             if line.starts_with("add.cc.u64 ") {
                 body.push(sum(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);

@@ -23,7 +23,7 @@ from RattleIntegers.Integer use pos
 from RattleLanguage.Bytes use Bytes, Range, in_range, range
 from RattleLanguage.Layout use layout_of
 from RattleLanguage.Layout.Scalars use Layout
-from RattleLanguage.Options use bind
+from RattleLanguage.Options use all, bind
 from RattleLanguage.Syntax use u32, u64
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Concrete, concrete_type, instantiate
@@ -172,13 +172,27 @@ mod _ (globals : Globals) (setting : Setting) (parts : List Part) (entry : Funct
 
 -- ## The theorem
 
--- The file has this entry, after its functions, and each thread that the driver starts at it does the above. Of the array it asks that it is aligned for a
--- result, and that its end is an address.
+abbrev pub prototypes_of : List Part → List String
+prototypes_of [] = []
+prototypes_of (first ∷ rest) = Text.prototype first.code ∷ prototypes_of rest
+
+-- All that is in a kernel's file, but for comments and empty lines: the header, the tables, a prototype of each function, the functions, and the entry.
+abbrev pub all_texts : List Table → List Part → Function → List String
+all_texts tables parts entry =
+    Text.header ∷ texts_of tables []
+    ++ prototypes_of parts
+    ++ texts_of [] parts
+    ++ [ Text.entry entry ]
+
+-- The file is these tables and functions and this entry, with nothing else but its header, prototypes, comments and empty lines. Each thread that
+-- the driver starts at the entry does the above. Of the array it asks that it is aligned for a result, and that its end is an address.
 pub record RunsThreads (ptx_file : String) (declaration_bytes : List (ℕ × List ℕ))
     (tables : List Table) (parts : List Part) : Type 1 where
   pub entry : Function
+  -- What stands before, between and after these texts.
   pub others : List String
-  pub has_code : ptx_file ≡ written others (texts_of tables parts ++ [ Text.entry entry ])
+  pub has_code : ptx_file ≡ written others (all_texts tables parts entry)
+  pub has_no_more : all (Text.are_comments 0) others ≡ true
   -- The kernel is one of the functions.
   pub kernel : Part
   pub is_kernel : (index : ℕ) × (get_elem? parts index ≡ some kernel)

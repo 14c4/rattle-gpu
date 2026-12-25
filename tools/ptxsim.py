@@ -154,12 +154,26 @@ def param_size(text):
     return name, int(count) if count else SIZE[kind]
 
 
+class Table(bytes):
+    """A table's bytes, with 0 for those of pointers. `pointers` has these: (position, shift, name, offset)."""
+    pointers = ()
+
+
 def statics_in(text):
     """The tables of a .ptx file: each one's bytes, by its name."""
     statics = {}
-    for m in re.finditer(r'\.global \.align \d+ \.b8 (\w+)\[(\d+)\](?: = \{([^}]*)\})?;', text):
-        values = bytes(int(v) for v in m.group(3).replace('\n', ' ').split(',')) if m.group(3) else bytes(int(m.group(2)))
-        statics[m.group(1)] = values
+    for m in re.finditer(r'\.global \.align \d+ \.(b8|u8) (\w+)\[(\d+)\](?: = \{([^}]*)\})?;', text):
+        kind, name, count, given = m.groups()
+        values, pointers = [], []
+        for at, value in enumerate(given.split(',') if given else ['0'] * int(count)):
+            # One byte of the generic address of a place in another table: the mask says which.
+            byte = re.fullmatch(r'\s*0x(FF(?:00){0,7})\(generic\((\w+)\)\+(\d+)\)', value)
+            if byte:
+                assert kind == 'u8' and byte.group(2) in statics, f'{name} has a pointer that ptxas refuses'
+                pointers.append((at, 4 * (len(byte.group(1)) - 2), byte.group(2), int(byte.group(3))))
+            values.append(0 if byte else int(value))
+        statics[name] = Table(values)
+        statics[name].pointers = pointers
     return statics
 
 
@@ -241,6 +255,9 @@ class Machine:
     def place_tables(self):
         """Puts the tables' bytes into memory, as the driver does. A new memory needs them again."""
         for name, data in self.statics.items():
+            data, pointers = bytearray(data), data.pointers
+            for at, shift, other, offset in pointers:
+                data[at] = self.symbols[other] + offset >> shift & 0xff
             self.memory.write(self.symbols[name], data)
 
     def value(self, regs, token, width):

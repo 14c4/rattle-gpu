@@ -1,0 +1,1834 @@
+// Written by rattle-ptx from Rattle MIR. Proofs cover functions, not the whole file: see docs/CLAIMS.md.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_kernels__file_path_0_0[256] = {
+    7, 109, 97, 105, 110, 46, 114, 115, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .align 8 .b8 retval[48]) f_kernels__copies_in_a_loop_0(.param .b64 p0, .param .b32 p1);
+.func (.param .align 1 .b8 retval[40]) f_kernels__bytes_of_1(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_2(.param .b64 p0, .param .b64 p1);
+.func (.param .b32 retval) f_kernels__collatz_3(.param .b64 p0);
+.func (.param .b64 retval) f_core__ptr__impl_mut_T__add_4(.param .b64 p0, .param .b64 p1);
+.func f_core__ptr__copy_5(.param .b64 p0, .param .b64 p1, .param .b64 p2);
+.func f_core__ptr__bytes__write_bytes_6(.param .b64 p0, .param .b32 p1, .param .b64 p2);
+.func f_core__slice__check_bound_7(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16]);
+.func (.param .align 8 .b8 retval[40]) f_kernels__words_of_8(.param .b64 p0);
+.func (.param .b64 retval) f_kernels__a_of_9(.param .b64 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_mul_10(.param .b32 p0, .param .b32 p1);
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_11(.param .b32 p0, .param .b32 p1);
+.func f_core__slice__out_of_bounds_12(.param .align 8 .b8 p0[16]);
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_13(.param .b64 p0, .param .b64 p1);
+
+// kernels::copies_in_a_loop
+.func (.param .align 8 .b8 retval[48]) f_kernels__copies_in_a_loop_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[400];
+    .reg .b32 %r<181>;
+    .reg .b64 %rd<147>;
+    .reg .pred %p<13>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    mov.u32 %r94, %tid.x;
+    mad.lo.u32 %r94, %r94, %r94, %r94;
+    and.b32 %r94, %r94, 1;
+    cvt.u64.u32 %rd57, %r94;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd53, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd53, %rd53;
+    mov.b64 %rd2, %rd53;
+    add.u64 %rd3, %rd0, 280;
+    add.u64 %rd5, %rd0, 320;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r0;
+    .param .align 1 .b8 r[40];
+    call (r), f_kernels__bytes_of_1, (a0, a1);
+    ld.param.u8 %r13, [r];
+    st.u8 [%rd0+48], %r13;
+    ld.param.u8 %r14, [r+1];
+    st.u8 [%rd0+49], %r14;
+    ld.param.u8 %r15, [r+2];
+    st.u8 [%rd0+50], %r15;
+    ld.param.u8 %r16, [r+3];
+    st.u8 [%rd0+51], %r16;
+    ld.param.u8 %r17, [r+4];
+    st.u8 [%rd0+52], %r17;
+    ld.param.u8 %r18, [r+5];
+    st.u8 [%rd0+53], %r18;
+    ld.param.u8 %r19, [r+6];
+    st.u8 [%rd0+54], %r19;
+    ld.param.u8 %r20, [r+7];
+    st.u8 [%rd0+55], %r20;
+    ld.param.u8 %r21, [r+8];
+    st.u8 [%rd0+56], %r21;
+    ld.param.u8 %r22, [r+9];
+    st.u8 [%rd0+57], %r22;
+    ld.param.u8 %r23, [r+10];
+    st.u8 [%rd0+58], %r23;
+    ld.param.u8 %r24, [r+11];
+    st.u8 [%rd0+59], %r24;
+    ld.param.u8 %r25, [r+12];
+    st.u8 [%rd0+60], %r25;
+    ld.param.u8 %r26, [r+13];
+    st.u8 [%rd0+61], %r26;
+    ld.param.u8 %r27, [r+14];
+    st.u8 [%rd0+62], %r27;
+    ld.param.u8 %r28, [r+15];
+    st.u8 [%rd0+63], %r28;
+    ld.param.u8 %r29, [r+16];
+    st.u8 [%rd0+64], %r29;
+    ld.param.u8 %r30, [r+17];
+    st.u8 [%rd0+65], %r30;
+    ld.param.u8 %r31, [r+18];
+    st.u8 [%rd0+66], %r31;
+    ld.param.u8 %r32, [r+19];
+    st.u8 [%rd0+67], %r32;
+    ld.param.u8 %r33, [r+20];
+    st.u8 [%rd0+68], %r33;
+    ld.param.u8 %r34, [r+21];
+    st.u8 [%rd0+69], %r34;
+    ld.param.u8 %r35, [r+22];
+    st.u8 [%rd0+70], %r35;
+    ld.param.u8 %r36, [r+23];
+    st.u8 [%rd0+71], %r36;
+    ld.param.u8 %r37, [r+24];
+    st.u8 [%rd0+72], %r37;
+    ld.param.u8 %r38, [r+25];
+    st.u8 [%rd0+73], %r38;
+    ld.param.u8 %r39, [r+26];
+    st.u8 [%rd0+74], %r39;
+    ld.param.u8 %r40, [r+27];
+    st.u8 [%rd0+75], %r40;
+    ld.param.u8 %r41, [r+28];
+    st.u8 [%rd0+76], %r41;
+    ld.param.u8 %r42, [r+29];
+    st.u8 [%rd0+77], %r42;
+    ld.param.u8 %r43, [r+30];
+    st.u8 [%rd0+78], %r43;
+    ld.param.u8 %r44, [r+31];
+    st.u8 [%rd0+79], %r44;
+    ld.param.u8 %r45, [r+32];
+    st.u8 [%rd0+80], %r45;
+    ld.param.u8 %r46, [r+33];
+    st.u8 [%rd0+81], %r46;
+    ld.param.u8 %r47, [r+34];
+    st.u8 [%rd0+82], %r47;
+    ld.param.u8 %r48, [r+35];
+    st.u8 [%rd0+83], %r48;
+    ld.param.u8 %r49, [r+36];
+    st.u8 [%rd0+84], %r49;
+    ld.param.u8 %r50, [r+37];
+    st.u8 [%rd0+85], %r50;
+    ld.param.u8 %r51, [r+38];
+    st.u8 [%rd0+86], %r51;
+    ld.param.u8 %r52, [r+39];
+    st.u8 [%rd0+87], %r52;
+    }
+    ld.u8 %r53, [%rd0+48];
+    st.u8 [%rd3], %r53;
+    ld.u8 %r54, [%rd0+49];
+    st.u8 [%rd3+1], %r54;
+    ld.u8 %r55, [%rd0+50];
+    st.u8 [%rd3+2], %r55;
+    ld.u8 %r56, [%rd0+51];
+    st.u8 [%rd3+3], %r56;
+    ld.u8 %r57, [%rd0+52];
+    st.u8 [%rd3+4], %r57;
+    ld.u8 %r58, [%rd0+53];
+    st.u8 [%rd3+5], %r58;
+    ld.u8 %r59, [%rd0+54];
+    st.u8 [%rd3+6], %r59;
+    ld.u8 %r60, [%rd0+55];
+    st.u8 [%rd3+7], %r60;
+    ld.u8 %r61, [%rd0+56];
+    st.u8 [%rd3+8], %r61;
+    ld.u8 %r62, [%rd0+57];
+    st.u8 [%rd3+9], %r62;
+    ld.u8 %r63, [%rd0+58];
+    st.u8 [%rd3+10], %r63;
+    ld.u8 %r64, [%rd0+59];
+    st.u8 [%rd3+11], %r64;
+    ld.u8 %r65, [%rd0+60];
+    st.u8 [%rd3+12], %r65;
+    ld.u8 %r66, [%rd0+61];
+    st.u8 [%rd3+13], %r66;
+    ld.u8 %r67, [%rd0+62];
+    st.u8 [%rd3+14], %r67;
+    ld.u8 %r68, [%rd0+63];
+    st.u8 [%rd3+15], %r68;
+    ld.u8 %r69, [%rd0+64];
+    st.u8 [%rd3+16], %r69;
+    ld.u8 %r70, [%rd0+65];
+    st.u8 [%rd3+17], %r70;
+    ld.u8 %r71, [%rd0+66];
+    st.u8 [%rd3+18], %r71;
+    ld.u8 %r72, [%rd0+67];
+    st.u8 [%rd3+19], %r72;
+    ld.u8 %r73, [%rd0+68];
+    st.u8 [%rd3+20], %r73;
+    ld.u8 %r74, [%rd0+69];
+    st.u8 [%rd3+21], %r74;
+    ld.u8 %r75, [%rd0+70];
+    st.u8 [%rd3+22], %r75;
+    ld.u8 %r76, [%rd0+71];
+    st.u8 [%rd3+23], %r76;
+    ld.u8 %r77, [%rd0+72];
+    st.u8 [%rd3+24], %r77;
+    ld.u8 %r78, [%rd0+73];
+    st.u8 [%rd3+25], %r78;
+    ld.u8 %r79, [%rd0+74];
+    st.u8 [%rd3+26], %r79;
+    ld.u8 %r80, [%rd0+75];
+    st.u8 [%rd3+27], %r80;
+    ld.u8 %r81, [%rd0+76];
+    st.u8 [%rd3+28], %r81;
+    ld.u8 %r82, [%rd0+77];
+    st.u8 [%rd3+29], %r82;
+    ld.u8 %r83, [%rd0+78];
+    st.u8 [%rd3+30], %r83;
+    ld.u8 %r84, [%rd0+79];
+    st.u8 [%rd3+31], %r84;
+    ld.u8 %r85, [%rd0+80];
+    st.u8 [%rd3+32], %r85;
+    ld.u8 %r86, [%rd0+81];
+    st.u8 [%rd3+33], %r86;
+    ld.u8 %r87, [%rd0+82];
+    st.u8 [%rd3+34], %r87;
+    ld.u8 %r88, [%rd0+83];
+    st.u8 [%rd3+35], %r88;
+    ld.u8 %r89, [%rd0+84];
+    st.u8 [%rd3+36], %r89;
+    ld.u8 %r90, [%rd0+85];
+    st.u8 [%rd3+37], %r90;
+    ld.u8 %r91, [%rd0+86];
+    st.u8 [%rd3+38], %r91;
+    ld.u8 %r92, [%rd0+87];
+    st.u8 [%rd3+39], %r92;
+    mov.b64 %rd54, 0x0000000000000000;
+    mov.b64 %rd4, %rd54;
+    mov.b64 %rd55, 0x0000000000000000;
+    mov.b64 %rd6, %rd55;
+    mov.b64 %rd7, %rd6;
+    mov.b64 %rd56, 0x000000000000000c;
+    mov.b64 %rd8, %rd56;
+    mov.b64 %rd9, %rd8;
+$L6:
+    setp.lt.u64 %p0, %rd7, %rd9;
+    selp.b32 %r93, 1, 0, %p0;
+    mov.b32 %r1, %r93;
+    add.u32 %r1, %r1, %r94;
+    setp.ne.u32 %p1, %r1, 0;
+    @!%p1 bra $L7;
+    mov.b64 %rd10, %rd7;
+    add.u64 %rd10, %rd10, %rd57;
+    mov.b64 %rd58, 0x0000000000000001;
+    add.u64 %rd59, %rd7, %rd58;
+    mov.b64 %rd11, %rd59;
+    add.u64 %rd11, %rd11, %rd57;
+    mov.b64 %rd7, %rd11;
+    add.u64 %rd7, %rd7, %rd57;
+    add.u64 %rd13, %rd0, 360;
+    cvt.u64.u32 %rd16, %r0;
+    add.u64 %rd16, %rd16, %rd57;
+    mov.b64 %rd60, 0x0000000000000001;
+    not.b64 %rd61, %rd60;
+    mov.b64 %rd18, %rd61;
+    add.u64 %rd18, %rd18, %rd57;
+    setp.gt.u64 %p2, %rd16, %rd18;
+    selp.b32 %r95, 1, 0, %p2;
+    mov.b32 %r3, %r95;
+    add.u32 %r3, %r3, %r94;
+    setp.ne.u32 %p3, %r3, 0;
+    @!%p3 bra $L9;
+    trap;
+    bra $L10;
+$L9:
+$L10:
+    mov.b64 %rd62, 0x0000000000000001;
+    add.u64 %rd63, %rd16, %rd62;
+    mov.b64 %rd15, %rd63;
+    add.u64 %rd15, %rd15, %rd57;
+    mov.b64 %rd64, 0x0000000000000001;
+    not.b64 %rd65, %rd64;
+    mov.b64 %rd19, %rd65;
+    add.u64 %rd19, %rd19, %rd57;
+    setp.gt.u64 %p4, %rd10, %rd19;
+    selp.b32 %r96, 1, 0, %p4;
+    mov.b32 %r4, %r96;
+    add.u32 %r4, %r4, %r94;
+    setp.ne.u32 %p5, %r4, 0;
+    @!%p5 bra $L11;
+    trap;
+    bra $L12;
+$L11:
+$L12:
+    mov.b64 %rd66, 0x0000000000000001;
+    add.u64 %rd67, %rd10, %rd66;
+    mov.b64 %rd17, %rd67;
+    add.u64 %rd17, %rd17, %rd57;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd15;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd17;
+    .param .b64 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_2, (a0, a1);
+    ld.param.b64 %rd14, [r];
+    }
+    add.u64 %rd14, %rd14, %rd57;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd14;
+    .param .b32 r;
+    call (r), f_kernels__collatz_3, (a0);
+    ld.param.b32 %r2, [r];
+    }
+    add.u32 %r2, %r2, %r94;
+    add.u64 %rd68, %rd3, 0;
+    mov.b64 %rd21, %rd68;
+    add.u64 %rd21, %rd21, %rd57;
+    add.u64 %rd69, %rd21, 0;
+    mov.b64 %rd20, %rd69;
+    add.u64 %rd20, %rd20, %rd57;
+    mov.b64 %rd12, %rd20;
+    add.u64 %rd12, %rd12, %rd57;
+    ld.u8 %r97, [%rd3];
+    st.u8 [%rd0+88], %r97;
+    ld.u8 %r98, [%rd3+1];
+    st.u8 [%rd0+89], %r98;
+    ld.u8 %r99, [%rd3+2];
+    st.u8 [%rd0+90], %r99;
+    ld.u8 %r100, [%rd3+3];
+    st.u8 [%rd0+91], %r100;
+    ld.u8 %r101, [%rd3+4];
+    st.u8 [%rd0+92], %r101;
+    ld.u8 %r102, [%rd3+5];
+    st.u8 [%rd0+93], %r102;
+    ld.u8 %r103, [%rd3+6];
+    st.u8 [%rd0+94], %r103;
+    ld.u8 %r104, [%rd3+7];
+    st.u8 [%rd0+95], %r104;
+    ld.u8 %r105, [%rd3+8];
+    st.u8 [%rd0+96], %r105;
+    ld.u8 %r106, [%rd3+9];
+    st.u8 [%rd0+97], %r106;
+    ld.u8 %r107, [%rd3+10];
+    st.u8 [%rd0+98], %r107;
+    ld.u8 %r108, [%rd3+11];
+    st.u8 [%rd0+99], %r108;
+    ld.u8 %r109, [%rd3+12];
+    st.u8 [%rd0+100], %r109;
+    ld.u8 %r110, [%rd3+13];
+    st.u8 [%rd0+101], %r110;
+    ld.u8 %r111, [%rd3+14];
+    st.u8 [%rd0+102], %r111;
+    ld.u8 %r112, [%rd3+15];
+    st.u8 [%rd0+103], %r112;
+    ld.u8 %r113, [%rd3+16];
+    st.u8 [%rd0+104], %r113;
+    ld.u8 %r114, [%rd3+17];
+    st.u8 [%rd0+105], %r114;
+    ld.u8 %r115, [%rd3+18];
+    st.u8 [%rd0+106], %r115;
+    ld.u8 %r116, [%rd3+19];
+    st.u8 [%rd0+107], %r116;
+    ld.u8 %r117, [%rd3+20];
+    st.u8 [%rd0+108], %r117;
+    ld.u8 %r118, [%rd3+21];
+    st.u8 [%rd0+109], %r118;
+    ld.u8 %r119, [%rd3+22];
+    st.u8 [%rd0+110], %r119;
+    ld.u8 %r120, [%rd3+23];
+    st.u8 [%rd0+111], %r120;
+    ld.u8 %r121, [%rd3+24];
+    st.u8 [%rd0+112], %r121;
+    ld.u8 %r122, [%rd3+25];
+    st.u8 [%rd0+113], %r122;
+    ld.u8 %r123, [%rd3+26];
+    st.u8 [%rd0+114], %r123;
+    ld.u8 %r124, [%rd3+27];
+    st.u8 [%rd0+115], %r124;
+    ld.u8 %r125, [%rd3+28];
+    st.u8 [%rd0+116], %r125;
+    ld.u8 %r126, [%rd3+29];
+    st.u8 [%rd0+117], %r126;
+    ld.u8 %r127, [%rd3+30];
+    st.u8 [%rd0+118], %r127;
+    ld.u8 %r128, [%rd3+31];
+    st.u8 [%rd0+119], %r128;
+    ld.u8 %r129, [%rd3+32];
+    st.u8 [%rd0+120], %r129;
+    ld.u8 %r130, [%rd3+33];
+    st.u8 [%rd0+121], %r130;
+    ld.u8 %r131, [%rd3+34];
+    st.u8 [%rd0+122], %r131;
+    ld.u8 %r132, [%rd3+35];
+    st.u8 [%rd0+123], %r132;
+    ld.u8 %r133, [%rd3+36];
+    st.u8 [%rd0+124], %r133;
+    ld.u8 %r134, [%rd3+37];
+    st.u8 [%rd0+125], %r134;
+    ld.u8 %r135, [%rd3+38];
+    st.u8 [%rd0+126], %r135;
+    ld.u8 %r136, [%rd3+39];
+    st.u8 [%rd0+127], %r136;
+    ld.u8 %r137, [%rd0+88];
+    st.u8 [%rd13], %r137;
+    ld.u8 %r138, [%rd0+89];
+    st.u8 [%rd13+1], %r138;
+    ld.u8 %r139, [%rd0+90];
+    st.u8 [%rd13+2], %r139;
+    ld.u8 %r140, [%rd0+91];
+    st.u8 [%rd13+3], %r140;
+    ld.u8 %r141, [%rd0+92];
+    st.u8 [%rd13+4], %r141;
+    ld.u8 %r142, [%rd0+93];
+    st.u8 [%rd13+5], %r142;
+    ld.u8 %r143, [%rd0+94];
+    st.u8 [%rd13+6], %r143;
+    ld.u8 %r144, [%rd0+95];
+    st.u8 [%rd13+7], %r144;
+    ld.u8 %r145, [%rd0+96];
+    st.u8 [%rd13+8], %r145;
+    ld.u8 %r146, [%rd0+97];
+    st.u8 [%rd13+9], %r146;
+    ld.u8 %r147, [%rd0+98];
+    st.u8 [%rd13+10], %r147;
+    ld.u8 %r148, [%rd0+99];
+    st.u8 [%rd13+11], %r148;
+    ld.u8 %r149, [%rd0+100];
+    st.u8 [%rd13+12], %r149;
+    ld.u8 %r150, [%rd0+101];
+    st.u8 [%rd13+13], %r150;
+    ld.u8 %r151, [%rd0+102];
+    st.u8 [%rd13+14], %r151;
+    ld.u8 %r152, [%rd0+103];
+    st.u8 [%rd13+15], %r152;
+    ld.u8 %r153, [%rd0+104];
+    st.u8 [%rd13+16], %r153;
+    ld.u8 %r154, [%rd0+105];
+    st.u8 [%rd13+17], %r154;
+    ld.u8 %r155, [%rd0+106];
+    st.u8 [%rd13+18], %r155;
+    ld.u8 %r156, [%rd0+107];
+    st.u8 [%rd13+19], %r156;
+    ld.u8 %r157, [%rd0+108];
+    st.u8 [%rd13+20], %r157;
+    ld.u8 %r158, [%rd0+109];
+    st.u8 [%rd13+21], %r158;
+    ld.u8 %r159, [%rd0+110];
+    st.u8 [%rd13+22], %r159;
+    ld.u8 %r160, [%rd0+111];
+    st.u8 [%rd13+23], %r160;
+    ld.u8 %r161, [%rd0+112];
+    st.u8 [%rd13+24], %r161;
+    ld.u8 %r162, [%rd0+113];
+    st.u8 [%rd13+25], %r162;
+    ld.u8 %r163, [%rd0+114];
+    st.u8 [%rd13+26], %r163;
+    ld.u8 %r164, [%rd0+115];
+    st.u8 [%rd13+27], %r164;
+    ld.u8 %r165, [%rd0+116];
+    st.u8 [%rd13+28], %r165;
+    ld.u8 %r166, [%rd0+117];
+    st.u8 [%rd13+29], %r166;
+    ld.u8 %r167, [%rd0+118];
+    st.u8 [%rd13+30], %r167;
+    ld.u8 %r168, [%rd0+119];
+    st.u8 [%rd13+31], %r168;
+    ld.u8 %r169, [%rd0+120];
+    st.u8 [%rd13+32], %r169;
+    ld.u8 %r170, [%rd0+121];
+    st.u8 [%rd13+33], %r170;
+    ld.u8 %r171, [%rd0+122];
+    st.u8 [%rd13+34], %r171;
+    ld.u8 %r172, [%rd0+123];
+    st.u8 [%rd13+35], %r172;
+    ld.u8 %r173, [%rd0+124];
+    st.u8 [%rd13+36], %r173;
+    ld.u8 %r174, [%rd0+125];
+    st.u8 [%rd13+37], %r174;
+    ld.u8 %r175, [%rd0+126];
+    st.u8 [%rd13+38], %r175;
+    ld.u8 %r176, [%rd0+127];
+    st.u8 [%rd13+39], %r176;
+    mov.b64 %rd22, %rd12;
+    add.u64 %rd22, %rd22, %rd57;
+    mov.b64 %rd70, 0x0000000000000001;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd12;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd70;
+    .param .b64 r;
+    call (r), f_core__ptr__impl_mut_T__add_4, (a0, a1);
+    ld.param.b64 %rd23, [r];
+    }
+    add.u64 %rd23, %rd23, %rd57;
+    mov.b64 %rd71, 0x0000000000000027;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd22;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd23;
+    .param .b64 a2;
+    st.param.b64 [a2], %rd71;
+    call f_core__ptr__copy_5, (a0, a1, a2);
+    }
+    mov.b32 %r5, %r2;
+    and.b32 %r5, %r5, 0x000000ff;
+    add.u32 %r5, %r5, %r94;
+    mov.b64 %rd72, 0x0000000000000001;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd12;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b64 a2;
+    st.param.b64 [a2], %rd72;
+    call f_core__ptr__bytes__write_bytes_6, (a0, a1, a2);
+    }
+    mov.b64 %rd73, 0x0000000000000000;
+    mov.b64 %rd24, %rd73;
+    add.u64 %rd24, %rd24, %rd57;
+    mov.b64 %rd25, %rd24;
+    add.u64 %rd25, %rd25, %rd57;
+    mov.b64 %rd74, 0x0000000000000027;
+    mov.b64 %rd26, %rd74;
+    add.u64 %rd26, %rd26, %rd57;
+    mov.b64 %rd27, %rd26;
+    add.u64 %rd27, %rd27, %rd57;
+$L18:
+    setp.lt.u64 %p6, %rd25, %rd27;
+    selp.b32 %r177, 1, 0, %p6;
+    mov.b32 %r6, %r177;
+    add.u32 %r6, %r6, %r94;
+    setp.ne.u32 %p7, %r6, 0;
+    @!%p7 bra $L19;
+    mov.b64 %rd28, %rd25;
+    add.u64 %rd28, %rd28, %rd57;
+    mov.b64 %rd75, 0x0000000000000001;
+    add.u64 %rd76, %rd25, %rd75;
+    mov.b64 %rd29, %rd76;
+    add.u64 %rd29, %rd29, %rd57;
+    mov.b64 %rd25, %rd29;
+    add.u64 %rd25, %rd25, %rd57;
+    mov.b64 %rd77, 0x0000000000000001;
+    not.b64 %rd78, %rd77;
+    mov.b64 %rd33, %rd78;
+    add.u64 %rd33, %rd33, %rd57;
+    setp.gt.u64 %p8, %rd28, %rd33;
+    selp.b32 %r178, 1, 0, %p8;
+    mov.b32 %r9, %r178;
+    add.u32 %r9, %r9, %r94;
+    setp.ne.u32 %p9, %r9, 0;
+    @!%p9 bra $L21;
+    trap;
+    bra $L22;
+$L21:
+$L22:
+    mov.b64 %rd79, 0x0000000000000001;
+    add.u64 %rd80, %rd28, %rd79;
+    mov.b64 %rd31, %rd80;
+    add.u64 %rd31, %rd31, %rd57;
+    st.u64 [%rd0+128], %rd2;
+    mov.b64 %rd81, 0x000004b200000016;
+    st.u64 [%rd0+136], %rd81;
+    mov.b64 %rd82, 0x0000000000000028;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd31;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd82;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd83, [%rd0+128];
+    st.param.u64 [a2], %rd83;
+    ld.u64 %rd84, [%rd0+136];
+    st.param.u64 [a2+8], %rd84;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd85, %rd31, 1, %rd3;
+    add.u64 %rd86, %rd85, 0;
+    mov.b64 %rd51, %rd86;
+    add.u64 %rd51, %rd51, %rd57;
+    ld.u8 %r8, [%rd51];
+    add.u32 %r8, %r8, %r94;
+    mov.b64 %rd32, %rd28;
+    add.u64 %rd32, %rd32, %rd57;
+    st.u64 [%rd0+144], %rd2;
+    mov.b64 %rd87, 0x000004b200000027;
+    st.u64 [%rd0+152], %rd87;
+    mov.b64 %rd88, 0x0000000000000028;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd32;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd88;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd89, [%rd0+144];
+    st.param.u64 [a2], %rd89;
+    ld.u64 %rd90, [%rd0+152];
+    st.param.u64 [a2+8], %rd90;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd91, %rd32, 1, %rd13;
+    add.u64 %rd92, %rd91, 0;
+    mov.b64 %rd51, %rd92;
+    add.u64 %rd51, %rd51, %rd57;
+    ld.u8 %r10, [%rd51];
+    add.u32 %r10, %r10, %r94;
+    setp.ne.u32 %p10, %r8, %r10;
+    selp.b32 %r179, 1, 0, %p10;
+    mov.b32 %r7, %r179;
+    add.u32 %r7, %r7, %r94;
+    cvt.u64.u32 %rd30, %r7;
+    add.u64 %rd30, %rd30, %rd57;
+    not.b64 %rd93, %rd30;
+    mov.b64 %rd34, %rd93;
+    add.u64 %rd34, %rd34, %rd57;
+    setp.gt.u64 %p11, %rd4, %rd34;
+    selp.b32 %r180, 1, 0, %p11;
+    mov.b32 %r11, %r180;
+    add.u32 %r11, %r11, %r94;
+    setp.ne.u32 %p12, %r11, 0;
+    @!%p12 bra $L23;
+    trap;
+    bra $L24;
+$L23:
+$L24:
+    add.u64 %rd94, %rd4, %rd30;
+    mov.b64 %rd4, %rd94;
+    add.u64 %rd4, %rd4, %rd57;
+    bra $L20;
+$L19:
+    bra $L17;
+$L20:
+    bra $L18;
+$L17:
+    bra $L15;
+$L16:
+$L15:
+    bra $L13;
+$L14:
+$L13:
+    bra $L8;
+$L7:
+    bra $L5;
+$L8:
+    bra $L6;
+$L5:
+    bra $L3;
+$L4:
+$L3:
+    bra $L1;
+$L2:
+$L1:
+    add.u64 %rd95, %rd3, 0;
+    mov.b64 %rd35, %rd95;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd35;
+    .param .align 8 .b8 r[40];
+    call (r), f_kernels__words_of_8, (a0);
+    ld.param.u64 %rd96, [r];
+    st.u64 [%rd0+160], %rd96;
+    ld.param.u64 %rd97, [r+8];
+    st.u64 [%rd0+168], %rd97;
+    ld.param.u64 %rd98, [r+16];
+    st.u64 [%rd0+176], %rd98;
+    ld.param.u64 %rd99, [r+24];
+    st.u64 [%rd0+184], %rd99;
+    ld.param.u64 %rd100, [r+32];
+    st.u64 [%rd0+192], %rd100;
+    }
+    ld.u64 %rd101, [%rd0+160];
+    st.u64 [%rd5], %rd101;
+    ld.u64 %rd102, [%rd0+168];
+    st.u64 [%rd5+8], %rd102;
+    ld.u64 %rd103, [%rd0+176];
+    st.u64 [%rd5+16], %rd103;
+    ld.u64 %rd104, [%rd0+184];
+    st.u64 [%rd5+24], %rd104;
+    ld.u64 %rd105, [%rd0+192];
+    st.u64 [%rd5+32], %rd105;
+    mov.b64 %rd36, %rd4;
+    mov.b64 %rd106, 0x0000000000000000;
+    mov.b64 %rd38, %rd106;
+    st.u64 [%rd0+200], %rd2;
+    mov.b64 %rd107, 0x000004b60000000c;
+    st.u64 [%rd0+208], %rd107;
+    mov.b64 %rd108, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd38;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd108;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd109, [%rd0+200];
+    st.param.u64 [a2], %rd109;
+    ld.u64 %rd110, [%rd0+208];
+    st.param.u64 [a2+8], %rd110;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd111, %rd38, 8, %rd5;
+    add.u64 %rd112, %rd111, 0;
+    mov.b64 %rd51, %rd112;
+    ld.u64 %rd37, [%rd51];
+    mov.b64 %rd113, 0x0000000000000001;
+    mov.b64 %rd40, %rd113;
+    st.u64 [%rd0+216], %rd2;
+    mov.b64 %rd114, 0x000004b600000016;
+    st.u64 [%rd0+224], %rd114;
+    mov.b64 %rd115, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd40;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd115;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd116, [%rd0+216];
+    st.param.u64 [a2], %rd116;
+    ld.u64 %rd117, [%rd0+224];
+    st.param.u64 [a2+8], %rd117;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd118, %rd40, 8, %rd5;
+    add.u64 %rd119, %rd118, 0;
+    mov.b64 %rd51, %rd119;
+    ld.u64 %rd39, [%rd51];
+    mov.b64 %rd120, 0x0000000000000002;
+    mov.b64 %rd42, %rd120;
+    st.u64 [%rd0+232], %rd2;
+    mov.b64 %rd121, 0x000004b600000020;
+    st.u64 [%rd0+240], %rd121;
+    mov.b64 %rd122, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd42;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd122;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd123, [%rd0+232];
+    st.param.u64 [a2], %rd123;
+    ld.u64 %rd124, [%rd0+240];
+    st.param.u64 [a2+8], %rd124;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd125, %rd42, 8, %rd5;
+    add.u64 %rd126, %rd125, 0;
+    mov.b64 %rd51, %rd126;
+    ld.u64 %rd41, [%rd51];
+    mov.b64 %rd127, 0x0000000000000003;
+    mov.b64 %rd44, %rd127;
+    st.u64 [%rd0+248], %rd2;
+    mov.b64 %rd128, 0x000004b60000002a;
+    st.u64 [%rd0+256], %rd128;
+    mov.b64 %rd129, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd44;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd129;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd130, [%rd0+248];
+    st.param.u64 [a2], %rd130;
+    ld.u64 %rd131, [%rd0+256];
+    st.param.u64 [a2+8], %rd131;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd132, %rd44, 8, %rd5;
+    add.u64 %rd133, %rd132, 0;
+    mov.b64 %rd51, %rd133;
+    ld.u64 %rd43, [%rd51];
+    mov.b64 %rd134, 0x0000000000000004;
+    mov.b64 %rd45, %rd134;
+    st.u64 [%rd0+264], %rd2;
+    mov.b64 %rd135, 0x000004b600000034;
+    st.u64 [%rd0+272], %rd135;
+    mov.b64 %rd136, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd45;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd136;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd137, [%rd0+264];
+    st.param.u64 [a2], %rd137;
+    ld.u64 %rd138, [%rd0+272];
+    st.param.u64 [a2+8], %rd138;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd139, %rd45, 8, %rd5;
+    add.u64 %rd140, %rd139, 0;
+    mov.b64 %rd51, %rd140;
+    ld.u64 %rd46, [%rd51];
+    st.u64 [%rd0], %rd36;
+    st.u64 [%rd0+8], %rd37;
+    st.u64 [%rd0+16], %rd39;
+    st.u64 [%rd0+24], %rd41;
+    st.u64 [%rd0+32], %rd43;
+    st.u64 [%rd0+40], %rd46;
+    ld.u64 %rd141, [%rd0];
+    st.param.u64 [retval], %rd141;
+    ld.u64 %rd142, [%rd0+8];
+    st.param.u64 [retval+8], %rd142;
+    ld.u64 %rd143, [%rd0+16];
+    st.param.u64 [retval+16], %rd143;
+    ld.u64 %rd144, [%rd0+24];
+    st.param.u64 [retval+24], %rd144;
+    ld.u64 %rd145, [%rd0+32];
+    st.param.u64 [retval+32], %rd145;
+    ld.u64 %rd146, [%rd0+40];
+    st.param.u64 [retval+40], %rd146;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::bytes_of
+.func (.param .align 1 .b8 retval[40]) f_kernels__bytes_of_1(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[144];
+    .reg .b32 %r<173>;
+    .reg .b64 %rd<30>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    mov.u32 %r91, %tid.x;
+    mad.lo.u32 %r91, %r91, %r91, %r91;
+    and.b32 %r91, %r91, 1;
+    cvt.u64.u32 %rd21, %r91;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd18, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd18, %rd18;
+    mov.b64 %rd2, %rd18;
+    add.u64 %rd3, %rd0, 96;
+    mov.b32 %r8, 0x00000040;
+    rem.u32 %r9, %r0, %r8;
+    mov.b32 %r2, %r9;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r2;
+    .param .b64 r;
+    call (r), f_kernels__a_of_9, (a0, a1);
+    ld.param.b64 %rd4, [r];
+    }
+    cvt.u32.u64 %r1, %rd4;
+    and.b32 %r1, %r1, 0x000000ff;
+    mov.b32 %r10, 0x00000000;
+    st.u8 [%rd0+40], %r10;
+    mov.b32 %r11, 0x00000000;
+    st.u8 [%rd0+41], %r11;
+    mov.b32 %r12, 0x00000000;
+    st.u8 [%rd0+42], %r12;
+    mov.b32 %r13, 0x00000000;
+    st.u8 [%rd0+43], %r13;
+    mov.b32 %r14, 0x00000000;
+    st.u8 [%rd0+44], %r14;
+    mov.b32 %r15, 0x00000000;
+    st.u8 [%rd0+45], %r15;
+    mov.b32 %r16, 0x00000000;
+    st.u8 [%rd0+46], %r16;
+    mov.b32 %r17, 0x00000000;
+    st.u8 [%rd0+47], %r17;
+    mov.b32 %r18, 0x00000000;
+    st.u8 [%rd0+48], %r18;
+    mov.b32 %r19, 0x00000000;
+    st.u8 [%rd0+49], %r19;
+    mov.b32 %r20, 0x00000000;
+    st.u8 [%rd0+50], %r20;
+    mov.b32 %r21, 0x00000000;
+    st.u8 [%rd0+51], %r21;
+    mov.b32 %r22, 0x00000000;
+    st.u8 [%rd0+52], %r22;
+    mov.b32 %r23, 0x00000000;
+    st.u8 [%rd0+53], %r23;
+    mov.b32 %r24, 0x00000000;
+    st.u8 [%rd0+54], %r24;
+    mov.b32 %r25, 0x00000000;
+    st.u8 [%rd0+55], %r25;
+    mov.b32 %r26, 0x00000000;
+    st.u8 [%rd0+56], %r26;
+    mov.b32 %r27, 0x00000000;
+    st.u8 [%rd0+57], %r27;
+    mov.b32 %r28, 0x00000000;
+    st.u8 [%rd0+58], %r28;
+    mov.b32 %r29, 0x00000000;
+    st.u8 [%rd0+59], %r29;
+    mov.b32 %r30, 0x00000000;
+    st.u8 [%rd0+60], %r30;
+    mov.b32 %r31, 0x00000000;
+    st.u8 [%rd0+61], %r31;
+    mov.b32 %r32, 0x00000000;
+    st.u8 [%rd0+62], %r32;
+    mov.b32 %r33, 0x00000000;
+    st.u8 [%rd0+63], %r33;
+    mov.b32 %r34, 0x00000000;
+    st.u8 [%rd0+64], %r34;
+    mov.b32 %r35, 0x00000000;
+    st.u8 [%rd0+65], %r35;
+    mov.b32 %r36, 0x00000000;
+    st.u8 [%rd0+66], %r36;
+    mov.b32 %r37, 0x00000000;
+    st.u8 [%rd0+67], %r37;
+    mov.b32 %r38, 0x00000000;
+    st.u8 [%rd0+68], %r38;
+    mov.b32 %r39, 0x00000000;
+    st.u8 [%rd0+69], %r39;
+    mov.b32 %r40, 0x00000000;
+    st.u8 [%rd0+70], %r40;
+    mov.b32 %r41, 0x00000000;
+    st.u8 [%rd0+71], %r41;
+    mov.b32 %r42, 0x00000000;
+    st.u8 [%rd0+72], %r42;
+    mov.b32 %r43, 0x00000000;
+    st.u8 [%rd0+73], %r43;
+    mov.b32 %r44, 0x00000000;
+    st.u8 [%rd0+74], %r44;
+    mov.b32 %r45, 0x00000000;
+    st.u8 [%rd0+75], %r45;
+    mov.b32 %r46, 0x00000000;
+    st.u8 [%rd0+76], %r46;
+    mov.b32 %r47, 0x00000000;
+    st.u8 [%rd0+77], %r47;
+    mov.b32 %r48, 0x00000000;
+    st.u8 [%rd0+78], %r48;
+    mov.b32 %r49, 0x00000000;
+    st.u8 [%rd0+79], %r49;
+    ld.u8 %r50, [%rd0+40];
+    st.u8 [%rd3], %r50;
+    ld.u8 %r51, [%rd0+41];
+    st.u8 [%rd3+1], %r51;
+    ld.u8 %r52, [%rd0+42];
+    st.u8 [%rd3+2], %r52;
+    ld.u8 %r53, [%rd0+43];
+    st.u8 [%rd3+3], %r53;
+    ld.u8 %r54, [%rd0+44];
+    st.u8 [%rd3+4], %r54;
+    ld.u8 %r55, [%rd0+45];
+    st.u8 [%rd3+5], %r55;
+    ld.u8 %r56, [%rd0+46];
+    st.u8 [%rd3+6], %r56;
+    ld.u8 %r57, [%rd0+47];
+    st.u8 [%rd3+7], %r57;
+    ld.u8 %r58, [%rd0+48];
+    st.u8 [%rd3+8], %r58;
+    ld.u8 %r59, [%rd0+49];
+    st.u8 [%rd3+9], %r59;
+    ld.u8 %r60, [%rd0+50];
+    st.u8 [%rd3+10], %r60;
+    ld.u8 %r61, [%rd0+51];
+    st.u8 [%rd3+11], %r61;
+    ld.u8 %r62, [%rd0+52];
+    st.u8 [%rd3+12], %r62;
+    ld.u8 %r63, [%rd0+53];
+    st.u8 [%rd3+13], %r63;
+    ld.u8 %r64, [%rd0+54];
+    st.u8 [%rd3+14], %r64;
+    ld.u8 %r65, [%rd0+55];
+    st.u8 [%rd3+15], %r65;
+    ld.u8 %r66, [%rd0+56];
+    st.u8 [%rd3+16], %r66;
+    ld.u8 %r67, [%rd0+57];
+    st.u8 [%rd3+17], %r67;
+    ld.u8 %r68, [%rd0+58];
+    st.u8 [%rd3+18], %r68;
+    ld.u8 %r69, [%rd0+59];
+    st.u8 [%rd3+19], %r69;
+    ld.u8 %r70, [%rd0+60];
+    st.u8 [%rd3+20], %r70;
+    ld.u8 %r71, [%rd0+61];
+    st.u8 [%rd3+21], %r71;
+    ld.u8 %r72, [%rd0+62];
+    st.u8 [%rd3+22], %r72;
+    ld.u8 %r73, [%rd0+63];
+    st.u8 [%rd3+23], %r73;
+    ld.u8 %r74, [%rd0+64];
+    st.u8 [%rd3+24], %r74;
+    ld.u8 %r75, [%rd0+65];
+    st.u8 [%rd3+25], %r75;
+    ld.u8 %r76, [%rd0+66];
+    st.u8 [%rd3+26], %r76;
+    ld.u8 %r77, [%rd0+67];
+    st.u8 [%rd3+27], %r77;
+    ld.u8 %r78, [%rd0+68];
+    st.u8 [%rd3+28], %r78;
+    ld.u8 %r79, [%rd0+69];
+    st.u8 [%rd3+29], %r79;
+    ld.u8 %r80, [%rd0+70];
+    st.u8 [%rd3+30], %r80;
+    ld.u8 %r81, [%rd0+71];
+    st.u8 [%rd3+31], %r81;
+    ld.u8 %r82, [%rd0+72];
+    st.u8 [%rd3+32], %r82;
+    ld.u8 %r83, [%rd0+73];
+    st.u8 [%rd3+33], %r83;
+    ld.u8 %r84, [%rd0+74];
+    st.u8 [%rd3+34], %r84;
+    ld.u8 %r85, [%rd0+75];
+    st.u8 [%rd3+35], %r85;
+    ld.u8 %r86, [%rd0+76];
+    st.u8 [%rd3+36], %r86;
+    ld.u8 %r87, [%rd0+77];
+    st.u8 [%rd3+37], %r87;
+    ld.u8 %r88, [%rd0+78];
+    st.u8 [%rd3+38], %r88;
+    ld.u8 %r89, [%rd0+79];
+    st.u8 [%rd3+39], %r89;
+    mov.b64 %rd19, 0x0000000000000000;
+    mov.b64 %rd5, %rd19;
+    mov.b64 %rd6, %rd5;
+    mov.b64 %rd20, 0x0000000000000028;
+    mov.b64 %rd7, %rd20;
+    mov.b64 %rd8, %rd7;
+$L6:
+    setp.lt.u64 %p0, %rd6, %rd8;
+    selp.b32 %r90, 1, 0, %p0;
+    mov.b32 %r3, %r90;
+    add.u32 %r3, %r3, %r91;
+    setp.ne.u32 %p1, %r3, 0;
+    @!%p1 bra $L7;
+    mov.b64 %rd9, %rd6;
+    add.u64 %rd9, %rd9, %rd21;
+    mov.b64 %rd22, 0x0000000000000001;
+    add.u64 %rd23, %rd6, %rd22;
+    mov.b64 %rd10, %rd23;
+    add.u64 %rd10, %rd10, %rd21;
+    mov.b64 %rd6, %rd10;
+    add.u64 %rd6, %rd6, %rd21;
+    cvt.u32.u64 %r6, %rd9;
+    and.b32 %r6, %r6, 0x000000ff;
+    add.u32 %r6, %r6, %r91;
+    mov.b32 %r92, 0x00000007;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r6;
+    .param .b32 a1;
+    st.param.b32 [a1], %r92;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u8__wrapping_mul_10, (a0, a1);
+    ld.param.b32 %r5, [r];
+    }
+    add.u32 %r5, %r5, %r91;
+    {
+    .param .b32 a0;
+    st.param.b32 [a0], %r5;
+    .param .b32 a1;
+    st.param.b32 [a1], %r1;
+    .param .b32 r;
+    call (r), f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_11, (a0, a1);
+    ld.param.b32 %r4, [r];
+    }
+    add.u32 %r4, %r4, %r91;
+    mov.b64 %rd11, %rd9;
+    add.u64 %rd11, %rd11, %rd21;
+    st.u64 [%rd0+80], %rd2;
+    mov.b64 %rd24, 0x0000045700000008;
+    st.u64 [%rd0+88], %rd24;
+    mov.b64 %rd25, 0x0000000000000028;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd11;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd25;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd26, [%rd0+80];
+    st.param.u64 [a2], %rd26;
+    ld.u64 %rd27, [%rd0+88];
+    st.param.u64 [a2+8], %rd27;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd28, %rd11, 1, %rd3;
+    add.u64 %rd29, %rd28, 0;
+    mov.b64 %rd16, %rd29;
+    add.u64 %rd16, %rd16, %rd21;
+    st.u8 [%rd16], %r4;
+    bra $L8;
+$L7:
+    bra $L5;
+$L8:
+    bra $L6;
+$L5:
+    bra $L3;
+$L4:
+$L3:
+    bra $L1;
+$L2:
+$L1:
+    ld.u8 %r93, [%rd3];
+    st.u8 [%rd0], %r93;
+    ld.u8 %r94, [%rd3+1];
+    st.u8 [%rd0+1], %r94;
+    ld.u8 %r95, [%rd3+2];
+    st.u8 [%rd0+2], %r95;
+    ld.u8 %r96, [%rd3+3];
+    st.u8 [%rd0+3], %r96;
+    ld.u8 %r97, [%rd3+4];
+    st.u8 [%rd0+4], %r97;
+    ld.u8 %r98, [%rd3+5];
+    st.u8 [%rd0+5], %r98;
+    ld.u8 %r99, [%rd3+6];
+    st.u8 [%rd0+6], %r99;
+    ld.u8 %r100, [%rd3+7];
+    st.u8 [%rd0+7], %r100;
+    ld.u8 %r101, [%rd3+8];
+    st.u8 [%rd0+8], %r101;
+    ld.u8 %r102, [%rd3+9];
+    st.u8 [%rd0+9], %r102;
+    ld.u8 %r103, [%rd3+10];
+    st.u8 [%rd0+10], %r103;
+    ld.u8 %r104, [%rd3+11];
+    st.u8 [%rd0+11], %r104;
+    ld.u8 %r105, [%rd3+12];
+    st.u8 [%rd0+12], %r105;
+    ld.u8 %r106, [%rd3+13];
+    st.u8 [%rd0+13], %r106;
+    ld.u8 %r107, [%rd3+14];
+    st.u8 [%rd0+14], %r107;
+    ld.u8 %r108, [%rd3+15];
+    st.u8 [%rd0+15], %r108;
+    ld.u8 %r109, [%rd3+16];
+    st.u8 [%rd0+16], %r109;
+    ld.u8 %r110, [%rd3+17];
+    st.u8 [%rd0+17], %r110;
+    ld.u8 %r111, [%rd3+18];
+    st.u8 [%rd0+18], %r111;
+    ld.u8 %r112, [%rd3+19];
+    st.u8 [%rd0+19], %r112;
+    ld.u8 %r113, [%rd3+20];
+    st.u8 [%rd0+20], %r113;
+    ld.u8 %r114, [%rd3+21];
+    st.u8 [%rd0+21], %r114;
+    ld.u8 %r115, [%rd3+22];
+    st.u8 [%rd0+22], %r115;
+    ld.u8 %r116, [%rd3+23];
+    st.u8 [%rd0+23], %r116;
+    ld.u8 %r117, [%rd3+24];
+    st.u8 [%rd0+24], %r117;
+    ld.u8 %r118, [%rd3+25];
+    st.u8 [%rd0+25], %r118;
+    ld.u8 %r119, [%rd3+26];
+    st.u8 [%rd0+26], %r119;
+    ld.u8 %r120, [%rd3+27];
+    st.u8 [%rd0+27], %r120;
+    ld.u8 %r121, [%rd3+28];
+    st.u8 [%rd0+28], %r121;
+    ld.u8 %r122, [%rd3+29];
+    st.u8 [%rd0+29], %r122;
+    ld.u8 %r123, [%rd3+30];
+    st.u8 [%rd0+30], %r123;
+    ld.u8 %r124, [%rd3+31];
+    st.u8 [%rd0+31], %r124;
+    ld.u8 %r125, [%rd3+32];
+    st.u8 [%rd0+32], %r125;
+    ld.u8 %r126, [%rd3+33];
+    st.u8 [%rd0+33], %r126;
+    ld.u8 %r127, [%rd3+34];
+    st.u8 [%rd0+34], %r127;
+    ld.u8 %r128, [%rd3+35];
+    st.u8 [%rd0+35], %r128;
+    ld.u8 %r129, [%rd3+36];
+    st.u8 [%rd0+36], %r129;
+    ld.u8 %r130, [%rd3+37];
+    st.u8 [%rd0+37], %r130;
+    ld.u8 %r131, [%rd3+38];
+    st.u8 [%rd0+38], %r131;
+    ld.u8 %r132, [%rd3+39];
+    st.u8 [%rd0+39], %r132;
+    ld.u8 %r133, [%rd0];
+    st.param.u8 [retval], %r133;
+    ld.u8 %r134, [%rd0+1];
+    st.param.u8 [retval+1], %r134;
+    ld.u8 %r135, [%rd0+2];
+    st.param.u8 [retval+2], %r135;
+    ld.u8 %r136, [%rd0+3];
+    st.param.u8 [retval+3], %r136;
+    ld.u8 %r137, [%rd0+4];
+    st.param.u8 [retval+4], %r137;
+    ld.u8 %r138, [%rd0+5];
+    st.param.u8 [retval+5], %r138;
+    ld.u8 %r139, [%rd0+6];
+    st.param.u8 [retval+6], %r139;
+    ld.u8 %r140, [%rd0+7];
+    st.param.u8 [retval+7], %r140;
+    ld.u8 %r141, [%rd0+8];
+    st.param.u8 [retval+8], %r141;
+    ld.u8 %r142, [%rd0+9];
+    st.param.u8 [retval+9], %r142;
+    ld.u8 %r143, [%rd0+10];
+    st.param.u8 [retval+10], %r143;
+    ld.u8 %r144, [%rd0+11];
+    st.param.u8 [retval+11], %r144;
+    ld.u8 %r145, [%rd0+12];
+    st.param.u8 [retval+12], %r145;
+    ld.u8 %r146, [%rd0+13];
+    st.param.u8 [retval+13], %r146;
+    ld.u8 %r147, [%rd0+14];
+    st.param.u8 [retval+14], %r147;
+    ld.u8 %r148, [%rd0+15];
+    st.param.u8 [retval+15], %r148;
+    ld.u8 %r149, [%rd0+16];
+    st.param.u8 [retval+16], %r149;
+    ld.u8 %r150, [%rd0+17];
+    st.param.u8 [retval+17], %r150;
+    ld.u8 %r151, [%rd0+18];
+    st.param.u8 [retval+18], %r151;
+    ld.u8 %r152, [%rd0+19];
+    st.param.u8 [retval+19], %r152;
+    ld.u8 %r153, [%rd0+20];
+    st.param.u8 [retval+20], %r153;
+    ld.u8 %r154, [%rd0+21];
+    st.param.u8 [retval+21], %r154;
+    ld.u8 %r155, [%rd0+22];
+    st.param.u8 [retval+22], %r155;
+    ld.u8 %r156, [%rd0+23];
+    st.param.u8 [retval+23], %r156;
+    ld.u8 %r157, [%rd0+24];
+    st.param.u8 [retval+24], %r157;
+    ld.u8 %r158, [%rd0+25];
+    st.param.u8 [retval+25], %r158;
+    ld.u8 %r159, [%rd0+26];
+    st.param.u8 [retval+26], %r159;
+    ld.u8 %r160, [%rd0+27];
+    st.param.u8 [retval+27], %r160;
+    ld.u8 %r161, [%rd0+28];
+    st.param.u8 [retval+28], %r161;
+    ld.u8 %r162, [%rd0+29];
+    st.param.u8 [retval+29], %r162;
+    ld.u8 %r163, [%rd0+30];
+    st.param.u8 [retval+30], %r163;
+    ld.u8 %r164, [%rd0+31];
+    st.param.u8 [retval+31], %r164;
+    ld.u8 %r165, [%rd0+32];
+    st.param.u8 [retval+32], %r165;
+    ld.u8 %r166, [%rd0+33];
+    st.param.u8 [retval+33], %r166;
+    ld.u8 %r167, [%rd0+34];
+    st.param.u8 [retval+34], %r167;
+    ld.u8 %r168, [%rd0+35];
+    st.param.u8 [retval+35], %r168;
+    ld.u8 %r169, [%rd0+36];
+    st.param.u8 [retval+36], %r169;
+    ld.u8 %r170, [%rd0+37];
+    st.param.u8 [retval+37], %r170;
+    ld.u8 %r171, [%rd0+38];
+    st.param.u8 [retval+38], %r171;
+    ld.u8 %r172, [%rd0+39];
+    st.param.u8 [retval+39], %r172;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u64::wrapping_mul
+.func (.param .b64 retval) f_core__num__unsigned__arithmetic__impl_u64__wrapping_mul_2(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<11>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mul.lo.u64 %rd10, %rd1, %rd2;
+    mov.b64 %rd3, %rd10;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::collatz
+.func (.param .b32 retval) f_kernels__collatz_3(.param .b64 p0)
+{
+    .reg .b32 %r<21>;
+    .reg .b64 %rd<29>;
+    .reg .pred %p<10>;
+    mov.u32 %r12, %tid.x;
+    mad.lo.u32 %r12, %r12, %r12, %r12;
+    and.b32 %r12, %r12, 1;
+    cvt.u64.u32 %rd16, %r12;
+    ld.param.b64 %rd1, [p0];
+    mov.u64 %rd14, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd14, %rd14;
+    mov.b64 %rd2, %rd14;
+    mov.b32 %r10, 0x00000000;
+    mov.b32 %r1, %r10;
+$L2:
+    mov.b64 %rd15, 0x0000000000000001;
+    setp.gt.u64 %p0, %rd1, %rd15;
+    selp.b32 %r11, 1, 0, %p0;
+    mov.b32 %r2, %r11;
+    add.u32 %r2, %r2, %r12;
+    setp.ne.u32 %p1, %r2, 0;
+    @!%p1 bra $L3;
+    mov.b64 %rd17, 0x0000000000000002;
+    rem.u64 %rd18, %rd1, %rd17;
+    mov.b64 %rd4, %rd18;
+    add.u64 %rd4, %rd4, %rd16;
+    mov.b64 %rd19, 0x0000000000000000;
+    setp.eq.u64 %p2, %rd4, %rd19;
+    selp.b32 %r13, 1, 0, %p2;
+    mov.b32 %r3, %r13;
+    add.u32 %r3, %r3, %r12;
+    setp.ne.u32 %p3, %r3, 0;
+    @!%p3 bra $L5;
+    mov.b64 %rd20, 0x0000000000000002;
+    div.u64 %rd21, %rd1, %rd20;
+    mov.b64 %rd3, %rd21;
+    add.u64 %rd3, %rd3, %rd16;
+    bra $L6;
+$L5:
+    mov.b64 %rd22, 0x0000000000000003;
+    mul.lo.u64 %rd23, %rd22, %rd1;
+    mul.hi.u64 %rd24, %rd22, %rd1;
+    setp.ne.b64 %p4, %rd24, 0;
+    mov.b64 %rd6, %rd23;
+    selp.b32 %r14, 1, 0, %p4;
+    mov.b32 %r4, %r14;
+    add.u64 %rd6, %rd6, %rd16;
+    add.u32 %r4, %r4, %r12;
+    mov.b32 %r5, %r4;
+    add.u32 %r5, %r5, %r12;
+    setp.ne.u32 %p5, %r5, 0;
+    @!%p5 bra $L7;
+    trap;
+    bra $L8;
+$L7:
+$L8:
+    mov.b64 %rd5, %rd6;
+    add.u64 %rd5, %rd5, %rd16;
+    mov.b64 %rd25, 0x0000000000000001;
+    not.b64 %rd26, %rd25;
+    mov.b64 %rd7, %rd26;
+    add.u64 %rd7, %rd7, %rd16;
+    setp.gt.u64 %p6, %rd5, %rd7;
+    selp.b32 %r15, 1, 0, %p6;
+    mov.b32 %r6, %r15;
+    add.u32 %r6, %r6, %r12;
+    setp.ne.u32 %p7, %r6, 0;
+    @!%p7 bra $L9;
+    trap;
+    bra $L10;
+$L9:
+$L10:
+    mov.b64 %rd27, 0x0000000000000001;
+    add.u64 %rd28, %rd5, %rd27;
+    mov.b64 %rd3, %rd28;
+    add.u64 %rd3, %rd3, %rd16;
+$L6:
+    mov.b64 %rd1, %rd3;
+    add.u64 %rd1, %rd1, %rd16;
+    mov.b32 %r16, 0x00000001;
+    not.b32 %r17, %r16;
+    mov.b32 %r7, %r17;
+    add.u32 %r7, %r7, %r12;
+    setp.gt.u32 %p8, %r1, %r7;
+    selp.b32 %r18, 1, 0, %p8;
+    mov.b32 %r8, %r18;
+    add.u32 %r8, %r8, %r12;
+    setp.ne.u32 %p9, %r8, 0;
+    @!%p9 bra $L11;
+    trap;
+    bra $L12;
+$L11:
+$L12:
+    mov.b32 %r19, 0x00000001;
+    add.u32 %r20, %r1, %r19;
+    mov.b32 %r1, %r20;
+    add.u32 %r1, %r1, %r12;
+    bra $L4;
+$L3:
+    bra $L1;
+$L4:
+    bra $L2;
+$L1:
+    mov.b32 %r0, %r1;
+    st.param.b32 [retval], %r0;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::impl-mut-T::add
+.func (.param .b64 retval) f_core__ptr__impl_mut_T__add_4(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<19>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd4, %rd1;
+    mov.b64 %rd7, %rd1;
+    mov.b64 %rd6, %rd7;
+    mov.b64 %rd16, 0x0000000000000001;
+    mov.b64 %rd9, %rd16;
+    mul.lo.u64 %rd17, %rd2, %rd9;
+    mov.b64 %rd8, %rd17;
+    add.u64 %rd18, %rd6, %rd8;
+    mov.b64 %rd5, %rd18;
+    mov.b64 %rd3, %rd5;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::copy
+.func f_core__ptr__copy_5(.param .b64 p0, .param .b64 p1, .param .b64 p2)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<21>;
+    .reg .pred %p<4>;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r2, %r2, %r2, %r2;
+    and.b32 %r2, %r2, 1;
+    cvt.u64.u32 %rd17, %r2;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b64 %rd3, [p2];
+    mov.b64 %rd12, 0x0000000000000001;
+    mov.b64 %rd5, %rd12;
+    mul.lo.u64 %rd13, %rd3, %rd5;
+    mov.b64 %rd4, %rd13;
+    setp.eq.u64 %p0, %rd4, 0;
+    @%p0 bra $Bulk1_end;
+    isspacep.local %p1, %rd2;
+    @!%p1 trap;
+    add.u64 %rd14, %rd4, %rd17;
+    setp.gt.u64 %p2, %rd2, %rd1;
+    sub.u64 %rd18, %rd14, 1;
+    selp.b64 %rd15, %rd18, 0, %p2;
+    selp.b64 %rd16, 0xffffffffffffffff, 1, %p2;
+$Bulk1:
+    add.u64 %rd19, %rd2, %rd15;
+    add.u64 %rd20, %rd1, %rd15;
+    ld.u8 %r3, [%rd20];
+    st.u8 [%rd19], %r3;
+    add.u64 %rd15, %rd15, %rd16;
+    sub.u64 %rd14, %rd14, 1;
+    setp.ne.u64 %p3, %rd14, 0;
+    @%p3 bra $Bulk1;
+$Bulk1_end:
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::bytes::write_bytes
+.func f_core__ptr__bytes__write_bytes_6(.param .b64 p0, .param .b32 p1, .param .b64 p2)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<19>;
+    .reg .pred %p<3>;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r3, %r3, %r3, %r3;
+    and.b32 %r3, %r3, 1;
+    cvt.u64.u32 %rd17, %r3;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    ld.param.b64 %rd2, [p2];
+    mov.b64 %rd3, %rd1;
+    mov.b64 %rd12, 0x0000000000000001;
+    mov.b64 %rd5, %rd12;
+    mul.lo.u64 %rd13, %rd2, %rd5;
+    mov.b64 %rd4, %rd13;
+    setp.eq.u64 %p0, %rd4, 0;
+    @%p0 bra $Bulk1_end;
+    isspacep.local %p1, %rd3;
+    @!%p1 trap;
+    add.u64 %rd14, %rd4, %rd17;
+    mov.b64 %rd15, 0;
+    mov.b64 %rd16, 1;
+$Bulk1:
+    add.u64 %rd18, %rd3, %rd15;
+    st.u8 [%rd18], %r0;
+    add.u64 %rd15, %rd15, %rd16;
+    sub.u64 %rd14, %rd14, 1;
+    setp.ne.u64 %p2, %rd14, 0;
+    @%p2 bra $Bulk1;
+$Bulk1_end:
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::check_bound
+.func f_core__slice__check_bound_7(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16])
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<13>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.u64 %rd3, [p2];
+    st.u64 [%rd0], %rd3;
+    ld.param.u64 %rd4, [p2+8];
+    st.u64 [%rd0+8], %rd4;
+    setp.ge.u64 %p0, %rd1, %rd2;
+    selp.b32 %r2, 1, 0, %p0;
+    mov.b32 %r0, %r2;
+    setp.ne.u32 %p1, %r0, 0;
+    @!%p1 bra $L1;
+    {
+    .param .align 8 .b8 a0[16];
+    ld.u64 %rd11, [%rd0];
+    st.param.u64 [a0], %rd11;
+    ld.u64 %rd12, [%rd0+8];
+    st.param.u64 [a0+8], %rd12;
+    call f_core__slice__out_of_bounds_12, (a0);
+    }
+    trap;
+    bra $L2;
+$L1:
+$L2:
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::words_of
+.func (.param .align 8 .b8 retval[40]) f_kernels__words_of_8(.param .b64 p0)
+{
+    .local .align 16 .b8 __frame[176];
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<74>;
+    .reg .pred %p<3>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r4, %r4, %r4, %r4;
+    and.b32 %r4, %r4, 1;
+    cvt.u64.u32 %rd36, %r4;
+    ld.param.b64 %rd1, [p0];
+    mov.u64 %rd23, s_f_kernels__file_path_0_0;
+    cvta.global.u64 %rd23, %rd23;
+    mov.b64 %rd2, %rd23;
+    add.u64 %rd3, %rd0, 128;
+    mov.b64 %rd24, 0x0000000000000000;
+    st.u64 [%rd0+40], %rd24;
+    mov.b64 %rd25, 0x0000000000000000;
+    st.u64 [%rd0+48], %rd25;
+    mov.b64 %rd26, 0x0000000000000000;
+    st.u64 [%rd0+56], %rd26;
+    mov.b64 %rd27, 0x0000000000000000;
+    st.u64 [%rd0+64], %rd27;
+    mov.b64 %rd28, 0x0000000000000000;
+    st.u64 [%rd0+72], %rd28;
+    ld.u64 %rd29, [%rd0+40];
+    st.u64 [%rd3], %rd29;
+    ld.u64 %rd30, [%rd0+48];
+    st.u64 [%rd3+8], %rd30;
+    ld.u64 %rd31, [%rd0+56];
+    st.u64 [%rd3+16], %rd31;
+    ld.u64 %rd32, [%rd0+64];
+    st.u64 [%rd3+24], %rd32;
+    ld.u64 %rd33, [%rd0+72];
+    st.u64 [%rd3+32], %rd33;
+    mov.b64 %rd34, 0x0000000000000000;
+    mov.b64 %rd4, %rd34;
+    mov.b64 %rd5, %rd4;
+    mov.b64 %rd35, 0x0000000000000028;
+    mov.b64 %rd6, %rd35;
+    mov.b64 %rd7, %rd6;
+$L6:
+    setp.lt.u64 %p0, %rd5, %rd7;
+    selp.b32 %r3, 1, 0, %p0;
+    mov.b32 %r0, %r3;
+    add.u32 %r0, %r0, %r4;
+    setp.ne.u32 %p1, %r0, 0;
+    @!%p1 bra $L7;
+    mov.b64 %rd8, %rd5;
+    add.u64 %rd8, %rd8, %rd36;
+    mov.b64 %rd37, 0x0000000000000001;
+    add.u64 %rd38, %rd5, %rd37;
+    mov.b64 %rd9, %rd38;
+    add.u64 %rd9, %rd9, %rd36;
+    mov.b64 %rd5, %rd9;
+    add.u64 %rd5, %rd5, %rd36;
+    mov.b64 %rd39, 0x0000000000000008;
+    div.u64 %rd40, %rd8, %rd39;
+    mov.b64 %rd13, %rd40;
+    add.u64 %rd13, %rd13, %rd36;
+    st.u64 [%rd0+80], %rd2;
+    mov.b64 %rd41, 0x0000045f00000018;
+    st.u64 [%rd0+88], %rd41;
+    mov.b64 %rd42, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd13;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd42;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd43, [%rd0+80];
+    st.param.u64 [a2], %rd43;
+    ld.u64 %rd44, [%rd0+88];
+    st.param.u64 [a2+8], %rd44;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd45, %rd13, 8, %rd3;
+    add.u64 %rd46, %rd45, 0;
+    mov.b64 %rd21, %rd46;
+    add.u64 %rd21, %rd21, %rd36;
+    ld.u64 %rd12, [%rd21];
+    add.u64 %rd12, %rd12, %rd36;
+    mov.b64 %rd47, 0x0000000000000008;
+    cvt.u32.u64 %r5, %rd47;
+    shl.b64 %rd48, %rd12, %r5;
+    mov.b64 %rd11, %rd48;
+    add.u64 %rd11, %rd11, %rd36;
+    mov.b64 %rd15, %rd8;
+    add.u64 %rd15, %rd15, %rd36;
+    st.u64 [%rd0+96], %rd2;
+    mov.b64 %rd49, 0x0000045f0000002d;
+    st.u64 [%rd0+104], %rd49;
+    mov.b64 %rd50, 0x0000000000000028;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd15;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd50;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd51, [%rd0+96];
+    st.param.u64 [a2], %rd51;
+    ld.u64 %rd52, [%rd0+104];
+    st.param.u64 [a2+8], %rd52;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd53, %rd15, 1, %rd1;
+    add.u64 %rd54, %rd53, 0;
+    mov.b64 %rd21, %rd54;
+    add.u64 %rd21, %rd21, %rd36;
+    ld.u8 %r1, [%rd21];
+    add.u32 %r1, %r1, %r4;
+    cvt.u64.u32 %rd14, %r1;
+    add.u64 %rd14, %rd14, %rd36;
+    or.b64 %rd55, %rd11, %rd14;
+    mov.b64 %rd10, %rd55;
+    add.u64 %rd10, %rd10, %rd36;
+    mov.b64 %rd56, 0x0000000000000008;
+    div.u64 %rd57, %rd8, %rd56;
+    mov.b64 %rd16, %rd57;
+    add.u64 %rd16, %rd16, %rd36;
+    st.u64 [%rd0+112], %rd2;
+    mov.b64 %rd58, 0x0000045f00000008;
+    st.u64 [%rd0+120], %rd58;
+    mov.b64 %rd59, 0x0000000000000005;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd16;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd59;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd60, [%rd0+112];
+    st.param.u64 [a2], %rd60;
+    ld.u64 %rd61, [%rd0+120];
+    st.param.u64 [a2+8], %rd61;
+    call f_core__slice__check_bound_7, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd62, %rd16, 8, %rd3;
+    add.u64 %rd63, %rd62, 0;
+    mov.b64 %rd21, %rd63;
+    add.u64 %rd21, %rd21, %rd36;
+    isspacep.local %p2, %rd21;
+    @!%p2 trap;
+    st.u64 [%rd21], %rd10;
+    bra $L8;
+$L7:
+    bra $L5;
+$L8:
+    bra $L6;
+$L5:
+    bra $L3;
+$L4:
+$L3:
+    bra $L1;
+$L2:
+$L1:
+    ld.u64 %rd64, [%rd3];
+    st.u64 [%rd0], %rd64;
+    ld.u64 %rd65, [%rd3+8];
+    st.u64 [%rd0+8], %rd65;
+    ld.u64 %rd66, [%rd3+16];
+    st.u64 [%rd0+16], %rd66;
+    ld.u64 %rd67, [%rd3+24];
+    st.u64 [%rd0+24], %rd67;
+    ld.u64 %rd68, [%rd3+32];
+    st.u64 [%rd0+32], %rd68;
+    ld.u64 %rd69, [%rd0];
+    st.param.u64 [retval], %rd69;
+    ld.u64 %rd70, [%rd0+8];
+    st.param.u64 [retval+8], %rd70;
+    ld.u64 %rd71, [%rd0+16];
+    st.param.u64 [retval+16], %rd71;
+    ld.u64 %rd72, [%rd0+24];
+    st.param.u64 [retval+24], %rd72;
+    ld.u64 %rd73, [%rd0+32];
+    st.param.u64 [retval+32], %rd73;
+    ret;
+    trap;
+    ret;
+}
+
+// kernels::a_of
+.func (.param .b64 retval) f_kernels__a_of_9(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<2>;
+    .reg .b64 %rd<16>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    add.u64 %rd14, %rd1, 0;
+    mov.b64 %rd6, %rd14;
+    add.u64 %rd15, %rd6, 0;
+    mov.b64 %rd5, %rd15;
+    mov.b64 %rd4, %rd5;
+    cvt.u64.u32 %rd7, %r0;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd4;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd7;
+    .param .b64 r;
+    call (r), f_core__ptr__addresses__impl_const_T__add_13, (a0, a1);
+    ld.param.b64 %rd3, [r];
+    }
+    ld.u64 %rd2, [%rd3];
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u8::wrapping_mul
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_mul_10(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    mul.lo.u32 %r4, %r0, %r1;
+    and.b32 %r4, %r4, 0x000000ff;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::num::unsigned::arithmetic::impl-u8::wrapping_add
+.func (.param .b32 retval) f_core__num__unsigned__arithmetic__impl_u8__wrapping_add_11(.param .b32 p0, .param .b32 p1)
+{
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+    ld.param.b32 %r0, [p0];
+    ld.param.b32 %r1, [p1];
+    add.u32 %r4, %r0, %r1;
+    and.b32 %r4, %r4, 0x000000ff;
+    mov.b32 %r2, %r4;
+    st.param.b32 [retval], %r2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::out_of_bounds
+.func f_core__slice__out_of_bounds_12(.param .align 8 .b8 p0[16])
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<14>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.u64 %rd1, [p0];
+    st.u64 [%rd0], %rd1;
+    ld.param.u64 %rd2, [p0+8];
+    st.u64 [%rd0+8], %rd2;
+    trap;
+    trap;
+    ret;
+}
+
+// core::ptr::addresses::impl-const-T::add
+.func (.param .b64 retval) f_core__ptr__addresses__impl_const_T__add_13(.param .b64 p0, .param .b64 p1)
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<18>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    mov.b64 %rd6, %rd1;
+    mov.b64 %rd15, 0x0000000000000008;
+    mov.b64 %rd8, %rd15;
+    mul.lo.u64 %rd16, %rd2, %rd8;
+    mov.b64 %rd7, %rd16;
+    add.u64 %rd17, %rd6, %rd7;
+    mov.b64 %rd5, %rd17;
+    mov.b64 %rd4, %rd5;
+    mov.b64 %rd3, %rd4;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// For the index of each thread that is below p2: the result for the context at p0 goes into the array at p1.
+.visible .entry copies_in_a_loop(.param .b64 p0, .param .b64 p1, .param .b32 p2)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<6>;
+    .reg .pred %p<2>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b32 %r1, [p2];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $L0;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 48, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .align 8 .b8 r[48];
+    call (r), f_kernels__copies_in_a_loop_0, (a0, a1);
+    ld.param.u64 %rd5, [r];
+    st.u64 [%rd4], %rd5;
+    ld.param.u64 %rd5, [r+8];
+    st.u64 [%rd4+8], %rd5;
+    ld.param.u64 %rd5, [r+16];
+    st.u64 [%rd4+16], %rd5;
+    ld.param.u64 %rd5, [r+24];
+    st.u64 [%rd4+24], %rd5;
+    ld.param.u64 %rd5, [r+32];
+    st.u64 [%rd4+32], %rd5;
+    ld.param.u64 %rd5, [r+40];
+    st.u64 [%rd4+40], %rd5;
+    }
+$L0:
+    ret;
+}

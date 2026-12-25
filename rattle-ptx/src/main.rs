@@ -7,6 +7,7 @@
 // the kernel's function and all that it calls do what their MIR says, if AnTT accepts it. See refinement/README.md.
 // The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
 
+mod bulk;
 mod emit;
 mod launch;
 mod parts;
