@@ -47,10 +47,27 @@ pass() { results+=("  ok    $1"); }
 fail() { results+=("  FAIL  $1"); failed=1; }
 finish() {
   echo
+  echo "== times"
+  awk -F '\t' '{ printf "  %6.0f s, %6.0f s of processor time  %s\n", $3 - $2, $4, $1 }' "$times"
+  echo
   echo "== check"
   printf '%s\n' "${results[@]}"
   if [ $failed = 0 ]; then echo "GREEN"; else echo "RED"; fi
   exit $failed
+}
+
+# timed NAME COMMAND...: runs the command and gives its exit status. Adds a line to out/timing/stages.tsv: when it began and ended, its processor time with
+# that of all it started, and the status. Steps that run side by side share the processors, so their times don't add up to the whole.
+mkdir -p out/timing
+times=out/timing/stages.tsv
+: > "$times"
+timed() {
+  local name=$1 began=$EPOCHREALTIME status used TIMEFORMAT='%U %S'
+  shift
+  { used=$({ time "$@" >&3 2>&4 3>&- 4>&-; } 2>&1); } 3>&1 4>&2
+  status=$?
+  printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$began" "$EPOCHREALTIME" "$(awk '{ print $1 + $2 }' <<< "$used")" "$status" >> "$times"
+  return "$status"
 }
 
 for tool in ptxas python3.13 cc antt; do
@@ -60,11 +77,11 @@ done
 [ -d "${RATTLE_SRC:-$HOME/rattle-gpu-env/rattle/rattle}/compiler" ] || { echo "check: no upstream source; run scripts/setup.sh" >&2; exit 2; }
 
 echo "== build rattle-ptx"
-if scripts/build_rattle_ptx.sh; then pass "rattle-ptx builds"; else fail "rattle-ptx builds"; finish; fi
+if timed 'build rattle-ptx' scripts/build_rattle_ptx.sh; then pass "rattle-ptx builds"; else fail "rattle-ptx builds"; finish; fi
 
 echo "== rebuild the pixel kernel"
 rm -rf out/regen
-if scripts/make_kernel.sh out/regen; then
+if timed 'make the pixel kernel' scripts/make_kernel.sh out/regen; then
   pass "rattle-ptx compiles the pixel kernel with nothing refused"
 else
   fail "rattle-ptx compiles the pixel kernel with nothing refused"
@@ -100,7 +117,7 @@ else
 fi
 
 echo "== simulation"
-if python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
+if timed 'sin_cos' python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
   pass "sin_cos at 8 angles equals the CPU, 128-bit paths included"
 else
   fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
@@ -108,23 +125,23 @@ fi
 options=()
 [ $update = 1 ] && options+=(--update-golden)
 [ $full = 1 ] && options+=(--full)
-if python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
+if timed 'small kernels' python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
   pass "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
 else
   fail "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
 fi
 # What refused.rs gives is never run.
-if python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx | grep -v refused); then
+if timed 'uniform registers' python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx | grep -v refused); then
   pass "no loop with a call keeps its counter in a register that a GPU's threads share"
 else
   fail "no loop with a call keeps its counter in a register that a GPU's threads share"
 fi
-if python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
+if timed 'launcher on a fake driver' python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
   pass "gpu_run reads, runs and compares as expected, on a fake driver"
 else
   fail "gpu_run reads, runs and compares as expected, on a fake driver"
 fi
-if python3.13 tests/gpu_model/test.py out/gpu_model_test; then
+if timed 'GPU model script on a fake driver' python3.13 tests/gpu_model/test.py out/gpu_model_test; then
   pass "the random programs for a GPU pass and fail as expected, on a fake driver"
 else
   fail "the random programs for a GPU pass and fail as expected, on a fake driver"
@@ -136,16 +153,16 @@ rm -f out/refinement.log
 (
   golden=()
   [ $update = 1 ] && golden+=(--update-golden)
-  python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1 || exit 1
-  python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1 || exit 2
-  python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1 || exit 2
+  timed proved python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1 || exit 1
+  timed refinement python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1 || exit 2
+  timed survey python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1 || exit 2
 ) &
 proved=$!
-python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
+timed 'PTX model' python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
 model=$!
 pids=()
 for p in "${pixels[@]}"; do
-  python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
+  timed "pixel $p" python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
   pids+=($!)
 done
 sim_ok=1
@@ -178,14 +195,14 @@ else
   fail "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 fi
 if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
-  if python3.13 gpu/launch.py out/proved out/gpu_launch; then
+  if timed 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch; then
     pass "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
   else
     fail "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
   fi
 fi
 if [ $proved_status = 0 ]; then
-  if python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files; then
+  if timed 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files; then
     pass "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
   else
     fail "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
@@ -197,12 +214,14 @@ else
   fail "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
 fi
 # After the others, since AnTT takes several gigabytes here too.
-if python3.13 tools/mir_optimize/build.py && python3.13 kernels/f32_pixel/check.py && python3.13 kernels/f32_pixel/prove_ptx.py; then
+if timed 'build mir-optimize' python3.13 tools/mir_optimize/build.py && timed 'f32 kernel' python3.13 kernels/f32_pixel/check.py &&
+  timed 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py; then
   pass "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
 else
   fail "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
 fi
-if python3.13 kernels/bvh_pixel/check.py --broken && python3.13 kernels/bvh_pixel/make_gpu_files.py && python3.13 kernels/bvh_pixel/prove_ptx.py &&
+if timed 'tree kernel' python3.13 kernels/bvh_pixel/check.py --broken && timed 'tree GPU files' python3.13 kernels/bvh_pixel/make_gpu_files.py &&
+  timed 'tree PTX proof' python3.13 kernels/bvh_pixel/prove_ptx.py &&
   git diff --quiet HEAD -- kernels/bvh_pixel/gpu; then
   pass "the f32 pixel kernel with a tree is proved, and its optimized PTX does what its optimized MIR says"
 else
