@@ -89,6 +89,7 @@ CLAIMS.md.
 - [E116](#e116-a-gpu-times-the-two-changes-and-tree_4-stays-as-it-is-m7). A GPU times the two changes, and `tree_4` stays as it is (M7)
 - [E117](#e117-the-f32-kernel-with-a-tree-has-a-proof-of-its-contract-m7). The `f32` kernel with a tree has a proof of its contract (M7)
 - [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
+- [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3727,6 +3728,42 @@ rattle-ptx changed.
 **Not known yet:** whether a GPU gives these pictures, and how fast. **Not proved:** that the optimized MIR does what the verdict's MIR does (E106), nor the launch.
 
 Rerun: `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. On a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
+
+## E119. A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
+
+`NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh` at commit `0f35e69`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48       median s      least       most   times as fast as loop
+  loop              0.01294    0.01283    0.01426   1.00
+  tree_4            0.01532    0.01525    0.01684   0.84
+  tree_proved       0.01560    0.01549    0.01647   0.83
+
+stairs 320x240     median s      least       most   times as fast as loop
+  loop              0.03930    0.03777    0.04128   1.00
+  tree_4            0.03470    0.03389    0.03506   1.13
+  tree_proved       0.03917    0.03775    0.04187   1.00
+
+town   64x48       median s      least       most   times as fast as loop
+  loop              8.65491    8.51439    8.82095   1.00
+  tree_4            0.11276    0.11068    0.12033   76.75
+  tree_proved       0.11578    0.11326    0.12477   74.75
+
+town   320x240     median s      least       most   times as fast as loop
+  loop             16.29582   16.05950   16.71658   1.00
+  tree_4            0.51608    0.49753    0.53015   31.58
+  tree_proved       0.48845    0.47636    0.50442   33.36
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **On `town`, 6,251 things, the proved kernel is 75 and 33 times as fast as the loop.** On `stairs`, 27 things, it is as fast as the loop at 320×240, and takes 21% longer at 64×48.
+- **Against `tree_4`,** which has no proof of its contract, it takes 5% less time on `town` at 320×240 and 13% longer on `stairs` at 320×240. At 64×48 it takes 2% and 3% longer. Why it is faster in one place and slower in another wasn't looked into.
+- This compares the project's own kernels with each other. It is no baseline against CUDA or OptiX, which M7 still needs.
+
+Rerun, on a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 
