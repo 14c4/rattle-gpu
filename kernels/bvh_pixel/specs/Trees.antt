@@ -1,0 +1,208 @@
+-- UNFINISHED: see NOTES.md.
+-- What the walk may assume of a tree, and what is left of the way of a ray.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.lanes.specs.Lanes use Floats, nought
+from Rattle.lemmas.specs.Floats use IsFinite, real
+from Rattle.lemmas.specs.Prelude use canonicalize
+from Rattle.optics.specs.May use ◌∈◌
+from Rattle.optics.specs.Solids use Ray, grown
+from Rattle.optics.specs.Space use Vec, ℝ_field, 𝟘
+use Rattle.optics.specs.Space as Space
+from Rattle.optics.types use Shape, Thing
+from Rattle.single.specs.Casts use HasCause, IsCast, Solid, Wanted
+from Rattle.single.specs.Refines use IsTime, Rays, Tracks, course, far
+from Rattle.single.specs.Shapes use
+    Boxes, Clears, Encloses, IsBallOf, IsBlockOf, IsPlace, box
+pub from Rattle.single.types use
+    tree-Branch as Branch, tree-Entry as Entry, tree-Tree as Tree, tree-Way as Way
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Places in a tree
+
+-- A ray looks at a lane if it and those before it have a box.
+abbrev pub IsOpen : List Branch → (lane : ℕ) → Type 0
+IsOpen row lane =
+    (k : ℕ) (it : Branch) → k ≤ lane → get_elem? row k ≡ some it → ¬ (it.link % 4 ≡ 3)
+
+abbrev pub Sits : Tree → (node lane : ℕ) → Branch → Type 0
+Sits tree node lane it =
+    (row : List Branch) × (get_elem? tree.nodes node ≡ some row)
+    × ((lane < 4) × (get_elem? row lane ≡ some it) × IsOpen row lane)
+
+abbrev pub Shelters : Boxes → Shape → Type 1
+Shelters it shape = (i : ℕ) → Encloses (box it i) shape
+
+abbrev pub Suits : Branch → Shape → Type 0
+Suits it shape =
+    (it.link % 4 ≡ 1 → (i : ℕ) → IsBlockOf (box it.bounds i) shape)
+    × (it.link % 4 ≡ 2 → (i : ℕ) → IsBallOf (box it.bounds i) shape)
+
+-- Some way down from the node leads to the shape, through boxes that all enclose it.
+pub data Holds (tree : Tree) (shape : Shape) : (node : ℕ) → Type 1 where
+  by_place : {node : ℕ} (lane : ℕ) (it : Branch)
+      → Sits tree node lane it
+      → Shelters it.bounds shape × Suits it shape
+      → (it.link % 4 ≡ 0 → Holds tree shape (it.link / 4))
+      → Holds tree shape node
+
+abbrev pub Names : List Thing → Branch → Type 0
+Names things it =
+    (it.link % 4 ≡ 1
+      → (thing : Thing) × (get_elem? things (it.link / 4) ≡ some thing)
+        × ((i : ℕ) → IsBlockOf (box it.bounds i) thing.shape))
+    × (it.link % 4 ≡ 2
+      → (thing : Thing) × (get_elem? things (it.link / 4) ≡ some thing)
+        × ((i : ℕ) → IsBallOf (box it.bounds i) thing.shape))
+
+abbrev pub IsSound : List Thing → Tree → Type 0
+IsSound things tree =
+    (node lane : ℕ) (row : List Branch) (it : Branch)
+    → get_elem? tree.nodes node ≡ some row
+    → lane < 4
+    → get_elem? row lane ≡ some it
+    → Names things it
+
+abbrev pub IsBare : Shape → Type 1
+IsBare shape = (p : Vec) → ¬ (p ∈ grown shape 𝟘)
+
+-- All that a walk finds is in the scene, and it can find all that is in the scene, unless there is no node.
+pub record IsTree (things : List Thing) (tree : Tree) : Type 1 where
+  pub sound : IsSound things tree
+  pub complete :
+      0 < length tree.nodes
+      → (n : ℕ) (thing : Thing)
+      → get_elem? things n ≡ some thing
+      → IsBare thing.shape ⊎ Holds tree thing.shape 0
+
+-- ---- The way of a ray
+
+mod _ (tree : Tree) where
+  -- The entry leads to the shape, and the ray doesn't meet the shape before the entry's time.
+  abbrev pub Owes : Entry → Ray → Shape → Type 1
+  Owes it r shape =
+      Holds tree shape it.node × IsTime (canonicalize it.t) × Clears r shape (canonicalize it.t)
+
+  abbrev pub OnStack : List Entry → (depth : ℕ) → Ray → Shape → Type 1
+  OnStack stack depth r shape =
+      (j : ℕ) × (it : Entry) × (j < depth) × (get_elem? stack j ≡ some it) × Owes it r shape
+
+  abbrev pub OnWay : Way → List Entry → Ray → Shape → Type 1
+  OnWay way stack r shape =
+      OnStack stack way.depth r shape ⊎ ((way.is_deeper ≡ true) × Owes way.next r shape)
+
+  -- A lane that is still to be looked at leads to the shape.
+  abbrev pub IsLater : List Branch → (lane : ℕ) → Shape → Type 1
+  IsLater row lane shape =
+      (j : ℕ) × (it : Branch) × (lane ≤ j) × ((j < 4) × (get_elem? row j ≡ some it) × IsOpen row j)
+      × (Shelters it.bounds shape × Suits it shape) × (it.link % 4 ≡ 0 → Holds tree shape (it.link / 4))
+
+  -- The ray is clear of all that the tree has, but for what is left.
+  pub record Walks (things : List Thing) (wanted : Wanted) (Left : Ray → Shape → Type 1) (old now : Rays) (i : ℕ)
+      : Type 1 where
+    pub same : course now i ≡ course old i
+    pub idle : old.t i ≡ nought → now.t i ≡ nought
+    pub time : old.t i ≡ far → IsTime (now.t i)
+    pub cause : old.t i ≡ far → (r : Ray) → Tracks (course old i) r → HasCause things wanted now i r
+    pub clears :
+        old.t i ≡ far
+        → (r : Ray) (shape : Shape)
+        → Tracks (course old i) r
+        → Holds tree shape 0
+        → Clears r shape (now.t i) ⊎ Left r shape
+
+  -- What a step does to what is left, for any ray that has come this far.
+  abbrev pub Moves : Wanted → (Before After : Ray → Shape → Type 1) → (old new : Rays) → Type 1
+  Moves wanted Before After old new =
+      (things : List Thing) → IsSound things tree
+      → (start : Rays) (i : ℕ)
+      → Walks things wanted Before start old i
+      → Walks things wanted After start new i
+
+  abbrev pub Visited : (node : ℕ) → Wanted → (depth : ℕ) → (old new : Rays) → (was now : List Entry) → Option Way → Type 1
+  Visited node wanted depth old new was now result =
+      (way : Way)
+      → result ≡ some way
+      → (node < length tree.nodes)
+        × Moves wanted (λ r shape. OnStack was depth r shape ⊎ Holds tree shape node) (OnWay way now) old new
+
+abbrev pub Pushed : Way → Entry → (was now : List Entry) → Option Way → Type 1
+Pushed way it was now result =
+    (new : Way)
+    → result ≡ some new
+    → (tree : Tree) (r : Ray) (shape : Shape)
+    → OnWay tree way was r shape ⊎ Owes tree it r shape
+    → OnWay tree new now r shape
+
+abbrev pub IsWalked : List Thing → Wanted → (old new : Rays) → Bool → Type 1
+IsWalked things wanted old new is_done =
+    (is_done ≡ true → IsCast things wanted old new) × (is_done ≡ false → new ≡ old)
+
+-- ---- What `sealed.rt` checks
+
+abbrev pub HasSolid : List Solid → Branch → (is_ball : Bool) → Type 0
+HasSolid solids it is_ball =
+    (own : Solid) × (get_elem? solids (it.link / 4) ≡ some own)
+    × ((own.has_points ≡ true) × (own.is_ball ≡ is_ball) × (it.bounds ≡ own.bounds))
+
+abbrev pub IsLeaf : List Solid → Branch → Type 0
+IsLeaf solids it =
+    (it.link % 4 ≡ 1 → HasSolid solids it false) × (it.link % 4 ≡ 2 → HasSolid solids it true)
+
+abbrev pub HasLeavesTo : List Solid → List Branch → (count : ℕ) → Type 0
+HasLeavesTo solids row count =
+    (lane : ℕ) (it : Branch) → lane < count → get_elem? row lane ≡ some it → IsLeaf solids it
+
+abbrev pub HasLeaves : Tree → List Solid → (count : ℕ) → Type 0
+HasLeaves tree solids count =
+    (node lane : ℕ) (row : List Branch) (it : Branch)
+    → node < count
+    → get_elem? tree.nodes node ≡ some row
+    → lane < 4
+    → get_elem? row lane ≡ some it
+    → IsLeaf solids it
+
+-- Between the outer two, for which there is a limit.
+abbrev pub AreWithin : (least low high most : Floats) → Type 0
+AreWithin least low high most =
+    (i : ℕ)
+    → (IsPlace (least i) × IsPlace (most i))
+      × ((IsFinite (low i) → real (least i) Space.≤ real (low i))
+          × (IsFinite (high i) → real (high i) Space.≤ real (most i)))
+
+abbrev pub Spans : (outer inner : Boxes) → Type 1
+Spans outer inner = (shape : Shape) → Shelters inner shape → Shelters outer shape
+
+abbrev pub IsAround : Branch → List Branch → (count : ℕ) → Type 1
+IsAround up row count =
+    (lane : ℕ) (it : Branch)
+    → lane < count
+    → get_elem? row lane ≡ some it
+    → ¬ (it.link % 4 ≡ 3)
+    → Spans up.bounds it.bounds
+
+abbrev pub IsLinked : Tree → (node : ℕ) → Type 1
+IsLinked tree node =
+    (above : ℕ) × (lane : ℕ) × (up : Branch) × (above < node) × Sits tree above lane up
+    × ((up.link % 4 ≡ 0) × (up.link / 4 ≡ node))
+    × ((row : List Branch) → get_elem? tree.nodes node ≡ some row → IsAround up row 4)
+
+abbrev pub AreLinked : Tree → (count : ℕ) → Type 1
+AreLinked tree count = (node : ℕ) → 0 < node → node < count → IsLinked tree node
+
+abbrev pub kind_of : Solid → ℕ
+kind_of it = cond it.is_ball 2 1
+
+abbrev pub HasPlaces : Tree → List Solid → (count : ℕ) → Type 0
+HasPlaces tree solids count =
+    (n : ℕ) (own : Solid)
+    → n < count
+    → get_elem? solids n ≡ some own
+    → own.has_points ≡ true
+    → (node : ℕ) × (lane : ℕ) × (it : Branch) × Sits tree node lane it
+      × ((it.link % 4 ≡ kind_of own) × (it.link / 4 ≡ n))
