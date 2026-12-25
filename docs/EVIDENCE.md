@@ -73,6 +73,7 @@ CLAIMS.md.
 - [E104](#e104-an-f32-pixel-kernel-with-a-proof-of-its-contract-m7). An `f32` pixel kernel with a proof of its contract (M7)
 - [E105](#e105-the-proved-f32-kernel-on-a-gpu-24-times-as-fast-m7). The proved `f32` kernel on a GPU: 24 times as fast (M7)
 - [E106](#e106-ptxas-inlines-nothing-and-upstreams-optimizer-does-m7). ptxas inlines nothing, and upstream's optimizer does (M7)
+- [E107](#e107-the-optimized-f32-kernel-on-a-gpu-324-times-as-fast-m7). The optimized `f32` kernel on a GPU: 324 times as fast (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3338,3 +3339,39 @@ All give the CPU's bytes there, for this pixel and one or two more. ptxas accept
 **Not known yet:** how fast any of it is on a GPU.
 
 Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/make_gpu_files.py`. On a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E107. The optimized `f32` kernel on a GPU: 324 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `280a9d9`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T05:10Z
+commit  280a9d9
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64          2.6800     2.4770     2.7210   1.00
+  optimized_f64    1.4460     1.3690     1.4560   1.85
+  new_f64          0.2280     0.2270     0.2300   11.75
+  new_f32          0.0800     0.0800     0.0810   33.50
+  proved_f32       0.1480     0.1470     0.1520   18.11
+  optimized_f32    0.0160     0.0160     0.0170   167.50
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64         15.8830    14.9850    15.9350   1.00
+  optimized_f64    5.7700     5.7500     6.1540   2.75
+  new_f64          1.2650     1.2640     1.2960   12.56
+  new_f32          0.2610     0.2550     0.2760   60.85
+  proved_f32       0.3480     0.3470     0.3930   45.64
+  optimized_f32    0.0490     0.0480     0.0550   324.14
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **`optimized_f32` renders 320×240 with 289 paths for each pixel in 0.049 s.** It is what upstream's optimizer and rattle-ptx make of the MIR that a verdict covers. Its contract has 3e-5 of slack where `golden/pixel.ptx` has 1e-9.
+- **At 320×240, the optimizer gives 7.1 times** (`proved_f32` to `optimized_f32`), and 2.75 times for the `f64` kernel. The boxes that are made once give about 2.0 times, from 0.705 s in E105, which was another run.
+- The optimized `f32` kernel is 5.3 times as fast as `new_f32`, which wasn't optimized.
+- `launcher/gpu_run` prints milliseconds, so the 64×48 time of `optimized_f32` is good to about 6%.
+- The faults of the driver are as in E102. The scene has 27 things and no BVH, and there is no other ray tracer here to compare with.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
