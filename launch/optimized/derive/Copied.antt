@@ -2,12 +2,13 @@
 
 mod Copied where
 from Derive.Copier use
-    End, Offer, View, after_arguments, are_copied, assigned, at_a_return, at_its_end, branched, called, callee_of, callees_match, compare_kinds, copied, dropped, first_copied, first_local, have_room,
-    have_same_type, inlined as inlined_by, inside, is_early, is_free, is_name, is_whole, joined, left_by, operands_match, or_dropped, result_left, returned
-from Derive.Forms use are_pairs, are_same, compare_types, is_same, match_is_covered, pairs_are, places_match, same_places, same_rvalues
+    End, Offer, View, after_arguments, are_copied, assigned, at_a_return, at_its_end, branched, called, callee_of, callees_match, compare_kinds, copied, dropped, first_copied,
+    first_local, have_room, have_same_type, inlined as inlined_by, inside, is_early, is_free, is_name, is_whole, joined, left_by, operands_match, or_dropped, result_left,
+    returned
+from Derive.Forms use are_pairs, are_same, compare_types, is_same, pairs_are, places_match, same_places, same_rvalues
 from Derive.Heads use
-    append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_unreachable, if_so, is_abort, is_assign,
-    is_block, is_call, is_cond, is_empty, is_exit, is_label, is_loop, is_move, is_put, is_return, is_storage, is_store, is_unreachable, so, which
+    append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_unreachable,
+    if_so, is_abort, is_assign, is_block, is_call, is_cond, is_empty, is_exit, is_label, is_loop, is_move, is_put, is_return, is_storage, is_store, is_unreachable, so, which
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from RattleDenotation.Context use concrete
 from RattleDenotation.Coroutine use append
@@ -15,18 +16,18 @@ from RattleDenotation.Tables use late_method
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Proofs.Options use bind_found
 from RattleLanguage.Syntax use
-    AbortKind, Body, FunctionId, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, constant, copy, exit, function, label, local_types,
-    loop, operand, return, skip, store, unreachable, with_storage, ◌⨾◌
-from RattleLanguage.Types use Concrete, Environment
+    Body, FunctionId, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, constant, copy, exit, function, label, local_types, loop, operand,
+    return, skip, store, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete
 from RattleMirOptimizer.Copying use
     AreEarly, Copies, CopiesStatement, Ends, Guest, Host, Inlining, IsPlaced, Returning, Starts, by_exit, copy_abort, copy_assign, copy_block, copy_call, copy_cond, copy_exit,
     copy_label, copy_loop, copy_next, copy_nothing, copy_return, copy_store, copy_unreachable, copy_with_storage, drop_assignment, drop_cond, drop_label, falls_off, in_block,
-    inline_body, inline_return, inlined, is_pure, join_assignment, join_call, last_return, names, never, passing, shifted, to_caller
+    inline_body, inline_return, is_pure, join_assignment, join_call, last_return, names, never, passing, shifted, to_caller
 from RattleMirOptimizer.Matching use Pairs, SameCallee, SamePlace, SameRvalue, next_pair, no_pairs, same_function
-from RattleMirOptimizer.Renaming use SameOperand, SameType, matching, new_context, old_context, same_constant, same_copy
+from RattleMirOptimizer.Renaming use SameOperand, SameType, matching, old_context, same_constant, same_copy
 from RattlePtx.Code use both
 from RattlePtx.Integers use is_not
-from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Bool use eqb, eqb-eq-true_iff, leb-eq-true_iff, ltb-eq-true_iff
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌

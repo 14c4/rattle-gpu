@@ -57,8 +57,17 @@ def meanings(text):
             start = at + 1
         depth += (letter in "([{") - (letter in ")]}")
     for part in filter(None, parts):
-        part = re.sub(r"Term\((\d+)\)", lambda it: f"<{of(it[1])}>", part)
-        found.append(re.sub(r"\[([\d, ]*)\]\)$", lambda it: "[" + ", ".join(f"<{of(x)}>" for x in it[1].split(", ") if x) + "])", part))
+        array = re.fullmatch(r"(Array|Simd)\((\d+), (\d+)\)", part)
+        fixed = re.fullmatch(r"Fixed(Array|Simd)\((.+), (\d+)\)", part)
+        if array:
+            # The compiler writes the length as a term too, and the optimizer doesn't.
+            part = f"{array[1]}(<{of(array[2])}>, <{of(array[3])}>)"
+        elif fixed:
+            element = re.fullmatch(r"Term\((\d+)\)", fixed[2])
+            part = f"{fixed[1]}(<{of(element[1]) if element else f'Type({fixed[2]})'}>, <Const({fixed[3]})>)"
+        else:
+            part = re.sub(r"\[([\d, ]*)\]\)$", lambda it: "[" + ", ".join(f"<{of(x)}>" for x in it[1].split(", ") if x) + "])", part)
+        found.append(part)
     return found
 
 

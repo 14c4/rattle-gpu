@@ -3,43 +3,43 @@
 mod Derives where
 from Derive.Copied use IsOffer, IsView, copied_so
 from Derive.Copier use End, Offer, View, at_a_return, at_its_end, copied
-from Derive.Forms use are_same, compare_types, is_same
+from Derive.Forms use are_same, compare_types
 from Derive.Heads use append_skip, is_empty, which
 from Derive.Learning use nothing_holds
 from Derive.Propagates use propagated_so
 from Derive.Propagator use Onward, nothing_known, propagated
 from Derive.Stories use
     Renames, Step, Story, Version, all_told, copying, enough, in_list, in_terms, in_version, is_copy, is_renamed, is_step, is_told, is_true, keeps_parameters, last_version,
-    local_in, needs_block, offered, propagating, up_to, with_one
+    local_in, offered, propagating, up_to, with_one
 from Derive.Tables use Table, empty, get, get_put, put
-from Derive.Views use all_listed, is_equal, is_flat, is_listed, is_same_value, kept_view, numbered, renamed_view, right_types, swapped, types_by, with_pairs
+from Derive.Views use checked_name, is_equal, is_flat, is_same_value, kept_view, numbered, renamed_view, right_types, swapped, types_by, with_pairs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from RattleDenotation.Context use Context, concrete, type_layout
-from RattleDenotation.Coroutine use append
+from RattleDenotation.Context use concrete, type_layout
 from RattleDenotation.Denotation use can_start
 from RattleDenotation.Program use Program
 from RattleLanguage.Options use all, bind, is_some
 from RattleLanguage.Proofs.Options use bind_found
-from RattleLanguage.Syntax use Body, Function, FunctionId, Local, TermIndex, Ty, array, bool, float, generic, int, isize, local_types, maybe_nan, maybe_uninit, named,
-    non_null, raw_pointer, simd, skip, unit, usize, ◌⨾◌
+from RattleLanguage.Syntax use
+    Body, Function, FunctionId, Local, TermIndex, Ty, array, bool, float, generic, int, isize, local_types, maybe_nan, maybe_uninit, named, non_null, raw_pointer, simd, skip,
+    unit, usize, ◌⨾◌
 from RattleLanguage.Target use Target
 from RattleLanguage.Types use Concrete, Declarations, Environment, compare_concrete, concrete_type, instantiate
 from RattleLanguage.Value use Callee
-from RattleMirOptimizer.Copying use Copies, CopiesAt, Guest, Host, Instances, IsPlaced, Returning, Starts, guest_of, host_of, local_type, names, to_caller
+from RattleMirOptimizer.Copying use Copies, CopiesAt, Guest, Host, Instances, IsPlaced, Starts, guest_of, host_of, names, to_caller
 from RattleMirOptimizer.Inlined use Functions, origin, plain_callee
 from RattleMirOptimizer.Matching use Pairs, next_pair, no_pairs
 from RattleMirOptimizer.Operands use have_layouts, with_body
 from RattleMirOptimizer.Optimized use Derived, Pass, after_copying, after_pass, by_propagating, from_source, offering, or_else
-from RattleMirOptimizer.Propagate use Ending, IsPropagation, Propagated
-from RattleMirOptimizer.Renaming use Renaming, SameType, new_context, old_context
+from RattleMirOptimizer.Propagate use Propagated
+from RattleMirOptimizer.Renaming use Renaming, SameType
 from RattlePtx.Code use both
 from RattlePtx.Statement use decode
 from RattleTables.Table use IsIn
-from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
-from native.List use drop, get_elem?, length, length-append, length-take_of_le, take, take-add, take-append-drop
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb
+from native.List use drop, get_elem?, length, length-take_of_le, take, take-add, take-append-drop
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -178,13 +178,8 @@ mod _ (target : Target) (old_terms new_terms : Environment) where
 nothing_right : (target : Target) (old_terms new_terms : Environment) → IsRightTable target old_terms new_terms empty
 nothing_right _ _ _ _ ty bad = absurd (none-ne-some ty bad)
 
--- What `renamed_view` has for a local
-abbrev RenamedLocal : (same : Ty → Ty → Bool) (forth back : Table Local) (type_of new_type_of : Local → Option Ty) → Local → Option Local
-RenamedLocal same forth back type_of new_type_of x = bind (get forth x) λ y.
-    bind (get back y) λ x'. bind (type_of x) λ s. bind (new_type_of y) λ t. cond (eqb x x' && same s t) (some y) none
-
 renamed_so : (same : Ty → Ty → Bool) (forth back : Table Local) (type_of new_type_of : Local → Option Ty) (x y : Local)
-    → RenamedLocal same forth back type_of new_type_of x ≡ some y
+    → checked_name same forth back type_of new_type_of x ≡ some y
     → (get back y ≡ some x) × (s : Ty) × (type_of x ≡ some s) × (t : Ty) × (new_type_of y ≡ some t) × (same s t ≡ true)
 renamed_so same forth back type_of new_type_of x y found =
     let (z, _, found) = bind_found (get forth x) _ found in

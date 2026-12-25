@@ -7,12 +7,12 @@ from Derive.Heads use
     append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_unreachable, if_so, is_abort,
     is_assign, is_block, is_call, is_cond, is_empty, is_exit, is_loop, is_move, is_return, is_storage, is_store, is_unreachable, so, which
 from Derive.Learning use
-    Holds, IsFact, Keeps, Survives, after, all_forgotten, assigned_so, in_without_all, is_known, keeps_after, keeps_without_all, known_so, learnt_holds, nothing_holds, told,
-    told_holds, without, without_all
+    Holds, IsFact, Keeps, Survives, after, all_forgotten, assigned_so, in_without_all, is_known, keeps_after, keeps_without_all, known_so, learnt_holds, told, told_holds,
+    without_all
 from Derive.Propagator use
-    Known, Onward, assigned, assigned_by, assigned_in, branched, by_a_local, by_fresh, compare_places, compare_reprs, facts_of, fields_from, first_propagated, forgetting_all, in_arm, is_aligned,
-    is_base, is_place_for, is_replaced, is_simpler, is_simplified, is_struct, joined, known_bits, learnt, left_out, nothing_known, operand_stands, propagated, some_fact, stands,
-    starts_with, term_for, value_in, whole, yielded
+    Known, Onward, assigned, assigned_by, assigned_in, branched, by_a_local, by_fresh, compare_places, compare_reprs, facts_of, fields_from, first_propagated, forgetting_all,
+    in_arm, is_aligned, is_base, is_place_for, is_replaced, is_simpler, is_simplified, is_struct, joined, known_bits, learnt, left_out, operand_stands, propagated, some_fact,
+    stands, starts_with, term_for, value_in, whole, yielded
 from Derive.Views use is_equal, is_same_value
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from RattleDenotation.Context use Action, Context, as_pointer, concrete, gives, type_layout
@@ -21,23 +21,25 @@ from RattleDenotation.Expressions use Locals, evaluate, needed_align, read
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Proofs.Options use bind_found
 from RattleLanguage.Syntax use
-    Body, FunctionRef, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, TypeId, abort, address_of, assign, block, call, constant, construct, copy, default_repr,
-    deref, element_of, exit, extract, field_of, function, further, label, load, loop, operand, return, skip, store, unaligned, unreachable, usize, variant_at, with_storage, ◌⨾◌
-from RattleLanguage.Types use Concrete, compare_concrete, GenericArgs, instance_of, variants_of
+    Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, assign, block, call, constant, construct, copy, default_repr, deref,
+    element_of, exit, extract, field_of, function, further, label, load, loop, operand, return, skip, store, unaligned, unreachable, usize, variant_at, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, compare_concrete, instance_of, variants_of
 from RattleLanguage.Value use Value, ptr
 
-from RattleMirOptimizer.Operands use CalleeBy, DefinitionBy, EachBy, IsCond, PlaceBy, RvalueBy, both_empty, both_next, in_address_of, in_assign, in_call, in_deref, in_element, in_extract, in_field, in_function, in_further, in_load, in_unaligned, in_variant_at, is_among, written_cond
+from RattleMirOptimizer.Operands use
+    DefinitionBy, PlaceBy, RvalueBy, both_empty, in_address_of, in_call, in_deref, in_element, in_extract, in_field, in_function, in_further, in_load, in_unaligned,
+    in_variant_at, written_cond
 from RattleMirOptimizer.Propagate use
-    Assigned, Composed, Covers, Ending, Fact, Facts, FoldsTo, Implies, InArm, IsPlaceOf, IsPlainStruct, Knows, NothingNew, Propagated, Replaced, Simplifies, StartsWith, Yields,
-    by_fact, by_itself, can_branch_on, composed_address, composed_load, composed_variant, cut_short, equals, first_field_of, folded, forgetting, from_address, from_pointer,
-    has_count, has_field, has_variant, ignores, in_turn, known_field, nothing_left, of_abort, of_assign, of_block, of_cond, of_definition, of_exit, of_known_cond, of_label,
-    of_loop, of_no_change, of_return, of_storage, of_store, of_unreachable, points_to, stays, then_element, then_field, then_further, then_known_element, then_unaligned,
-    through_fresh, type_of_place, with_key, without_key, yields_count, yields_equal, yields_field, yields_pointer, yields_variant
+    Composed, Covers, Ending, Fact, Facts, FoldsTo, Implies, InArm, IsPlaceOf, IsPlainStruct, NothingNew, Propagated, Replaced, Simplifies, StartsWith, Yields, by_fact,
+    by_itself, can_branch_on, composed_address, composed_load, composed_variant, cut_short, equals, first_field_of, folded, forgetting, from_address, from_pointer, has_field,
+    in_turn, known_field, nothing_left, of_abort, of_assign, of_block, of_cond, of_definition, of_exit, of_known_cond, of_label, of_loop, of_no_change, of_return, of_storage,
+    of_store, of_unreachable, points_to, stays, then_element, then_field, then_further, then_known_element, then_unaligned, through_fresh, type_of_place, with_key,
+    without_key, yields_count, yields_equal, yields_field, yields_pointer, yields_variant
 from RattlePtx.Code use both
 from RattleTables.Table use IsIn
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective

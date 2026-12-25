@@ -5,7 +5,7 @@
 -- when a local changes, the facts that mention it needn't be looked for: they are older than the change, and count no more.
 
 mod Propagator where
-from Derive.Copier use callees_match, compare_kinds, is_name
+from Derive.Copier use callees_match, compare_kinds
 from Derive.Forms use are_pairs, compare_operands, is_same, rvalues_match
 from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
 from Derive.Tables use Table, empty, get, put
@@ -14,14 +14,13 @@ from Prim.Native.Nat use suc, zero, ℕ
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use
-    Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, assign, block, bool, call, constant, construct, copy, default_repr, deref, element_of, exit,
-    extract, field_of, further, generic, label, load, loop, operand, return, skip, store, unaligned, unit, unreachable, usize, variant_at, with_storage, ◌⨾◌
+    Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, assign, block, call, constant, construct, copy, default_repr, deref,
+    element_of, exit, extract, field_of, further, generic, label, load, loop, operand, return, skip, store, unaligned, unreachable, usize, variant_at, with_storage, ◌⨾◌
 from RattleLanguage.Types use Concrete, Environment, compare_numbers, instance_of, variants_of
-from RattleMirOptimizer.Propagate use
-    Fact, can_branch_on, equals, has_count, has_field, has_lanes, has_numbers, has_variant, is_address, is_further, is_scaled, points_to, type_of_place
+from RattleMirOptimizer.Propagate use Fact, can_branch_on, equals, has_count, has_field, has_variant, points_to, type_of_place
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some

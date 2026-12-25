@@ -72,6 +72,11 @@ abbrev pub swapped : List (Local × Local) → List (Local × Local)
 swapped [] = []
 swapped ((x, y) ∷ rest) = (y, x) ∷ swapped rest
 
+-- A name counts if the way back leads to the same local, and the types are equal in value.
+abbrev pub checked_name : (same : Ty → Ty → Bool) (forth back : Table Local) (type_of new_type_of : Local → Option Ty) → Local → Option Local
+checked_name same forth back type_of new_type_of x = bind (get forth x) λ y.
+    bind (get back y) λ x'. bind (type_of x) λ s. bind (new_type_of y) λ t. cond (eqb x x' && same s t) (some y) none
+
 abbrev pub renamed_view :
     Target
     → (old_terms new_terms : Environment) (type_of new_type_of : Local → Option Ty) (names : List (Local × Local)) (types : List (TermIndex × Ty)) (dead : List Local) → View
@@ -82,8 +87,7 @@ renamed_view target old_terms new_terms type_of new_type_of names types dead =
     let gone = all_listed dead empty in
     record {
       terms = old_terms;
-      new_name = λ x. bind (get forth x) λ y.
-          bind (get back y) λ x'. bind (type_of x) λ s. bind (new_type_of y) λ t. cond (eqb x x' && same s t) (some y) none;
+      new_name = checked_name same forth back type_of new_type_of;
       is_dead = is_listed gone;
       type_of = type_of;
       are_same_types = same;
