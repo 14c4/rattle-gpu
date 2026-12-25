@@ -102,6 +102,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 ### M7. Fast
 - An f32 kernel proven against the same spec with a wider tolerance (upstream `fast` has the rounding lemmas),
   and BVH traversal on the GPU reusing `fast`'s traversal spec, without recursion.
+- So far: an unproven `f32` kernel with `fast`'s formulas, and no BVH, is 62 times as fast as the proved one at 320×240, and the same source in `f64` 12 times (E102).
 - **Done when** it's timed against a CUDA or OptiX baseline on upstream's scenes, with the method recorded.
 
 ### M8. Level 2: translation validation (done, E66 and E81)

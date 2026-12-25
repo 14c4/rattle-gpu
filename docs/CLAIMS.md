@@ -57,7 +57,7 @@ assumption about ptxas, the driver and the GPU.
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | [C25](#c25-floats) | `f64` arithmetic follows IEEE 754 | shown for the inputs tested, else assumed | E32, E33 |
-| [C26](#c26-integers-comparisons-and-conversions) | Integer operations, `f64` comparisons and conversions do what the PTX ISA says | shown for the inputs tested, else assumed | E34, E35 |
+| [C26](#c26-integers-comparisons-and-conversions) | Integer operations, `f64` comparisons and conversions do what the PTX ISA says | shown for the inputs tested, else assumed. **One sequence is wrong on that GPU** (T7) | E34, E35, E102 |
 | [C27](#c27-tables-on-the-gpu) | A table's name gives its address, and the driver has put the table's bytes there | shown for the tables tested, else assumed | E36 to E38 |
 | [C29](#c29-128-bit-arithmetic) | The instructions of 128-bit arithmetic do what the PTX ISA says | shown for the inputs tested, else assumed | E43, E47 |
 | [C30](#c30-frames-and-the-stack) | Frames overlap no other and are aligned, and every call finds room on the stack | the first two shown for the calls tested, else assumed. The room is assumed | E44, E47, E53, E56 |
@@ -85,11 +85,12 @@ assumption about ptxas, the driver and the GPU.
 | T3 | `radiance`'s frame is 536 bytes, from 1,320 before small structs were kept in registers, so a thread needs about 5 KB of stack | the frame is shown, as ptxas 12.9 reports it for sm_89. The stack is a sum of such figures, not measured | E26 |
 | T4 | `cvt.rzi.sat` from `f64` saturates on real hardware. What it gives for a NaN no longer matters (E11) | shown on an RTX 4080 SUPER, for the inputs of `saturating_casts` | E16 |
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
-| T6 | ptxas 12.9 optimizes `abs.f32` of a number, compared with -1 by `setp.ge.f32`, to "true", which is wrong for a NaN. With the sign bit cleared by `and.b32`, as rattle-ptx writes `abs`, the comparison stays | shown by reading the machine code for sm_89. Whether a driver does the same is open | E101 |
+| T6 | ptxas 12.9 optimizes `abs.f32` of a number, compared with -1 by `setp.ge.f32`, to "true", which is wrong for a NaN. With the sign bit cleared by `and.b32`, as rattle-ptx writes `abs`, the comparison stays | shown by reading the machine code for sm_89. Driver 621.47 does the same on an RTX 4080 SUPER | E101, E102 |
+| T7 | Driver 621.47 optimizes `(x \| 1) * (x \| 1) & 1`, by `or.b32`, `mul.lo.u32` and `and.b32`, to 0, which is always wrong | shown on an RTX 4080 SUPER. Without the driver's optimizer it is right | E102 |
 
 ## Not claimed
 
-- Anything of the `f32` kernel in `experiments/f32_speed`. It is an unproven speed test (E100).
+- Anything of the kernels in `experiments/f32_speed` but their times (E102). They are unproven.
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 
 ## Full statements
@@ -258,9 +259,11 @@ Evidence: E32, E33, `scripts/gpu_test.sh`.
 
 A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it.
 
+**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. No integer multiplication in `golden/` has the same register twice.
+
 **Status:** **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one.
 
-Evidence: E34, E35, `scripts/gpu_test.sh`.
+Evidence: E34, E35, E102, `scripts/gpu_test.sh`.
 
 ### C27. Tables on the GPU
 

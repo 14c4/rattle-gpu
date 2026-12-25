@@ -67,6 +67,7 @@ CLAIMS.md.
 
 - [E100](#e100-an-unproven-f32-kernel-for-a-speed-test-m7). An unproven `f32` kernel for a speed test (M7)
 - [E101](#e101-two-reported-faults-of-nvidias-compiler). Two reported faults of NVIDIA's compiler
+- [E102](#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7). The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
 
 **Proofs from MIR to PTX**
 
@@ -2677,3 +2678,45 @@ driver's optimizer, and say that ptxas 13.5 does the same. That is the driver ve
 - It is a fault in what C25 and C26 assume, for an instruction that no proof here has.
 
 Rerun: `ptxas -arch=sm_89 -o out/bare.cubin experiments/f32_speed/faults/bare_nan_compare.ptx && nvdisasm -c out/bare.cubin`, which has no `FSETP`; with `-O0` it has one.
+
+## E102. The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `fede7fc`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T04:12Z
+commit  fede7fc
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+Faults of the compiler in the driver  optimizer   without it
+  nan_compare                         right       right
+  odd_square                          right       right
+  bare_nan_compare                    WRONG       right
+  bare_nan_compare_bits               right       right
+  bare_odd_square                     WRONG       right
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64           2.523      2.410      2.555   1.00
+  new_f64           0.229      0.227      0.230   11.02
+  new_f32           0.081      0.080      0.084   31.15
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64          16.011     15.370     16.114   1.00
+  new_f64           1.299      1.273      1.336   12.33
+  new_f32           0.259      0.254      0.264   61.82
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **At 320×240, `f32` alone gives 5.0 times** (`new_f64` to `new_f32`), and the new formulas and the loop 12.3 times (`old_f64` to `new_f64`). At 64×48 it is 2.8 and 11.0 times.
+- **The simulator didn't foretell the second.** It counts 16% fewer instructions for `new_f64` than for `golden/pixel.ptx` (E100). Which of the changes matters, no recursion, less work for each hit, shorter shadow rays or
+  the table of sines, hasn't been measured.
+- Each median is of three runs, each from another start, and the most is at most 6% above the least. That is enough for these factors.
+- **`new_f64` and `new_f32` have no proof.** Both also have the wider tolerance of 3e-5. So this compares a proved kernel with two unproven ones, and says nothing of another ray tracer.
+- **The driver has both faults of E101.** `abs.f32` compared with -1 is true for all 8 NaNs. The last bit of an odd number's square is 0 for all 16 numbers, which ptxas 12.9 gets right. Both are right without the optimizer, so ptxas 12.9 doesn't
+  stand for the driver.
+- **rattle-ptx's own form of both was right.** For `abs` that is because it clears the sign bit. For the square it writes the same three instructions as the wrong kernel, but with a function around the product, and nothing says that this always helps.
+  The model of `refinement/` has these three instructions, so a proof wouldn't notice (CLAIMS.md, C26).
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
