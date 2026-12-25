@@ -103,6 +103,7 @@ CLAIMS.md.
 - [E76](#e76-how-a-thread-of-pixel_kernel-starts-m6-for-step-4). How a thread of `pixel_kernel` starts (M6, for step 4)
 - [E77](#e77-what-a-thread-of-pixel_kernel-stores-m6-for-step-4). What a thread of `pixel_kernel` stores (M6, for step 4)
 - [E78](#e78-the-linked-program-and-a-thread-of-pixel_kernel-joined-m6-for-step-4). The linked program and a thread of `pixel_kernel`, joined (M6, for step 4)
+- [E79](#e79-what-a-whole-launch-of-pixel_kernel-leaves-in-memory-m6-for-step-4). What a whole launch of `pixel_kernel` leaves in memory (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 
@@ -2845,6 +2846,33 @@ rattle-ptx now gets the MIR of the verdict that E69 links. From that it writes t
 - `antt-core` ran with its new kernel and AnTT's native numbers and strings, as in E69. It isn't part of `scripts/check.sh`, since the library has to be proved from source for it.
 
 Rerun, after the three commands of E76: `launch/ray_tracer/unfinished/README.md`, 8 minutes to prove the library with one job, 1 to build `antt-core` and 1 to 2 for the check
+
+## E79. What a whole launch of `pixel_kernel` leaves in memory (M6, for step 4)
+
+**For every scene that fits: when all threads of a launch of `pixel.ptx` have ended, in whatever order their instructions went, each pixel's three bytes are a color that `pixel_kernel`'s contract allows for that pixel, and nothing else in shared memory has changed. On the way no thread traps, and none touches what another writes.**
+The launch may have no more results than the picture has pixels. AnTT and `antt-core` check it, on no axioms, with the compiler's proofs of the kernel and of the library, and rattle-ptx's of the PTX. Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`. The project's owner reviewed the statement before the proof.
+
+It takes what the driver sees to (`IsALaunch` in `launch/thread/Launching.antt`), and the model of a launch in `Model.antt`, both trusted.
+
+- **For any kernel** (`launch/thread/Launched.antt`): the two claims of `Launching.antt`. `Entering` has that each thread alone may always go on (E74), `Together` that this holds in every order, and `Answered` what a thread leaves (E77). `Prepared.antt` has what both take of a thread's start.
+- **For the ray tracer** (`launch/ray_tracer/thread/Painted.antt`): `picture_is_right`, from the closed checks of E78 and from what `Final.alone` says of the runs. `join.py` gives it both for the linked program.
+
+| Test | Result |
+|---|---|
+| the theorem for any kernel (`launch/thread/check.py`) | accepted, no axioms, no holes. With an empty cache too: 841 declarations |
+| a launch of `outer`, a small kernel with two calls, two stack blocks and a table: 4 threads take turns for 211 instructions, for 3 results | it leaves 49, 50 and 51, and each access is where its thread may touch. The theorem applies to it: whatever contract Rattle proves of `outer` for these indices, it allows those |
+| the same with a scene for which MIR leaves `outer` undefined at those indices | its threads read outside the table, and the test of what they touch found it. The theorem says nothing of it, since Rattle could prove nothing there |
+| the theorem for `pixel_kernel` (`launch/ray_tracer/thread/check.py`) | accepted, no axioms, no holes. With an empty cache too: 216 declarations |
+| `Final.pictures` in `antt-core`: the claim for the linked program of E69 | accepted, no axioms |
+| `Final.example_picture`: a launch of 128 threads for the four pixels of the example's scene | accepted, no axioms. Nothing of the driver's part is assumed there, only a run of the launch |
+| no word that the array is apart from the statics or the stacks, that there are at most 2^32 threads or one for each result, or that a color is read from its own bytes; more results than pixels; colors four bytes apart; an axiom | refused, each where the proof needs it |
+
+**What this doesn't show.**
+- That a launch ends. No run of a whole launch of `pixel_kernel` is in AnTT, since it takes too many instructions.
+- That a real driver does what `IsALaunch` says, and that a GPU's memory is as the model has it. `Model.antt` says why the second makes no difference if no thread touches what another writes, which is proved here.
+- That the scene which `launch_pixels` gets is the one in these statics, and `specs.Launched` itself. That is what is left of step 4.
+
+Rerun: the commands of E78
 
 ## E80. The random programs, made ready for a GPU (M8)
 

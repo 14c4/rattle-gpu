@@ -10,6 +10,7 @@ from PixelThread.Bits use ColorBits
 from PixelThread.Example use bytes, first as its_statics, globals, is_launched, launch, low, memory, placement, same_memory, start
 from PixelThread.Joined use question
 from PixelThread.Linked use SceneStatics, pixel
+from PixelThread.Pictures use GivesThePicture, GoesWell, PictureIsRight
 from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌
 from RattleFunction.Agreement use Encodes, has_byte
 from RattleGuarantees.Crates use CrateCode
@@ -18,6 +19,7 @@ from RattleMachine.Statics use initial_memory
 from RattleMemory.Memory use Block, Memory
 from RattleMemory.Result use done
 from RattlePtx.Thread use index_of
+from native.Bool use leb
 from native.List use get_elem?
 from std.Bool use Bool, cond, false, true
 from std.List use List
@@ -104,3 +106,8 @@ mod _ (below : List CrateCode) (s : SceneStatics)
         grind only far;
     stacks_are_apart = λ _ _ address inside. grind only inside;
   }
+
+  -- So the claim says of this launch that it leaves its picture and goes well.
+  pub this_picture {ℓ} : (pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ) → leb 4 pixels ≡ true → PictureIsRight below s pixels Allowed
+      → GivesThePicture below s pixels Allowed placement memory grid launch before × GoesWell below s pixels Allowed placement memory grid launch before
+  this_picture _ _ enough right = right placement memory grid launch before (grind only enough) is_a_launch

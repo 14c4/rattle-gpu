@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the join of E69 with a thread of `pixel_kernel` as core text for `antt-core`, to go after what `trim.py` writes (E78).
 
-usage: join.py [--wrong pixel|ask|order] >> trimmed.core.antt
+usage: join.py [--wrong pixel|ask|order|picture] >> trimmed.core.antt
 
 `Joined` of launch/ray_tracer/thread has the theorem for the linker's program with any crates below it. This gives it the real ones:
   - Final.checks: the trimmed crates have the kernel's functions and types as rattle-ptx was given them, and `ask`. All their functions pass the test of their text, and
@@ -9,12 +9,14 @@ usage: join.py [--wrong pixel|ask|order] >> trimmed.core.antt
   - Final.same_program: the program that `Joined` speaks of is the one that `Final.alone` speaks of
   - Final.runs: what `Final.alone` has of its runs
   - Final.threads: **for every scene that fits, a thread that the driver started and that has ended has left a color that the contract allows**
-  - Final.picture: what is claimed of a whole launch, for a scene (`Pictures`). **It has no proof yet**
+  - Final.picture: what is claimed of a whole launch, for a scene (`Pictures`)
+  - Final.pictures: **that claim, for every scene that fits.** A launch leaves the picture, and no thread traps or touches what another writes
+  - Final.example_picture: the same for the launch below, with nothing of the driver's part assumed
   - Final.example_launch: a launch of 128 threads for the four pixels of the example's scene, on the linked program, meets what that claim assumes
   - Final.example_thread: the same for the thread of `Example.antt` in launch/ray_tracer/thread, with nothing of the driver's part assumed
 
-With --wrong, one of these has to be refused: the claim is about another pixel (Final.runs), the crate of `ask` isn't there (Final.is_ask), or two of the scene's statics are
-exchanged (Final.scene_statics).
+With --wrong, one of these has to be refused: the claim is about another pixel (Final.runs), the crate of `ask` isn't there (Final.is_ask), two of the scene's statics are
+exchanged (Final.scene_statics), or the claim about a launch allows it more results than the picture has pixels (Final.pictures).
 """
 import sys
 wrong = sys.argv[2] if "--wrong" in sys.argv else ""
@@ -107,11 +109,16 @@ print(f"""
 
 "Final.example_thread" = {PLACE("this_thread")} {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} ({same(true)}) "Final.example_loads_here" ("Final.threads" {example} {is_small}.things {is_small}.noise {is_small}.sixteen ({P}Loads.example_fits" {{1}} {T}))
 """)
+THIS = f'{PLACE("placement")} {PLACE("memory")} {J}PictureExample.grid" {PLACE("launch")} {J}PictureExample.before"'
 LOADED = f'("RattleMemory.Result.done" {PLACE("memory")})'
 print(f"""
 "Final.picture" : {SCENE} → Type 1
 
-"Final.picture" = λ s. {J}Pictures.PictureIsRight" {{1}} "Final.code" ("Final.scene_statics" s) ("Final.pixels" s) ("Final.Allowed" s)
+"Final.picture" = λ s. {J}Pictures.PictureIsRight" {{1}} "Final.code" ("Final.scene_statics" s) {'("Prim.Native.Nat.◌+◌" ("Final.pixels" s) (' + chr(92) + 'nat 1))' if wrong == "picture" else '("Final.pixels" s)'} ("Final.Allowed" s)
+
+"Final.pictures" : {given} → "Final.picture" s
+
+"Final.pictures" = λ {names}. {J}Painted.picture_is_right" {{1}} "Final.code" ("Final.scene_statics" s) ("Final.pixels" s) ("Final.Allowed" s) "Final.checks" ("Final.runs" {names})
 
 "Final.picture_loads" : (index : {NAT}) → (wanted : {COLOR}) → "std.Path.◌≡◌" {{0}} ("RattleMemory.Result.Result" "RattleMemory.Memory.Memory") ("RattleMachine.Statics.initial_memory" ("LaunchThread.Stored.asks" ({J}Joined.question" "Final.code" {statics(example)}) index wanted) {PLACE("placement")}) {LOADED}
 
@@ -120,4 +127,8 @@ print(f"""
 "Final.example_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {statics(example)}) {PLACE("placement")} {PLACE("memory")} {J}PictureExample.grid" {PLACE("launch")} {J}PictureExample.before"
 
 "Final.example_launch" = {J}PictureExample.is_a_launch" "Final.code" {statics(example)} "Final.picture_loads"
+
+"Final.example_picture" : {{0 : {J}Pictures.GivesThePicture" {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} {THIS}; 1 : {J}Pictures.GoesWell" {{1}} "Final.code" {statics(example)} {pixels(example)} {allowed(example)} {THIS}}}
+
+"Final.example_picture" = {J}PictureExample.this_picture" {{1}} "Final.code" {statics(example)} "Final.picture_loads" {pixels(example)} {allowed(example)} ({same(true)}) ("Final.pictures" {example} {is_small}.things {is_small}.noise {is_small}.sixteen ({P}Loads.example_fits" {{1}} {T}))
 """)

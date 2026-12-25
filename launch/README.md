@@ -80,9 +80,10 @@ in whatever order its threads went, each element holds that, and nothing else in
 | `thread/Stored.antt` | **for any kernel:** what a thread leaves in its element of the array, the claim |
 | `thread/Resting.antt`, `Answered.antt` | the proof: nothing changes after a thread's end, and the claim for any kernel (E77) |
 | `thread/StoredExample.antt`, `AnsweredExample.antt` | a thread of a small kernel with its whole run of 67 instructions, and the theorem applied to it |
-| `thread/Launching.antt` | **for any kernel:** what a whole launch leaves in memory, and what its threads touch. **The claims aren't proved yet** |
-| `thread/LaunchingExample.antt` | a launch of a small kernel that meets all that they assume, with its whole run: 4 threads, 3 results, 211 instructions |
-| `thread/check.py` | checks all of it, and that sixty-one changed versions are refused |
+| `thread/Prepared.antt` | what following one thread takes, for `Answered` and `Launched` |
+| `thread/Launching.antt`, `Launched.antt` | **for any kernel:** what a whole launch leaves in memory, and what its threads touch. The claims, and the proof (E79) |
+| `thread/LaunchingExample.antt`, `LaunchedExample.antt` | a launch of a small kernel with its whole run, 4 threads, 3 results and 211 instructions, and the theorem applied to it |
+| `thread/check.py` | checks all of it, and that sixty-seven changed versions are refused |
 
 ```bash
 python3 launch/thread/check.py out/refinement out/launch_thread
@@ -108,7 +109,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses twenty changed versions. `Joined.antt` takes the linker's program to it (E78). `Pictures.antt` has the claim about a whole launch, **not proved yet** |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses twenty-two changed versions. `Joined.antt` takes the linker's program to it (E78). `Pictures.antt` has the claim about a whole launch, and `Painted.antt` the proof (E79) |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -122,7 +123,7 @@ It takes 20 seconds and ends with `ALL PASS`. It also checks that six changed ve
 
 ## What is left
 
-Steps 1 to 3 are done, 2 and 3 for `double` (E69, E73, E74), and step 4 is next. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+Steps 1 to 3 are done (E69, E73, E74), and step 4 but for its last part: the launch of `pixel_kernel` is proved (E79), and isn't joined with `gpu/` yet. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
 ### Four findings
@@ -162,7 +163,7 @@ The risky parts come first. At each **stop**, report before going on.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. E79 is free for the steps that are left.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. The numbers from E82 on are free for the steps that are left.
 
 ### A thread that calls, stores and has blocks
 
@@ -221,17 +222,17 @@ It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/st
 - **The kernel's proof stands beside the MIR of the program that is linked.** It first stood beside another program's, whose list of types is larger, and then the linked one doesn't have all that the proof is about. The PTX and the proof's text are the same.
 - `check.py` has AnTT decode the kernel's MIR once and writes it down as `Decoded`, since `antt-core` can't open the decoder. AnTT checks that it is that MIR.
 
-**What is left for step 4:** the launch, from one thread to all, and `scene_of` against `SceneBits`.
+**What is left for step 4:** `scene_of` against `SceneBits`, and `specs.Launched` itself.
 
 ### A launch of the ray tracer
 
-`thread/Launching.antt` states it for any kernel, and `ray_tracer/thread/Pictures.antt` for `pixel_kernel`, **for the project's owner to review**. No proof has begun. It says of any kernel what `Launches.antt` says of `double`, over the same `Model.antt`.
+`thread/Launching.antt` states it for any kernel, and `ray_tracer/thread/Pictures.antt` for `pixel_kernel`, and the project's owner reviewed it. `thread/Launched.antt` proves it for any kernel, and `ray_tracer/thread/Painted.antt` for `pixel_kernel` (E79). It says of any kernel what `Launches.antt` says of `double`, over the same `Model.antt`.
 
 - **What comes out (`GivesAll`):** when all threads have ended, in whatever order they went, each element holds an answer that the contract allows for its index, and nothing else in shared memory has changed.
 - **What happens on the way (`IsFine`):** no thread traps, and each touches only its own stack, the program's statics and its own element. So none touches what another writes.
 - **`IsALaunch` is trusted.** Besides each thread's `IsLaunched` it asks that the threads have their own numbers, that there are enough and at most 2^32, and that the array is apart from the statics and the stacks.
 - `LaunchingExample.antt` runs a launch of `outer`. Its first version had the scene of `StartingExample`, for which `outer` is defined at the index 21 only. Its threads read outside the table, and the test of what they touch found that.
-- `PictureExample.antt` has a launch of 128 threads for the four pixels of the example's scene, which meets `IsALaunch`. `antt-core` accepts that for the linked program (`Final.example_launch`), and the claim's text (`Final.picture`).
+- `PictureExample.antt` has a launch of 128 threads for the four pixels of the example's scene, which meets `IsALaunch`. `antt-core` accepts that for the linked program (`Final.example_launch`), and the claim for every scene that fits (`Final.pictures`).
 
 ### What stays assumed
 

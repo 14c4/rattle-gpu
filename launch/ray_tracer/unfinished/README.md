@@ -1,6 +1,6 @@
 # The link
 
-`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). So does it `Final.threads`, the same for a thread of `pixel.ptx` (E78). It is run by hand, since the library has to be proved from source for it.
+`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). So does it `Final.threads`, the same for a thread of `pixel.ptx` (E78), and `Final.pictures`, for a whole launch (E79). It is run by hand, since the library has to be proved from source for it.
 
 | File | What it is |
 |---|---|
@@ -55,7 +55,7 @@ It checks the logic, the 3,915 modules that the term reaches, and the term. For 
 cd "$W" && source ~/rattle-gpu-env/env.sh
 B=$W/source/rattle/bazel-bin
 options=(-j 4 --step-limit 400000000000 --memory-limit 10GiB --arena-nodes 2000000000 --allow-native-ext nat,char,string
-  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example --show Final.checks --show Final.threads --show Final.example_thread)
+  --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac --hashes --show Final.statics --show Final.alone --show Final.example --show Final.checks --show Final.threads --show Final.example_thread --show Final.pictures --show Final.example_picture)
 python3 "$REPO/launch/ray_tracer/unfinished/trim.py" "$B/gpu/one_call/one_call.verdict.cache" > trimmed.core.antt
 python3 "$REPO/launch/ray_tracer/unfinished/join.py" >> trimmed.core.antt
 for part in launch_thread pixel_thread; do ANTT_CACHE_DIR=$W/thread_cache antt check "$REPO/out/$part/right/src" | tail -1; done
@@ -65,6 +65,4 @@ source/antt/target/release/antt-core --kernel new "${options[@]}" "$B/bazel/chec
 
 `out/launch_thread` and `out/pixel_thread` are the folders that `launch/thread/check.py` and `launch/ray_tracer/thread/check.py` were given. After a change in either, delete `thread_cache` and `need` first.
 
-`Final.picture` is only the text of the claim about a whole launch, which has no proof yet. `--show Final.example_launch` shows a launch that meets what it assumes.
-
-With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. With `--wrong pixel`, `ask` or `order` after `join.py`, it has to refuse `Final.runs`, `Final.is_ask` or `Final.scene_statics`. For these, leave out `--show`, since what it names isn't there.
+With `--wrong ledger` after the first argument of `trim.py`, `antt-core` has to refuse `Final.statics`, and with `--wrong missing` it has to refuse `Final.finds_alloc`. With `--wrong pixel`, `ask`, `order` or `picture` after `join.py`, it has to refuse `Final.runs`, `Final.is_ask`, `Final.scene_statics` or `Final.pictures`. For these, leave out `--show`, since what it names isn't there.

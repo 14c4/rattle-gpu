@@ -53,6 +53,8 @@ WRONG = [
     ("a thread may have an index that isn't in the picture", "Joined", "→ it.count ≤ pixels\n", "→ it.count ≤ it.count\n", "in `threads_are_right`"),
     ("the picture has more pixels than there are threads", "PictureExample", "block_size = 128;\n  globals", "block_size = 3;\n  globals", "in `is_a_launch`"),
     ("every thread of the launch has the number 0", "PictureExample", "thread = who % 128;", "thread = 0;", "in `is_a_launch`"),
+    ("a launch may have more results than the picture has pixels", "Pictures", "→ it.count ≤ pixels\n", "→ it.count ≤ it.count\n", "in `picture_is_right`"),
+    ("a launch's colors are four bytes apart", "Pictures", "(it.results + index * 3)", "(it.results + index * 4)", "in `picture_is_right`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 
@@ -242,7 +244,7 @@ def main():
     made = {"Bits": bits(mir), "Given": given(mir), "Decoded": decoded(out)}
     code, report = check(out, "right", made)
     fine = refinement.accepted(code, report, "PixelThread")
-    print("  a thread of the ray tracer's kernel starts as `Starting` asks and stores a color that the contract allows, with an example: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
+    print("  a thread of the ray tracer's kernel starts as `Starting` asks and stores a color that the contract allows, and a launch leaves the picture: " + ("ok" if fine else f"WRONG\n{report[:6000]}"))
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", made, *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report

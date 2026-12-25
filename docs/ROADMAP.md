@@ -15,9 +15,9 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0.** Levels build on each other, and Level 1's launch lemma isn't there yet. The work so far went to Level 2
+**Current level: 0.** Levels build on each other, and the pixel kernel's launch still has its hand-written axiom. The work so far went to Level 2
 first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
-has the `.entry` around each of them (C34). The launch has none.
+has the `.entry` around each of them (C34). The launch lemma is proved too (P14), but isn't joined with that axiom yet.
 
 ## Milestones
 

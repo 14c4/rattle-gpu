@@ -106,6 +106,21 @@ stores_right k q placement globals it first start ended Allowed has_proof is_ker
     ("a thread may write only another's element", "Launching", "ltb who it.count && in_range (element who) address", "ltb who it.count && in_range (element (who + 1)) address", "in `touch_only_theirs`"),
     ("the launch stops one round early", "LaunchingExample", "rounds 57 [ 0, 1, 2 ]", "rounds 56 [ 0, 1, 2 ]", "in `all_have_ended`"),
     ("the launch leaves 52", "LaunchingExample", "20496 ≡ 51)", "20496 ≡ 52)", "in `leaves`"),
+    ("nothing says that the array is apart from the statics", "Launching", "≡ true\n        → in_range array address ≡ false\n", "≡ true\n        → in_range array address ≡ in_range array address\n", "in `free_so`"),
+    ("nothing says that the array is apart from the stacks", "Launching", "→ in_range (grid.globals who).stack address ≡ false", "→ in_range (grid.globals who).stack address ≡ in_range (grid.globals who).stack address", "in `gives`"),
+    ("a launch may have so many threads that two get one index", "Launching", "threads_in grid ≤ 2 ^ 32", "threads_in grid ≤ 2 ^ 33", "in `index_is`"),
+    ("a launch needn't have a thread for each result", "Launching", "are_enough : it.count ≤ threads_in grid", "are_enough : it.count ≤ it.count", "in `gives`"),
+    ("nothing says that an answer is read from its own bytes", "Launching", "→ q.read one at ≡ q.read other at", "→ q.read one at ≡ q.read one at", "in `gives`"),
+    ("an axiom about a launch", "Launched", """pub launches_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch)
+    (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) → LaunchesRight k q placement statics grid it Allowed first
+launches_right k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all =
+    (λ proved launched last run ended.
+        (gives k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched last run ended,
+          nothing_else k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched last run ended),
+      λ proved launched. fine_there k q placement statics grid it Allowed first has_proof is_kernel ends reads has_all proved launched)""",
+     """axiom pub launches_right {ℓ} : (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch)
+    (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) → LaunchesRight k q placement statics grid it Allowed first""",
+     "AxiomNotAccepted: this check does not accept the axiom `LaunchThread.Launched.launches_right`"),
     ("an axiom about the start", "Started", """pub starts_well_so : (k : Kernel) (program : Program) (main : FunctionId) (placement : Placement program.declarations.target) (position : BlockId)
     (globals : Globals) (it : Launch) (first : Memory) (start : Cpu Registers)
     → StartsWell k program main placement position globals it first start
@@ -143,7 +158,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     code, report = check(out, "right")
     fine = refinement.accepted(code, report, "LaunchThread")
-    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread of any kernel stores an answer that the contract allows: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
+    print("  a thread of `double` stores the context times its index, and a launch leaves that in the array, with an example of each. A thread of any kernel stores an answer that the contract allows, and a launch leaves one for each index: " + ("ok" if fine else f"WRONG\n{report[:3000]}"))
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for (what, _, _, _, about), (code, report) in zip(WRONG, pool.map(lambda k: check(out, f"wrong_{k}", *WRONG[k][1:4]), range(len(WRONG)))):
             right = code == 1 and about in report and ": Scope: " not in report
