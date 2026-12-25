@@ -55,6 +55,10 @@ WRONG = [
     ("every thread of the launch has the number 0", "PictureExample", "thread = who % 128;", "thread = 0;", "in `is_a_launch`"),
     ("a launch may have more results than the picture has pixels", "Pictures", "→ it.count ≤ pixels\n", "→ it.count ≤ it.count\n", "in `picture_is_right`"),
     ("a launch's colors are four bytes apart", "Pictures", "(it.results + index * 3)", "(it.results + index * 4)", "in `picture_is_right`"),
+    ("a launch for any number of things may give 0", "Promises", "few_things : things < 2 ^ 31", "few_things : things < 2 ^ 32", "in `kept`"),
+    ("a launch for fewer pixels may give 0", "Promises", "for_all : it.count ≡ pixels", "for_all : it.count ≡ it.count", "in `kept`"),
+    ("`out` needn't be a copy of the array", "Promises", "→ color ≡ color_at last.shared (it.results + at * 3)", "→ color ≡ color", "in `kept`"),
+    ("`out` may be shorter than the picture", "Promises", "is_long : length out ≡ pixels", "is_long : length out ≡ length out", "in `kept`"),
     ("nothing says how large the index is", "Linked", "(few : at < 2 ^ 32)", "(few : at < 2 ^ 33)", "in `has_called`"),
 ]
 

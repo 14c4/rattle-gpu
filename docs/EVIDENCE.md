@@ -106,6 +106,7 @@ CLAIMS.md.
 - [E79](#e79-what-a-whole-launch-of-pixel_kernel-leaves-in-memory-m6-for-step-4). What a whole launch of `pixel_kernel` leaves in memory (M6, for step 4)
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
+- [E82](#e82-launch_pixels-keeps-its-promise-if-the-launcher-and-the-driver-do-their-part-m6-step-4). `launch_pixels` keeps its promise, if the launcher and the driver do their part (M6, step 4)
 
 ## E1. The pixel kernel's MIR
 
@@ -2931,6 +2932,39 @@ ALL 314 PASS
 What this doesn't show is in E80. It is one run, on one GPU and driver.
 
 Rerun: `tests/gpu_model/run.sh`, on a machine with an NVIDIA GPU
+
+## E82. `launch_pixels` keeps its promise, if the launcher and the driver do their part (M6, step 4)
+
+**The `ensures` of the axiom in `gpu/src/lib.rt` is a theorem now: for all arguments, if `launch_pixels` gives 0 only when it may, then `specs.Launched (specs.scene_of things noise view) out` holds.** `antt-core` accepts it (`Final.launch_pixels` in `launch/ray_tracer/unfinished/join.py`), joined with Rattle's proofs of the
+kernel and of the library, rattle-ptx's of the PTX, and the launch of E79. It rests on excluded middle, as `Launched` itself does since E70, and on no other axiom. The project's owner reviewed the statement, and moved the limits of a scene's size into `HasRun`.
+
+**When it may give 0** (`MayGiveZero` in `launch/ray_tracer/thread/Promises.antt`) is trusted: the picture has no pixels, or `HasRun`. That says that the scene has fewer than 2^31 things and throws of noise, the kernel was launched for all pixels as `IsALaunch` says, with the scene's bits in memory, the launch has ended, and `out` is a copy
+of the array.
+
+- **`launch/ray_tracer/one_call/proofs/Given.antt`:** the bits of a `Scene` (`scene_bits`), and `reads_the_scene`: Rattle reads that same scene back from them, if each number fits its type.
+- **`launch/ray_tracer/thread/Promised.antt`:** from the launch's picture to the copy of it.
+- **`gpu/proofs/Lib.antt`** has one more lemma, `is_launched`, which opens `Launched`. `gpu`'s contracts and its two axioms are as they were.
+
+**`launcher/pixel_launch.c` launches nothing for a larger scene now.** The axiom promises something for any number of things, Rattle's proof (E69) is for fewer than 2^31, and the launcher didn't refuse more. The check comes after the return for a picture with no pixels, which needs no launch.
+
+| Test | Result |
+|---|---|
+| `Final.launch_pixels` in `antt-core`, with 3,968 modules | accepted. Axioms: `Prim.Axiom.lem` |
+| the example's scene: the arguments stand for it, its bits are the statics that E79's example has, and Rattle reads it back, numbers below zero included | accepted |
+| `launch/ray_tracer/given.py`: `pixel_launch.c` on those arguments, on a fake driver | it makes the bytes that AnTT has, for the things, the noise and the scene, and launches one block of 128 threads. With two fields exchanged it doesn't |
+| `gpu/test.py`: 2^31 things, 2^31 throws of noise, and 2^63 things | refused, and the driver isn't called |
+| 2^31 - 1 of both | on to the driver |
+| 2^31 of both, and no pixels | 0, with no launch |
+| a launcher without the check, for 2^31 things | on to the driver, so the test tells them apart |
+| `gpu/test.py`, all the rest | as expected |
+| more things allowed, fewer pixels launched, a shorter `out`, one that isn't a copy, coordinates that needn't fit, the eye's bits in the corner's place, a scene with the two exchanged | refused, each where the proof needs it |
+
+**What this doesn't show.**
+- That `pixel_launch.c` does what `MayGiveZero` says, for every scene. It is C, and tested: here, in E71 and on a GPU (E72).
+- That the verdict of `gpu/program` rests on fewer axioms. Rattle still takes the import's contract as an axiom, since a verdict can't see into C. M6's last step is that its text comes from the kernel's own contract.
+- What else that axiom gives Rattle: that the call is safe, gives valid values, and doesn't end the process.
+
+Rerun: `python3 gpu/test.py`, two and a half minutes, `python3 launch/ray_tracer/given.py out/launch_given`, a second, `launch/ray_tracer/check.py` as in E69, and the commands of E78
 
 ## E90. Upstream's programs: the pass rate (M4)
 

@@ -39,6 +39,7 @@ WRONG = [
      + "\n  named_term 7144981579464547345 [],", "Loads", "(scene_static s)"),
     ("the eye's bits stand where the corner's should", "Given", "eye = point_bits s.camera.eye;", "eye = point_bits s.camera.corner;", "Given", "scene_bits example"),
     ("Rattle reads another scene back", "Given", "right = record { x = pos 16384;", "right = record { x = negsuc 16383;", "Given", "example"),
+    ("nothing says that a coordinate fits its type", "Given", "PointIsSmall p = (fits i16 p.x ≡ true)", "PointIsSmall p = (fits i16 p.x ≡ fits i16 p.x)", "Given", "short_so"),
     ("an axiom", "Launch", "fits_8 : (n : ℕ) → n < 2 ^ 8 → fits u8 (pos n) ≡ true\nfits_8 n small = (fits_iff u8 (pos n)).1 (omega, omega small)",
      "axiom fits_8 : (n : ℕ) → n < 2 ^ 8 → fits u8 (pos n) ≡ true", "Launch", "this rests on the axiom"),
 ]

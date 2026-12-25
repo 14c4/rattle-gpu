@@ -82,7 +82,8 @@ assumption about ptxas, the driver and the GPU.
 | P11 | A thread of any kernel, however it calls, loops, stores and uses its stack, leaves MIR's memory well-formed and all of it that isn't on its own stack as it was. In MIR's memory it reads only what was there at the start and its stack, and writes only its stack. It asks for no atomic access, fence or exposed pointer if a test of its program's MIR says so. It assumes that all that isn't on the stack is only read, and that the program has no thread locals and no foreign code. It isn't applied to `pixel_kernel` yet | **proven**, for MIR's side of a thread | E75, `launch/thread/check.py` |
 | P12 | A thread that the driver starts at the `.entry` of `pixel.ptx`, as `launch/thread/Starting.antt` says (`IsLaunched`), meets all that C34 and P11 ask of a start, for every scene, index and color. MIR's side is a program that calls the kernel once, up to that call. Of that program it takes a list of closed facts (`IsLinked`), which hold of the linked program of E69 (E78). What the thread does then is P13 | **proven**, for the start | E76, `launch/ray_tracer/thread/check.py` |
 | P13 | If such a thread of `pixel.ptx` has ended, and its index is below the launch's count, the three bytes of its element are a color that `pixel_kernel`'s contract allows for that index. The launch's count is no more than the picture has pixels, and the scene fits (E69). Rattle's proof about the program for one call and the facts of P12 are those of E69's linked program, joined in `antt-core`. It is one thread by itself, and says nothing of whether it ends | **proven**, for one thread | E77, E78, `launch/ray_tracer/thread/check.py`, `launch/ray_tracer/unfinished` |
-| P14 | When a whole launch of `pixel.ptx` has ended, in whatever order its threads' instructions went, each pixel's three bytes are a color that `pixel_kernel`'s contract allows for it, and nothing else in shared memory has changed. On the way no thread traps, or touches what another writes. It assumes that the driver does its part (`IsALaunch` in `launch/thread/Launching.antt`), that the scene fits (E69), and the model of a launch (`Model.antt`). It says nothing of whether a launch ends, and isn't joined with P4's axiom yet | **proven** | E79, `launch/thread/check.py`, `launch/ray_tracer/thread/check.py`, `launch/ray_tracer/unfinished` |
+| P14 | When a whole launch of `pixel.ptx` has ended, in whatever order its threads' instructions went, each pixel's three bytes are a color that `pixel_kernel`'s contract allows for it, and nothing else in shared memory has changed. On the way no thread traps, or touches what another writes. It assumes that the driver does its part (`IsALaunch` in `launch/thread/Launching.antt`), that the scene fits (E69), and the model of a launch (`Model.antt`). It says nothing of whether a launch ends, and P15 joins it with P4's axiom | **proven** | E79, `launch/thread/check.py`, `launch/ray_tracer/thread/check.py`, `launch/ray_tracer/unfinished` |
+| P15 | What P4's axiom ensures of `launch_pixels` holds for all arguments, if it gives 0 only when `MayGiveZero` holds (`launch/ray_tracer/thread/Promises.antt`): the picture has no pixels, or the kernel ran for all of them on the scene's bits, as P14 has it, and `out` is a copy of the array. That the launcher and the driver see to this is assumed, and tested for the launcher | **proven**, from excluded middle | E82, `launch/ray_tracer/unfinished`, `gpu/test.py`, `launch/ray_tracer/given.py` |
 
 ## Facts about the target
 
@@ -106,7 +107,7 @@ assumption about ptxas, the driver and the GPU.
 
 **Status:** **proven** by Rattle, in a program whose verdict rests on exactly two axioms, which `gpu/axioms.txt` has as the verdict prints them:
 
-1. **`gpu::launch_pixels`, the launch's contract.** The caller gives room for width × height pixels, and that many threads, rounded up to whole blocks of 128, are fewer than 2³², so no index wraps around. If the launch then returns 0, each pixel is one that `pixel_kernel`'s contract allows for its index, in the scene that the numbers stand for. Rattle also takes from it that the call is safe, gives valid values and doesn't end the process. This is an assumption until M6. It covers `launcher/pixel_launch.c`, the kernel's PTX and its `.entry`, ptxas, the driver, the GPU, and that each thread has enough stack. C24 and C34 prove part of that, what one thread of this PTX does, but no theorem joins them to this contract.
+1. **`gpu::launch_pixels`, the launch's contract.** The caller gives room for width × height pixels, and that many threads, rounded up to whole blocks of 128, are fewer than 2³², so no index wraps around. If the launch then returns 0, each pixel is one that `pixel_kernel`'s contract allows for its index, in the scene that the numbers stand for. Rattle also takes from it that the call is safe, gives valid values and doesn't end the process. For Rattle this stays an assumption. It covers `launcher/pixel_launch.c`, the kernel's PTX and its `.entry`, ptxas, the driver, the GPU, and that each thread has enough stack. **Outside Rattle, what it ensures is proved (P15),** from what the launcher and the driver have to see to, and the models of PTX and of a launch.
 2. **`Prim.Axiom.lem`, excluded middle**, which is AnTT's own. Rattle allows an import's contract only in `Type 0`, and the spec of a pixel is in `Type 1`. Excluded middle gives each such claim an equivalent one in `Type 0`. AnTT's authors expect it to be consistent with their logic, and haven't proved that.
 
 `render_gpu` is proved to meet what the launch asks for, and that the numbers which it passes stand for its scene.
@@ -118,7 +119,7 @@ assumption about ptxas, the driver and the GPU.
 - Launches at the same time. An axiom speaks of every call, but the launcher handles one at a time. The program makes one.
 - What each verdict with foreign code trusts: Rattle's backend, the link, libc and all other code in the executable.
 
-**The launch asks for no more than the kernel's own contract gives:** `one_by_one` in the same file calls `pixel_kernel` for each index in turn, and is proved to give what the launch promises. That a launch on a GPU does the same as this loop is what M6 is about.
+**The launch asks for no more than the kernel's own contract gives:** `one_by_one` in the same file calls `pixel_kernel` for each index in turn, and is proved to give what the launch promises. That a launch gives what this loop gives is P15.
 
 Evidence: E70, `gpu/test.py`.
 
@@ -126,11 +127,11 @@ Evidence: E70, `gpu/test.py`.
 
 `launcher/pixel_launch.c` rebuilds the `Scene` in memory that the GPU reads, with Rattle's layout, which C isn't promised. For a scene with balls and blocks, each field has Rattle's own bytes, and so has every byte that the kernel reads in the simulator. There the kernel's PTX gives the CPU's pixels from that memory. The comparison fails if two neighboring fields change places in C, or two fields in Rattle.
 
-It gives an error if any function of the driver that it calls fails, and refuses a PTX file whose SHA-256 isn't the recorded one.
+It gives an error if any function of the driver that it calls fails, refuses a PTX file whose SHA-256 isn't the recorded one, and refuses a scene of 2^31 things or throws of noise. That last check is newer than its run on a GPU (E72).
 
 **Status:** **tested**, with a driver that runs nothing, for one small scene and the same without its things. No proof covers it. If it were wrong, the launch's axiom would be false. It handles one call at a time.
 
-Evidence: E71, `gpu/test.py`.
+Evidence: E71, E82, `gpu/test.py`.
 
 ### C8. The simulator
 

@@ -17,7 +17,7 @@ Map kernels keep Level 2 within reach: each thread is sequential, so the PTX sem
 
 **Current level: 0.** Levels build on each other, and the pixel kernel's launch still has its hand-written axiom. The work so far went to Level 2
 first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
-has the `.entry` around each of them (C34). The launch lemma is proved too (P14), but isn't joined with that axiom yet.
+has the `.entry` around each of them (C34). The launch lemma is proved too, and that the axiom's `ensures` follows from it (P14, P15). What is left of M6 is that rattle-ptx writes the axiom's text.
 
 ## Milestones
 

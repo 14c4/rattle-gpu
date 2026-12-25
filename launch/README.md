@@ -108,10 +108,10 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 | `one_call/proofs/Closing.antt` | `closing`: if the linker's checks and loading hold, a run that gives 1 shows a color that the contract allows, and no run does anything undefined |
 | `one_call/proofs/Loads.antt` | the program loads for any scene whose numbers fit their types, and `alone`: the same as `closing`, with loading proved |
 | `one_call/proofs/Example.antt` | a scene that meets the assumptions about its size and the index |
-| `one_call/proofs/Given.antt` | the bits of a `Scene`, and the claim that Rattle reads the scene back from them, **not proved yet** |
+| `one_call/proofs/Given.antt` | the bits of a `Scene`, and the proof that Rattle reads the scene back from them |
 | `given.py` | has `launcher/pixel_launch.c` put a scene in memory, on a fake driver, and compares its bytes with AnTT's |
 | `check.py` | has the compiler check all of these. It needs `out/proved/pixel`, which `scripts/check.sh` leaves |
-| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses twenty-two changed versions. `Joined.antt` takes the linker's program to it (E78). `Pictures.antt` has the claim about a whole launch, and `Painted.antt` the proof (E79) |
+| `thread/` | how a thread of the real kernel starts, for every scene, index and color (`Linked.antt`), and a thread for one pixel that does (`Example.antt`). `Stores.antt` has the claim about what it stores, and `Answers.antt` the proof. `thread/check.py` checks all of it, and refuses twenty-six changed versions. `Joined.antt` takes the linker's program to it (E78). `Pictures.antt` has the claim about a whole launch, and `Painted.antt` the proof (E79) |
 | `quiet.py` | checks that no function of this program asks for an atomic access, a fence or an exposed pointer, on what `statics.py` left |
 | `statics/`, `statics.py` | the statics that a verdict has of this program, and of one that owns a scene |
 | `unfinished/` | the scripts, Bazel rules and commands for the link, which `antt-core` accepts. It isn't part of `check.py`, since it needs the library proved from source |
@@ -121,11 +121,11 @@ source ~/rattle-gpu-env/env.sh
 python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer
 ```
 
-It takes 20 seconds and ends with `ALL PASS`. It also checks that eight changed versions are refused. `statics.py`, with the same first argument and a folder of its own, takes half a minute.
+It takes 20 seconds and ends with `ALL PASS`. It also checks that nine changed versions are refused. `statics.py`, with the same first argument and a folder of its own, takes half a minute.
 
 ## What is left
 
-Steps 1 to 3 are done (E69, E73, E74), and step 4 but for its last part: the launch of `pixel_kernel` is proved (E79), and isn't joined with `gpu/` yet. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+Steps 1 to 4 are done (E69, E73, E74, E79, E82), and step 5 is left. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
 ### Four findings
@@ -165,7 +165,7 @@ The risky parts come first. At each **stop**, report before going on.
 5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
    is generated, and that AnTT proves it from the list below.
 
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. The numbers from E82 on are free for the steps that are left.
+Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. The numbers from E83 to E89 are free for the steps that are left.
 
 ### A thread that calls, stores and has blocks
 
@@ -224,7 +224,7 @@ It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/st
 - **The kernel's proof stands beside the MIR of the program that is linked.** It first stood beside another program's, whose list of types is larger, and then the linked one doesn't have all that the proof is about. The PTX and the proof's text are the same.
 - `check.py` has AnTT decode the kernel's MIR once and writes it down as `Decoded`, since `antt-core` can't open the decoder. AnTT checks that it is that MIR.
 
-**What is left for step 4:** the promise of `launch_pixels`, [below](#the-promise-of-launch_pixels).
+Step 4 ends with the promise of `launch_pixels`, [below](#the-promise-of-launch_pixels).
 
 ### A launch of the ray tracer
 
@@ -238,13 +238,14 @@ It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/st
 
 ### The promise of `launch_pixels`
 
-`Final.LaunchPixels` in `ray_tracer/unfinished/join.py` states it, **for the project's owner to review**. No proof has begun.
+`Final.LaunchPixels` in `ray_tracer/unfinished/join.py` states it, and the project's owner reviewed it. `Final.launch_pixels` there is the proof, which `antt-core` accepts (E82).
 
 **The claim:** if `launch_pixels` gives 0 only when `MayGiveZero` holds, then `specs.Launched (specs.scene_of things noise view) out` holds, for all arguments whose numbers fit their types. Both are M5's own, from `gpu/specs/Lib.antt`, so this is what the axiom in `gpu/src/lib.rt` ensures.
 
-- **`MayGiveZero` is trusted** (`ray_tracer/thread/Promises.antt`): the picture has no pixels, or the kernel was launched for all of them as `IsALaunch` says, the launch has ended, and `out` is a copy of the array.
-- **`scene_bits` is trusted** (`ray_tracer/one_call/proofs/Given.antt`): that `launcher/pixel_launch.c` puts these bits of the scene in memory. `ReadsTheScene` there claims that Rattle reads the same scene back, so `scene_bits` can't be about another one.
-- **A gap in the C code:** the claim is for fewer than 2^31 things and throws of noise, as Rattle's proof is (E69). The axiom has no such limit, and `pixel_launch.c` doesn't refuse more. It has to, before the axiom can rest on this.
+- **`MayGiveZero` is trusted** (`ray_tracer/thread/Promises.antt`): the picture has no pixels, or the kernel was launched for all of them as `IsALaunch` says, the launch has ended, and `out` is a copy of the array. A launch is for fewer than 2^31 things and throws of noise, as Rattle's proof is (E69).
+- **`scene_bits` is trusted** (`ray_tracer/one_call/proofs/Given.antt`): that `launcher/pixel_launch.c` puts these bits of the scene in memory. `reads_the_scene` there proves that Rattle reads the same scene back, so `scene_bits` can't be about another one.
+- **`pixel_launch.c` refuses a larger scene,** where it would launch. The axiom has no such limit, and the launcher didn't refuse one before.
+- `ray_tracer/thread/Promised.antt` goes from the launch's picture to the copy of it.
 - It rests on excluded middle, as `Launched` itself does since M5 (`Holds`).
 - `ray_tracer/given.py` runs `pixel_launch.c` on a fake driver, for the scene of `Example.antt`, and finds the bytes that AnTT has. `antt-core` accepts that those arguments stand for that scene (`Final.example_given`), and that the launch of `PictureExample.antt` is about its bits (`Final.example_given_launch`).
 
