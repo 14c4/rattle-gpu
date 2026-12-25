@@ -1,0 +1,58 @@
+-- **The join on one case, with nothing left open:** `walk` for the context 40 and the index 21, with `step` inlined in `begin`.
+--
+-- `all_hold` has every premise of the join, `IsProved` of the old program among them. So the premises can be met all together. `still_proved` is what the join gives. The new
+-- program does run, too: it says yes to 35, and no to 36.
+
+mod Example where
+from LaunchThread.Stored use AreBytes, IsProved, yes
+from OptimizedLaunch.AllRuns use byte, fine, right
+from OptimizedLaunch.Code use begin_id, program
+from OptimizedLaunch.Inlined use are_derived, inlined-mir, kernel
+from OptimizedLaunch.Join use Premises, keeps_proof, with_these
+from OptimizedLaunch.Walk use Allowed, around, premises, question
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleContractsTests.Support.Twins use may_end
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use int
+from RattleMachine.Machine use MayEnd, returned
+from RattleMirOptimizer.Inlined use with_functions
+from RattlePtx.Machine use number_at
+from std.List use []
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub all_hold : Premises (question 40) (around kernel) 21 (Allowed 40 21)
+all_hold = premises 40 21 right fine byte kernel λ bytes are_bytes at. are_derived 40 21 (number_at 8 bytes at)
+
+pub still_proved : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)
+still_proved = keeps_proof (question 40) (around kernel) 21 (Allowed 40 21) all_hold
+
+-- ## The new program isn't the old one, and it runs
+
+replaced : kernel begin_id ≡ some inlined-mir
+replaced = refl
+
+abbrev new : (answer : ℕ) → Program
+new answer = with_functions (program 40 21 answer) (around kernel 21 answer)
+
+says_yes : MayEnd (new 35) (main_call 104) yes []
+says_yes = may_end (new 35) (main_call 104) [] refl
+
+says_no : MayEnd (new 36) (main_call 104) (returned (int u8 (pos 0))) []
+says_no = may_end (new 36) (main_call 104) [] refl
+
+-- Memory that holds 35 as eight bytes
+abbrev held : (address : ℕ) → ℕ
+held zero = 35
+held (suc _) = 0
+
+are_bytes : AreBytes held
+are_bytes zero = omega
+are_bytes (suc _) = omega
+
+-- So the contract allows 35, by the run of the new program.
+allows_35 : Allowed 40 21 35
+allows_35 = still_proved.gives_the_contract held are_bytes 0 [] says_yes

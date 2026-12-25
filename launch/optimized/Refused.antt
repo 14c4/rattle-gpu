@@ -1,0 +1,79 @@
+-- **Two wrong versions of `begin` can't be `AreDerived`,** and this is a proof of that: if one were, the join would show something false of its runs.
+--
+-- So the join doesn't hold for any functions whatever, and what stands between a wrong optimizer and a launch is `AreDerived`.
+
+mod Refused where
+from LaunchThread.Stored use AreBytes, yes
+from OptimizedLaunch.AllRuns use byte, fine, right
+from OptimizedLaunch.Code use begin-mir, begin_id, program, step-mir, step_id, walk-mir, walk_id
+from OptimizedLaunch.Walk use around, walk_keeps_proof
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleContractsTests.Support.Twins use may_end
+from RattleDenotation.Program use Program
+from RattleGuarantees.Guarantee use main_call
+from RattleLanguage.Syntax use
+    Function, assign, call, cast, constant, construct, copy, deref, function, generic, int, load, return, skip, u32, u64, unreachable, ◌⨾◌
+from RattleMachine.Machine use MayEnd, faulted
+from RattleMirOptimizer.Inlined use Functions, with_functions
+from RattleMirOptimizer.Optimized use AreDerived
+from RattlePtx.Machine use number_at
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl
+
+-- ## Any version of `begin`, with the other two as they are
+
+abbrev with_begin : Function → Functions
+with_begin begin id = cond (eqb walk_id id) (some walk-mir) (cond (eqb begin_id id) (some begin) (cond (eqb step_id id) (some step-mir) none))
+
+abbrev new : Function → (answer : ℕ) → Program
+new begin answer = with_functions (program 40 21 answer) (around (with_begin begin) 21 answer)
+
+-- What the join takes of the optimizer, for the context 40 and the index 21
+abbrev IsDerived : Function → Type 0
+IsDerived begin =
+    (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+    → AreDerived (program 40 21 (number_at 8 bytes at)) (around (with_begin begin) 21 (number_at 8 bytes at))
+
+-- Memory that holds 36, which isn't the answer
+abbrev held : (address : ℕ) → ℕ
+held zero = 36
+held (suc _) = 0
+
+are_bytes : AreBytes held
+are_bytes zero = omega
+are_bytes (suc _) = omega
+
+-- ## One that gives `step` a 6 and not a 5
+
+abbrev gives_six : Function
+gives_six = record begin-mir {
+  body =
+      assign 5 (load (deref (copy 0) (int u32)))
+      ⨾ assign 4 (cast (int u32) (int u64) (copy 5))
+      ⨾ assign 3 (construct (generic 0) 0 [ copy 4, copy 1 ])
+      ⨾ call 2 (function step_id []) [ copy 3, constant (int u32) 6 ]
+      ⨾ return (copy 2)
+      ⨾ skip;
+}
+
+-- `walk` then gives 36.
+says_36 : MayEnd (new gives_six 36) (main_call 104) yes []
+says_36 = may_end (new gives_six 36) (main_call 104) [] refl
+
+pub another_number_is_refused : ¬ (IsDerived gives_six)
+another_number_is_refused derived =
+    absurd (omega ((walk_keeps_proof 40 21 right fine byte (with_begin gives_six) derived).gives_the_contract held are_bytes 0 [] says_36))
+
+-- ## One that does something undefined
+
+abbrev goes_wrong : Function
+goes_wrong = record begin-mir { body = unreachable ⨾ skip }
+
+faults : MayEnd (new goes_wrong 36) (main_call 104) faulted []
+faults = may_end (new goes_wrong 36) (main_call 104) [] refl
+
+pub undefined_behavior_is_refused : ¬ (IsDerived goes_wrong)
+undefined_behavior_is_refused derived = (walk_keeps_proof 40 21 right fine byte (with_begin goes_wrong) derived).never_faults held are_bytes 0 [] faults
