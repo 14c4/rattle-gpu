@@ -455,6 +455,10 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
 
 -- ## The whole way
 
+true_so : (it : Option Bool) → is_true it ≡ true → it ≡ some true
+true_so (some _) same = ap some same
+true_so none bad = absurd (false≢true bad)
+
 mod _ (program : Program) (instances : Instances) (closed : Functions)
     (closed_so : (id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f) where
   chain : (header : Function) (terms : Environment) → instantiate program.declarations header.generics [] ≡ some terms → can_start (in_terms program.declarations terms) header ≡ true
@@ -514,7 +518,35 @@ mod _ (program : Program) (instances : Instances) (closed : Functions)
         (λ _ f bad. absurd (none-ne-some f bad)) (λ _ f bad. absurd (none-ne-some f bad))
         (renamed_copies (offering program (λ _. none) λ _. none) instances terms new_terms story.last_names (in_version header count body) new
           (version_starts program.declarations header terms count body has_terms can) (record { has_terms = has_new; has_layouts = new_can }) finished)
-    where
-      true_so : (it : Option Bool) → is_true it ≡ true → it ≡ some true
-      true_so (some b) same = ap some same
-      true_so none bad = absurd (false≢true bad)
+
+-- For all functions at once, each of which may inline those before it. They keep their ids, so no function is another's instance.
+abbrev pub no_instances : Instances
+no_instances _ = none
+
+abbrev pub ids_of : List Story → List FunctionId
+ids_of [] = []
+ids_of (story ∷ rest) = story.id ∷ ids_of rest
+
+mod _ (program : Program) (given made : Functions) (are_given : (id : FunctionId) (f : Function) → given id ≡ some f → program.functions id ≡ some f) where
+  pub all_derived : (stories : List Story) (closed : Functions)
+      → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program no_instances (plain_callee id) f)
+      → all_told program.declarations given made closed stories ≡ true
+      → (id : FunctionId) → IsIn id (ids_of stories) → (f : Function) × (made id ≡ some f) × Derived program no_instances (plain_callee id) f
+  all_derived [] _ _ _ _ nowhere = absurd nowhere
+  all_derived (story ∷ rest) closed closed_so passes id there =
+      let (old, is_old, found) = bind_found (given story.id) _ (true_so _ passes) in
+      let (new, is_new, found) = bind_found (made story.id) _ found in
+      let (first, others) = both (is_told program.declarations closed story old new) _ (some-injective _ true found) in
+      let derived = told_so program no_instances closed closed_so story old new (are_given story.id old is_old) first in
+      elim there [
+        | inl same ↦ subst (λ id. (f : Function) × (made id ≡ some f) × Derived program no_instances (plain_callee id) f) (sym same) (new, is_new, derived)
+        | inr later ↦
+            all_derived rest (with_one program.declarations closed story.id new)
+              (λ id f found. elim (which (eqb story.id id) found) [
+                | inl (same, is_f) ↦
+                    subst (λ f. Derived program no_instances (plain_callee id) f) (some-injective new f is_f)
+                      (subst (λ id. Derived program no_instances (plain_callee id) new) ((eqb-eq-true_iff story.id id).0 same) derived)
+                | inr before ↦ closed_so id f before
+              ])
+              others id later
+      ]
