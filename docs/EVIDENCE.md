@@ -3560,7 +3560,7 @@ The question was whether the proof that rattle-ptx writes can cover a kernel wit
 - The contract of these kernels is still **unproven**. This is about the step from optimized MIR to PTX alone.
 - No wrong version was tried here. `kernels/f32_pixel/prove_ptx.py` does that for the same checker and another kernel.
 - The changed kernels give the pictures of E112's second version, byte for byte, and pass its other checks again: the simulator for the same pixels, the 573,280 rays, and the stack.
-- For pixel 2285 of `stairs` at 64×48, `tree_4` now takes 7.0 million steps in the simulator, where the version of E111 took 8.7 million and the loop takes 10.4 million. **It hasn't run on a GPU.**
+- For pixel 2285 of `stairs` at 64×48, `tree_4` now takes 7.0 million steps in the simulator, where the version of E111 took 8.7 million and the loop takes 10.0 million. **It hasn't run on a GPU.**
 
 Rerun: `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
 
