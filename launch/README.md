@@ -1,6 +1,6 @@
 # From Rattle's proof to a kernel's results
 
-A test for M6, on `double`, and then most of the same for the ray tracer. It isn't the launch proof yet: see [what is left](#what-is-left).
+The proof of a launch (M6), first on `double` and then for the ray tracer, down to the axiom of `gpu/`. See [how it was done](#how-m6-was-done).
 
 Rattle proves a kernel's contract in its own logic. Its theorem about what a program really does covers only `main`. So nothing upstream says directly:
 if the MIR of `double` gives `v` for a context and an index, then `v` meets `double`'s contract. This folder gets that from the compiler's proof, with
@@ -123,9 +123,9 @@ python3 launch/ray_tracer/check.py out/proved/pixel out/launch_ray_tracer
 
 It takes 20 seconds and ends with `ALL PASS`. It also checks that nine changed versions are refused. `statics.py`, with the same first argument and a folder of its own, takes half a minute.
 
-## What is left
+## How M6 was done
 
-Steps 1 to 4 are done (E69, E73, E74, E79, E82), and step 5 is left. The goal is `specs.Launched` in `gpu/specs/Lib.antt`, which M5 takes from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
+All five steps are done (E69, E73, E74, E79, E82, E83). The goal was `specs.Launched` in `gpu/specs/`, which M5 took from an axiom written by hand: each pixel is one that `pixel_kernel`'s contract allows for its index. M6 is done when no hand-written axiom remains in M5
 ([the roadmap](../docs/ROADMAP.md)).
 
 ### Four findings
@@ -162,92 +162,10 @@ The risky parts come first. At each **stop**, report before going on.
    - Each index below the count has exactly one thread. M5's `no_wrap` gives that.
    - Threads don't disturb each other. A thread may write only its own stack, or what MIR wrote (`is_writable`), and all that MIR has in shared memory is read-only. The store at the end goes to the thread's own element.
 4. **Join them,** for `double` and then for the ray tracer. The numbers that `launch_pixels` gets stand for the scene in memory (`scene_of` against `SceneBits`), and the conclusion is `specs.Launched` itself.
-5. **The axiom's text.** rattle-ptx writes the import's `requires` and `ensures` from the kernel's signature and clauses, and `scripts/check.sh` fails if `gpu/src/lib.rt` or `gpu/axioms.txt` differs. For Rattle it stays an axiom, since a verdict can't see into C code. What changes is that its text
-   is generated, and that AnTT proves it from the list below.
-
-Each theorem needs an example that meets all that it assumes, as `refinement/src/EntryExample.antt` does. If `Thread.antt` has to say more, ask first, since it is a trusted statement. The numbers from E83 to E89 are free for the steps that are left.
-
-### A thread that calls, stores and has blocks
-
-`thread/Calling.antt` has three claims. `IsKept` is what holds at each moment: MIR's memory is well-formed, all of it that isn't on the thread's own stack is as it was at the start, and the thread will ask for nothing but plain accesses.
-
-1. **`KeepsMemory`:** if that holds, it still does after a choice, a call, a return, a load, a store, or a stack block that comes or goes.
-2. **`StaysInside`:** the thread reads only its stack and what MIR had at the start, and writes only its stack.
-3. **`AsksForNothing`:** a program asks for no atomic access, no fence and no exposed pointer if none of its functions has an intrinsic for that. A test of its MIR's text says so (`is_quiet`). All 122 functions that a verdict links for `one_call` pass (`ray_tracer/quiet.py`).
-
-They assume that memory is well-formed at the start, that everything in it that isn't on the stack is read-only, and that the program has no foreign code and no thread locals.
-
-- **The first two follow no code.** They look at what one operation does to memory, so the 88 functions, their calls and their loops need no proof of their own.
-- **`Stays` had to change.** MIR may put a stack block in the stack's *shadow*, at addresses from 2^63 up, for a proof that keeps it in registers. `Stays` asked that a thread may write wherever MIR does, and no launch allows that there. It now asks this only of addresses below 2^47, and says that a new block lies on the stack.
-  The proofs for `double` use the new one, and what they claim is as it was.
-- **None of this is trusted.** It is what `Following.antt` and `Entering.antt` ask for.
-
-`thread/CallingExample.antt` tries them on `outer` of `refinement/src/Example.antt`, which keeps its index in a block and calls `line`, which has a block of its own. Its MIR is run up to the moment when both are there.
-What the first claim says of memory then is also shown without it.
-
-### How a thread of the ray tracer starts
-
-`thread/Starting.antt` states it for any kernel, and `thread/Started.antt` proves it (E76). `ray_tracer/thread/Linked.antt` has it for `pixel_kernel`.
-
-- **`IsLaunched` will be assumed by the final theorem,** as what the driver and `launcher/pixel_launch.c` see to. It says nothing of structs. The scene in memory is `initial_memory` of Rattle's own program: a block for each static, where the driver put it, with the bytes that Rattle's layout gives. So no layout is written by hand in what is trusted.
-- **`OneCall` and `HasCalled` are about the program for one call.** For the ray tracer they follow from a list of closed facts, `IsLinked`, that step 4 has to show of the linked program: it has the kernel's functions, types and tables, its statics are only read, and `main` gets to the kernel's call.
-- **`HasStarted` is what follows:** all that C34, `Following.antt` and `Calling.antt` ask of a start.
-
-`ask` calls the kernel before anything else, so no block is on the stack then, and memory is the five statics.
-
-`ray_tracer/thread/Example.antt` has the scene of `one_call/proofs/Example.antt` in memory, with the bytes as the C structs of `launcher/pixel_launch.c` give them. AnTT finds that Rattle's layout has the same, for all 172 bytes of the scene and the 2,728 of the tables.
-**rattle-ptx's proof of a kernel says which function its entry calls** (`entry_names`). It used to say only that there is an entry for one of them.
-
-```bash
-python3 launch/ray_tracer/thread/check.py out/refinement out/launch_statics out/launch_thread out/pixel_thread
-```
-
-It takes a few seconds, after `launch/thread/check.py` and `launch/ray_tracer/statics.py`.
-
-### What a thread of the ray tracer stores
-
-`thread/Stored.antt` states it for any kernel, and `ray_tracer/thread/Stores.antt` for `pixel_kernel`, and the project's owner reviewed it. `thread/Answered.antt` proves it for any kernel, and `ray_tracer/thread/Answers.antt` for `pixel_kernel` (E77).
-
-**The claim, `IsRight`:** if a thread that the driver started has ended, and its index is below the launch's count, then the kernel's contract allows what its element of the array holds. Its two premises are Rattle's proof about the program for one call (`IsProved`, which E69 has for the ray tracer) and that the thread is done (`IsDone`).
-
-- **A question** is a program that calls the kernel once and asks whether it gives one answer. The answer is read from the thread's own bytes at its end. For `double` it was a number, and here it is a color: three bytes, red first (`color_at`).
-- **Trusted** are how an answer is read, what a run of a thread is, and `IsLaunched`. What a proof needs of a kernel besides (`HasProof`, `Asks`) isn't.
-- **How the proof goes:** as for `double`. MIR keeps up with the thread by C34, along the thread's own run, and that is a run of the program that asks about the very color that the thread stored. It can't fault, so it says yes.
-- **A kernel's entry has to end at its `ret`** (`ends_at_ret`), which AnTT finds by running it. The model of PTX has a step after the last `ret`, so the proof shows that nothing changes there.
-- A thread of `pixel_kernel` runs for tens of millions of instructions, too many for AnTT. So the example with a whole run is `outer`, a small kernel with a call, two stack blocks and a table. It stores 164.
-- For `pixel_kernel`, `Example.antt` shows that Rattle lays a color out as `color_at` reads it, and `Reaches.antt` that `ask` says yes to a color exactly when it is the one that `main` asked about. `Colors.antt` goes the other way: whatever has bytes as a color is a color with those parts.
-
-### The linked program
-
-`ray_tracer/thread/Joined.antt` and `ray_tracer/unfinished/join.py` join this with `Final.alone` (E78). `Final.threads` has no premise left about the program or its proof: only the scene's size, the driver's part and the thread's run.
-
-- **The kernel's proof stands beside the MIR of the program that is linked.** It first stood beside another program's, whose list of types is larger, and then the linked one doesn't have all that the proof is about. The PTX and the proof's text are the same.
-- `check.py` has AnTT decode the kernel's MIR once and writes it down as `Decoded`, since `antt-core` can't open the decoder. AnTT checks that it is that MIR.
-
-Step 4 ends with the promise of `launch_pixels`, [below](#the-promise-of-launch_pixels).
-
-### A launch of the ray tracer
-
-`thread/Launching.antt` states it for any kernel, and `ray_tracer/thread/Pictures.antt` for `pixel_kernel`, and the project's owner reviewed it. `thread/Launched.antt` proves it for any kernel, and `ray_tracer/thread/Painted.antt` for `pixel_kernel` (E79). It says of any kernel what `Launches.antt` says of `double`, over the same `Model.antt`.
-
-- **What comes out (`GivesAll`):** when all threads have ended, in whatever order they went, each element holds an answer that the contract allows for its index, and nothing else in shared memory has changed.
-- **What happens on the way (`IsFine`):** no thread traps, and each touches only its own stack, the program's statics and its own element. So none touches what another writes.
-- **`IsALaunch` is trusted.** Besides each thread's `IsLaunched` it asks that the threads have their own numbers, that there are enough and at most 2^32, and that the array is apart from the statics and the stacks.
-- `LaunchingExample.antt` runs a launch of `outer`. Its first version had the scene of `StartingExample`, for which `outer` is defined at the index 21 only. Its threads read outside the table, and the test of what they touch found that.
-- `PictureExample.antt` has a launch of 128 threads for the four pixels of the example's scene, which meets `IsALaunch`. `antt-core` accepts that for the linked program (`Final.example_launch`), and the claim for every scene that fits (`Final.pictures`).
-
-### The promise of `launch_pixels`
-
-`Final.LaunchPixels` in `ray_tracer/unfinished/join.py` states it, and the project's owner reviewed it. `Final.launch_pixels` there is the proof, which `antt-core` accepts (E82).
-
-**The claim:** if `launch_pixels` gives 0 only when `MayGiveZero` holds, then `specs.Launched (specs.scene_of things noise view) out` holds, for all arguments whose numbers fit their types. Both are M5's own, from `gpu/specs/Lib.antt`, so this is what the axiom in `gpu/src/lib.rt` ensures.
-
-- **`MayGiveZero` is trusted** (`ray_tracer/thread/Promises.antt`): the picture has no pixels, or the kernel was launched for all of them as `IsALaunch` says, the launch has ended, and `out` is a copy of the array. A launch is for fewer than 2^31 things and throws of noise, as Rattle's proof is (E69).
-- **`scene_bits` is trusted** (`ray_tracer/one_call/proofs/Given.antt`): that `launcher/pixel_launch.c` puts these bits of the scene in memory. `reads_the_scene` there proves that Rattle reads the same scene back, so `scene_bits` can't be about another one.
-- **`pixel_launch.c` refuses a larger scene,** where it would launch. The axiom has no such limit, and the launcher didn't refuse one before.
-- `ray_tracer/thread/Promised.antt` goes from the launch's picture to the copy of it.
-- It rests on excluded middle, as `Launched` itself does since M5 (`Holds`).
-- `ray_tracer/given.py` runs `pixel_launch.c` on a fake driver, for the scene of `Example.antt`, and finds the bytes that AnTT has. `antt-core` accepts that those arguments stand for that scene (`Final.example_given`), and that the launch of `PictureExample.antt` is about its bits (`Final.example_given_launch`).
+5. **The axiom's text.** Done (E83). `rattle-ptx --launch` writes `gpu/specs/Launch.antt`: what the axiom promises of each color is the kernel's own `ensures`, by the name that Rattle's `contracts` step gives it. MIR has no contracts, so rattle-ptx couldn't copy the clause, and a name can't go stale.
+   - `gpu/launch.py`, which `scripts/check.sh` runs, fails if that file differs, if `gpu`'s proofs don't pass against the kernel's contract, or if a file that the proof rests on has changed since `antt-core` accepted `Final.launch_pixels`.
+   - `ray_tracer/unfinished/link.sh` has `antt-core` check it again and records it. That takes three minutes, once the library is proved from source.
+   - For Rattle it stays an axiom, since a verdict can't see into C code. By hand are the import's C signature, `scene_of`, and what a launch asks of its caller.
 
 ### What stays assumed
 
@@ -261,7 +179,7 @@ Of the driver and the GPU, even when M6 is done:
 
 ### What M5 and M8 give
 
-- `gpu/specs/Lib.antt` has the conclusion, `Launched`, and `scene_of` and `threads`, so there is no statement to invent for it.
+- `gpu/specs/` has the conclusion, `Launched`, and `scene_of` and `threads`, so there was no statement to invent for it.
 - `gpu/test.py` compares the scene's layout in `launcher/pixel_launch.c` with Rattle's own bytes. That backs the assumption about the scene in memory, as a test.
 - E81 compares the model of PTX with a GPU, on 314 random programs.
 

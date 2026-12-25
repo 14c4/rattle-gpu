@@ -8,6 +8,7 @@
 // The MIR reader follows rattle-wasm (https://github.com/mikamika06/rattle-wasm), Apache-2.0.
 
 mod emit;
+mod launch;
 mod parts;
 mod program;
 mod proof;
@@ -22,13 +23,16 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: rattle-ptx --kernel PATH --entry NAME --output FILE.ptx MIR...
-       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx [--proof FILE.antt [--proof-of PATH]] --verdict FILE
+       rattle-ptx --kernel PATH --entry NAME --output FILE.ptx [--proof FILE.antt [--proof-of PATH]]
+                  [--launch CRATE=FILE.antt] --verdict FILE
 
 MIR is what `rattle mir` writes for each crate, which nobody has proved. The --verdict FILE is what
 `rattle verdict --mir` writes: the MIR of a whole program, all of which the verdict covers.
 --proof writes the proof that the kernel's function does what its MIR says, with all that it calls, for
 tests/refinement/run.py to check. --proof-of names another function in place of the kernel's, one that it leads to. A proof
-is refused if one of the functions has more than integers, structs of them, loads, calls, branches and returns.";
+is refused if one of the functions has more than integers, structs of them, loads, calls, branches and returns.
+--launch writes what a launch of the kernel gives, by the name of the kernel's own `ensures`, for the specs/ of CRATE,
+which imports the launcher. See gpu/specs/Given.antt for what that crate has to have.";
 
 struct Unit {
     functions: Vec<(ItemId, Name, PackedFunction)>,
@@ -59,11 +63,12 @@ fn run() -> Result<ExitCode, String> {
     let mut verdict = String::new();
     let mut proof = String::new();
     let mut proved = String::new();
+    let mut launch = String::new();
     let mut inputs: Vec<String> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let word = words[at].as_str();
-        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" || word == "--proof" || word == "--proof-of" {
+        if word == "--kernel" || word == "--entry" || word == "--output" || word == "--verdict" || word == "--proof" || word == "--proof-of" || word == "--launch" {
             if at + 1 >= words.len() {
                 return Err(String::from(USAGE));
             }
@@ -75,6 +80,8 @@ fn run() -> Result<ExitCode, String> {
                 proof = words[at + 1].clone();
             } else if word == "--proof-of" {
                 proved = words[at + 1].clone();
+            } else if word == "--launch" {
+                launch = words[at + 1].clone();
             } else if word == "--verdict" {
                 verdict = words[at + 1].clone();
             } else {
@@ -85,6 +92,10 @@ fn run() -> Result<ExitCode, String> {
             inputs.push(words[at].clone());
             at += 1;
         }
+    }
+    // Only a verdict has the MIR of a kernel whose contract is proved.
+    if !launch.is_empty() && verdict.is_empty() {
+        return Err(String::from(USAGE));
     }
     if kernel.is_empty() || entry.is_empty() || output.is_empty() || inputs.is_empty() == verdict.is_empty() {
         return Err(String::from(USAGE));
@@ -139,6 +150,15 @@ fn run() -> Result<ExitCode, String> {
         };
         if std::fs::write(proof.as_str(), written.as_bytes()).is_err() {
             return Err(format!("error: can't write {}", proof));
+        }
+    }
+    if !launch.is_empty() {
+        let Some((owner, path)) = launch.as_str().split_once("=") else {
+            return Err(String::from(USAGE));
+        };
+        let written = launch::launch(kernel.as_str(), owner)?;
+        if std::fs::write(path, written.as_bytes()).is_err() {
+            return Err(format!("error: can't write {}", path));
         }
     }
     Ok(ExitCode::SUCCESS)

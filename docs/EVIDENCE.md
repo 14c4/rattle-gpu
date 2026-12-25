@@ -107,6 +107,7 @@ CLAIMS.md.
 - [E80](#e80-the-random-programs-made-ready-for-a-gpu-m8). The random programs, made ready for a GPU (M8)
 - [E81](#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8). The random programs on a GPU: all 314 agree with the model (M8)
 - [E82](#e82-launch_pixels-keeps-its-promise-if-the-launcher-and-the-driver-do-their-part-m6-step-4). `launch_pixels` keeps its promise, if the launcher and the driver do their part (M6, step 4)
+- [E83](#e83-the-axiom-of-launch_pixels-names-the-kernels-own-contract-m6-step-5). The axiom of `launch_pixels` names the kernel's own contract (M6, step 5)
 
 ## E1. The pixel kernel's MIR
 
@@ -2965,6 +2966,31 @@ of the array.
 - What else that axiom gives Rattle: that the call is safe, gives valid values, and doesn't end the process.
 
 Rerun: `python3 gpu/test.py`, two and a half minutes, `python3 launch/ray_tracer/given.py out/launch_given`, a second, `launch/ray_tracer/check.py` as in E69, and the commands of E78
+
+## E83. The axiom of `launch_pixels` names the kernel's own contract (M6, step 5)
+
+**What the axiom promises of each color isn't written by hand any more.** `rattle-ptx --launch gpu=FILE` writes `gpu/specs/Launch.antt`, and `Launched` there says of each answer `kernel.pixel_kernel-ensures-as-written`. That is the clause of `kernels/plain_gpu/pixel_kernel.rt`, as Rattle's `contracts` step has it. The plan was to copy the
+clause as text, but MIR has no contracts to copy, and a copy can go stale. The project's owner chose the name.
+
+- `gpu/specs/Given.antt` has what is still by hand: `scene_of`, `threads`, `Holds`, and how many pixels a picture has. So are the import's C signature and its two `requires`.
+- `gpu/src/lib.rt` didn't change, `gpu/axioms.txt` didn't either, and nor did the proof of `render_gpu`.
+- rattle-ptx refuses a function that isn't `fn(&C, u32) -> T`, or MIR that isn't from a verdict. Its PTX is as it was.
+
+| Test | Result |
+|---|---|
+| `gpu/launch.py`: the committed file is what rattle-ptx writes | yes |
+| `gpu`'s proofs, against the contract of the proved kernel | pass |
+| a kernel whose contract speaks of each pixel's neighbor | the axiom follows, and the proof of `render_gpu` is refused, for `i + 1` |
+| `Final.launch_pixels` for this axiom, in `antt-core` (`launch/ray_tracer/unfinished/link.sh`) | accepted, on excluded middle alone |
+| a file that this proof is made from changes | `gpu/launch.py` names it and fails, until `link.sh` has passed again |
+| `gpu/test.py`, with a launch that promises the first pixel's color for each pixel | as expected: no proof |
+
+**What this doesn't show.**
+- **The name is one that upstream's compiler makes up.** Upstream is pinned. Another version may need another name, and then `gpu`'s specs don't pass.
+- `scripts/check.sh` doesn't run `antt-core`. It only knows, by their hashes (`accepted.txt`), that these are the files that it accepted.
+- `--launch` was tried for one kernel. A clause that isn't in `Type 1`, or a kernel with ghosts, isn't covered.
+
+Rerun: `python3 gpu/launch.py out/proved out/gpu_launch`, half a minute, after `scripts/check.sh`, and `launch/ray_tracer/unfinished/link.sh WORK_DIR`, three minutes, after steps 1 and 2 of the README beside it
 
 ## E90. Upstream's programs: the pass rate (M4)
 

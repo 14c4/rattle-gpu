@@ -20,6 +20,8 @@
 #      kernel, and refuses changed ones (tests/refinement/run.py). The pixel kernel's functions with a proof are
 #      those of golden/pixel_proofs.txt (survey.py)
 #   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
+#   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
+#      proof for these files (gpu/launch.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -170,6 +172,13 @@ if [ $proved_status = 0 ]; then
   pass "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
 else
   fail "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+fi
+if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
+  if python3.13 gpu/launch.py out/proved out/gpu_launch; then
+    pass "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
+  else
+    fail "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
+  fi
 fi
 if wait "$model"; then
   pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"

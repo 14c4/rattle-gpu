@@ -138,7 +138,7 @@ print(f"""
 """)
 G, GIVEN = '"Rattle-gpu-specs.', f'{P}Given.'
 THINGS, NOISE, VIEW, OUT = '("std.List.Defs.List" {0} "Rattle-gpu-types.RawThing")', f'("std.List.Defs.List" {{0}} ("std.List.Defs.List" {{0}} {NAT}))', '"Rattle-gpu-types.RawView"', '("std.List.Defs.List" {0} "Rattle-gpu-types.RawColor")'
-SCENE_OF = f'({G}scene_of" things noise view)'
+SCENE_OF = f'({G}Given.scene_of" things noise view)'
 BITS = lambda scene: f'("Final.scene_statics" ({GIVEN}scene_bits" {{1}} {T} {scene}))'
 colors = f'("std.List.Defs.map" {{0, 0}} "Rattle-gpu-types.RawColor" {COLOR} (λ c. record {{red = c.red; green = c.green; blue = c.blue}}) out)'
 def listed(kind, items):
@@ -156,7 +156,7 @@ raw_view = f"(record {{eye = {raw_point(0, 0, 24576)}; corner = {raw_point(-8192
 print(f"""
 "Final.LaunchPixels" : Type 0
 
-"Final.LaunchPixels" = (things : {THINGS}) → (noise : {NOISE}) → (view : {VIEW}) → (out : {OUT}) → (fits : {GIVEN}NumbersFit" {{1}} {T} {SCENE_OF}) → (gave_zero : {J}Promises.MayGiveZero" "Final.code" {BITS(SCENE_OF)} {length('"Rattle-gpu-types.RawThing"', "things")} {length(f'("std.List.Defs.List" {{0}} {NAT})', "noise")} ("Prim.Native.Nat.◌*◌" view.width view.height) {colors}) → {G}Launched" {SCENE_OF} out
+"Final.LaunchPixels" = (things : {THINGS}) → (noise : {NOISE}) → (view : {VIEW}) → (out : {OUT}) → (fits : {GIVEN}NumbersFit" {{1}} {T} {SCENE_OF}) → (gave_zero : {J}Promises.MayGiveZero" "Final.code" {BITS(SCENE_OF)} {length('"Rattle-gpu-types.RawThing"', "things")} {length(f'("std.List.Defs.List" {{0}} {NAT})', "noise")} ("Prim.Native.Nat.◌*◌" view.width view.height) {colors}) → {G}Launch.Launched" {T} {SCENE_OF} out
 
 "Final.raw_things" : {THINGS}
 
@@ -170,11 +170,11 @@ print(f"""
 
 "Final.raw_view" = {raw_view}
 
-"Final.example_given" : "std.Path.◌≡◌" {{0}} "Rattle-optics-types.Scene" ({G}scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view") ({GIVEN}example" {{1}} {T})
+"Final.example_given" : "std.Path.◌≡◌" {{0}} "Rattle-optics-types.Scene" ({G}Given.scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view") ({GIVEN}example" {{1}} {T})
 
 "Final.example_given" = {same(f'({GIVEN}example" {{1}} {T})')}
 
-"Final.example_given_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {BITS(f'({G}scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view")')}) {THIS}
+"Final.example_given_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {BITS(f'({G}Given.scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view")')}) {THIS}
 
 "Final.example_given_launch" = "Final.example_launch"
 """)
@@ -198,5 +198,5 @@ print(f"""
 
 "Final.launch_pixels" : "Final.LaunchPixels"
 
-"Final.launch_pixels" = λ things noise view out fits gave_zero. let kept : {{0 : "std.Path.◌≡◌" {{0}} {NAT} ({length(RAW, "out")}) ("Prim.Native.Nat.◌*◌" view.width view.height); 1 : (at : {NAT}) → (c : {RAW}) → "std.Path.◌≡◌" {{0}} ("std.Option.Option" {{0}} {RAW}) ("native.List.get_elem?" {{0}} {RAW} out at) ("std.Option.some" c) → {may(SCENE_OF)[len("(λ index color. "):-1].replace("color.", "c.").replace(" index)", " at)")}}} = {J}Promised.kept" {{1}} "Final.code" {BITS(SCENE_OF)} {raw_count} {noise_count} ("Prim.Native.Nat.◌*◌" view.width view.height) {may(SCENE_OF)} {RAW} {to_bits} out (λ few_things few_noise. "Final.draws_it" {SCENE_OF} fits ({GIVEN}as_many" {{1}} {T} "Rattle-gpu-types.RawThing" {G}thing_of" things few_things) few_noise) gave_zero in "Rattle-gpu-crate-proofs.is_launched" {T} {SCENE_OF.replace("view)", swapped + ")") if wrong == "eye" else SCENE_OF} out kept.0 kept.1
+"Final.launch_pixels" = λ things noise view out fits gave_zero. let kept : {{0 : "std.Path.◌≡◌" {{0}} {NAT} ({length(RAW, "out")}) ("Prim.Native.Nat.◌*◌" view.width view.height); 1 : (at : {NAT}) → (c : {RAW}) → "std.Path.◌≡◌" {{0}} ("std.Option.Option" {{0}} {RAW}) ("native.List.get_elem?" {{0}} {RAW} out at) ("std.Option.some" c) → {may(SCENE_OF)[len("(λ index color. "):-1].replace("color.", "c.").replace(" index)", " at)")}}} = {J}Promised.kept" {{1}} "Final.code" {BITS(SCENE_OF)} {raw_count} {noise_count} ("Prim.Native.Nat.◌*◌" view.width view.height) {may(SCENE_OF)} {RAW} {to_bits} out (λ few_things few_noise. "Final.draws_it" {SCENE_OF} fits ({GIVEN}as_many" {{1}} {T} "Rattle-gpu-types.RawThing" {G}Given.thing_of" things few_things) few_noise) gave_zero in "Rattle-gpu-crate-proofs.is_launched" {T} {SCENE_OF.replace("view)", swapped + ")") if wrong == "eye" else SCENE_OF} out kept.0 kept.1
 """)

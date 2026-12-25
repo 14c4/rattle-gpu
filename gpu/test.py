@@ -295,8 +295,8 @@ def test_sizes():
 BROKEN = {
     "the eye's place given as the corner's": ("src/lib.rt", "eye: raw_point(scene.camera.eye)", "eye: raw_point(scene.camera.corner)",
         "grind_qf only (known.prove, known.as_slice.ensures.value"),
-    "the launch promises each pixel's neighbor": ("specs/Lib.antt", "lines.throws at))", "lines.throws (at + 1)))",
-        "lines.throws`, and the other has `(i + 1)`"),
+    "the launch promises the first pixel's color for each pixel": ("specs/Launch.antt", "}) at (answer_of it)))", "}) 0 (answer_of it)))",
+        "and the other has `0` (found)"),
     "the launch's status isn't looked at": ("src/lib.rt", """    if status != 0 {
         panic!("the launch on the GPU failed");
     }
