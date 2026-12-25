@@ -27,7 +27,7 @@ from RattleMirOptimizer.Proofs.Optimized use optimizing_composes
 from RattleMirOptimizer.Proofs.Programs.Theorem use source_of
 from std.HLevel use ⊥_prop
 from std.List use List
-from std.Logic use ∥∥₁_elim
+from std.Logic use ∥∥₁_elim, ∥∥₁_map
 from std.Option use none, none-ne-some
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -45,9 +45,9 @@ with_these q functions = record q { functions = functions }
 -- a result that isn't a byte can't. Rattle's proof of a `main` that gives a `u8` says this too (`ends_well` in upstream's `IsCorrect`).
 abbrev pub GivesBytes : (q : Question) (index : ℕ) → Type 0
 GivesBytes q index =
-    (answer : q.Answer) (value : Value) (trace : List Event)
-    → MayEnd (asks q index answer) (main_call q.main) (returned value) trace
-    → (code : ℕ) × (int u8 (pos code) ≡ value)
+    (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ) → (value : Value) (trace : List Event)
+    → MayEnd (asks q index (q.read bytes at)) (main_call q.main) (returned value) trace
+    → ∥ ((code : ℕ) × (int u8 (pos code) ≡ value)) ∥₁
 
 -- As on a GPU. Without it an exit code could come from a request to exit, and not from what `main` returned.
 abbrev pub HasNoSystemCalls : Question → Type 0
@@ -60,7 +60,8 @@ pub record Premises {ℓ} (q : Question) (functions : Replacement q) (index : �
   -- Upstream's theorem says that some run of the old program gives 1, and not which. So the contract mustn't hold in more than one way. `∥ … ∥₁` and `≡` between numbers don't.
   pub is_a_claim : (answer : q.Answer) → IsProp (Allowed answer)
   -- **The optimizer's part**
-  pub are_derived : (answer : q.Answer) → AreDerived (asks q index answer) (functions index answer)
+  pub are_derived : (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+      → AreDerived (asks q index (q.read bytes at)) (functions index (q.read bytes at))
 
 -- ## The proof
 
@@ -96,8 +97,10 @@ mod _ {ℓ} (q : Question) (functions : Replacement q) (index : ℕ) (Allowed : 
 
         by_outcome : (outcome : Outcome) → MayEnd (old answer) (main_call q.main) outcome trace → Shown outcome
         by_outcome (returned value) run =
-            let (code, same) = it.gives_bytes answer value trace run in
-            subst (λ value. Shown (returned value)) same ∣ (exited code, _, has_returned) ∣₁
+            ∥∥₁_map (it.gives_bytes bytes are_bytes at value trace run) λ (code, same).
+              subst
+                (λ value. (status : Status) × (shown : List Event) × Shows (halted (returned value) trace) status shown)
+                same (exited code, _, has_returned)
         by_outcome (aborted _) _ = ∣ (_, _, has_aborted) ∣₁
         by_outcome faulted run = absurd (it.was_proved.never_faults bytes are_bytes at trace run)
         by_outcome stopped run = absurd (never_stops (old answer) it.has_no_system_calls (main_call q.main) trace run)
@@ -108,7 +111,7 @@ mod _ {ℓ} (q : Question) (functions : Replacement q) (index : ℕ) (Allowed : 
           → Allows (source_of (new answer) (main_call q.main) some_config) may_hang behavior
           → Allows (source_of (old answer) (main_call q.main) some_config) may_hang behavior)
     composed =
-        optimizing_composes some_config (old answer) (functions index answer) (main_call q.main) (it.are_derived answer) (λ _. refl) ignores_ids was_safe
+        optimizing_composes some_config (old answer) (functions index answer) (main_call q.main) (it.are_derived bytes are_bytes at) (λ _. refl) ignores_ids was_safe
 
     still_right : (trace : List Event) → MayEnd (new answer) (main_call q.main) yes trace → Allowed answer
     still_right trace run =
