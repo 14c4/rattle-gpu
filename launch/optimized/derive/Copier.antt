@@ -6,7 +6,7 @@
 
 mod Copier where
 from Derive.Forms use are_pairs, compare_types, is_same, places_match, rvalues_match
-from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
+from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Tables use late_method
@@ -93,11 +93,8 @@ have_room host_type are_same_types (first ∷ rest) at =
 -- The arguments, assigned to the locals from this one on, and what follows
 abbrev pub after_arguments : View → List Operand → (at : Local) → Body → Option Body
 after_arguments _ [] _ new = some new
-after_arguments it (a ∷ others) at new = bind (as_assign new) λ found.
-    elim found.1 [
-      | operand b ↦ if_so (eqb found.0 at && operands_match it a b) (after_arguments it others (suc at) found.2)
-      | _ ↦ none
-    ]
+after_arguments it (a ∷ others) at new = bind (as_put new) λ found.
+    if_so (eqb at found.0 && operands_match it a found.1) (after_arguments it others (suc at) found.2)
 
 abbrev from_option : Option ℕ → ℕ
 from_option (some n) = n
@@ -158,15 +155,11 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
 
       -- `t = e; x = t` becomes `x = e`.
       abbrev pub joined : Local → Rvalue → Body → Body → Option End
-      joined t e old new = bind (as_assign old) λ moved.
+      joined t e old new = bind (as_move old) λ moved.
           bind (as_assign new) λ found.
-            elim moved.1 [
-              | operand (copy t') ↦
-                  if_so
-                    (eqb t t' && it.is_dead t && is_name (it.new_name moved.0) found.0 && are_copied it e found.1 && is_early (assign t e) && is_early (assign found.0 found.1))
-                    (onward moved.2 found.2)
-              | _ ↦ none
-            ]
+            if_so
+              (eqb t moved.1 && it.is_dead t && is_name (it.new_name moved.0) found.0 && are_copied it e found.1 && is_early (assign t e) && is_early (assign found.0 found.1))
+              (onward moved.2 found.2)
 
       abbrev pub or_dropped : Local → Rvalue → Body → Body → Option End
       or_dropped x e old new = elim (joined x e old new) [ some found ↦ some found | none ↦ dropped x e old new ]
@@ -202,37 +195,25 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
             cond (callees_match name name' && are_pairs (operands_match it) olds news)
               (cond (is_name (it.new_name x) y)
                 (onward old rest)
-                (bind (as_assign old) λ moved.
-                  elim moved.1 [
-                    | operand (copy t) ↦ if_so (eqb x t && it.is_dead x && is_name (it.new_name moved.0) y && have_same_type it x moved.0) (onward moved.2 rest)
-                    | _ ↦ none
-                  ]))
+                (bind (as_move old) λ moved.
+                  if_so (eqb x moved.1 && it.is_dead x && is_name (it.new_name moved.0) y && have_same_type it x moved.0) (onward moved.2 rest)))
               (inlined x name olds old new)
         | none ↦ inlined x name olds old new
       ]
 
       -- A `return` of an inlined body assigns the result, and leaves the block unless it is the last.
       abbrev pub result_left : Local → Operand → Body → Option End
-      result_left y a new = bind (as_assign new) λ found.
-          elim found.1 [
-            | operand b ↦
-                if_so (eqb found.0 y && operands_match it a b)
-                  (elim how [
-                    | by_exit _ ↦ elim (as_exit found.2) [
-                      | some (levels, _) ↦ if_so (eqb levels depth) (some (at_its_end skip))
-                      | none ↦ if_so (is_some last) (some (at_a_return found.2))
-                    ]
-                    | _ ↦ if_so (is_some last) (some (at_a_return found.2))
-                  ])
-            | _ ↦ none
-          ]
+      result_left y a new = bind (as_put new) λ found.
+          if_so (eqb y found.0 && operands_match it a found.1 && is_name last y) (some (at_a_return found.2))
 
-      abbrev pub returned : Operand → Body → Body → Option End
-      returned a old new = elim how [
-        | to_caller ↦ bind (as_return new) λ found. if_so (operands_match it a found.0) (onward old found.1)
-        | by_exit y ↦ result_left y a new
-        | never ↦ bind last λ y. result_left y a new
-      ]
+      abbrev pub returned : Returning → Operand → Body → Body → Option End
+      returned to_caller a old new = bind (as_return new) λ found. if_so (operands_match it a found.0) (onward old found.1)
+      returned (by_exit y) a _ new = bind (as_put new) λ found.
+          elim (as_exit found.2) [
+            | some (levels, _) ↦ if_so (eqb y found.0 && operands_match it a found.1 && eqb depth levels) (some (at_its_end skip))
+            | none ↦ result_left y a new
+          ]
+      returned never a _ new = bind last λ y. result_left y a new
 
       abbrev pub branched : Operand → Body → Body → Body → Body → Option End
       branched a on_true on_false old new = elim (as_cond new) [
@@ -247,7 +228,7 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
       first_copied (store p a) old new = bind (as_store new) λ found.
           if_so (places_match (operands_match it) it.are_same_types p found.0 && operands_match it a found.1) (onward old found.2)
       first_copied (call x name olds) old new = called x name olds old new
-      first_copied (return a) old new = returned a old new
+      first_copied (return a) old new = returned how a old new
       first_copied (with_storage x ty body) old new = bind (as_storage new) λ found.
           if_so (is_name (it.new_name x) found.0 && it.are_same_types ty found.1 && is_whole depth body found.2) (onward old found.3)
       first_copied (Statement.cond a on_true on_false) old new = branched a on_true on_false old new

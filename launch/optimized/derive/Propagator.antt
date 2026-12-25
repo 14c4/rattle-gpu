@@ -7,7 +7,7 @@
 mod Propagator where
 from Derive.Copier use callees_match, compare_kinds, is_name
 from Derive.Forms use are_pairs, compare_operands, is_same, rvalues_match
-from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
+from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
 from Derive.Tables use Table, empty, get, put
 from Derive.Views use is_equal, is_same_value
 from Prim.Native.Nat use suc, zero, ℕ
@@ -250,15 +250,11 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
 
     -- `x = e` may become `y = f; x = y`, for a new local `y`.
     abbrev pub by_fresh : Local → Rvalue → Local → Rvalue → Body → Option Onward
-    by_fresh x e y f rest = bind (as_assign rest) λ moved.
-        elim moved.1 [
-          | operand (copy y') ↦
-              if_so
-                (eqb y y' && eqb x moved.0 && leb count y && is_simplified known e f
-                  && elim (type_of x) [ some s ↦ elim (new_type_of y) [ some t ↦ is_equal s t | none ↦ false ] | none ↦ false ])
-                (goes_on (learnt (learnt known y (yielded f)) x [ equals (copy y) ]) moved.2)
-          | _ ↦ none
-        ]
+    by_fresh x e y f rest = bind (as_move rest) λ moved.
+        if_so
+          (eqb y moved.1 && eqb x moved.0 && leb count y && is_simplified known e f
+            && elim (type_of x) [ some s ↦ elim (new_type_of y) [ some t ↦ is_equal s t | none ↦ false ] | none ↦ false ])
+          (goes_on (learnt (learnt known y (yielded f)) x [ equals (copy y) ]) moved.2)
 
     abbrev pub assigned : Local → Rvalue → Body → Option Onward
     assigned x e new = elim (as_assign new) [

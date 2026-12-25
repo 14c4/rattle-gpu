@@ -1,0 +1,607 @@
+-- **A yes of the test in `Copier` is right:** the old body and what it took of the new one are related by upstream's `Copies`.
+
+mod Copied where
+from Derive.Copier use
+    End, Offer, View, after_arguments, are_copied, assigned, at_a_return, at_its_end, branched, called, callee_of, callees_match, compare_kinds, copied, dropped, first_copied, first_local, have_room,
+    have_same_type, inlined as inlined_by, inside, is_early, is_free, is_name, is_whole, joined, left_by, operands_match, or_dropped, result_left, returned
+from Derive.Forms use are_pairs, are_same, compare_types, is_same, match_is_covered, pairs_are, places_match, same_places, same_rvalues
+from Derive.Heads use
+    append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_unreachable, if_so, is_abort, is_assign,
+    is_block, is_call, is_cond, is_empty, is_exit, is_label, is_loop, is_move, is_put, is_return, is_storage, is_store, is_unreachable, so, which
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleDenotation.Context use concrete
+from RattleDenotation.Coroutine use append
+from RattleDenotation.Tables use late_method
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    AbortKind, Body, FunctionId, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, constant, copy, exit, function, label, local_types,
+    loop, operand, return, skip, store, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Environment
+from RattleMirOptimizer.Copying use
+    AreEarly, Copies, CopiesStatement, Ends, Guest, Host, Inlining, IsPlaced, Returning, Starts, by_exit, copy_abort, copy_assign, copy_block, copy_call, copy_cond, copy_exit,
+    copy_label, copy_loop, copy_next, copy_nothing, copy_return, copy_store, copy_unreachable, copy_with_storage, drop_assignment, drop_cond, drop_label, falls_off, in_block,
+    inline_body, inline_return, inlined, is_pure, join_assignment, join_call, last_return, names, never, passing, shifted, to_caller
+from RattleMirOptimizer.Matching use Pairs, SameCallee, SamePlace, SameRvalue, next_pair, no_pairs, same_function
+from RattleMirOptimizer.Renaming use SameOperand, SameType, matching, new_context, old_context, same_constant, same_copy
+from RattlePtx.Code use both
+from RattlePtx.Integers use is_not
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+is_so : (name : Option Local) (y : Local) → is_name name y ≡ true → name ≡ some y
+is_so (some x) y same = ap some ((eqb-eq-true_iff x y).0 same)
+is_so none _ bad = absurd (false≢true bad)
+
+is_none : {A : Type 0} (it : Option A) → not (is_some it) ≡ true → it ≡ none
+is_none none _ = refl
+is_none (some _) bad = absurd (false≢true bad)
+
+mod _ (host : Host) where
+  -- What the test's view of a function has to do with the function
+  pub record IsView (g : Guest) (it : View) : Type 0 where
+    pub same_terms : it.terms ≡ g.terms
+    pub same_names : (x y : Local) → it.new_name x ≡ some y → g.local x ≡ some y
+    pub same_dead : (x : Local) → it.is_dead x ≡ g.is_dead x
+    pub same_type_of : (x : Local) → it.type_of x ≡ get_elem? g.types x
+    pub right_types : (s t : Ty) → it.are_same_types s t ≡ true → SameType (names host g) s t
+    pub is_bound : (bound : ℕ) → it.bound ≡ some bound → (g.first ≤ bound) × ((x y : Local) → x < length g.types → g.local x ≡ some y → y < bound)
+
+  -- A function that the host's program has, with its types
+  pub record IsOffer (id : FunctionId) (offer : Offer) : Type 0 where
+    pub is_defined : host.program.functions id ≡ some offer.f
+    pub starts : Starts host.program.declarations offer.f [] offer.terms
+    pub right_types : (s t : Ty) → offer.are_same_types s t ≡ true
+        → concrete (record { declarations = host.program.declarations; environment = offer.terms }) s
+          ≡ concrete (record { declarations = host.program.declarations; environment = host.terms }) t
+
+  -- What a yes says
+  abbrev pub IsCopied : Guest → (last : Option Local) (depth : ℕ) (old new : Body) → End → Type 0
+  IsCopied g _ depth old new (at_its_end left) = (taken : Body) × (new ≡ append taken left) × Copies host g depth old taken
+  IsCopied g last depth old new (at_a_return left) =
+      (y : Local) × (last ≡ some y) × (start ending body end : Body) × (old ≡ append start ending)
+      × Copies host g depth start body × Ends (names host g) y ending end × (new ≡ append (append body end) left)
+
+  -- A rule for the first statements, used before what follows
+  carry : {g : Guest} {last : Option Local} {depth : ℕ} {old new : Body} (a b : Body)
+      → ((o n : Body) → Copies host g depth o n → Copies host g depth (append a o) (append b n))
+      → (end : End) → IsCopied g last depth old new end → IsCopied g last depth (append a old) (append b new) end
+  carry a b rule (at_its_end left) (taken, same, copies) = (append b taken, ap (append b) same ∙ sym (append_append b taken left), rule _ taken copies)
+  carry a b rule (at_a_return left) (y, is_last, start, ending, body, end, same_old, copies, ends, same_new) =
+      (y, is_last, append a start, ending, append b body, end, ap (append a) same_old ∙ sym (append_append a start ending), rule start body copies, ends,
+        ap (append b) (same_new ∙ append_append body end left) ∙ sym (append_append b body (append end left)) ∙ sym (append_append (append b body) end left))
+
+  -- ## Operands and what is made of them
+
+  mod _ {g : Guest} {it : View} (view : IsView g it) where
+    is_read : (x y : Local) → (not (it.is_dead x) && is_name (it.new_name x) y) ≡ true → SameOperand (names host g) (copy x) (copy y)
+    is_read x y passes =
+        let (alive, named) = both (not (it.is_dead x)) _ passes in
+        same_copy (rw (sym (view.same_dead x) ∙ is_not (it.is_dead x) alive) (view.same_names x y (is_so (it.new_name x) y named)))
+
+    right_operands : (a b : Operand) → operands_match it a b ≡ true → SameOperand (names host g) a b
+    right_operands (copy x) (copy y) passes = is_read x y passes
+    right_operands (constant s bits) (constant t bits') passes =
+        let (same_bits, same) = both (eqb bits bits') _ passes in
+        subst (λ bits'. SameOperand (names host g) (constant s bits) (constant t bits')) ((eqb-eq-true_iff bits bits').0 same_bits) (same_constant (view.right_types s t same))
+    right_operands (copy _) (constant _ _) bad = absurd (false≢true bad)
+    right_operands (constant _ _) (copy _) bad = absurd (false≢true bad)
+
+    right_places : (p q : Place) → places_match (operands_match it) it.are_same_types p q ≡ true → SamePlace (matching (names host g)) p q
+    right_places = same_places (operands_match it) it.are_same_types (matching (names host g)) right_operands view.right_types
+
+    right_rvalues : (e f : Rvalue) → are_copied it e f ≡ true → SameRvalue (matching (names host g)) e f
+    right_rvalues =
+        same_rvalues (operands_match it) it.are_same_types (places_match (operands_match it) it.are_same_types) (matching (names host g)) right_operands view.right_types
+          right_places
+
+    right_callees : (a b : FunctionRef) → callees_match a b ≡ true → SameCallee (matching (names host g)) a b
+    right_callees (function id []) (function id' []) same = subst (λ id'. SameCallee (matching (names host g)) (function id []) (function id' [])) ((eqb-eq-true_iff id id').0 same) (same_function no_pairs)
+    right_callees _ _ bad = absurd (false≢true bad)
+
+    dead_so : (x : Local) → it.is_dead x ≡ true → g.is_dead x ≡ true
+    dead_so x dead = sym (view.same_dead x) ∙ dead
+
+    pure_so : (e : Rvalue) → is_pure (record { declarations = host.program.declarations; environment = it.terms }) e ≡ true → is_pure (old_context (names host g)) e ≡ true
+    pure_so e pure = subst (λ terms. is_pure (record { declarations = host.program.declarations; environment = terms }) e ≡ true) view.same_terms pure
+
+    same_local_types : (x y : Local) → have_same_type it x y ≡ true → get_elem? g.types x ≡ get_elem? g.types y
+    same_local_types x y passes = sym (view.same_type_of x) ∙ by_types (it.type_of x) (it.type_of y) passes ∙ view.same_type_of y
+      where
+        by_types : (one other : Option Ty)
+            → (elim one [ | some s ↦ elim other [ some t ↦ is_same compare_types s t | none ↦ false ] | none ↦ false ]) ≡ true → one ≡ other
+        by_types (some s) (some t) same = ap some (are_same compare_types s t same)
+        by_types (some _) none bad = absurd (false≢true bad)
+        by_types none _ bad = absurd (false≢true bad)
+
+  early : (s t : Statement) → is_early s ≡ true → is_early t ≡ true → AreEarly s t
+  early s t one other = (is_none (late_method s) one, is_none (late_method t) other)
+
+  early_calls : (one other : FunctionRef) → callees_match one other ≡ true → (x y : Local) (olds news : List Operand) → AreEarly (call x one olds) (call y other news)
+  early_calls (function _ []) (function _ []) _ _ _ _ _ = (refl, refl)
+  early_calls _ _ bad _ _ _ _ = absurd (false≢true bad)
+
+  callee_so : (name : FunctionRef) (id : FunctionId) → callee_of name ≡ some id → name ≡ function id []
+  callee_so (function id' []) id same = ap (λ id. function id []) (some-injective id' id same)
+  callee_so _ _ bad = absurd (none-ne-some _ bad)
+
+  -- ## The locals of a function that is inlined
+
+  mod _ (host_type : Local → Option Ty) (types_so : (x : Local) (t : Ty) → host_type x ≡ some t → get_elem? host.types x ≡ some t) {id : FunctionId} (offer : Offer)
+      (is_offer : IsOffer id offer) where
+    abbrev own_type : Ty → Option Concrete
+    own_type = concrete (record { declarations = host.program.declarations; environment = offer.terms })
+
+    abbrev type_here : Ty → Option Concrete
+    type_here = concrete (record { declarations = host.program.declarations; environment = host.terms })
+
+    room_so : (types : List Ty) (at : Local) → have_room host_type offer.are_same_types types at ≡ true
+        → (x : Local) → x < length types → bind (get_elem? types x) own_type ≡ bind (get_elem? host.types (at + x)) type_here
+    room_so [] _ _ x below = absurd (omega only below)
+    room_so (s ∷ types) at passes zero _ =
+        let (first, _) = both (elim (host_type at) [ some t ↦ offer.are_same_types s t | none ↦ false ]) _ passes in
+        by_type (host_type at) refl first ∙ λ i. bind (get_elem? host.types (at_same i)) type_here
+      where
+        at_same : at ≡ at + 0
+        at_same = omega
+
+        by_type : (there : Option Ty) → host_type at ≡ there → (elim there [ some t ↦ offer.are_same_types s t | none ↦ false ]) ≡ true
+            → own_type s ≡ bind (get_elem? host.types at) type_here
+        by_type (some t) is_there same = is_offer.right_types s t same ∙ λ i. bind (sym (types_so at t is_there) i) type_here
+        by_type none _ bad = absurd (false≢true bad)
+    room_so (s ∷ types) at passes (suc x) below =
+        let (_, rest) = both (elim (host_type at) [ some t ↦ offer.are_same_types s t | none ↦ false ]) _ passes in
+        room_so types (suc at) rest x (omega only below) ∙ λ i. bind (get_elem? host.types (at_same i)) type_here
+      where
+        at_same : suc at + x ≡ at + suc x
+        at_same = omega
+
+    placed_so : (first : Local) (how : Returning) → have_room host_type offer.are_same_types (local_types offer.f) first ≡ true
+        → IsPlaced host (shifted offer.f offer.terms first how)
+    placed_so first how passes = record {
+      in_range = λ x y same. omega (some-injective (first + x) y same);
+      apart = λ x x' y same same'. omega (some-injective (first + x) y same, some-injective (first + x') y same');
+      typed = λ x y below same.
+          room_so (local_types offer.f) first passes x below ∙ λ i. bind (get_elem? host.types (some-injective (first + x) y same i)) type_here;
+    }
+
+    inside_so : (first : Local) (how : Returning) → IsView (shifted offer.f offer.terms first how) (inside offer first)
+    inside_so first how = record {
+      same_terms = refl;
+      same_names = λ _ _ same. same;
+      same_dead = λ _. refl;
+      same_type_of = λ _. refl;
+      right_types = is_offer.right_types;
+      is_bound = λ bound same.
+          let is_sum : first + length (local_types offer.f) ≡ bound = some-injective _ bound same in
+          (omega only is_sum, λ x y below named. omega only (is_sum, below, some-injective (first + x) y named));
+    }
+
+  -- ## The test, one statement at a time
+
+  mod _ (host_type : Local → Option Ty) (library : FunctionId → Option Offer) where
+    -- The test, for smaller bodies
+    abbrev Test : Type 0
+    Test = View → Returning → Option Local → ℕ → Body → Body → Option End
+
+    abbrev IsRight : Test → Type 0
+    IsRight test = (g : Guest) (it : View) → IsView g it → (last : Option Local) (depth : ℕ) (old new : Body) (end : End)
+        → test it g.returning last depth old new ≡ some end → IsCopied g last depth old new end
+
+    mod _ (types_so : (x : Local) (t : Ty) → host_type x ≡ some t → get_elem? host.types x ≡ some t)
+        (offers_so : (id : FunctionId) (offer : Offer) → library id ≡ some offer → IsOffer id offer)
+        (again : Test) (right : IsRight again) where
+      mod _ (g : Guest) (it : View) (view : IsView g it) (last : Option Local) (depth : ℕ) where
+        abbrev Onward : Body → Body → End → Type 0
+        Onward old new end = again it g.returning last depth old new ≡ some end
+
+        next : (s t : Statement) → AreEarly s t → CopiesStatement host g depth s t
+            → (old new rest : Body) → new ≡ (t ⨾ rest) → (end : End) → Onward old rest end → IsCopied g last depth (s ⨾ old) new end
+        next s t are_early copies old new rest same end more =
+            subst (λ new. IsCopied g last depth (s ⨾ old) new end) (sym same)
+              (carry (s ⨾ skip) (t ⨾ skip) (λ _ _ others. copy_next are_early copies others) end (right g it view last depth old rest end more))
+
+        -- The old statement goes.
+        gone : (s : Statement) → ((o n : Body) → Copies host g depth o n → Copies host g depth (s ⨾ o) n)
+            → (old new : Body) (end : End) → Onward old new end → IsCopied g last depth (s ⨾ old) new end
+        gone s rule old new end more = carry (s ⨾ skip) skip rule end (right g it view last depth old new end more)
+
+        abbrev Whole : (depth : ℕ) → Body → Body → Bool
+        Whole = is_whole host.program.declarations host_type library again it g.returning last depth
+
+        whole : (inner : ℕ) (old new : Body) → Whole inner old new ≡ true → Copies host g inner old new
+        whole inner old new passes = by_end (again it g.returning none inner old new) refl passes
+          where
+            by_end : (found : Option End) → again it g.returning none inner old new ≡ found
+                → (elim found [ | some (at_its_end left) ↦ is_empty left | _ ↦ false ]) ≡ true → Copies host g inner old new
+            by_end (some (at_its_end skip)) same _ =
+                let (taken, is_new, copies) = right g it view none inner old new (at_its_end skip) same in
+                subst (Copies host g inner old) (sym (is_new ∙ append_skip taken)) copies
+            by_end (some (at_its_end (_ ⨾ _))) _ bad = absurd (false≢true bad)
+            by_end (some (at_a_return _)) _ bad = absurd (false≢true bad)
+            by_end none _ bad = absurd (false≢true bad)
+
+        dropped_so : (x : Local) (e : Rvalue) (old new : Body) (end : End)
+            → dropped host.program.declarations host_type library again it g.returning last depth x e old new ≡ some end → IsCopied g last depth (assign x e ⨾ old) new end
+        dropped_so x e old new end found =
+            let (passes, more) = so _ _ found in
+            let (dead, pure) = both (it.is_dead x) _ passes in
+            gone (assign x e) (λ _ _. drop_assignment (dead_so view x dead) (pure_so view e pure)) old new end more
+
+        joined_so : (t : Local) (e : Rvalue) (old new : Body) (end : End)
+            → joined host.program.declarations host_type library again it g.returning last depth t e old new ≡ some end → IsCopied g last depth (assign t e ⨾ old) new end
+        joined_so t e old new end found =
+            let ((x, t', old'), is_moved, found) = bind_found (as_move old) _ found in
+            let ((y, f, rest), is_there, found) = bind_found (as_assign new) _ found in
+            let (passes, more) = so _ _ found in
+            let (five, early_new) = both _ (is_early (assign y f)) passes in
+            let (four, early_old) = both _ (is_early (assign t e)) five in
+            let (three, matches) = both _ (are_copied it e f) four in
+            let (two, named) = both _ (is_name (it.new_name x) y) three in
+            let (same, dead) = both (eqb t t') _ two in
+            let same_old : old ≡ (assign x (operand (copy t)) ⨾ old') = is_move old is_moved ∙ λ i. assign x (operand (copy (sym ((eqb-eq-true_iff t t').0 same) i))) ⨾ old' in
+            subst (λ old. IsCopied g last depth (assign t e ⨾ old) new end) (sym same_old)
+              (subst (λ new. IsCopied g last depth (assign t e ⨾ assign x (operand (copy t)) ⨾ old') new end) (sym (is_assign new is_there))
+                (carry (assign t e ⨾ assign x (operand (copy t)) ⨾ skip) (assign y f ⨾ skip)
+                  (λ _ _. join_assignment (early (assign t e) (assign y f) early_old early_new) (dead_so view t dead) (view.same_names x y (is_so _ y named)) (right_rvalues view e f matches))
+                  end (right g it view last depth old' rest end more)))
+
+        or_dropped_so : (x : Local) (e : Rvalue) (old new : Body) (end : End)
+            → or_dropped host.program.declarations host_type library again it g.returning last depth x e old new ≡ some end → IsCopied g last depth (assign x e ⨾ old) new end
+        or_dropped_so x e old new end found =
+            by_first (joined host.program.declarations host_type library again it g.returning last depth x e old new) refl found
+          where
+            by_first : (first : Option End) → joined host.program.declarations host_type library again it g.returning last depth x e old new ≡ first
+                → (elim first [
+                  | some found ↦ some found
+                  | none ↦ dropped host.program.declarations host_type library again it g.returning last depth x e old new
+                ])
+                  ≡ some end
+                → IsCopied g last depth (assign x e ⨾ old) new end
+            by_first (some _) is_first same = joined_so x e old new end (is_first ∙ same)
+            by_first none _ same = dropped_so x e old new end same
+
+        assigned_so : (x : Local) (e : Rvalue) (old new : Body) (end : End)
+            → assigned host.program.declarations host_type library again it g.returning last depth x e old new ≡ some end → IsCopied g last depth (assign x e ⨾ old) new end
+        assigned_so x e old new end = by_new (as_assign new) refl
+          where
+            by_new : (there : Option (Local × Rvalue × Body)) → as_assign new ≡ there
+                → (elim there [
+                  | some (y, f, rest) ↦
+                      cond (is_name (it.new_name x) y && are_copied it e f && is_early (assign x e) && is_early (assign y f))
+                        (again it g.returning last depth old rest)
+                        (or_dropped host.program.declarations host_type library again it g.returning last depth x e old new)
+                  | none ↦ dropped host.program.declarations host_type library again it g.returning last depth x e old new
+                ])
+                  ≡ some end
+                → IsCopied g last depth (assign x e ⨾ old) new end
+            by_new none _ found = dropped_so x e old new end found
+            by_new (some (y, f, rest)) is_there found = elim (which _ found) [
+              | inl (passes, more) ↦
+                  let (three, early_new) = both _ (is_early (assign y f)) passes in
+                  let (two, early_old) = both _ (is_early (assign x e)) three in
+                  let (named, matches) = both (is_name (it.new_name x) y) _ two in
+                  next (assign x e) (assign y f) (early (assign x e) (assign y f) early_old early_new) (copy_assign (view.same_names x y (is_so _ y named)) (right_rvalues view e f matches)) old
+                    new rest (is_assign new is_there) end more
+              | inr more ↦ or_dropped_so x e old new end more
+            ]
+
+        -- ### Calls
+
+        after_so : (olds : List Operand) (first : Local) (new rest : Body) → after_arguments it olds first new ≡ some rest
+            → (news : List Operand) × Pairs (SameOperand (names host g)) olds news × (new ≡ passing first news rest)
+        after_so [] _ new rest found = ([], no_pairs, some-injective new rest found)
+        after_so (a ∷ olds) first new rest found =
+            let ((y, b, left), is_there, found) = bind_found (as_put new) _ found in
+            let (passes, more) = so _ _ found in
+            let (same, matches) = both (eqb first y) _ passes in
+            let (news, pairs, is_new) = after_so olds (suc first) left rest more in
+            (b ∷ news, next_pair (right_operands view a b matches) pairs,
+              is_put new is_there ∙ λ i. assign (sym ((eqb-eq-true_iff first y).0 same) i) (operand b) ⨾ is_new i)
+
+        -- `append` goes past the arguments.
+        past_arguments : (first : Local) (news : List Operand) (rest more : Body) → append (passing first news rest) more ≡ passing first news (append rest more)
+        past_arguments _ [] _ _ = refl
+        past_arguments first (b ∷ news) rest more = ap (λ rest. assign first (operand b) ⨾ rest) (past_arguments (suc first) news rest more)
+
+        -- What `inline_body` asks for, once the parts of the new body are found
+        put_in : (id : FunctionId) (offer : Offer) → IsOffer id offer → (x y : Local) (olds news : List Operand) (first : Local) (has_block : Bool)
+            → g.local x ≡ some y → Pairs (SameOperand (names host g)) olds news
+            → is_free it.bound first ≡ true → have_room host_type offer.are_same_types (local_types offer.f) first ≡ true
+            → let inner = shifted offer.f offer.terms first (cond has_block (by_exit y) never) in
+              (start ending body end : Body) → offer.f.body ≡ append start ending → Copies host inner 0 start body → Ends (names host inner) y ending end
+            → (old new rest : Body) → new ≡ append (passing first news (in_block has_block (append body end))) rest
+            → (last_end : End) → Onward old rest last_end
+            → IsCopied g last depth (call x (function id []) olds ⨾ old) new last_end
+        put_in id offer is_offer x y olds news first has_block named pairs free room start ending body end is_body copies ends old new rest is_new last_end more =
+            subst (λ new. IsCopied g last depth (call x (function id []) olds ⨾ old) new last_end) (sym is_new)
+              (carry (call x (function id []) olds ⨾ skip) (passing first news (in_block has_block (append body end)))
+                (λ _ _ others. inline_body site named pairs (placed_so host_type types_so offer is_offer first _ room) is_body copies ends others)
+                last_end (right g it view last depth old rest last_end more))
+          where
+            later : (bound : Option ℕ) → it.bound ≡ bound → is_free bound first ≡ true
+                → (g.first ≤ first) × ((x y : Local) → x < length g.types → g.local x ≡ some y → y < first)
+            later (some bound) is_bound free =
+                let at_most : bound ≤ first = (leb-eq-true_iff bound first).0 free in
+                let (above, below) = view.is_bound bound is_bound in
+                (omega only (at_most, above), λ x y within named. omega only (at_most, below x y within named))
+            later none _ bad = absurd (false≢true bad)
+
+            site : Inlining host g (function id [])
+            site = record {
+              callee = record { id = id; generic_args = [] };
+              f = offer.f;
+              terms = offer.terms;
+              first = first;
+              has_block = has_block;
+              is_named = refl;
+              is_defined = is_offer.is_defined;
+              starts = is_offer.starts;
+              is_later = later it.bound refl free;
+            }
+
+        inlined_so : (x : Local) (name : FunctionRef) (olds : List Operand) (old new : Body) (end : End)
+            → inlined_by host.program.declarations host_type library again it g.returning last depth x name olds old new ≡ some end
+            → IsCopied g last depth (call x name olds ⨾ old) new end
+        inlined_so x name olds old new end found =
+            let (id, is_id, found) = bind_found (callee_of name) _ found in
+            let (offer, is_offer, found) = bind_found (library id) _ found in
+            let (y, named, found) = bind_found (it.new_name x) _ found in
+            let first = first_local it olds offer new in
+            let (body, is_body, found) = bind_found (after_arguments it olds first new) _ found in
+            let (passes, found) = so _ _ found in
+            let (free, room) = both (is_free it.bound first) _ passes in
+            let (news, pairs, is_new) = after_so olds first new body is_body in
+            subst (λ name. IsCopied g last depth (call x name olds ⨾ old) new end) (sym (callee_so name id is_id))
+              (by_block id offer (offers_so id offer is_offer) y (view.same_names x y named) first body news free room pairs is_new offer.has_block found)
+          where
+            by_block : (id : FunctionId) (offer : Offer) → IsOffer id offer → (y : Local) → g.local x ≡ some y → (first : Local) (body : Body) (news : List Operand)
+                → is_free it.bound first ≡ true → have_room host_type offer.are_same_types (local_types offer.f) first ≡ true
+                → Pairs (SameOperand (names host g)) olds news → new ≡ passing first news body
+                → (has_block : Bool)
+                → cond has_block
+                    (bind (as_block body) λ found.
+                      if_so
+                        (elim (again (inside offer first) (by_exit y) (some y) 0 offer.f.body found.0) [
+                          | some (at_its_end _) ↦ true
+                          | some (at_a_return left) ↦ is_empty left
+                          | none ↦ false
+                        ])
+                        (again it g.returning last depth old found.1))
+                    (bind (again (inside offer first) never (some y) 0 offer.f.body body) λ found. again it g.returning last depth old (left_by found))
+                  ≡ some end
+                → IsCopied g last depth (call x (function id []) olds ⨾ old) new end
+            by_block id offer is_offer y named first body news free room pairs is_new true found =
+                let ((inner, rest), is_there, found) = bind_found (as_block body) _ found in
+                let (passes, more) = so _ _ found in
+                let is_whole : new ≡ append (passing first news (block inner ⨾ skip)) rest =
+                  is_new ∙ ap (passing first news) (is_block body is_there) ∙ sym (past_arguments first news (block inner ⨾ skip) rest) in
+                by_end inner rest is_whole more (again (inside offer first) (by_exit y) (some y) 0 offer.f.body inner) refl passes
+              where
+                by_end : (inner rest : Body) → new ≡ append (passing first news (block inner ⨾ skip)) rest → Onward old rest end
+                    → (found : Option End) → again (inside offer first) (by_exit y) (some y) 0 offer.f.body inner ≡ found
+                    → (elim found [ | some (at_its_end _) ↦ true | some (at_a_return left) ↦ is_empty left | none ↦ false ]) ≡ true
+                    → IsCopied g last depth (call x (function id []) olds ⨾ old) new end
+                by_end inner rest is_whole more (some (at_its_end left)) is_found _ =
+                    let (taken, same, copies) = right _ _ (inside_so host_type types_so offer is_offer first (by_exit y)) (some y) 0 _ _ _ is_found in
+                    put_in id offer is_offer x y olds news first true named pairs free room offer.f.body skip taken left (sym (append_skip _)) copies (falls_off left) old new rest
+                      (is_whole ∙ λ i. append (passing first news (block (same i) ⨾ skip)) rest) end more
+                by_end inner rest is_whole more (some (at_a_return skip)) is_found _ =
+                    let (y', same_y, start, ending, body, last_part, is_body, copies, ends, same) =
+                      right _ _ (inside_so host_type types_so offer is_offer first (by_exit y)) (some y) 0 _ _ _ is_found in
+                    put_in id offer is_offer x y olds news first true named pairs free room start ending body last_part is_body copies
+                      (subst (λ y. Ends (names host (shifted offer.f offer.terms first (by_exit y))) y ending last_part) (sym (some-injective y y' same_y)) ends) old new rest
+                      (is_whole ∙ λ i. append (passing first news (block ((same ∙ append_skip _) i) ⨾ skip)) rest) end more
+                by_end _ _ _ _ (some (at_a_return (_ ⨾ _))) _ bad = absurd (false≢true bad)
+                by_end _ _ _ _ none _ bad = absurd (false≢true bad)
+            by_block id offer is_offer y named first body news free room pairs is_new false found =
+                let (inner_end, is_found, more) = bind_found (again (inside offer first) never (some y) 0 offer.f.body body) _ found in
+                by_end inner_end is_found more
+              where
+                by_end : (inner_end : End) → again (inside offer first) never (some y) 0 offer.f.body body ≡ some inner_end → Onward old (left_by inner_end) end
+                    → IsCopied g last depth (call x (function id []) olds ⨾ old) new end
+                by_end (at_its_end left) is_found more =
+                    let (taken, same, copies) = right _ _ (inside_so host_type types_so offer is_offer first never) (some y) 0 _ _ _ is_found in
+                    put_in id offer is_offer x y olds news first false named pairs free room offer.f.body skip taken skip (sym (append_skip _)) copies (falls_off skip) old new left
+                      (is_new ∙ ap (passing first news) (same ∙ λ i. append (sym (append_skip taken) i) left) ∙ sym (past_arguments first news (append taken skip) left)) end more
+                by_end (at_a_return left) is_found more =
+                    let (y', same_y, start, ending, taken, last_part, is_body, copies, ends, same) =
+                      right _ _ (inside_so host_type types_so offer is_offer first never) (some y) 0 _ _ _ is_found in
+                    put_in id offer is_offer x y olds news first false named pairs free room start ending taken last_part is_body copies
+                      (subst (λ y. Ends (names host (shifted offer.f offer.terms first never)) y ending last_part) (sym (some-injective y y' same_y)) ends) old new left
+                      (is_new ∙ ap (passing first news) same ∙ sym (past_arguments first news (append taken last_part) left)) end more
+
+
+        called_so : (x : Local) (name : FunctionRef) (olds : List Operand) (old new : Body) (end : End)
+            → called host.program.declarations host_type library again it g.returning last depth x name olds old new ≡ some end
+            → IsCopied g last depth (call x name olds ⨾ old) new end
+        called_so x name olds old new end = by_new (as_call new) refl
+          where
+            by_new : (there : Option (Local × FunctionRef × List Operand × Body)) → as_call new ≡ there
+                → (elim there [
+                  | some (y, name', news, rest) ↦
+                      cond (callees_match name name' && are_pairs (operands_match it) olds news)
+                        (cond (is_name (it.new_name x) y)
+                          (again it g.returning last depth old rest)
+                          (bind (as_move old) λ moved.
+                            if_so (eqb x moved.1 && it.is_dead x && is_name (it.new_name moved.0) y && have_same_type it x moved.0)
+                              (again it g.returning last depth moved.2 rest)))
+                        (inlined_by host.program.declarations host_type library again it g.returning last depth x name olds old new)
+                  | none ↦ inlined_by host.program.declarations host_type library again it g.returning last depth x name olds old new
+                ])
+                  ≡ some end
+                → IsCopied g last depth (call x name olds ⨾ old) new end
+            by_new none _ found = inlined_so x name olds old new end found
+            by_new (some (y, name', news, rest)) is_there found = elim (which _ found) [
+              | inr more ↦ inlined_so x name olds old new end more
+              | inl (passes, found) ↦
+                  let (callees, arguments) = both (callees_match name name') _ passes in
+                  let early_so = early_calls name name' callees x y olds news in
+                  let same_callee = right_callees view name name' callees in
+                  let same_arguments = pairs_are (operands_match it) (right_operands view) olds news arguments in
+                  elim (which _ found) [
+                    | inl (named, more) ↦
+                        next (call x name olds) (call y name' news) early_so (copy_call (view.same_names x y (is_so _ y named)) same_callee same_arguments) old new rest
+                          (is_call new is_there) end more
+                    | inr found ↦
+                        let ((z, x', old'), is_moved, found) = bind_found (as_move old) _ found in
+                        let (passes, more) = so _ _ found in
+                        let (three, same_type) = both _ (have_same_type it x z) passes in
+                        let (two, named) = both _ (is_name (it.new_name z) y) three in
+                        let (same, dead) = both (eqb x x') _ two in
+                        let same_old : old ≡ (assign z (operand (copy x)) ⨾ old') =
+                          is_move old is_moved ∙ λ i. assign z (operand (copy (sym ((eqb-eq-true_iff x x').0 same) i))) ⨾ old' in
+                        subst (λ old. IsCopied g last depth (call x name olds ⨾ old) new end) (sym same_old)
+                          (subst (λ new. IsCopied g last depth (call x name olds ⨾ assign z (operand (copy x)) ⨾ old') new end) (sym (is_call new is_there))
+                            (carry (call x name olds ⨾ assign z (operand (copy x)) ⨾ skip) (call y name' news ⨾ skip)
+                              (λ _ _. join_call early_so (dead_so view x dead) (view.same_names z y (is_so _ y named)) (same_local_types view x z same_type) same_callee
+                                same_arguments)
+                              end (right g it view last depth old' rest end more)))
+                  ]
+            ]
+
+        -- ### The other statements
+
+        result_so : (y : Local) (a : Operand) (old new : Body) (end : End)
+            → result_left host.program.declarations host_type library again it g.returning last depth y a new ≡ some end → IsCopied g last depth (return a ⨾ old) new end
+        result_so y a old new end found =
+            let ((y', b, rest), is_there, found) = bind_found (as_put new) _ found in
+            let (passes, same_end) = so _ _ found in
+            let (two, is_last) = both _ (is_name last y) passes in
+            let (same, matches) = both (eqb y y') _ two in
+            subst (IsCopied g last depth (return a ⨾ old) new) (some-injective (at_a_return rest) end same_end)
+              (y, is_so last y is_last, skip, return a ⨾ old, skip, assign y (operand b) ⨾ skip, refl, copy_nothing, last_return old (right_operands view a b matches),
+                is_put new is_there ∙ λ i. assign (sym ((eqb-eq-true_iff y y').0 same) i) (operand b) ⨾ rest)
+
+        returned_so : (how : Returning) → g.returning ≡ how → (a : Operand) (old new : Body) (end : End)
+            → returned host.program.declarations host_type library again it g.returning last depth how a old new ≡ some end → IsCopied g last depth (return a ⨾ old) new end
+        returned_so to_caller is_how a old new end found =
+            let ((b, rest), is_there, found) = bind_found (as_return new) _ found in
+            let (matches, more) = so _ _ found in
+            next (return a) (return b) (refl, refl) (copy_return is_how (right_operands view a b matches)) old new rest (is_return new is_there) end more
+        returned_so (by_exit y) is_how a old new end found =
+            let ((y', b, rest), is_there, found) = bind_found (as_put new) _ found in
+            by_rest y' b rest is_there (as_exit rest) refl found
+          where
+            by_rest : (y' : Local) (b : Operand) (rest : Body) → as_put new ≡ some (y', b, rest) → (after : Option (ℕ × Body)) → as_exit rest ≡ after
+                → (elim after [
+                  | some (levels, _) ↦ if_so (eqb y y' && operands_match it a b && eqb depth levels) (some (at_its_end skip))
+                  | none ↦ result_left host.program.declarations host_type library again it g.returning last depth y a new
+                ])
+                  ≡ some end
+                → IsCopied g last depth (return a ⨾ old) new end
+            by_rest _ _ _ _ none _ found = result_so y a old new end found
+            by_rest y' b rest is_there (some (levels, more)) is_after found =
+                let (passes, same_end) = so _ _ found in
+                let (two, same_depth) = both _ (eqb depth levels) passes in
+                let (same, matches) = both (eqb y y') _ two in
+                let is_new : new ≡ (assign y (operand b) ⨾ exit depth ⨾ more) =
+                  is_put new is_there
+                  ∙ λ i. assign (sym ((eqb-eq-true_iff y y').0 same) i) (operand b) ⨾ (is_exit rest is_after ∙ λ j. exit (sym ((eqb-eq-true_iff depth levels).0 same_depth) j) ⨾ more) i in
+                subst (IsCopied g last depth (return a ⨾ old) new) (some-injective (at_its_end skip) end same_end)
+                  (assign y (operand b) ⨾ exit depth ⨾ more, is_new ∙ sym (append_skip _), inline_return is_how (right_operands view a b matches))
+        returned_so never _ a old new end found =
+            let (y, _, found) = bind_found last _ found in
+            result_so y a old new end found
+
+        branched_so : (a : Operand) (on_true on_false old new : Body) (end : End)
+            → branched host.program.declarations host_type library again it g.returning last depth a on_true on_false old new ≡ some end
+            → IsCopied g last depth (Statement.cond a on_true on_false ⨾ old) new end
+        branched_so a on_true on_false old new end = by_new (as_cond new) refl
+          where
+            left_out : if_so (Whole depth on_true skip && Whole depth on_false skip) (again it g.returning last depth old new) ≡ some end
+                → IsCopied g last depth (Statement.cond a on_true on_false ⨾ old) new end
+            left_out found =
+                let (passes, more) = so _ _ found in
+                let (first, second) = both (Whole depth on_true skip) _ passes in
+                gone (Statement.cond a on_true on_false) (λ _ _. drop_cond (whole depth on_true skip first) (whole depth on_false skip second)) old new end more
+
+            by_new : (there : Option (Operand × Body × Body × Body)) → as_cond new ≡ there
+                → (elim there [
+                  | some (b, on_true', on_false', rest) ↦
+                      cond (operands_match it a b && Whole depth on_true on_true' && Whole depth on_false on_false') (again it g.returning last depth old rest)
+                        (if_so (Whole depth on_true skip && Whole depth on_false skip) (again it g.returning last depth old new))
+                  | none ↦ if_so (Whole depth on_true skip && Whole depth on_false skip) (again it g.returning last depth old new)
+                ])
+                  ≡ some end
+                → IsCopied g last depth (Statement.cond a on_true on_false ⨾ old) new end
+            by_new none _ found = left_out found
+            by_new (some (b, on_true', on_false', rest)) is_there found = elim (which _ found) [
+              | inr found ↦ left_out found
+              | inl (passes, more) ↦
+                  let (two, third) = both _ (Whole depth on_false on_false') passes in
+                  let (first, second) = both (operands_match it a b) _ two in
+                  next (Statement.cond a on_true on_false) (Statement.cond b on_true' on_false') (refl, refl)
+                    (copy_cond (right_operands view a b first) (whole depth on_true on_true' second) (whole depth on_false on_false' third)) old new rest (is_cond new is_there) end more
+            ]
+
+        first_so : (s : Statement) (old new : Body) (end : End)
+            → first_copied host.program.declarations host_type library again it g.returning last depth s old new ≡ some end → IsCopied g last depth (s ⨾ old) new end
+        first_so (assign x e) old new end found = assigned_so x e old new end found
+        first_so (store p a) old new end found =
+            let ((q, b, rest), is_there, found) = bind_found (as_store new) _ found in
+            let (passes, more) = so _ _ found in
+            let (first, second) = both (places_match (operands_match it) it.are_same_types p q) _ passes in
+            next (store p a) (store q b) (refl, refl) (copy_store (right_places view p q first) (right_operands view a b second)) old new rest (is_store new is_there) end more
+        first_so (call x name olds) old new end found = called_so x name olds old new end found
+        first_so (return a) old new end found = returned_so g.returning refl a old new end found
+        first_so (with_storage x ty body) old new end found =
+            let ((y, ty', body', rest), is_there, found) = bind_found (as_storage new) _ found in
+            let (passes, more) = so _ _ found in
+            let (two, third) = both _ (Whole depth body body') passes in
+            let (first, second) = both (is_name (it.new_name x) y) _ two in
+            next (with_storage x ty body) (with_storage y ty' body') (refl, refl)
+              (copy_with_storage (view.same_names x y (is_so _ y first)) (view.right_types ty ty' second) (whole depth body body' third)) old new rest (is_storage new is_there) end more
+        first_so (Statement.cond a on_true on_false) old new end found = branched_so a on_true on_false old new end found
+        first_so (block body) old new end found =
+            let ((body', rest), is_there, found) = bind_found (as_block new) _ found in
+            let (same, more) = so _ _ found in
+            next (block body) (block body') (refl, refl) (copy_block (whole (suc depth) body body' same)) old new rest (is_block new is_there) end more
+        first_so (loop body) old new end found =
+            let ((body', rest), is_there, found) = bind_found (as_loop new) _ found in
+            let (same, more) = so _ _ found in
+            next (loop body) (loop body') (refl, refl) (copy_loop (whole (suc depth) body body' same)) old new rest (is_loop new is_there) end more
+        first_so (exit levels) old new end found =
+            let ((levels', rest), is_there, found) = bind_found (as_exit new) _ found in
+            let (passes, more) = so _ _ found in
+            let (same, below) = both (eqb levels levels') _ passes in
+            next (exit levels) (exit levels) (refl, refl) (copy_exit ((ltb-eq-true_iff levels depth).0 below)) old new rest
+              (is_exit new is_there ∙ λ i. exit (sym ((eqb-eq-true_iff levels levels').0 same) i) ⨾ rest) end more
+        first_so (label number) old new end found = by_new (as_label new) refl found
+          where
+            by_new : (there : Option (ℕ × Body)) → as_label new ≡ there
+                → (elim there [
+                  | some (number', rest) ↦ cond (eqb number number') (again it g.returning last depth old rest) (again it g.returning last depth old new)
+                  | none ↦ again it g.returning last depth old new
+                ])
+                  ≡ some end
+                → IsCopied g last depth (label number ⨾ old) new end
+            by_new none _ more = gone (label number) (λ _ _. drop_label) old new end more
+            by_new (some (number', rest)) is_there found = elim (which _ found) [
+              | inl (same, more) ↦
+                  next (label number) (label number) (refl, refl) copy_label old new rest
+                    (is_label new is_there ∙ λ i. label (sym ((eqb-eq-true_iff number number').0 same) i) ⨾ rest) end more
+              | inr more ↦ gone (label number) (λ _ _. drop_label) old new end more
+            ]
+        first_so (abort kind) old new end found =
+            let ((kind', rest), is_there, found) = bind_found (as_abort new) _ found in
+            let (same, more) = so _ _ found in
+            next (abort kind) (abort kind) (refl, refl) copy_abort old new rest (is_abort new is_there ∙ λ i. abort (sym (are_same compare_kinds kind kind' same) i) ⨾ rest) end more
+        first_so unreachable old new end found =
+            let (rest, is_there, more) = bind_found (as_unreachable new) _ found in
+            next unreachable unreachable (refl, refl) copy_unreachable old new rest (is_unreachable new is_there) end more
+        first_so _ _ _ _ bad = absurd (none-ne-some _ bad)
+
+    -- **The test is right.**
+    pub copied_so : (types_so : (x : Local) (t : Ty) → host_type x ≡ some t → get_elem? host.types x ≡ some t)
+        → (offers_so : (id : FunctionId) (offer : Offer) → library id ≡ some offer → IsOffer id offer)
+        → (fuel : ℕ) → IsRight (copied host.program.declarations host_type library fuel)
+    copied_so _ _ zero _ _ _ _ _ _ _ _ bad = absurd (none-ne-some _ bad)
+    copied_so _ _ (suc _) g _ _ last depth skip new end found = subst (IsCopied g last depth skip new) (some-injective (at_its_end new) end found) (skip, refl, copy_nothing)
+    copied_so types_so offers_so (suc fuel) g it view last depth (s ⨾ old) new end found =
+        first_so types_so offers_so (copied host.program.declarations host_type library fuel) (copied_so types_so offers_so fuel) g it view last depth s old new end found

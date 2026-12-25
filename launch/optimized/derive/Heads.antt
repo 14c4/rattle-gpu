@@ -4,7 +4,7 @@ mod Heads where
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Coroutine use append
 from RattleLanguage.Syntax use
-    AbortKind, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, exit, label, loop, return, skip, store, unreachable,
+    AbortKind, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, copy, exit, label, loop, operand, return, skip, store, unreachable,
     with_storage, ◌⨾◌
 from std.Bool use Bool, cond, false, true
 from std.List use List
@@ -107,6 +107,24 @@ as_loop _ = none
 pub is_loop : (it : Body) {body : Body} {rest : Body} → as_loop it ≡ some (body, rest) → it ≡ (loop body ⨾ rest)
 is_loop (loop body' ⨾ rest') {body} {rest} found = λ i. let it = some-injective (body', rest') (body, rest) found in loop (it i).0 ⨾ (it i).1
 is_loop _ {body} {rest} never = absurd (none-ne-some _ never)
+
+-- `x = a`, and `x = y`
+abbrev pub as_put : Body → Option (Local × Operand × Body)
+as_put (assign x (operand a) ⨾ rest) = some (x, a, rest)
+as_put _ = none
+
+pub is_put : (it : Body) {x : Local} {a : Operand} {rest : Body} → as_put it ≡ some (x, a, rest) → it ≡ (assign x (operand a) ⨾ rest)
+is_put (assign x' (operand a') ⨾ rest') {x} {a} {rest} found = λ i. let it = some-injective (x', a', rest') (x, a, rest) found in assign (it i).0 (operand (it i).1) ⨾ (it i).2
+is_put _ {x} {a} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_move : Body → Option (Local × Local × Body)
+as_move (assign x (operand (copy y)) ⨾ rest) = some (x, y, rest)
+as_move _ = none
+
+pub is_move : (it : Body) {x : Local} {y : Local} {rest : Body} → as_move it ≡ some (x, y, rest) → it ≡ (assign x (operand (copy y)) ⨾ rest)
+is_move (assign x' (operand (copy y')) ⨾ rest') {x} {y} {rest} found =
+    λ i. let it = some-injective (x', y', rest') (x, y, rest) found in assign (it i).0 (operand (copy (it i).1)) ⨾ (it i).2
+is_move _ {x} {y} {rest} never = absurd (none-ne-some _ never)
 
 abbrev pub is_empty : Body → Bool
 is_empty skip = true
