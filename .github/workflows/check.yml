@@ -1,8 +1,10 @@
-name: check
+# The whole suite after a push, or by hand. A push whose commit a pull request's own run (pull_request.yml) already covers isn't tested a second time.
+#
+# No job here may be called `check`: see pull_request.yml.
+name: suite
 
 on:
   push:
-  pull_request:
   workflow_dispatch:
     inputs:
       full:
@@ -10,42 +12,36 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+# A push to a branch stops the run of the push before it. Every push to main, and every run by hand, has a group of its own, so nothing stops those.
+concurrency:
+  group: push-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  duplicate:
+    name: is it a duplicate
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      covered: ${{ steps.look.outputs.covered }}
     steps:
       - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/duplicate.py
 
-      - name: Cache the toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.rattle
-            ~/.antt
-            ~/rattle-gpu-env
-          key: toolchain-${{ hashFiles('scripts/setup.sh') }}
-
-      - name: Set up
-        run: bash scripts/setup.sh
-
-      - name: Check
-        run: |
-          if [ "${{ inputs.full }}" = "true" ]; then scripts/check.sh --full; else scripts/check.sh; fi
-
-      # docs/WALKTHROUGH.md quotes what this prints.
-      - name: Demo
-        run: |
-          python3.13 tools/demo.py
-          python3.13 tools/demo.py --proof
-
-      - name: Keep the outputs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: check-output
-          path: |
-            out/regen/pixel.ptx
-            out/regen/ptxas.log
-            out/sim/
-          if-no-files-found: ignore
+  # Runs unless the answer is a clear yes, so also if the job above failed.
+  suite:
+    needs: duplicate
+    if: ${{ !cancelled() && needs.duplicate.outputs.covered != 'true' }}
+    uses: ./.github/workflows/suite.yml
+    with:
+      full: ${{ inputs.full || false }}

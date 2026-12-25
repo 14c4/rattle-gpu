@@ -1,0 +1,81 @@
+# The whole suite, for the two workflows that call it: check.yml after a push, and pull_request.yml.
+name: the suite
+
+on:
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: false
+    outputs:
+      verified:
+        description: "The commit that all of this passed for, and nothing if a step failed or didn't run"
+        value: ${{ jobs.run.outputs.verified }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      verified: ${{ steps.verified.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the scripts of the CI
+        run: python3 tests/ci/run.py
+
+      - name: Cache the toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rattle
+            ~/.antt
+            ~/rattle-gpu-env
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+
+      - name: Set up
+        run: bash scripts/setup.sh
+
+      # The sampler only reads /proc. What it says never decides anything.
+      - name: Check
+        env:
+          FULL: ${{ inputs.full }}
+        run: |
+          python3 scripts/ci/timing.py sample out/timing &
+          sampler=$!
+          code=0
+          if [ "$FULL" = true ]; then scripts/check.sh --full || code=$?; else scripts/check.sh || code=$?; fi
+          kill "$sampler" && wait "$sampler" || true
+          exit "$code"
+
+      # docs/WALKTHROUGH.md quotes what this prints.
+      - name: Demo
+        run: |
+          python3.13 tools/demo.py
+          python3.13 tools/demo.py --proof
+
+      - name: Say that all of it passed
+        id: verified
+        run: echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Times
+        if: always()
+        shell: bash
+        run: python3.13 scripts/ci/timing.py report out/timing | tee -a "$GITHUB_STEP_SUMMARY" || echo "::warning::no report of the times"
+
+      - name: Keep the outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-output-${{ github.run_attempt }}
+          path: |
+            out/regen/pixel.ptx
+            out/regen/ptxas*.log
+            out/sim/
+            out/*.log
+            out/timing/
+          if-no-files-found: ignore
+          retention-days: 14

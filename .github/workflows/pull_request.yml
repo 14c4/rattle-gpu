@@ -1,0 +1,33 @@
+# The checks of a pull request: the whole suite, on what merging it would give.
+#
+# `check` is the one to require before a merge. No other workflow may have a job of that name: GitHub goes by a job's name and the commit alone, and takes
+# a skipped job for a success. So a push, whether its suite ran or was skipped as a duplicate, says nothing about `check`.
+name: pull request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    uses: ./.github/workflows/suite.yml
+
+  check:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The suite passed, for this commit
+        env:
+          RESULT: ${{ needs.suite.result }}
+          VERIFIED: ${{ needs.suite.outputs.verified }}
+        run: |
+          echo "the suite: ${RESULT:-no result}, for ${VERIFIED:-no commit}. This commit: $GITHUB_SHA"
+          [ "$RESULT" = success ] && [ "$VERIFIED" = "$GITHUB_SHA" ]
