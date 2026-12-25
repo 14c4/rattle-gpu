@@ -1,0 +1,27 @@
+# For a gpu/tool folder in a copy of upstream (../check_proofs.sh).
+load("//bazel:rules.bzl", "rattle_library")
+load("//tests:defs.bzl", "theorem_test")
+
+rattle_library(
+    name = "optimizer_steps",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:logic",
+    threads = 4,
+    deps = [
+        "//compiler/backend/build/beside",
+        "//compiler/backend/build/theory:rewrite_theory",
+        "//compiler/backend/codegen",
+        "//compiler/backend/passes/optimize/rewrite",
+        "//compiler/backend/passes/statics/executable:folded",
+        "//compiler/mir",
+        "//library/std",
+    ],
+)
+
+theorem_test(
+    name = "optimizer_steps_test",
+    tags = ["manual"],
+    size = "small",
+    crate = ":optimizer_steps",
+)
