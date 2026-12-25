@@ -1,151 +1,173 @@
-# rattle-gpu
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" width="294" alt="rattle-gpu">
+  </picture>
+</h1>
 
-[![suite](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml)
+<p align="center">A proof-producing NVIDIA PTX backend for Rattle.</p>
 
-**An NVIDIA PTX backend for Rattle with translation validation in AnTT.**
+<p align="center">
+  <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/nav-start-dark.svg"><img src="docs/assets/nav-start-light.svg" height="36" alt="Quick start"></picture></a>
+  <a href="docs/WALKTHROUGH.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/nav-walk-dark.svg"><img src="docs/assets/nav-walk-light.svg" height="36" alt="Walkthrough"></picture></a>
+  <a href="#architecture"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/nav-arch-dark.svg"><img src="docs/assets/nav-arch-light.svg" height="36" alt="Architecture"></picture></a>
+  <a href="#verification"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/nav-verify-dark.svg"><img src="docs/assets/nav-verify-light.svg" height="36" alt="Verification"></picture></a>
+  <a href="docs/ROADMAP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/nav-road-dark.svg"><img src="docs/assets/nav-road-light.svg" height="36" alt="Roadmap"></picture></a>
+</p>
 
-<img src="golden/stairs_320x240_cpu.png" width="480" alt="A staircase to an orange door in a dark blue room, with an egg and a golden ball at its foot">
+rattle-gpu translates the intermediate representation (MIR) of [Rattle](https://github.com/anthropics/rattle) programs into NVIDIA PTX.
+For supported kernels, the `--proof` option makes `rattle-ptx` emit a proof that the PTX implements the input MIR.
+AnTT independently checks the proof against a [formal PTX model](refinement/src/Machine.antt).
+This **translation validation** covers one compilation at a time. General compiler correctness remains open.
 
-A ray tracer proven correct in Rattle draws this picture. rattle-gpu compiled it for an NVIDIA GPU, where it gives the same
-bytes as on the CPU. For each of the 88 functions that compute a pixel, there is a machine-checked proof that the compiled
-code does what the verified code says.
+<p>
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/example-mobile-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/example-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/example-dark.svg">
+  <img src="docs/assets/example-light.svg" width="100%" alt="The double kernel promises context times index. AnTT accepts the generated mul.lo.u64 %rd11, %rd3, %rd4 and rejects add.u64 with the same registers.">
+</picture>
+</p>
 
-## Why
+The principal demonstration is a ray tracer. AnTT verifies the PTX for [all 88 functions](docs/CLAIMS.md#c24-the-pixel-kernel) that compute a pixel in the original renderer.
+The [BVH renderer](kernels/bvh_pixel/README.md) uses a bounding volume hierarchy to skip groups of objects during ray traversal.
 
-[Rattle](https://github.com/anthropics/rattle) is a language like Rust in which you can prove that a program is correct. But
-a proof about a program says nothing about what a compiler makes of it. If the compiler swaps two registers, the proven
-program computes the wrong thing, and no proof notices.
+<p align="center">
+  <img src="docs/assets/stairs.png" width="49%" alt="Stairs in a shaft of light below an orange door">
+  <img src="docs/assets/town.png" width="49%" alt="A train approaching a hilltop town across a viaduct">
+</p>
+<p align="center"><em>stairs</em> and <em>town</em> · 320×240 · BVH output on the GPU matched these CPU images byte for byte (<a href="docs/EVIDENCE.md#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7">E119</a>).</p>
 
-The usual answer is to trust the compiler and test it. rattle-gpu writes a proof along with the code instead. A separate
-program, the proof assistant AnTT, checks that proof against the compiled code. If the compiler made a mistake, there is no
-proof that AnTT accepts, so for these functions you don't have to trust the compiler.
+## Quick start
 
-## How it works
-
-Rattle turns a program into MIR, a simple intermediate code, and its proofs are about that MIR. rattle-gpu's compiler,
-`rattle-ptx`, translates MIR to PTX, the assembly language that NVIDIA's driver takes.
-
-```mermaid
-flowchart TD
-    kernel["Kernel in Rattle"] -->|Rattle proves it| mir["MIR"]
-    mir --> compiler["rattle-ptx"]
-    compiler --> ptx["kernel.ptx"]
-    compiler --> proof["proof.antt"]
-    ptx --> driver["NVIDIA's driver"] --> gpu["GPU"]
-    mir --> antt{{"AnTT checks that<br>the PTX does what<br>the MIR says"}}
-    ptx --> antt
-    proof --> antt
-```
-
-A kernel is a function `fn(context: &C, index: u32) -> T`. The GPU runs it once for each index, as for each pixel of a
-picture, and no two threads write to the same memory. So each thread is an ordinary sequential program, which keeps the
-proofs within reach.
-
-## A small example
-
-This kernel multiplies two numbers, and its contract says so:
-
-```rust
-pub fn double(context: &u32, index: u32) -> u64
-    ensures { result ≡ specs.scaled context.now index }
-{
-    *context as u64 * index as u64
-}
-```
-
-The multiplication becomes one line of PTX, `mul.lo.u64 %rd11, %rd3, %rd4`. Change it to `add.u64`, and AnTT refuses the
-proof, without running the code on any input.
-**[The walkthrough](docs/WALKTHROUGH.md)** follows this kernel from its source to its proof, and shows what AnTT says to the
-broken one.
-
-## What is proven, and what isn't
-
-For the ray tracer:
-
-| Stage | Status |
-|---|---|
-| The kernel's MIR meets its contract | **proven**, by Rattle |
-| The PTX of its functions does what the MIR says | **proven**, 88 of 88 functions |
-| The `.entry` around them, which picks the pixel and stores its color, does so in each thread | **proven** |
-| The launch, which starts a thread for each pixel | open |
-| It gives the CPU's bytes on a real GPU | tested, on an RTX 4080 SUPER |
-
-45 small kernels have the same kind of proof, and one for their `.entry` too. 54 others and an image filter are
-tested without a proof.
-
-The proofs cover every scene and pixel for which the MIR is defined. They use no axioms, and rest on these assumptions:
-
-- PTX instructions do what [`Machine.antt`](refinement/src/Machine.antt) says. It follows NVIDIA's manual.
-- The GPU's stack has room for every call.
-- The driver starts each thread with the launch's parameters, and with the scene in memory.
-- Before some stores, the code checks that a pointer leads to the stack, and traps if not. The proofs assume that each check
-  passes.
-
-A NaN may have other bits than the CPU's. No single theorem joins the first two rows yet: both are about the same MIR, and
-the reader puts them together. [docs/CLAIMS.md](docs/CLAIMS.md) has every claim with its evidence, and is the one to trust if
-another page disagrees. [The roadmap](docs/ROADMAP.md#the-trust-ladder) says what each next step removes from what you have to
-trust.
-
-## Try it
-
-**In seconds, with nothing to install.** You need Python 3.13 and no GPU:
+Run the PTX simulator from the repository root with Python 3.13. No GPU or extra packages are required.
 
 ```sh
 python3 tools/demo.py
 ```
 
-It runs the PTX of `double` in a simulator, breaks the multiplication, and runs an image filter. With `--pixel` it also
-computes a pixel of the ray tracer, in about a minute.
+The demo compares the original and altered [`double`](kernels/double/src/main.rt) PTX with CPU results, then tests an image filter. The [walkthrough](docs/WALKTHROUGH.md) shows how AnTT detects the change without executing the kernel.
 
-**On your NVIDIA GPU.** You need Linux or WSL2, a C compiler, a Turing card (GTX 16, RTX 20 series) or newer, and a driver for
-CUDA 12.5 or newer. No CUDA toolkit:
+## Architecture
+
+A map kernel `fn(&Context, u32) -> T` reads a shared context and returns one value per index.
+Rattle verifies the source contract over MIR. The original `f64` renderer passes that MIR directly to
+[`rattle-ptx`](rattle-ptx/src/main.rs). Both `f32` renderers pass optimized MIR instead.
+
+<p>
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/architecture-mobile-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/architecture-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img src="docs/assets/architecture-light.svg" width="100%" alt="Rattle proves the MIR contract. The f64 path is direct. Both f32 paths use the optimizer, whose derivation remains open. AnTT checks the proof from rattle-ptx against its input MIR and generated PTX. The NVIDIA driver compiles the PTX for execution on the GPU. Both are trusted.">
+</picture>
+</p>
+
+## Verification
+
+The original pixel kernel is at [Level 1](docs/ROADMAP.md#the-trust-ladder).
+The [verification record](docs/CLAIMS.md) separates proofs about each translation from tests on an RTX 4080 SUPER.
+
+<p>
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/verification-mobile-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/verification-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/verification-dark.svg">
+  <img src="docs/assets/verification-light.svg" width="100%" alt="All three renderers have proofs for their source contract, PTX entry and complete file. Original f64 has 88 proven functions, no optimizer and a conditional launch proof. The f32 loop has 5 proven functions and f32 BVH has 6. Both f32 optimizer and launch proofs remain open. GPU tests cover stairs for all three and town for BVH.">
+</picture>
+</p>
+
+**Translation.** AnTT verifies the functions, per-thread `.entry` and [complete PTX file](refinement/README.md#the-whole-file)
+without axioms. For both `f32` renderers, the link from Rattle’s original verdict to the optimized MIR remains open.
+
+**Launch.** For a scene that fits the [launch model](docs/CLAIMS.md#the-launch-as-rattle-sees-it), a completed `f64`
+launch writes a permitted color per launched pixel and leaves other shared memory unchanged. Termination remains open.
+The [host proof](docs/EVIDENCE.md#e152-the-launchs-proof-on-top-of-it-m11a) uses excluded middle. It assumes that success means
+the image was empty or the kernel ran for every pixel on the supplied scene and the launcher copied the output back.
+
+**Trust.** The [proof assumptions](docs/CLAIMS.md#what-the-proofs-assume-of-a-gpu) include the modeled PTX semantics,
+correct thread and memory setup, sufficient stack space and successful stack checks.
+The launcher, CUDA host API, driver, ptxas and GPU remain trusted.
+[Hardware tests](docs/CLAIMS.md#c9-the-gpu-runs) compare bytes with the CPU, accepting any NaN for another.
+
+## Validation and findings
+
+- **Differential testing.** The model and simulator agreed on 400 random programs. Of these, ptxas accepted 314.
+  An RTX 4080 SUPER matched all 17,384 compared values in those instrumented, single-thread tests ([E80](docs/EVIDENCE.md#e80-the-random-programs-made-ready-for-a-gpu-m8), [E81](docs/EVIDENCE.md#e81-the-random-programs-on-a-gpu-all-314-agree-with-the-model-m8)).
+- **File coverage.** The earlier theorem allowed a verified function inside a comment alongside an executable replacement.
+  The strengthened theorem accounts for the entire file ([E150](docs/EVIDENCE.md#e150-a-proof-held-of-files-without-the-proved-code-m11a), [E151](docs/EVIDENCE.md#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a)). For each optimized `f32` renderer,
+  AnTT rejected 13 altered files and 74 single-instruction mutations ([E120](docs/EVIDENCE.md#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a)).
+- **Optimizer output.** AnTT verified all 12 steps deriving the optimized MIR for `walk` and its callees
+  ([E143](docs/EVIDENCE.md#e143-what-the-optimizer-wrote-for-walk-is-derived-checked-in-antt-m10)). The `f32` loop experiment measured individual steps in isolation ([E144](docs/EVIDENCE.md#e144-what-that-costs-for-the-f32-kernel-m10)).
+- **Driver optimization.** On the RTX 4080 SUPER, driver 621.47 gave the wrong result for a NaN comparison
+  and the low bit of an odd square in two hand-written PTX tests. Both passed with optimization disabled
+  and in the forms emitted by `rattle-ptx` ([E101](docs/EVIDENCE.md#e101-two-reported-faults-of-nvidias-compiler), [E102](docs/EVIDENCE.md#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7)).
+
+## Performance
+
+[E119](docs/EVIDENCE.md#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7) compares two optimized `f32` kernels at 289 samples per pixel. The baseline (`loop`) tests every object.
+**Loop time divided by BVH time** gives the speedup of `tree_proved`. Above 1, the BVH is faster. Below 1, the loop is faster.
+
+The [launcher](launcher/gpu_run.c) measures wall time from launch through synchronization.
+The [benchmark](experiments/bvh_speed/run.sh) takes the median across five rounds, discarding the first of four runs in each round.
+
+<p>
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/benchmark-mobile-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/benchmark-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-dark.svg">
+  <img src="docs/assets/benchmark-light.svg" width="100%" alt="RTX 4080 SUPER median seconds, loop versus BVH. Stairs 64×48 0.01294 vs 0.01560 (0.83×), 320×240 0.03930 vs 0.03917 (1.00×). Town 64×48 8.65491 vs 0.11578 (74.75×), 320×240 16.29582 vs 0.48845 (33.36×).">
+</picture>
+</p>
+
+On `stairs` (27 objects), the BVH took 21% longer at 64×48. At 320×240 the timing ranges overlapped with no clear winner.
+On `town` (6,251 objects), the BVH was 33.36 times as fast at 320×240.
+[External CUDA and OptiX comparisons](docs/ROADMAP.md#m7-fast) remain open.
+
+## Installation and reproduction
+
+**GPU tests and benchmark.** Use Linux or WSL2, a C compiler, a Turing or newer NVIDIA GPU and a driver
+supporting CUDA 12.5 or later. The scripts use committed PTX and require no CUDA toolkit.
 
 ```sh
 scripts/gpu_test.sh
+NAMES="loop tree_4 tree_proved" \
+  experiments/bvh_speed/run.sh
 ```
 
-It runs every kernel in `golden/`, compares each byte with the CPU's, and writes `out/gpu/report.txt` and the pictures.
+The benchmark also times the experimental `tree_4`. Regenerate the graphics from the [recorded data](docs/EVIDENCE.md)
+with `python3 docs/assets/build.py`.
 
-**The whole check, proofs included.** On Ubuntu 24.04, x86-64 with AVX2, no GPU. The setup downloads 1.5 GB and takes 4 GB
-of disk, and the check takes about half an hour on four cores:
+**Build and proof checks.** Use Ubuntu 24.04 on x86-64 with AVX2, 16 GB of RAM and 15 GB of free disk.
+[Setup](scripts/setup.sh) downloads about 2 GB, uses sudo for packages when needed and installs an unofficial,
+SHA-256-pinned Rattle build. No GPU is required.
 
 ```sh
-bash scripts/setup.sh           # Rattle, AnTT, Python 3.13, ptxas, Rattle's source. Asks for sudo once
+bash scripts/setup.sh
 . ~/rattle-gpu-env/env.sh
-scripts/check.sh                # prints GREEN or RED
+scripts/check.sh
 ```
 
-Most of that half hour goes into breaking the proofs on purpose, to see that AnTT refuses them.
+CI runs [`scripts/check.sh`](scripts/check.sh) to rebuild and assemble PTX, compare reference outputs, run simulations
+and check generated proofs and rejection tests. It checks the recorded acceptance of the launch proof against the current files.
+The [final launch proof](launch/ray_tracer/unfinished/README.md) requires a separate check with the library proved from source.
 
-## Where things are
+## Documentation
 
-| Document | For |
+| Area | Source and documentation |
 |---|---|
-| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | One small kernel, from its source to its proof. Start here |
-| [docs/CLAIMS.md](docs/CLAIMS.md) | What has been shown, proven and assumed |
-| [docs/DESIGN.md](docs/DESIGN.md) | How it works, and why it is built that way |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | The milestones and what comes next |
-| [docs/EVIDENCE.md](docs/EVIDENCE.md) | The lab notebook: each experiment, its output and the command that reruns it |
-
-| Path | What |
-|---|---|
-| [`rattle-ptx/`](rattle-ptx/src) | The compiler from MIR to PTX. `emit.rs` writes the PTX and `proof.rs` the proof |
-| [`refinement/`](refinement/README.md) | The theorem behind the proofs, the model of PTX, and the checker, in AnTT |
-| [`kernels/`](kernels/README.md) | The ray tracer's kernel, the image filter, and the small kernels that have proofs |
-| [`launcher/`](launcher/gpu_run.c) | `gpu_run`, which runs one kernel on the GPU and compares every byte with the CPU's |
-| [`scripts/`](scripts) | `setup.sh`, `check.sh` and `gpu_test.sh` from above, and the build steps they share |
-| [`tests/`](tests/README.md) | What `check.sh` runs |
-| [`tools/`](tools) | The demo, the PTX simulator (`ptxsim.py`), upstream's MIR optimizer as a step before rattle-ptx (`mir_optimize`), and scripts that inspect PTX, machine code and MIR |
-| [`golden/`](golden/README.md) | Committed reference output: PTX, the CPU's results, and the list of proved functions |
-| [`experiments/`](experiments) | How a proved Rattle program can call the GPU, hand-written PTX, an unproven speed test of `f32`, and `fast`'s proofs for one lane. Not part of the compiler |
+| Compilation | [Design](docs/DESIGN.md), [MIR optimizer](tools/mir_optimize), [PTX backend](rattle-ptx/src) |
+| Verification | [Refinement](refinement/README.md), [launch theorems](launch/README.md), [proof generator](rattle-ptx/src/proof.rs) |
+| Execution | [Kernels](kernels/README.md), [launcher](launcher/gpu_run.c), [simulator](tools/ptxsim.py) |
+| Reproduction | [Tests](tests/README.md), [reference outputs](golden/README.md), [evidence log](docs/EVIDENCE.md) |
 
 ## Contributing
 
-A change is done when `scripts/check.sh` prints GREEN and [docs/CLAIMS.md](docs/CLAIMS.md) says exactly what the evidence
-shows. [AGENTS.md](AGENTS.md) has the scope and the working rules. It is written for AI agents, which do much of the work
-here, and it holds for people too.
+Follow [AGENTS.md](AGENTS.md). AI agents perform much of the development. The same rules apply to human contributors.
+Changes require a GREEN result from `scripts/check.sh` and [claims](docs/CLAIMS.md) that match the recorded evidence.
+Run `scripts/check.sh --full` for backend changes.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for what comes from Rattle, rattle-wasm and
-rattle-builds.
+[Apache License 2.0](LICENSE). [NOTICE](NOTICE) credits Rattle, rattle-wasm and rattle-builds.
+This independent project has no affiliation with or endorsement from Anthropic or the Rattle Foundation.
