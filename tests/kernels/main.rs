@@ -1207,6 +1207,63 @@ pub fn copies_in_a_loop(c: &Pairs, i: u32) -> [u64; 6] {
     [wrong, words[0], words[1], words[2], words[3], words[4]]
 }
 
+struct Station {
+    name: &'static str,
+    code: u16,
+    next: Option<&'static Station>,
+    platforms: &'static [u32],
+}
+
+static HARBOUR: Station = Station { name: "Harbour", code: 700, next: None, platforms: &[] };
+static MARKET: Station = Station { name: "Market", code: 9, next: Some(&HARBOUR), platforms: &[4, 5, 6] };
+static CASTLE: Station = Station { name: "Castle Hill", code: 65535, next: Some(&MARKET), platforms: &[1 << 31, 2] };
+static LINES: [&Station; 4] = [&CASTLE, &HARBOUR, &MARKET, &CASTLE];
+
+static GRID: [[u32; 3]; 4] = [[1, 2, 3], [10, 20, 30], [100, 200, 300], [1000, 2000, 3000]];
+struct Corner {
+    small: u8,
+    inside: &'static u32,
+    row: &'static [u32; 3],
+}
+/// Pointers to places in the middle of another static, with other fields and padding beside them.
+static CORNERS: [Corner; 3] = [
+    Corner { small: 7, inside: &GRID[0][2], row: &GRID[3] },
+    Corner { small: 8, inside: &GRID[2][1], row: &GRID[0] },
+    Corner { small: 255, inside: &GRID[3][0], row: &GRID[1] },
+];
+
+/// Statics that point to statics, through up to three others, and strings and slices in them.
+pub fn linked_tables(c: &Pairs, i: u32) -> [u64; 8] {
+    let mut at = LINES[i as usize % 4];
+    let mut steps = 0;
+    while let Some(next) = at.next {
+        if steps == i / 4 % 4 {
+            break;
+        }
+        at = next;
+        steps += 1;
+    }
+    let mut letters = 0;
+    for byte in at.name.as_bytes() {
+        letters = letters * 31 + *byte as u64;
+    }
+    let mut platforms = 0;
+    for platform in at.platforms {
+        platforms = platforms * 1000 + *platform as u64;
+    }
+    let corner = &CORNERS[i as usize % 3];
+    [
+        letters,
+        at.name.len() as u64,
+        at.code as u64,
+        platforms,
+        steps as u64,
+        *corner.inside as u64 ^ a_of(c, i),
+        corner.row[i as usize / 3 % 3] as u64,
+        corner.small as u64,
+    ]
+}
+
 fn main() {
     let values: [u64; 4] = [0x8123_4567_89ab_cdef, 0x7edc_ba98_7654_3280, 5, 0x8000_0000_8000_8080];
     let amounts: [u32; 16] = [0, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 4294967295];
@@ -1341,4 +1398,5 @@ fn main() {
     dump("copies_and_fills", "u64*10", 648, &pairs, copies_and_fills);
     dump("bulk_comparisons", "s32*5", 2048, &pairs, bulk_comparisons);
     dump("copies_in_a_loop", "u64*6", 256, &pairs, copies_in_a_loop);
+    dump("linked_tables", "u64*8", 64, &pairs, linked_tables);
 }

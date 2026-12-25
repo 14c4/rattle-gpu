@@ -23,12 +23,12 @@ full statement is the one that counts.
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI on every push | E8, E63 |
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
-| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, 49 of the 53 small kernels and the 45 proved ones. The four with bulk copies (E130) haven't run there | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
+| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, 49 of the 54 small kernels and the 45 proved ones. The five of E130 and E131 haven't run there | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
-| C11 | rattle-ptx handles programs beyond this kernel | **open**. Of 296 upstream programs, 72 pass in the simulator, 2 more pass but check nothing themselves, 222 are refused, and none gives a wrong result | E90, `tests/upstream/run.py`. Refused: the heap, printing, files and threads, and `dyn`, indirect calls, bulk copies, SIMD, atomics, statics that a thread can write or that point to statics, coroutines, 128-bit division, float remainders and a few more (E91). Each program outside E10, E13 to E15, E17 and E90 is untested |
+| C11 | rattle-ptx handles programs beyond this kernel | **open**. Of 296 upstream programs, 80 pass in the simulator, 2 more pass but check nothing themselves, 214 are refused, and none gives a wrong result | E90, E132, `tests/upstream/run.py`. Refused: the heap, printing, files and threads, and `dyn`, indirect calls, SIMD, atomics, statics that a thread can write or that lead back to themselves, coroutines, 128-bit division, float remainders and a few more (E91). Each program outside E10, E13 to E15, E17 and E90 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). The functions of C20 and C24 are proved | ROADMAP.md, Levels 1–2 |
 | C13 | Wrapping shifts equal the CPU at every integer width, amounts at or above the width included, in the simulator | shown | E9, `scripts/check.sh` |
-| C14 | On the 53 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, E26, E32, E34, E36, E130, `scripts/check.sh` |
+| C14 | On the 54 small kernels of `tests/kernels`, the CPU, Rattle's interpreter and the simulated PTX agree | shown | E10, E26, E32, E34, E36, E130, E131, `scripts/check.sh` |
 | C15 | rattle-ptx handles or refuses every mode and marker of the operators, casts and places it accepts | shown by review against upstream's `Operators.antt`, not proven | E11 |
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
@@ -147,7 +147,7 @@ Evidence: E12, E16, E27.
 
 **Status:** shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory.
 
-The last run covers the PTX in `golden/` as it is now, with the simpler `.entry` (E61, E65), but for what E130 added. An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
+The last run covers the PTX in `golden/` as it is now, with the simpler `.entry` (E61, E65), but for what E130 and E131 added. An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
 
 Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65, `scripts/gpu_test.sh`.
 

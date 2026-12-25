@@ -43,7 +43,7 @@ RVALUES = {
 MESSAGES = [
     ("a static that a thread can write", "statics that a thread can write"),
     ("vector operations", SIMD),
-    ("a static that points to another static", "statics that point to statics"),
+    ("a static that leads back to itself", "statics that lead back to themselves"),
     ("method calls through a table", DYN), ("opening a table", DYN), ("a generic argument read from a table", DYN),
     ("reading a table's constant", DYN), ("a static that holds a table", DYN),
     ("calls through a pointer", POINTERS), ("a static that holds a function", POINTERS),

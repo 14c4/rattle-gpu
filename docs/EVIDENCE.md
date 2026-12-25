@@ -23,6 +23,7 @@ CLAIMS.md.
 - [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
 - [E61](#e61-a-simpler-entry-m8-step-4-the-first-part). A simpler entry (M8, step 4, the first part)
 - [E130](#e130-bulk-copies-fills-and-comparisons-m9). Bulk copies, fills and comparisons (M9)
+- [E131](#e131-statics-that-point-to-statics-m9). Statics that point to statics (M9)
 
 **The simulator, and tests without a GPU**
 
@@ -36,6 +37,7 @@ CLAIMS.md.
 - [E14](#e14-a-second-kernel-and-the-gpu-test-script). A second kernel, and the GPU test script
 - [E90](#e90-upstreams-programs-the-pass-rate-m4). Upstream's programs: the pass rate (M4)
 - [E91](#e91-what-rattle-ptx-refuses-in-upstreams-programs-m4). What rattle-ptx refuses in upstream's programs (M4)
+- [E132](#e132-upstreams-programs-again-the-pass-rate-m9). Upstream's programs again: the pass rate (M9)
 
 **Proved MIR, and the launch**
 
@@ -3170,3 +3172,70 @@ shared counter in it.
 runs the four, and `write_copied`, whose launch has to fail.
 
 Rerun: `scripts/make_kernel.sh out/regen`, then `python3.13 tests/kernels/run.py`. `scripts/check.sh` runs both.
+
+## E131. Statics that point to statics (M9)
+
+A static with a pointer to another one was refused. Its bytes now hold the other's generic address, with the offset that MIR gives. The PTX is a
+`.u8` array with each byte of that address on its own, a form that PTX has had since version 7.1:
+
+```
+.global .align 8 .u8 s_b_1[8] = {0xFF(generic(s_a_0)+4), 0xFF00(generic(s_a_0)+4), 0xFF0000(generic(s_a_0)+4), ...};
+```
+
+**ptxas first.** Before anything else was written, ptxas 12.9 got a small file by hand, with a table that points into a table that points into a third. It took it for sm_75 and sm_89
+with no warning. In both, each of the 24 bytes is a relocation of its own against the right table, with the right offset (`R_CUDA_G8_0` to `R_CUDA_G8_56`). The driver fills these in when it loads the
+code, and no GPU has run it yet.
+
+- The statics that one leads to come before it in the file. One that leads back to itself is refused, since a name has to be declared first.
+- One that points to a static that a thread can write is refused, as using that static is.
+- A static with no pointers has the text that it had. `golden/pixel.ptx` is the same, byte for byte.
+
+**The tests**, in the simulator, which knows this form now and refuses a pointer to a table that isn't declared yet. `linked_tables` goes through structs that point to structs, strings, slices and places in the middle of
+an array, up to four statics deep. It gives the bytes of the CPU and of Rattle's interpreter for 64 indices. `refused.rs` has a kernel for each of the two refusals.
+
+**Does it notice a mistake?** Of its 512 numbers:
+
+| Change | Wrong |
+|---|---|
+| Every offset 0 | 107 |
+| The address without `generic()` | 376 |
+| Two bytes of each pointer swapped | it stops at a misaligned load |
+
+**No proof:** the theorem of `refinement/` is about tables of numbers (`IsTable` in `Statement.antt`), and that stays as it was. `--proof` refuses a function that reads a table with pointers, or one that another
+table points to.
+
+Rerun: as E130.
+
+## E132. Upstream's programs again: the pass rate (M9)
+
+The measurement of E90, with E130 and E131. `tests/upstream/run.py` on the same 296 programs, in the simulator:
+
+| | `first_programs` | `programs` | `language` | All | In E90 |
+|---|---|---|---|---|---|
+| Passes | 0 | 29 | 51 | **80** | 72 |
+| Passes, but checks nothing itself | 0 | 0 | 2 | 2 | 2 |
+| **Wrong result** | 0 | 0 | 0 | **0** | 0 |
+| Refused | 26 | 87 | 101 | 214 | 222 |
+| All | 26 | 116 | 154 | 296 | 296 |
+
+The eight new ones are those that E91 gave for the two causes: `language/lexical`, and of `language/macros` `braced_header`, `docs`, `helpers`, `modules` and `statements`, and `language/constants/borrowed_values` with its `dropped`.
+They ran 259 to 22,193 instructions, and 144 of the 167 functions in their PTX.
+
+As in E90, the script's own table has `programs/orders/scalars` as "not finished". It wasn't run to its end again, since rattle-ptx gives the same PTX for it as before the two changes. That holds for all 74 programs that passed, but for the
+output folder's name, which nine of them have in a static.
+
+**What is left**, by cause, for those with the most programs alone:
+
+| Cause | Programs | Alone |
+|---|---|---|
+| The heap | 126 | 20 |
+| Printing and formatting | 90 | 20 |
+| Files, streams and system calls | 24 | 12 |
+| `dyn` | 45 | 5 |
+| Threads and locks | 33 | 5 |
+
+The heap and printing together would free 63 more. `language/constants` has a static that leads back to itself, among other causes.
+
+Nothing here ran on a GPU.
+
+Rerun: as E90.
