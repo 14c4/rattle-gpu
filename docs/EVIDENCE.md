@@ -86,6 +86,7 @@ CLAIMS.md.
 - [E113](#e113-the-proof-of-ptx-covers-a-tree-with-its-stack-in-the-frame-m7). The proof of PTX covers a tree, with its stack in the frame (M7)
 - [E114](#e114-a-gpu-runs-the-changed-trees-31-times-as-fast-on-a-big-scene-and-no-slower-on-a-small-one-m7). A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
 - [E115](#e115-two-changes-to-tree_4-built-and-not-yet-run-on-a-gpu-m7). Two changes to `tree_4`, built and not yet run on a GPU (M7)
+- [E116](#e116-a-gpu-times-the-two-changes-and-tree_4-stays-as-it-is-m7). A GPU times the two changes, and `tree_4` stays as it is (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3625,6 +3626,49 @@ A scene's coordinates have 16 bits, so a small node has two in a word. The boxes
 So small nodes load less and compute more, and only a GPU can say which counts.
 
 Rerun: `experiments/bvh_speed/build.py --quick`, `experiments/bvh_speed/prove_ptx.py`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`
+
+## E116. A GPU times the two changes, and `tree_4` stays as it is (M7)
+
+`experiments/bvh_speed/run.sh` at commit `22ed9be`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48       median s      least       most   times as fast as tree_4
+  tree_4            0.01530    0.01513    0.01684   1.00
+  tree_4_stack32    0.01498    0.01484    0.01644   1.02
+  tree_4_small      0.02424    0.02417    0.02531   0.63
+  tree_4_both       0.02384    0.02380    0.02526   0.64
+
+stairs 320x240     median s      least       most   times as fast as tree_4
+  tree_4            0.03519    0.03458    0.03544   1.00
+  tree_4_stack32    0.03485    0.03441    0.03714   1.01
+  tree_4_small      0.05147    0.05080    0.05233   0.68
+  tree_4_both       0.05139    0.05075    0.05177   0.68
+
+town   64x48       median s      least       most   times as fast as tree_4
+  tree_4            0.11153    0.11088    0.11378   1.00
+  tree_4_stack32    0.11280    0.11175    0.11642   0.99
+  tree_4_small      0.12288    0.12147    0.13461   0.91
+  tree_4_both       0.12338    0.12234    0.13356   0.90
+
+town   320x240     median s      least       most   times as fast as tree_4
+  tree_4            0.51408    0.50128    0.52406   1.00
+  tree_4_stack32    0.51332    0.50892    0.54147   1.00
+  tree_4_small      0.34547    0.34216    0.35854   1.49
+  tree_4_both       0.34407    0.33783    0.36420   1.49
+
+Every picture is the CPU's, byte for byte.
+```
+
+The rule was set before the run: a change stays if `town` at 320×240 is at least 10% faster, `stairs` isn't slower, and AnTT accepts the proof of the PTX.
+
+- **Small nodes don't pass.** `town` at 320×240 is 1.49 times as fast, but `stairs` takes 46% to 58% longer, and `town` at 64×48 10% longer.
+- **A stack of 32 entries doesn't pass.** It changes no time by more than 2%.
+
+So `tree_4` is the kernel to prove, as E114 timed it. Small nodes may be worth another look for big scenes alone.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

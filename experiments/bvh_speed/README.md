@@ -35,7 +35,7 @@ The first run also moves the scene to the GPU, so it doesn't count. Every run's 
 | `tree_4_small` | a node of 64 bytes, in place of 112 (`kernel/small.rt` in place of `kernel/full.rt`) |
 | `tree_4_both` | both |
 
-A change is kept if it makes `town` at 320×240 at least 10% faster, doesn't slow down `stairs`, and leaves the proof of the PTX accepted.
+A change is kept if it makes `town` at 320×240 at least 10% faster, doesn't slow down `stairs`, and leaves the proof of the PTX accepted. **None passed (E116),** so `tree_4` stays as it is. Small nodes make that one 1.49 times as fast, and `stairs` 1.5 times as slow.
 
 ## What came of it
 
