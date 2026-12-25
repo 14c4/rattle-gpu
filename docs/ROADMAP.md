@@ -15,9 +15,9 @@ The project's progress is measured on this ladder, not by features.
 
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
-**Current level: 0.** Levels build on each other, and Level 1's launch lemma isn't there yet. The work so far went to Level 2
+**Current level: 1, for the pixel kernel.** What the launch's axiom promises is the kernel's own contract by name, and AnTT proves it (P15). The work went to Level 2
 first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
-has the `.entry` around each of them (C34). The launch has none.
+has the `.entry` around each of them (C34). The launch is proved for the pixel kernel and for `double` (P10, P14).
 
 ## Milestones
 
@@ -31,18 +31,17 @@ not a sequence.
 | M3. Smaller frames | done (E25 to E28) |
 | M4. A test suite beyond one kernel | done (E90, E91): in the simulator, 74 of 296 upstream programs pass and none is wrong. The 222 that are refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
-| M6. Level 1 | open |
+| M6. Level 1 | done (E67 to E69, E73 to E79, E82 and E83) |
 | M7. Fast | open |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open |
 
 ### What comes next
 
-After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5 and M8 are done. The order:
+After M2 there are two tracks, **proof** (M8) and **demo** (M5, then M6). M4, M5, M6 and M8 are done. The order:
 
-1. M6. It replaces M5's hand-written axiom.
-2. M9. It depends on none of the others, so it can go at any point.
-3. M7. It comes last: its new kernel needs a proof of its own.
+1. M9. It depends on none of the others, so it can go at any point.
+2. M7. It comes last: its new kernel needs a proof of its own.
 
 ### How M8 got here
 
@@ -95,9 +94,10 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 - **Done when** a verdict prints exactly two axioms, the launch's contract and excluded middle (`Prim.Axiom.lem`), the
   program renders on the GPU, and the image is byte-identical to the CPU's (CLAIMS.md, P4 and P6).
 
-### M6. Level 1
+### M6. Level 1 (done, E67 to E69, E73 to E79, E82 and E83)
 - The launch lemma in AnTT, and rattle-ptx emitting the axiom text from the kernel's contract.
-- **Done when** no hand-written axiom remains in M5.
+- **Done when** no hand-written axiom remains in M5. Rattle still takes the import's contract as an axiom, since a verdict can't see into C. What it says of each color is the kernel's own
+  contract by name, and AnTT proves its `ensures` from what the launcher and the driver have to see to (CLAIMS.md, P15).
 
 ### M7. Fast
 - An f32 kernel proven against the same spec with a wider tolerance (upstream `fast` has the rounding lemmas),

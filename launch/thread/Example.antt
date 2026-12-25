@@ -1,0 +1,134 @@
+-- A thread that meets all that `Statement` assumes, with a whole run of it: index 21 of a launch of 30 results on the context 2. So the claims aren't true
+-- for lack of threads. It stores 42.
+
+mod Example where
+from LaunchThread.Statement use
+    IsDone, IsLaunched, Launch, RunsTo, double_code, double_entry, goes, is_there, stored, the_file
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Bytes use range
+from RattleLanguage.Options use is_some
+from RattleLanguage.Syntax use u32, u64
+from RattlePtx.Abi use nothing, stored as a_cell
+from RattlePtx.Machine use Globals, GoesOn, HasRoom, Registers, Unknown, Window, execute, fetched, passes_nothing
+from RattlePtx.Statement use written
+from RattlePtx.Syntax use Instruction, integer, trap
+from RattlePtx.Thread use index_of
+use RattlePtx.Text
+use RattlePtxFiles as Given
+from native.Bool use eqb
+from std.Bool use cond, false, true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- The two functions are the text of golden/proved/double.ptx, all but what isn't code.
+is_the_file : Given.ptx ≡ written Given.others_too [ Text.function double_code, Text.entry double_entry ]
+is_the_file = refl
+
+abbrev globals : Globals
+globals = record {
+  address = λ _. 4096;
+  generic = λ address. address;
+  generic_local = λ address. address + 65536;
+  is_local = λ _. false;
+  stack = range 65536 4096;
+  thread = 5;
+  block = 2;
+  block_size = 8;
+}
+
+abbrev launch : Launch
+launch = record { context = 8192; results = 20480; count = 30 }
+
+abbrev window : Window
+window = record {
+  own = 1;
+  pc = 0;
+  p = λ _. 0;
+  rs = λ _. 0;
+  r = λ _. 0;
+  rd = λ _. 0;
+  fd = λ _. 0;
+  parameters = λ n.
+      cond (eqb n 0) (a_cell (integer u64) 0 8192 nothing)
+        (cond (eqb n 1) (a_cell (integer u64) 0 20480 nothing)
+          (cond (eqb n 2) (a_cell (integer u32) 0 30 nothing) nothing));
+  frame = range 0 0;
+  passing = passes_nothing;
+}
+
+-- 2 at 8192, and 0 everywhere else
+abbrev start : Cpu Registers
+start = record {
+  registers = record { now = window; callers = [] };
+  bytes = λ address. cond (eqb address 8192) 2 0;
+}
+
+is_launched : IsLaunched 2 globals launch start
+is_launched = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  few = omega;
+  is_context = refl;
+  are_bytes = λ address. grind;
+  context_is_aligned = refl;
+  context_is_apart = λ at small. grind only small;
+  results_are_aligned = refl;
+  results_end = omega;
+  context_is_mapped = (omega, omega);
+  stack_is_mapped = (omega, omega);
+}
+
+-- ## The run
+
+-- What the model leaves open: the callee's registers hold anything, and it gets a frame of no bytes in the thread's stack.
+abbrev fresh : Unknown
+fresh = record { window = record window { frame = range 1024 0 }; nan = 0 }
+
+abbrev next : Option Instruction → Cpu Registers → Cpu Registers
+next o cpu = execute globals the_file fresh (elim o [ some it ↦ it | none ↦ trap ]) cpu
+
+abbrev after : (steps : ℕ) → Cpu Registers → Cpu Registers
+after zero cpu = cpu
+after (suc steps) cpu = after steps (next (fetched the_file cpu.registers.now) cpu)
+
+-- Each of so many instructions is there, and a call finds room.
+abbrev AllGo : (steps : ℕ) → Cpu Registers → Type 0
+AllGo zero _ = Unit {0}
+AllGo (suc steps) cpu =
+    let o = fetched the_file cpu.registers.now in
+    let then = next o cpu in
+    (is_some o ≡ true) × GoesOn globals the_file (elim o [ some it ↦ it | none ↦ trap ]) then.registers × AllGo steps then
+
+go : (steps : ℕ) (cpu : Cpu Registers) → AllGo steps cpu → RunsTo globals cpu (after steps cpu)
+go zero _ _ = is_there
+go (suc steps) cpu (there, on, rest) =
+    let o = fetched the_file cpu.registers.now in
+    goes (elim o [ some it ↦ it | none ↦ trap ], found o there, fresh, refl, on) (go steps (next o cpu) rest)
+  where
+    found : (o : Option Instruction) → is_some o ≡ true → o ≡ some (elim o [ some it ↦ it | none ↦ trap ])
+    found (some _) _ = refl
+    found none never = absurd (cc only never)
+
+-- 18 up to the kernel, its 9, and 4 more
+abbrev ended : Cpu Registers
+ended = after 31 start
+
+runs : RunsTo globals start ended
+runs =
+    let room : HasRoom globals double_code (after 18 start).registers.now (after 18 start).registers.callers =
+      (omega, omega, refl, refl, λ address. λ on. grind) in
+    go 31 start (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, (double_code, refl, room), (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, tt)))))))))))))))))))))))))))))))
+
+is_done : IsDone 2 globals launch start ended
+is_done = record { is_launched = is_launched; has_work = omega; runs = runs; has_ended = (refl, refl) }
+
+-- What `IsRight` says of it, found by running it: 2 * 21.
+stores_42 : (index_of globals ≡ 21) × (stored globals launch ended ≡ 42)
+stores_42 = (refl, refl)

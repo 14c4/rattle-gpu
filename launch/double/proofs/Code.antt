@@ -1,0 +1,90 @@
+-- The MIR of a program that calls `double` once, and of `double` itself.
+
+mod Code where
+from RattleDenotation.Program use Program
+from RattleDenotation.Platform use Event
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Value use Value
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattleLanguage.Syntax use
+    Function, Static, Ty, assign, binary, call, cast, cond, constant, copy, deref, eq, function, int, load, mul, non_null, operand, raw_pointer,
+    return, scalar_constant, skip, static_pointer, strict, u32, u64, u8, unit, usize, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use x86_64
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- The compiler's number for `double`.
+abbrev pub double_id : ℕ
+double_id = 17656777228011576677
+
+-- `double`, as the compiler has it. `Launch` compares the two.
+abbrev pub double-mir : Function
+double-mir = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ non_null, int u32 ];
+  result = int u64;
+  variables = [ int u64, int u64, int u64, int u32, non_null, non_null, usize, int u32, unit,
+      raw_pointer, non_null, non_null ];
+  body =
+      assign 5 (load (deref (copy 0) (int u32)))
+      ⨟ assign 3 (cast (int u32) (int u64) (copy 5))
+      ⨟ assign 4 (cast (int u32) (int u64) (copy 1))
+      ⨟ assign 2 (binary (mul strict) (int u64) (copy 3) (copy 4))
+      ⨟ return (copy 2)
+      ⨟ skip;
+}
+
+-- static CONTEXT: u32 = c;    It is all that the program has in memory, as a thread on the GPU finds it.
+abbrev pub a_number : (id n : ℕ) (ty : Ty) → Static
+a_number id n ty = record {
+  id = id;
+  terms = [];
+  type = ty;
+  initial = scalar_constant ty n;
+  writable = false;
+}
+
+-- fn main() -> u8 { (double(&CONTEXT, i) == v) as u8 }
+abbrev pub main-mir : (i v : ℕ) → Function
+main-mir i v = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool ];
+  body =
+      assign 0 (static_pointer 101)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function double_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (operand (constant (Ty.int u64) v))
+      ⨟ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨟ cond (copy 4) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}
+
+-- The program for one call: whether `double` gives `v` for the context `c` and the index `i`. A thread has no system calls.
+abbrev pub program : (c i v : ℕ) → Program
+program c i v =
+    link x86_64 (record { max_type_depth = 128 }) (λ _. none)
+      [ record {
+        types = [];
+        impls = [];
+        functions = [ (104, main-mir i v), (double_id, double-mir) ];
+        statics = [ a_number 101 c (Ty.int u32) ];
+        thread_locals = [];
+      } ]
+
+-- What `Launch` proves of that program's runs, for every `v` of 64 bits. The proof about a thread (launch/thread) starts from these two.
+abbrev pub GivesTheContract : (c i : ℕ) → Type 0
+GivesTheContract c i =
+    (v : ℕ) → v < 2 ^ 64
+    → (trace : List Event) → MayEnd (program c i v) (main_call 104) (returned (Value.int u8 (pos 1))) trace → v ≡ c * i
+
+abbrev pub NeverFaults : (c i : ℕ) → Type 0
+NeverFaults c i =
+    (v : ℕ) → v < 2 ^ 64 → (trace : List Event) → MayEnd (program c i v) (main_call 104) faulted trace → ⊥

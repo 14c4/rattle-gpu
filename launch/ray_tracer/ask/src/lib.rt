@@ -1,0 +1,22 @@
+//! Asks whether the kernel gives this color for this pixel.
+
+#![never_panics]
+
+use optics::Scene;
+
+ghost { use Rattle.optics.specs.Picture as spec };
+ghost { from Rattle.optics.specs.May use ◌∈◌ };
+ghost { from Rattle.plain_gpu.specs.Lines use lines };
+ghost { from Rattle.plain_gpu.specs.Refines use ε };
+
+/// 1 if it does. So then the color is one that the spec allows.
+pub fn ask<level l>(scene: &Scene, at: u32, red: u8, green: u8, blue: u8) -> u8
+where
+    l >= 1,
+    logic l
+    requires { at < scene.now.width * scene.now.height }
+    ensures { result ≡ 1 → record { red = red; green = green; blue = blue } ∈ spec.pixel ε scene.now lines.throws at }
+{
+    let color = plain_gpu::pixel_kernel(scene, at);
+    if color.red == red && color.green == green && color.blue == blue { 1 } else { 0 }
+}

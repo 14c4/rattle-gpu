@@ -1,0 +1,170 @@
+-- `Stored` tried on `outer`, the small kernel of `StartingExample`, which has a stack block, calls `line` and reads a table: a thread that meets all that the claim asks of
+-- it, with its whole run of 67 instructions. It stores 164, and the program that asks about 164 says yes.
+
+mod StoredExample where
+from LaunchThread.Main use Node', after_call, after_room, after_static
+from LaunchThread.Starting use IsLaunched
+use LaunchThread.StartingExample as Starts'
+from LaunchThread.StartingExample use it, kernel, placement, first, start, scene, table, outer, line
+from LaunchThread.Stored use IsDone, Question, RunsTo, asks, goes, is_there, stored
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from RattleDenotation.Program use enter, no_foreign_code
+from RattleFunction.Processor use Cpu
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use range
+from RattleLanguage.Options use is_some
+from RattleLanguage.Syntax use
+    Function, Statement, Ty, assign, binary, cast, constant, copy, eq, function, non_null, operand, return, skip, static_pointer, u32,
+    u64, u8, ◌⨾◌
+from RattleLanguage.Value use int
+from RattleMemory.Memory use pointer_into
+use RattlePtx.Example as Example
+from RattlePtx.Machine use GoesOn, HasRoom, Registers, Unknown, execute, fetched, number_at
+from RattlePtx.Syntax use Instruction, trap
+from RattlePtx.Thread use index_of, with_entry
+from RattleTrees.Node use ret
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use root
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- fn main() -> u8 { (outer(&SCENE, index) == answer) as u8 }
+abbrev pub main_mir : (index answer : ℕ) → Function
+main_mir index answer = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool, Ty.int u8 ];
+  body =
+      assign 0 (static_pointer 101)
+      ⨾ assign 1 (operand (constant (Ty.int u32) index))
+      ⨾ Statement.call 2 (function 8 []) [ copy 0, copy 1 ]
+      ⨾ assign 3 (operand (constant (Ty.int u64) answer))
+      ⨾ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨾ assign 5 (cast Ty.bool (Ty.int u8) (copy 4))
+      ⨾ return (copy 5)
+      ⨾ skip;
+}
+
+-- An answer is a number of 64 bits.
+abbrev pub question : Question
+question = record {
+  Answer = ℕ;
+  read = λ bytes at. number_at 8 bytes at;
+  declarations = Starts'.program.declarations;
+  functions = λ index answer id. cond (eqb id 204) (some (main_mir index answer)) (cond (eqb id 8) (some outer.mir) (cond (eqb id 7) (some line.mir) none));
+  statics = [ scene, table ];
+  system_calls = λ _. none;
+  foreign = no_foreign_code;
+  main = 204;
+}
+
+-- ## The run
+
+abbrev file : RattlePtx.Machine.File
+file = with_entry kernel.parts kernel.entry
+
+-- What the model leaves open: a call's frame is above those of the calls around it, as ptxas mostly has them.
+abbrev fresh : Cpu Registers → Unknown
+fresh cpu = record { window = record Example.caller { frame = range (2048 + 16 * length cpu.registers.callers) 16 }; nan = 0 }
+
+abbrev taken : Option Instruction → Instruction
+taken (some instruction) = instruction
+taken none = trap
+
+abbrev next : Cpu Registers → Cpu Registers
+next cpu = execute Example.globals file (fresh cpu) (taken (fetched file cpu.registers.now)) cpu
+
+abbrev after : (steps : ℕ) → Cpu Registers → Cpu Registers
+after zero cpu = cpu
+after (suc steps) cpu = after steps (next cpu)
+
+-- Each of so many instructions is there, and a call finds room.
+abbrev AllGo : (steps : ℕ) → Cpu Registers → Type 0
+AllGo zero _ = Unit {0}
+AllGo (suc steps) cpu =
+    (is_some (fetched file cpu.registers.now) ≡ true)
+    × GoesOn Example.globals file (taken (fetched file cpu.registers.now)) (next cpu).registers
+    × AllGo steps (next cpu)
+
+go : (steps : ℕ) (cpu : Cpu Registers) → AllGo steps cpu → RunsTo Example.globals file cpu (after steps cpu)
+go zero _ _ = is_there
+go (suc steps) cpu (there, on, rest) =
+    goes (taken (fetched file cpu.registers.now), found (fetched file cpu.registers.now) there, fresh cpu, refl, on) (go steps (next cpu) rest)
+  where
+    found : (o : Option Instruction) → is_some o ≡ true → o ≡ some (taken o)
+    found (some _) _ = refl
+    found none never = absurd (cc only never)
+
+-- 18 instructions up to the kernel, 45 in it and in `line`, and 4 more
+abbrev pub ended : Cpu Registers
+ended = after 67 start
+
+room_1 : HasRoom Example.globals outer.code (after 18 start).registers.now (after 18 start).registers.callers
+room_1 = (omega, omega, refl, refl, λ address on. grind)
+
+room_2 : HasRoom Example.globals line.code (after 31 start).registers.now (after 31 start).registers.callers
+room_2 = (omega, omega, refl, refl, λ address on. grind)
+
+runs : RunsTo Example.globals file start ended
+runs =
+    go 67 start (
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt,
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, (outer.code, refl, room_1), (refl, tt, (refl, tt, (refl, tt, (refl, tt,
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, (line.code, refl, room_2), (refl, tt,
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt,
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt,
+      (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt, (refl, tt,
+      tt))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- The driver's part, for each answer: it says nothing of the functions.
+launched : (answer : ℕ) → IsLaunched kernel (asks question (index_of Example.globals) answer) placement Example.globals it first start
+launched _ =
+    let its = Starts'.is_launched in
+    record {
+      is_at_entry = its.is_at_entry;
+      is_at_first = its.is_at_first;
+      has_no_caller = its.has_no_caller;
+      has_no_frame = its.has_no_frame;
+      has_context = its.has_context;
+      has_results = its.has_results;
+      has_count = its.has_count;
+      few = its.few;
+      is_context = its.is_context;
+      are_bytes = its.are_bytes;
+      holds = record {
+        loads = its.holds.loads;
+        has_bytes = its.holds.has_bytes;
+        are_mapped = its.holds.are_mapped;
+        are_apart = its.holds.are_apart;
+        has_tables = its.holds.has_tables;
+      };
+      stack_is_mapped = its.stack_is_mapped;
+      results_are_aligned = its.results_are_aligned;
+      results_end = its.results_end;
+    }
+
+-- **A thread that meets all of it**
+pub is_done : IsDone kernel question placement Example.globals it first start ended
+is_done = record { is_launched = launched; has_work = omega; runs = runs; has_ended = (refl, refl) }
+
+-- What the claim says of it, found by running it
+stores_164 : (index_of Example.globals ≡ 21) × (stored kernel question placement Example.globals it first start ended ≡ 164)
+stores_164 = (refl, refl)
+
+-- ## And the program that asks about it says yes
+
+-- What `main` gives once the kernel has given a value
+abbrev three : (answer : ℕ) → Node'
+three answer = after_static (after_room (root (enter (asks question 21 answer) (main_call 204)))) (pointer_into 0 8192)
+
+says_yes : root (after_call (three 164) (int u64 (pos 164))) ≡ ret (int u8 (pos 1))
+says_yes = simp (root-node, node-bind) refl
+
+says_no : root (after_call (three 165) (int u64 (pos 164))) ≡ ret (int u8 (pos 0))
+says_no = simp (root-node, node-bind) refl

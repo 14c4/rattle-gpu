@@ -1,0 +1,218 @@
+-- The proof of the third claim of `Calling`: what a program's text says of the requests that its functions make.
+
+mod Asking where
+from LaunchThread.Calling use is_quiet_intrinsic, is_quiet_rvalue, is_quiet_vector
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Context use Action, Context, concrete, performs, type_layout, with_layout
+from RattleDenotation.Expressions use
+    Locals, any_pointer, begin_storage, end_storage, evaluate, gives_in, read, store_action, unless_too_deep,
+    with_bits, with_field, with_place
+from RattleDenotation.Intrinsics use intrinsic_action
+from RattleDenotation.Operations use Builtin, abort, atomic, fence, on_world, plain
+from RattleDenotation.Vectors use Plan, as_all_ones, build, for_lanes, in_lane, just, lane_of, plan_for, read_vector, stores
+from RattleLanguage.Layout use Layout, layout_of
+from RattleLanguage.MemoryOp use find_exposed
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use
+    Intrinsic, Mask, Mode, Operand, Place, Rvalue, Ty, VectorOp, address_of, align_from, align_of, all_ones_if, binary, bit_cast, c_function_pointer, cast, choose_bits,
+    const_value, construct, deref, each_lane, element_of, extract, field_of, function_pointer, further, intrinsic, is_same, load, mul_add, operand,
+    rounding_cast, saturating_cast, size_from, size_of, static_pointer, table_pointer, thread_local_pointer, truncating_cast, type_overflow,
+    unaligned, unary, variant_at, variant_of, fold, from_array, gather, get_lane, lane_indices, masked_load, masked_store, reinterpret, scatter,
+    select, set_lane, sha256_rounds, sha256_schedule, shuffle, shuffle_by, swizzle, to_array, to_bitmask, to_bools, works_on_lanes
+from RattleLanguage.Types use Concrete, array_of, scalar, simd_of
+from RattleLanguage.Value use Pointer, Provenance, Value, aggregate
+from RattleTrees.Node use op
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub is_allowed : Builtin → Bool
+is_allowed (on_world (atomic _ _ _ _)) = false
+is_allowed (on_world fence) = false
+is_allowed (on_world (plain (find_exposed _))) = false
+is_allowed _ = true
+
+abbrev pub is_fine : Option Action → Bool
+is_fine (some (op (inl o) _)) = is_allowed o
+is_fine _ = true
+
+pub fine_bind : {A : Type 0} (found : Option A) (next : A → Option Action) → ((a : A) → is_fine (next a) ≡ true) → is_fine (bind found next) ≡ true
+fine_bind (some a) _ each = each a
+fine_bind none _ _ = refl
+
+pub fine_cond : (b : Bool) (one other : Option Action) → is_fine one ≡ true → is_fine other ≡ true → is_fine (cond b one other) ≡ true
+fine_cond true _ _ its _ = its
+fine_cond false _ _ _ its = its
+
+fine_intrinsic : (context : Context) (name : Intrinsic) (values : List Value) → is_quiet_intrinsic name ≡ true
+    → is_fine (intrinsic_action context name values) ≡ true
+fine_intrinsic context name values quiet = grind_qf
+
+fine_layout : (context : Context) (ty : Concrete) (next : Layout → Option Action) → ((layout : Layout) → is_fine (next layout) ≡ true)
+    → is_fine (with_layout context ty next) ≡ true
+fine_layout context ty next each = by_layout (layout_of context.declarations ty)
+  where
+    by_layout : (found : Option Layout) → is_fine (elim found [ some layout ↦ next layout | none ↦ performs (abort type_overflow) absurd ]) ≡ true
+    by_layout (some layout) = each layout
+    by_layout none = refl
+
+mod _ (context : Context) (locals : Locals) where
+  abbrev Next : Type 0
+  Next = Pointer → Concrete → Option Action
+
+  abbrev IsFineNext : Next → Type 0
+  IsFineNext next = (pointer : Pointer) (ty : Concrete) → is_fine (next pointer ty) ≡ true
+
+  fine_field : (variant index : ℕ) (next : Next) → IsFineNext next → IsFineNext (with_field context locals variant index next)
+  fine_field variant index next each pointer ty =
+      search (fine_layout, fine_bind, each) depth 8
+
+  fine_place : (place : Place) (next : Next) → IsFineNext next → is_fine (with_place context locals place next) ≡ true
+  fine_place (deref source ty) next each = search (fine_bind, each)
+  fine_place (field_of place variant index) next each = fine_place place _ (fine_field variant index next each)
+  fine_place (further place source) next each = search (fine_bind, fine_place place, fine_layout, each)
+  fine_place (unaligned place) next each = fine_place place next each
+  fine_place (element_of place source) next each = search (fine_bind, fine_place place, by_type)
+    where
+      by_type : (index : ℕ) (pointer : Pointer) (ty : Concrete) → is_fine (elim ty [
+            | array_of element count ↦ with_field context locals 0 index next pointer (array_of element count)
+            | simd_of lane count ↦ with_field context locals 0 index next pointer (simd_of lane count)
+            | _ ↦ none
+          ]) ≡ true
+      by_type index pointer (array_of element count) = fine_field 0 index next each pointer (array_of element count)
+      by_type index pointer (simd_of lane count) = fine_field 0 index next each pointer (simd_of lane count)
+      by_type _ _ _ = refl
+
+  fine_pointer : (provenance : (origin : ℕ) → Provenance) → is_fine (any_pointer context locals provenance) ≡ true
+  fine_pointer _ = refl
+
+  fine_unless : (b : Bool) (action : Option Action) → is_fine action ≡ true → is_fine (unless_too_deep b action) ≡ true
+  fine_unless true _ _ = refl
+  fine_unless false _ its = its
+
+  fine_bits : (value : Value) → is_fine (with_bits value) ≡ true
+  fine_bits value = grind_qf
+
+  fine_mode : (mode : Mode) (value : Value) → is_fine (gives_in mode value) ≡ true
+  fine_mode mode value = grind_qf
+
+  pub fine_rvalue : (rvalue : Rvalue) → is_quiet_rvalue rvalue ≡ true → is_fine (evaluate context locals rvalue) ≡ true
+  fine_rvalue (operand source) _ = grind_qf
+  fine_rvalue (unary operator ty source) _ = grind_qf
+  fine_rvalue (binary operator ty left right) _ = grind_qf
+  fine_rvalue (mul_add mode ty left right addend) _ = grind_qf
+  fine_rvalue (cast from to source) _ = grind_qf
+  fine_rvalue (truncating_cast from to source) _ = grind_qf
+  fine_rvalue (saturating_cast from to source) _ = grind_qf
+  fine_rvalue (rounding_cast mode from to source) _ = grind_qf
+  fine_rvalue (bit_cast from to source) _ = grind_qf
+  fine_rvalue (choose_bits format source) _ = grind_qf
+  fine_rvalue (construct ty variant sources) _ = grind_qf
+  fine_rvalue (extract source variant index) _ = grind_qf
+  fine_rvalue (variant_of source) _ = grind_qf
+  fine_rvalue (load place) _ = search (fine_place place, fine_layout, fine_bind)
+  fine_rvalue (address_of place) _ = search (fine_place place, fine_layout, fine_bind)
+  fine_rvalue (variant_at place) _ = search (fine_place place, fine_layout, fine_bind)
+  fine_rvalue (size_of ty) _ = grind_qf
+  fine_rvalue (align_of ty) _ = grind_qf
+  fine_rvalue (size_from source) _ = grind_qf
+  fine_rvalue (align_from source) _ = grind_qf
+  fine_rvalue (function_pointer target) _ = grind_qf
+  fine_rvalue (c_function_pointer id) _ = grind_qf
+  fine_rvalue (table_pointer index) _ = grind_qf
+  fine_rvalue (static_pointer id) _ = grind_qf
+  fine_rvalue (thread_local_pointer id) _ = grind_qf
+  fine_rvalue (const_value index) _ = grind_qf
+  fine_rvalue (is_same left right) _ = grind_qf
+  fine_rvalue (intrinsic name sources) quiet =
+      search (fine_cond, fine_bind, given)
+    where
+      given : (values : List Value) → is_fine (intrinsic_action context name values) ≡ true
+      given values = fine_intrinsic context name values quiet
+
+  pub fine_store : (place : Place) (source : Operand) (nans : ℕ) → is_fine (store_action context locals place source nans) ≡ true
+  fine_store place source nans = search (fine_place place, fine_layout, fine_bind)
+
+pub fine_begin : (context : Context) (ty : Ty) → is_fine (begin_storage context ty) ≡ true
+fine_begin context ty = grind_qf
+
+pub fine_end : (context : Context) (ty : Ty) (value : Value) → is_fine (end_storage context ty value) ≡ true
+fine_end context ty value = grind_qf
+
+-- ## Vectors and runs of bytes
+
+-- What each lane does
+pub data AreFine : List (Option Action) → Type 0 where
+  no_more : AreFine []
+  and_these : {first : Option Action} {rest : List (Option Action)} → is_fine first ≡ true → AreFine rest → AreFine (first ∷ rest)
+
+abbrev pub IsFinePlan : Option Plan → Type 0
+IsFinePlan (some plan) = AreFine plan.lanes
+IsFinePlan none = Unit
+
+pub plan_bind : {A : Type 0} (found : Option A) (next : A → Option Plan) → ((a : A) → IsFinePlan (next a)) → IsFinePlan (bind found next)
+plan_bind (some a) _ each = each a
+plan_bind none _ _ = tt
+
+fine_lanes : (count : ℕ) (action : (lane : ℕ) → Option Action) → ((lane : ℕ) → is_fine (action lane) ≡ true) → AreFine (for_lanes count action)
+fine_lanes zero _ _ = no_more
+fine_lanes (suc count) action each = and_these (each 0) (fine_lanes count (λ lane. action (suc lane)) λ lane. each (suc lane))
+
+mod _ (context : Context) (locals : Locals) (destination : Ty) (nans : ℕ) where
+  fine_build : (action : (lane_type : Ty) (count lane : ℕ) → Option Action)
+      → ((lane_type : Ty) (count lane : ℕ) → is_fine (action lane_type count lane) ≡ true)
+      → IsFinePlan (build context locals destination nans action)
+  fine_build action each = plan_bind (concrete context destination) _ (elim [
+    | simd_of (scalar ty) count ↦ fine_lanes count (action ty count) (each ty count)
+    | _ ↦ tt
+  ])
+
+  fine_in_lane : (rvalue : Rvalue) → is_quiet_rvalue rvalue ≡ true → (count lane : ℕ)
+      → is_fine (in_lane context locals destination nans rvalue count lane) ≡ true
+  fine_in_lane rvalue quiet count lane =
+      fine_cond (works_on_lanes rvalue) _ none (fine_rvalue context (λ local. bind (locals local) (lane_of count lane)) rvalue quiet) refl
+
+  all_ones : (ty : Ty) (action : Action) → is_fine (as_all_ones ty action) ≡ true
+  all_ones ty action = grind_qf
+
+  nothing_to_do : (value : Value) → IsFinePlan (just value)
+  nothing_to_do _ = no_more
+
+  one_lane : (mode : Mode) (value : Value) (result : List Value → Value) → IsFinePlan (some (record { lanes = [ gives_in mode value ]; result = result }))
+  one_lane mode value _ = and_these (fine_mode context locals mode value) no_more
+
+  plan_cond : (b : Bool) (one other : Option Plan) → IsFinePlan one → IsFinePlan other → IsFinePlan (cond b one other)
+  plan_cond true _ _ its _ = its
+  plan_cond false _ _ _ its = its
+
+  fine_stores : (is_scattered : Bool) (mask : Mask) (pointer source : Operand) → IsFinePlan (stores context locals destination nans is_scattered mask pointer source)
+  fine_stores is_scattered mask pointer source =
+      plan_bind (read_vector context locals destination nans source) _ λ it.
+        plan_bind (type_layout context it.lane_type) _ λ layout.
+          fine_lanes (length it.values) _ λ lane. search (fine_bind, fine_cond) depth 8
+
+  pub fine_plan : (operation : VectorOp) → is_quiet_vector operation ≡ true → IsFinePlan (plan_for context locals destination nans operation)
+  fine_plan (each_lane rvalue) quiet = fine_build _ λ _. fine_in_lane rvalue quiet
+  fine_plan (all_ones_if test) quiet = fine_build _ λ ty count lane. search (fine_bind, all_ones ty)
+  fine_plan lane_indices _ = fine_build _ λ ty _ lane. grind_qf
+  fine_plan (select mask on_true on_false) _ = fine_build _ λ ty count lane. search (fine_bind)
+  fine_plan (fold operator start source) _ = search (plan_bind, one_lane)
+  fine_plan (get_lane source position) _ = search (plan_bind, nothing_to_do)
+  fine_plan (set_lane source position new) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond)
+  fine_plan (shuffle first second indices) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond)
+  fine_plan (shuffle_by first second indices) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond)
+  fine_plan (swizzle block table indices) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond) depth 8
+  fine_plan (to_bitmask mask) _ = search (plan_bind, plan_cond, nothing_to_do)
+  fine_plan (to_bools mask) _ = fine_build _ λ ty count lane. search (fine_bind)
+  fine_plan (from_array source) _ = plan_bind (read context locals source) _ (elim [ aggregate (array_of _ _) _ _ ↦ no_more | _ ↦ tt ])
+  fine_plan (to_array source) _ = plan_bind (read context locals source) _ (elim [ aggregate (simd_of _ _) _ _ ↦ no_more | _ ↦ tt ])
+  fine_plan (reinterpret source) _ = search (plan_bind, plan_cond, nothing_to_do) depth 8
+  fine_plan (masked_load mask pointer fallback) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond) depth 8
+  fine_plan (gather mask pointers fallback) _ = fine_build _ λ ty count lane. search (fine_bind, fine_cond) depth 8
+  fine_plan (masked_store mask pointer source) _ = fine_stores false mask pointer source
+  fine_plan (scatter mask pointers source) _ = fine_stores true mask pointers source
+  fine_plan (sha256_rounds state words) _ = search (plan_bind, nothing_to_do)
+  fine_plan (sha256_schedule words) _ = search (plan_bind, nothing_to_do)

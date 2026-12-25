@@ -75,7 +75,7 @@ from RattleLanguage.Types use
     a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
 from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
 from RattlePtx.Checker use halves, kept, single, struct, to_trees, unknown
-from RattlePtx.Entry use a_number, a_struct, runs_kernel
+from RattlePtx.Entry use IsNamed, a_number, a_struct, is_named, runs_kernel
 from RattlePtx.Proved use Claim, accepts_claims, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
@@ -217,6 +217,14 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str
         out.push_str("pub entry_theorem : RunsKernel Given.ptx Given.functions Given.types\n");
         out.push_str(UNFOLDING);
         out.push_str("entry_theorem =\n    runs_kernel Given.functions Given.types tables claims");
+        out.push_str(format!(" \"{}\" \"{}\" {} Given.others Given.others_too\n", name, callee, result).as_str());
+        out.push_str("      refl refl accepted refl refl λ _ _. refl\n");
+        // `RunsKernel` says that there is an entry for one of the functions. Whoever uses it has to know which.
+        out.push_str("\n-- Those are these tables and functions, and this is the function that the entry calls.\n");
+        out.push_str("pub entry_names : IsNamed Given.functions Given.types tables claims");
+        out.push_str(format!(" \"{}\" \"{}\" {} entry_theorem\n", name, callee, result).as_str());
+        out.push_str(UNFOLDING.replacen("unfolding ", "unfolding entry_theorem ", 1).as_str());
+        out.push_str("entry_names =\n    is_named Given.functions Given.types tables claims");
         out.push_str(format!(" \"{}\" \"{}\" {} Given.others Given.others_too\n", name, callee, result).as_str());
         out.push_str("      refl refl accepted refl refl λ _ _. refl\n");
     }

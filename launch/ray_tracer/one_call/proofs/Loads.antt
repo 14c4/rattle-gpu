@@ -1,0 +1,651 @@
+-- The program loads for every scene whose numbers fit their types. What it needs of the linked types and of the kernel's tables is closed, so
+-- `antt-core` computes it (`Linked`).
+
+mod Loads {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+use Rattle.alloc.types {𝓁} as alloc_types
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.one_call.crate.proofs.Closing {𝓁} use IsRight, Loads, Shows, Starts, the_program
+from Rattle.one_call.crate.proofs.Example {𝓁} use a_scene, loads_if, own_ids
+from Rattle.one_call.crate.proofs.Launch {𝓁} use AreSmall
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use
+    ColorBits, PointBits, SceneBits, ShapeBits, Sixteen, ThingBits, all_of, ball, block, color_constant, dice_constant, noise_static,
+    parts_of, point_constant, scene_static, shape_constant, thing_constant, things_static
+from Rattle.one_call.crate.proofs.Scene {𝓁} use header_constant, vec_constant
+from Rattle.one_call.crate.proofs.Statics {𝓁} use gpu, known_gpu
+from RattleContracts.Proofs.Loading {𝓁} use addresses_from, first_fit, layout_in
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Program use Program
+from RattleGenerated.Prelude use ThisTarget
+from RattleGuarantees.Crates use all_code
+from RattleGuarantees.Verified use with_statics
+from RattleLanguage.Bytes use Range, end_of, range
+from RattleLanguage.Layout use Layout, if_small, layout_of, layout_within
+from RattleLanguage.Layout.Shapes use Shape as Arranged, aggregate_layout, array_shape
+from RattleLanguage.Layout.Rules use round_up
+from RattleLanguage.Options use bind, is_some, only_if, repeat
+from RattleLanguage.Proofs.Value use fits-from_bits
+from RattleLanguage.Syntax use
+    Constant, Constants, IntTy, Static, StaticId, Ty, aggregate_constant, i16, next_constant, no_constants, scalar_constant, static_constant, u16, u64, u8
+from RattleLanguage.Target use address_space, max_type_size
+from RattleLanguage.Types use Concrete, Declarations, Environment, array_of, instance_of, same_type, to_args, variants_of, witness_of
+from RattleLanguage.Value use Value, Values, aggregate, from_bits, next_value, no_values, width
+from RattleMachine.Statics use Placement, value_of_constant, values_of_constants
+from RattleOwnership.Values use
+    FieldValues, HasLayout, HasType, HasVariants, IsVariant, hides_niche, int_type, non_null_type, valid_range
+from RattleSep.Places.Typing use
+    aggregate_typed, checks_as, has_layout_if, if_unrestricted, int_typed, the_variant, type_checks
+from RattleSep.Typing use HaveTypes, field_values
+from RattleSpecs.Loading {𝓁} use context_with, terms_in
+from RattleStatements.Linking.Closing {0, 1, 𝓁} use code_of
+from RattleStatements.Linking.Launching {𝓁} use load_before
+from RattleStatements.Linking.Loading {𝓁} use fits_in, has_a_value, have_room_from, have_values
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleStatements.Linking.Statics {𝓁} use
+    any_goes_by_type, bound_in, constant_is, constants_are, declared_range, encodes_as, goes_by_type, has_static, is_there_with, plain_fields, there_with
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Numbers that fit
+
+abbrev pub PointFits : PointBits → Type 0
+PointFits p = (p.x < 2 ^ 16) × (p.y < 2 ^ 16) × (p.z < 2 ^ 16)
+
+abbrev pub ColorFits : ColorBits → Type 0
+ColorFits c = (c.red < 2 ^ 8) × (c.green < 2 ^ 8) × (c.blue < 2 ^ 8)
+
+abbrev pub ShapeFits : ShapeBits → Type 0
+ShapeFits (ball center radius) = PointFits center × (radius < 2 ^ 16)
+ShapeFits (block low high) = PointFits low × PointFits high
+
+abbrev pub ThingFits : ThingBits → Type 0
+ThingFits t = ShapeFits t.shape × ColorFits t.color × (t.gloss < 2 ^ 8) × ColorFits t.glow
+
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each _ [] = Unit {0}
+Each Fits (one ∷ rest) = Fits one × Each Fits rest
+
+pub record SceneFits (s : SceneBits) : Type 0 where
+  pub things : Each ThingFits s.things
+  pub noise : Each (Each λ n. n < 2 ^ 16) s.noise
+  pub sun : PointFits s.sun_center × (s.sun_radius < 2 ^ 16) × ColorFits s.sun_color
+  pub sky : ColorFits s.sky
+  pub camera : PointFits s.eye × PointFits s.corner × PointFits s.right × PointFits s.down
+  pub sizes : (s.width < 2 ^ 16) × (s.height < 2 ^ 16)
+
+-- ## The types, by the ids that the statics give
+
+abbrev pub Point : Concrete
+Point = instance_of 16407168405699525347 (to_args [])
+
+abbrev pub Color : Concrete
+Color = instance_of 14024677664106194320 (to_args [])
+
+abbrev pub Shape : Concrete
+Shape = instance_of 10847479308768183542 (to_args [])
+
+abbrev pub Thing : Concrete
+Thing = instance_of 7144981579464547345 (to_args [])
+
+abbrev pub Sun : Concrete
+Sun = instance_of 6654135008823099067 (to_args [])
+
+abbrev pub Camera : Concrete
+Camera = instance_of 12556134195359427864 (to_args [])
+
+abbrev pub Scene : Concrete
+Scene = instance_of 910893307245268141 (to_args [])
+
+abbrev pub Global : Concrete
+Global = instance_of 17794180179280298603 (to_args [])
+
+abbrev pub Dice : Concrete
+Dice = array_of (int_type u16) 16
+
+abbrev pub Vec : Concrete → Concrete
+Vec c = instance_of alloc_types.vec-Vec-head.id (to_args [ c, Global, witness_of 1494803350192591208 (to_args []) ])
+
+abbrev pub Header : Concrete → Concrete
+Header c = instance_of alloc_types.vec-Header-head.id (to_args [ c ])
+
+abbrev pub Fields : Type 0
+Fields = Option (List Concrete)
+
+abbrev pub fields_of : Declarations → Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields
+fields_of D =
+    (plain_fields D Point 0, plain_fields D Color 0, plain_fields D Shape 0, plain_fields D Shape 1, plain_fields D Thing 0,
+      plain_fields D Sun 0, plain_fields D Camera 0, plain_fields D Scene 0, plain_fields D Global 0,
+      plain_fields D (Vec Thing) 0, plain_fields D (Header Thing) 0, plain_fields D (Vec Dice) 0, plain_fields D (Header Dice) 0)
+
+abbrev pub short : Concrete
+short = int_type i16
+
+abbrev pub byte : Concrete
+byte = int_type u8
+
+abbrev pub word : Concrete
+word = int_type u64
+
+abbrev pub right_fields : Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields × Fields
+right_fields =
+    (some [ short, short, short ], some [ byte, byte, byte ], some [ Point, short ], some [ Point, Point ], some [ Shape, Color, byte, Color ],
+      some [ Point, short, Color ], some [ Point, Point, Point, Point ],
+      some [ Vec Thing, Sun, Color, Camera, int_type u16, int_type u16, Vec Dice ], some [],
+      some [ Header Thing, Global ], some [ non_null_type, word, word ], some [ Header Dice, Global ], some [ non_null_type, word, word ])
+
+abbrev pub good_align : ℕ → Bool
+good_align a = eqb a 1 || (eqb a 2 || (eqb a 4 || (eqb a 8 || eqb a 16)))
+
+abbrev pub at_most : (bound : ℕ) → Layout → Bool
+at_most bound l = leb l.size bound && good_align l.align
+
+abbrev pub is_small : Declarations → (bound : ℕ) → Static → Bool
+is_small D bound s = is_there_with (terms_in D s) λ e. is_there_with (layout_in D s e) (at_most bound)
+
+abbrev pub are_small : Declarations → List Static → Bool
+are_small _ [] = true
+are_small D (s ∷ rest) = is_small D 65536 s && are_small D rest
+
+mod _ (below : List StagedCrate) (s : SceneBits) (at : ℕ) (color : ColorBits) where
+  abbrev pub P : Program
+  P = the_program gpu known_gpu below s at color
+
+  -- The statics of the crates below: the kernel's tables.
+  abbrev pub others : List Static
+  others = (all_code (map (λ (one : StagedCrate). code_of one.contents) below)).statics
+
+  -- Closed, for antt-core. No side depends on the scene.
+  pub record Linked : Type 0 where
+    pub fields : fields_of P.declarations ≡ right_fields
+    pub thing : is_there_with (layout_within P.declarations 128 Thing) (at_most 64) ≡ true
+    pub scene : is_there_with (layout_of P.declarations Scene) (at_most 65536) ≡ true
+    pub ids : own_ids P.statics ≡ true
+    pub few : leb (length others) 1000 ≡ true
+    pub small : are_small P.declarations others ≡ true
+    pub values : (more : List Static) (placement : Placement P.declarations.target)
+        → have_values (with_statics more P) placement others ≡ true
+
+-- ## Room
+
+both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true _ e = (refl, e)
+both false _ e = absurd (cc only e)
+
+joined : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+joined p q = λ i. p i && q i
+
+record Rounds (n a : ℕ) : Type 0 where
+  is_aligned : eqb (round_up n a % a) 0 ≡ true
+  is_later : n ≤ round_up n a
+  is_near : round_up n a ≤ n + 16
+
+rounds : (n a : ℕ) → good_align a ≡ true → Rounds n a
+rounds n a good = go (eqb a 1) (eqb a 2) (eqb a 4) (eqb a 8) (eqb a 16) refl refl refl refl refl good
+  where
+    is_so : (k : ℕ) → eqb a k ≡ true → Rounds n k → Rounds n a
+    is_so k e it = subst (Rounds n) {x = k} {y = a} (grind only e) it
+    go : (b1 b2 b4 b8 b16 : Bool)
+        → eqb a 1 ≡ b1 → eqb a 2 ≡ b2 → eqb a 4 ≡ b4 → eqb a 8 ≡ b8 → eqb a 16 ≡ b16
+        → b1 || (b2 || (b4 || (b8 || b16))) ≡ true
+        → Rounds n a
+    go true _ _ _ _ e _ _ _ _ _ = is_so 1 e (record { is_aligned = grind; is_later = omega; is_near = omega })
+    go false true _ _ _ _ e _ _ _ _ = is_so 2 e (record { is_aligned = grind; is_later = omega; is_near = omega })
+    go false false true _ _ _ _ e _ _ _ = is_so 4 e (record { is_aligned = grind; is_later = omega; is_near = omega })
+    go false false false true _ _ _ _ e _ _ = is_so 8 e (record { is_aligned = grind; is_later = omega; is_near = omega })
+    go false false false false true _ _ _ _ e _ = is_so 16 e (record { is_aligned = grind; is_later = omega; is_near = omega })
+    go false false false false false _ _ _ _ _ never = absurd (cc only never)
+
+mod _ (D : Declarations) where
+  room_next : (start bound : ℕ) (s : Static) (rest : List Static)
+      → is_small D bound s ≡ true
+      → start + bound + 16 < address_space D.target
+      → ((m : ℕ) → m ≤ start + bound + 16 → have_room_from D m rest ≡ true)
+      → have_room_from D start (s ∷ rest) ≡ true
+  room_next start bound s rest small in_space later =
+      let e = there_with (terms_in D s) (λ e. is_there_with (layout_in D s e) (at_most bound)) small in
+      let l = there_with (layout_in D s e.0) (at_most bound) e.2 in
+      let layout = l.0 in
+      let test = both (leb layout.size bound) (good_align layout.align) l.2 in
+      let fits : layout.size ≤ bound = grind only test.0 in
+      let r = rounds start layout.align test.1 in
+      let near = r.is_near in
+      let first = range (round_up start layout.align) layout.size in
+      let is_first : addresses_from D start s ≡ first =
+        ap (first_fit start) (ap (λ o. bind o (layout_in D s)) e.1 ∙ l.1) in
+      let has : is_there_with (terms_in D s) (λ e. is_there_with (layout_in D s e) (fits_in first)) ≡ true =
+        ap (λ o. is_there_with o λ e. is_there_with (layout_in D s e) (fits_in first)) e.1
+        ∙ ap (λ o. is_there_with o (fits_in first)) l.1
+        ∙ joined {a = leb layout.size layout.size} grind r.is_aligned in
+      let low : ltb (end_of first) (address_space D.target) ≡ true = grind only (near, fits, in_space) in
+      subst
+        (λ (r : Range).
+          (ltb (end_of r) (address_space D.target)
+              && is_there_with (terms_in D s) (λ e. is_there_with (layout_in D s e) (fits_in r)))
+            && have_room_from D (end_of r) rest
+          ≡ true)
+        (sym is_first)
+        (joined (joined low has) (later (end_of first) (omega only (near, fits))))
+
+  room_for_all : (rest : List Static) (start : ℕ)
+      → are_small D rest ≡ true
+      → start + length rest * 65552 + 65552 < address_space D.target
+      → have_room_from D start rest ≡ true
+  room_for_all [] _ _ _ = refl
+  room_for_all (s ∷ rest) start small in_space =
+      let it = both (is_small D 65536 s) (are_small D rest) small in
+      room_next start 65536 s rest it.0 (omega only in_space)
+        λ m near. room_for_all rest m it.1 (omega only (near, in_space))
+
+-- ## Values
+
+when_unrestricted : {A : Type 0} (D : Declarations) (r : Option (ℕ × ℕ)) (o : Option A) (a : A)
+    → if_unrestricted ⦃D = D⦄ r o ≡ some a
+    → (r ≡ none) × (o ≡ some a)
+when_unrestricted _ none _ _ e = (refl, e)
+when_unrestricted _ (some _) _ a e = absurd (none-ne-some a e)
+
+is_declared_range : (D : Declarations) (c : Concrete) → valid_range ⦃D = D⦄ c ≡ declared_range D c
+unfolding valid_range
+is_declared_range _ (instance_of _ _) = refl
+is_declared_range _ _ = refl
+
+-- Upstream has this too, but not for others (`RattleStatements.Linking.Statics`).
+has_plain_fields : (D : Declarations) (c : Concrete) (n : ℕ) (types : List Concrete)
+    → plain_fields D c n ≡ some types
+    → HasLayout ⦃D = D⦄ c × IsVariant ⦃D = D⦄ c (hides_niche ⦃D = D⦄ c) n types
+has_plain_fields D c n types e =
+    let offered = if_unrestricted ⦃D = D⦄ (declared_range D c) (variants_of D c) in
+    let l = bound_in (layout_of D c) (λ _. bind offered λ a. get_elem? a n) types e in
+    let a = bound_in offered (λ a. get_elem? a n) types l.2 in
+    let it = when_unrestricted D (declared_range D c) (variants_of D c) a.0 a.1 in
+    let has : HasVariants ⦃D = D⦄ c (hides_niche ⦃D = D⦄ c) a.0 = record {
+      variants_are = it.1;
+      hides_is = refl;
+      unrestricted = is_declared_range D c ∙ it.0;
+    } in
+    (has_layout_if ⦃D = D⦄ c l.0 l.1, the_variant ⦃D = D⦄ has n a.2)
+
+mod _ (P : Program) (placement : Placement P.declarations.target) (id : StaticId) (e : Environment) where
+  abbrev C : Context
+  C = context_with P placement e
+
+  instance abbrev own : Declarations
+  own = P.declarations
+
+  record Valued (c : Concrete) (k : Constant) : Type 0 where
+    v : Value
+    is : value_of_constant P placement id C k ≡ some v
+    typed : HasType c v
+
+  record AllValued (types : List Concrete) (ks : Constants) : Type 0 where
+    values : FieldValues types
+    are : values_of_constants P placement id C ks ≡ some (field_values types values)
+    typed : HaveTypes types values
+
+  scalar_valued : (kind : IntTy) (n : ℕ) → n < 2 ^ width kind → Valued (int_type kind) (scalar_constant (Ty.int kind) n)
+  scalar_valued kind n small =
+      let v = Value.int kind (from_bits kind n) in
+      let typed : HasType (int_type kind) v = int_typed kind (from_bits kind n) (fits-from_bits kind n small) in
+      let is_low : ltb n (2 ^ width kind) ≡ true = grind only small in
+      record {
+        v = v;
+        is =
+            ap (λ (b : Bool). bind (only_if b v) λ w. only_if (checks_as (int_type kind) w) w) is_low
+            ∙ ap (λ (b : Bool). only_if b v) (type_checks typed);
+        typed = typed;
+      }
+
+  none_valued : AllValued [] no_constants
+  none_valued = record { values = tt; are = refl; typed = tt }
+
+  next_valued : {c : Concrete} {types : List Concrete} {k : Constant} {ks : Constants}
+      → Valued c k → AllValued types ks → AllValued (c ∷ types) (next_constant k ks)
+  next_valued {types} {ks} a b = record {
+    values = (a.v, b.values);
+    are =
+        ap (λ o. bind o λ v. bind (values_of_constants P placement id C ks) λ w. some (next_value v w)) a.is
+        ∙ ap (λ o. bind o λ w. some (next_value a.v w)) b.are;
+    typed = (a.typed, b.typed);
+  }
+
+  aggregate_valued : {c : Concrete} {types : List Concrete} {ks : Constants} (ty : Ty) (k : ℕ)
+      → concrete C ty ≡ some c
+      → plain_fields own c k ≡ some types
+      → AllValued types ks
+      → Valued c (aggregate_constant ty k ks)
+  aggregate_valued {c} {types} {ks} ty k is_type has all =
+      let it = has_plain_fields own c k types has in
+      record {
+        v = aggregate c k (field_values types all.values);
+        is =
+            ap (λ o. bind o λ own. bind (values_of_constants P placement id C ks) λ w. some (aggregate own k w)) is_type
+            ∙ ap (λ o. bind o λ w. some (aggregate c k w)) all.are;
+        typed = aggregate_typed it.0 it.1 all.values all.typed;
+      }
+
+  each_valued : {A : Type 0} (c : Concrete) (f : A → Constant) (Fits : A → Type 0)
+      → ((one : A) → Fits one → Valued c (f one))
+      → (all : List A) → Each Fits all
+      → AllValued (repeat (length all) c) (all_of f all)
+  each_valued _ _ _ _ [] _ = none_valued
+  each_valued c f Fits valued (one ∷ rest) (fits, later) =
+      next_valued (valued one fits) (each_valued c f Fits valued rest later)
+
+  -- A constant with no address in it is checked by its value.
+  checked : (is_static : StaticId → Bool) {c : Concrete} {k : Constant}
+      → Valued c k → encodes_as P placement is_static id C c k ≡ true
+  checked _ {c} it = ap (λ o. is_there_with o (checks_as c)) it.is ∙ type_checks it.typed
+
+plain_list : {A : Type 0} (f : A → Constant)
+    → ((one : A) → goes_by_type (f one) ≡ false)
+    → (all : List A) → any_goes_by_type (all_of f all) ≡ false
+plain_list _ _ [] = refl
+plain_list f plain (one ∷ rest) = λ i. plain one i || plain_list f plain rest i
+
+plain_thing : (t : ThingBits) → goes_by_type (thing_constant t) ≡ false
+plain_thing t = by_shape t.shape
+  where
+    by_shape : (shape : ShapeBits) → goes_by_type (thing_constant (record t { shape = shape })) ≡ false
+    by_shape (ball _ _) = refl
+    by_shape (block _ _) = refl
+
+plain_dice : (all : List ℕ) → goes_by_type (dice_constant all) ≡ false
+plain_dice = plain_list (scalar_constant (Ty.int u16)) λ _. refl
+
+times_le : (n a b : ℕ) → a ≤ b → n * a ≤ n * b
+times_le zero _ _ _ = omega
+times_le (suc n) a b h = omega (times_le n a b h, h)
+
+-- ## Loading
+
+mod _ (below : List StagedCrate) (s : SceneBits) (at : ℕ) (color : ColorBits) (linked : Linked below s at color)
+    (small : AreSmall s at color) (fits : SceneFits s) where
+  abbrev D : Declarations
+  D = (P below s at color).declarations
+
+  -- An array of fewer than 2 ^ 31 small things
+  record Laid (c : Concrete) (n : ℕ) : Type 0 where
+    layout : Layout
+    is : layout_of D (array_of c n) ≡ some layout
+    is_small : at_most (2 ^ 37) layout ≡ true
+    fields : plain_fields D (array_of c n) 0 ≡ some (repeat n c)
+
+  laid : (c : Concrete) (n : ℕ) → is_there_with (layout_within D 128 c) (at_most 64) ≡ true → n < 2 ^ 31 → Laid c n
+  laid c n one few =
+      let l = there_with (layout_within D 128 c) (at_most 64) one in
+      let test = both (leb l.0.size 64) (good_align l.0.align) l.2 in
+      let laid_out = λ (o : Option Arranged). bind {B = Layout} o λ it. some (aggregate_layout D.target (array_of c n) it) in
+      let size : l.0.size ≤ 64 = grind only test.0 in
+      let product : n * l.0.size ≤ n * 64 = times_le n _ 64 size in
+      let fits_in_space : leb (n * l.0.size) (max_type_size D.target) ≡ true = grind only (product, few) in
+      let is : layout_of D (array_of c n) ≡ some (aggregate_layout D.target (array_of c n) (array_shape l.0 n)) =
+        ap (λ o. laid_out (bind (bind {B = Arranged} o λ it. some (array_shape it n)) (if_small D))) l.1
+        ∙ ap (λ (b : Bool). laid_out (only_if b (array_shape l.0 n))) fits_in_space in
+      record {
+        layout = aggregate_layout D.target (array_of c n) (array_shape l.0 n);
+        is = is;
+        is_small = joined {b = good_align l.0.align} (grind only (product, few)) test.1;
+        fields = ap (λ o. bind o λ _. some (repeat n c)) is;
+      }
+
+  things_laid : Laid Thing (length s.things)
+  things_laid = laid Thing (length s.things) linked.thing small.things
+
+  noise_laid : Laid Dice (length s.noise)
+  noise_laid = laid Dice (length s.noise) refl small.noise
+
+  is_laid : {c : Concrete} {n : ℕ} (static : Static) (e : Environment) (it : Laid c n)
+      → terms_in D static ≡ some e
+      → layout_in D static e ≡ layout_of D (array_of c n)
+      → is_small D (2 ^ 37) static ≡ true
+  is_laid static e it terms same =
+      ap (λ o. is_there_with o λ e. is_there_with (layout_in D static e) (at_most (2 ^ 37))) terms
+      ∙ ap (λ o. is_there_with o (at_most (2 ^ 37))) (same ∙ it.is)
+      ∙ it.is_small
+
+  abbrev things_env : Environment
+  things_env = [ some Thing, some Shape, some Point, some Color, some (array_of Thing (length s.things)) ]
+
+  abbrev noise_env : Environment
+  noise_env = [ some (int_type u16), some Dice, some (array_of Dice (length s.noise)) ]
+
+  has_room : have_room_from D 1 (P below s at color).statics ≡ true
+  has_room =
+      let few : length (others below s at color) ≤ 1000 = grind only linked.few in
+      let tables = others below s at color in
+      let one = things_static s.things in
+      let two = noise_static s.noise in
+      let three = scene_static s in
+      room_next D 1 (2 ^ 37) one (two ∷ three ∷ tables) (is_laid one things_env things_laid refl refl) omega λ a near_a.
+        room_next D a (2 ^ 37) two (three ∷ tables) (is_laid two noise_env noise_laid refl refl) (omega only near_a) λ b near_b.
+          room_next D b 65536 three tables linked.scene (omega only (near_a, near_b)) λ c near_c.
+            room_for_all D tables c linked.small (omega only (near_a, near_b, near_c, few))
+
+  mod _ (more : List Static) (placement : Placement D.target) where
+    abbrev whole : Program
+    whole = with_statics more (P below s at color)
+
+    abbrev types_are : (fields_of D ≡ right_fields)
+    types_are = linked.fields
+
+    mod _ (id : StaticId) (e : Environment) where
+      abbrev Has : Concrete → Constant → Type 0
+      Has = Valued whole placement id e
+
+      abbrev at_index : ℕ → Concrete → Type 0
+      at_index n c = concrete (C whole placement id e) (Ty.generic n) ≡ some c
+
+      scalar : (kind : IntTy) (n : ℕ) → n < 2 ^ width kind → Has (int_type kind) (scalar_constant (Ty.int kind) n)
+      scalar = scalar_valued whole placement id e
+
+      none_left : AllValued whole placement id e [] no_constants
+      none_left = none_valued whole placement id e
+
+      point : (n : ℕ) → at_index n Point → (p : PointBits) → PointFits p → Has Point (point_constant n p)
+      point n is p (x, y, z) =
+          aggregate_valued whole placement id e (Ty.generic n) 0 is (λ i. (types_are i).0) (
+            next_valued whole placement id e (scalar i16 p.x x) (
+              next_valued whole placement id e (scalar i16 p.y y) (
+                next_valued whole placement id e (scalar i16 p.z z) none_left)))
+
+      paint : (n : ℕ) → at_index n Color → (c : ColorBits) → ColorFits c → Has Color (color_constant n c)
+      paint n is c (red, green, blue) =
+          aggregate_valued whole placement id e (Ty.generic n) 0 is (λ i. (types_are i).1) (
+            next_valued whole placement id e (scalar u8 c.red red) (
+              next_valued whole placement id e (scalar u8 c.green green) (
+                next_valued whole placement id e (scalar u8 c.blue blue) none_left)))
+
+      shape : at_index 1 Shape → at_index 2 Point → (it : ShapeBits) → ShapeFits it → Has Shape (shape_constant it)
+      shape is at_point (ball center radius) (c, r) =
+          aggregate_valued whole placement id e (Ty.generic 1) 0 is (λ i. (types_are i).2) (
+            next_valued whole placement id e (point 2 at_point center c)
+              (next_valued whole placement id e (scalar i16 radius r) none_left))
+      shape is at_point (block low high) (a, b) =
+          aggregate_valued whole placement id e (Ty.generic 1) 1 is (λ i. (types_are i).3) (
+            next_valued whole placement id e (point 2 at_point low a)
+              (next_valued whole placement id e (point 2 at_point high b) none_left))
+
+    thing_has : (it : ThingBits) → ThingFits it → Has 201 things_env Thing (thing_constant it)
+    thing_has it (a, b, c, d) =
+        aggregate_valued whole placement 201 things_env (Ty.generic 0) 0 refl (λ i. (types_are i).4) (
+          next_valued whole placement 201 things_env (shape 201 things_env refl refl it.shape a) (
+            next_valued whole placement 201 things_env (paint 201 things_env 3 refl it.color b) (
+              next_valued whole placement 201 things_env (scalar 201 things_env u8 it.gloss c) (
+                next_valued whole placement 201 things_env (paint 201 things_env 3 refl it.glow d)
+                  (none_left 201 things_env)))))
+
+    -- Sixteen numbers are a throw.
+    throw_has : (all : List ℕ) → length all ≡ 16 → Each (λ n. n < 2 ^ 16) all → Has 202 noise_env Dice (dice_constant all)
+    throw_has all is_16 each =
+        aggregate_valued whole placement 202 noise_env (Ty.generic 1) 0 refl refl (
+          subst (λ n. AllValued whole placement 202 noise_env (repeat n (int_type u16)) (all_of (scalar_constant (Ty.int u16)) all)) is_16
+            (each_valued whole placement 202 noise_env (int_type u16) (scalar_constant (Ty.int u16)) (λ n. n < 2 ^ 16)
+              (scalar 202 noise_env u16) all each))
+
+    throws_have : (all : List (List ℕ)) → Sixteen all → Each (Each λ n. n < 2 ^ 16) all
+        → AllValued whole placement 202 noise_env (repeat (length all) Dice) (all_of dice_constant all)
+    throws_have [] _ _ = none_left 202 noise_env
+    throws_have (one ∷ rest) (is_16, others_are) (fine, later) =
+        next_valued whole placement 202 noise_env (throw_has one is_16 fine) (throws_have rest others_are later)
+
+    things_value : has_a_value whole placement (has_static whole) (things_static s.things) ≡ true
+    things_value =
+        let all = all_of thing_constant s.things in
+        ap
+          (λ (b : Bool). cond b
+            (is_there_with (concrete (C whole placement 201 things_env) (Ty.generic 4)) (λ own. same_type own (array_of Thing (length s.things)))
+              && is_there_with (plain_fields D (array_of Thing (length s.things)) 0) λ types.
+                constants_are whole placement (has_static whole) 201 (C whole placement 201 things_env) types all)
+            (encodes_as whole placement (has_static whole) 201 (C whole placement 201 things_env) (array_of Thing (length s.things))
+              (aggregate_constant (Ty.generic 4) 0 all)))
+          (plain_list thing_constant plain_thing s.things)
+        ∙ checked whole placement 201 things_env (has_static whole) (
+          aggregate_valued whole placement 201 things_env (Ty.generic 4) 0 refl things_laid.fields
+            (each_valued whole placement 201 things_env Thing thing_constant ThingFits thing_has s.things fits.things))
+
+    noise_value : has_a_value whole placement (has_static whole) (noise_static s.noise) ≡ true
+    noise_value =
+        let all = all_of dice_constant s.noise in
+        ap
+          (λ (b : Bool). cond b
+            (is_there_with (concrete (C whole placement 202 noise_env) (Ty.generic 2)) (λ own. same_type own (array_of Dice (length s.noise)))
+              && is_there_with (plain_fields D (array_of Dice (length s.noise)) 0) λ types.
+                constants_are whole placement (has_static whole) 202 (C whole placement 202 noise_env) types all)
+            (encodes_as whole placement (has_static whole) 202 (C whole placement 202 noise_env) (array_of Dice (length s.noise))
+              (aggregate_constant (Ty.generic 2) 0 all)))
+          (plain_list dice_constant plain_dice s.noise)
+        ∙ checked whole placement 202 noise_env (has_static whole) (
+          aggregate_valued whole placement 202 noise_env (Ty.generic 2) 0 refl noise_laid.fields
+            (throws_have s.noise small.sixteen fits.noise))
+
+    -- As the static of the scene lists them
+    abbrev scene_env : Environment
+    scene_env = [
+      some Scene, some Thing, some Global, some (witness_of 1494803350192591208 (to_args [])), some (int_type u16), some Dice,
+      some (Vec Thing), some (Header Thing), some (Vec Dice), some (Header Dice), some Sun, some Color, some Camera, some Point,
+    ]
+
+    abbrev Is : Concrete → Constant → Bool
+    Is = constant_is whole placement (has_static whole) 203 (C whole placement 203 scene_env)
+
+    abbrev Are : List Concrete → Constants → Bool
+    Are = constants_are whole placement (has_static whole) 203 (C whole placement 203 scene_env)
+
+    abbrev with_fields : Constants → Fields → Bool
+    with_fields ks o = is_there_with o λ types. Are types ks
+
+    by_value : {c : Concrete} {k : Constant} → Has 203 scene_env c k
+        → encodes_as whole placement (has_static whole) 203 (C whole placement 203 scene_env) c k ≡ true
+    by_value = checked whole placement 203 scene_env (has_static whole)
+
+    -- The header: an address, and the count twice.
+    abbrev after_header : (items : StaticId) (n : ℕ) → Constants
+    after_header items n =
+        next_constant (static_constant items 0) (
+          next_constant (scalar_constant Ty.usize n) (next_constant (scalar_constant Ty.usize n) no_constants))
+
+    header_is : (items : StaticId) (n : ℕ) → has_static whole items ≡ true → n < 2 ^ 31
+        → Are [ non_null_type, word, word ] (after_header items n) ≡ true
+    header_is items n there few =
+        let count : encodes_as whole placement (has_static whole) 203 (C whole placement 203 scene_env) word (scalar_constant Ty.usize n) ≡ true =
+          by_value (scalar 203 scene_env u64 n (omega only few)) in
+        λ i. there i && (count i && (count i && true))
+
+    global_is : Is Global (aggregate_constant (Ty.generic 2) 0 no_constants) ≡ true
+    global_is =
+        by_value (aggregate_valued whole placement 203 scene_env (Ty.generic 2) 0 refl (λ i. (types_are i).8) (none_left 203 scene_env))
+
+    things_vec : Is (Vec Thing) (vec_constant (Ty.generic 6) (Ty.generic 7) (Ty.generic 2) 201 (length s.things)) ≡ true
+    things_vec =
+        let header = header_constant (Ty.generic 7) 201 (length s.things) in
+        let rest = next_constant (aggregate_constant (Ty.generic 2) 0 no_constants) no_constants in
+        ap (with_fields (next_constant header rest)) (λ i. (types_are i).9)
+        ∙ λ i. (ap (with_fields (after_header 201 (length s.things))) (λ i. (types_are i).10)
+            ∙ header_is 201 (length s.things) refl small.things) i && (global_is i && true)
+
+    noise_vec : Is (Vec Dice) (vec_constant (Ty.generic 8) (Ty.generic 9) (Ty.generic 2) 202 (length s.noise)) ≡ true
+    noise_vec =
+        let header = header_constant (Ty.generic 9) 202 (length s.noise) in
+        let rest = next_constant (aggregate_constant (Ty.generic 2) 0 no_constants) no_constants in
+        ap (with_fields (next_constant header rest)) (λ i. (types_are i).11)
+        ∙ λ i. (ap (with_fields (after_header 202 (length s.noise))) (λ i. (types_are i).12)
+            ∙ header_is 202 (length s.noise) refl small.noise) i && (global_is i && true)
+
+    sun_is : Is Sun (parts_of s).sun ≡ true
+    sun_is =
+        by_value (
+          aggregate_valued whole placement 203 scene_env (Ty.generic 10) 0 refl (λ i. (types_are i).5) (
+            next_valued whole placement 203 scene_env (point 203 scene_env 13 refl s.sun_center fits.sun.0) (
+              next_valued whole placement 203 scene_env (scalar 203 scene_env i16 s.sun_radius fits.sun.1) (
+                next_valued whole placement 203 scene_env (paint 203 scene_env 11 refl s.sun_color fits.sun.2)
+                  (none_left 203 scene_env)))))
+
+    camera_is : Is Camera (parts_of s).camera ≡ true
+    camera_is =
+        let at_13 = point 203 scene_env 13 refl in
+        by_value (
+          aggregate_valued whole placement 203 scene_env (Ty.generic 12) 0 refl (λ i. (types_are i).6) (
+            next_valued whole placement 203 scene_env (at_13 s.eye fits.camera.0) (
+              next_valued whole placement 203 scene_env (at_13 s.corner fits.camera.1) (
+                next_valued whole placement 203 scene_env (at_13 s.right fits.camera.2) (
+                  next_valued whole placement 203 scene_env (at_13 s.down fits.camera.3) (none_left 203 scene_env))))))
+
+    scene_value : has_a_value whole placement (has_static whole) (scene_static s) ≡ true
+    scene_value =
+        let k = parts_of s in
+        let sky = by_value (paint 203 scene_env 11 refl s.sky fits.sky) in
+        let width_is = by_value (scalar 203 scene_env u16 s.width fits.sizes.0) in
+        let height_is = by_value (scalar 203 scene_env u16 s.height fits.sizes.1) in
+        ap
+          (with_fields (
+            next_constant (vec_constant (Ty.generic 6) (Ty.generic 7) (Ty.generic 2) 201 (length s.things)) (
+              next_constant k.sun (
+                next_constant k.sky (
+                  next_constant k.camera (
+                    next_constant k.width (
+                      next_constant k.height (
+                        next_constant (vec_constant (Ty.generic 8) (Ty.generic 9) (Ty.generic 2) 202 (length s.noise))
+                          no_constants))))))))
+          (λ i. (types_are i).7)
+        ∙ λ i. things_vec i && (sun_is i && (sky i && (camera_is i && (width_is i && (height_is i && (noise_vec i && true))))))
+
+  pub loads : Loads gpu known_gpu below s at color
+  loads =
+      loads_if gpu known_gpu below s at color linked.ids refl λ more placement.
+        let values = linked.values more placement in
+        λ i. has_room i
+          && (things_value more placement i && (noise_value more placement i && (scene_value more placement i && values i)))
+
+-- ## All of it, for the host of `Statics`
+
+-- For each scene, index and color that fit, the program starts, and its runs show what the contract says.
+abbrev pub IsRightAlone : List StagedCrate → Type 1
+IsRightAlone below = (s : SceneBits) (at : ℕ) (color : ColorBits)
+    → AreSmall s at color
+    → SceneFits s
+    → Starts gpu known_gpu below s at color tt × Shows gpu known_gpu below s at color tt
+
+pub alone : (below : List StagedCrate)
+    → ((s : SceneBits) (at : ℕ) (color : ColorBits) → IsRight gpu known_gpu below s at color)
+    → ((s : SceneBits) (at : ℕ) (color : ColorBits) → Linked below s at color)
+    → IsRightAlone below
+alone below right linked s at color small fits =
+    let it = loads below s at color (linked s at color) small fits in
+    let start = (it.starts 204).1 in
+    (start, right s at color small it tt start)
+
+-- The scene of `Example` fits, so this isn't about nothing.
+pub example_fits : SceneFits a_scene
+example_fits = record {
+  things = (
+    (((omega, omega, omega), omega), (omega, omega, omega), omega, (omega, omega, omega)),
+    ((((omega, omega, omega), (omega, omega, omega)), (omega, omega, omega), omega, (omega, omega, omega)), tt));
+  noise = ((omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))))))))))), tt);
+  sun = ((omega, omega, omega), omega, (omega, omega, omega));
+  sky = (omega, omega, omega);
+  camera = ((omega, omega, omega), (omega, omega, omega), (omega, omega, omega), (omega, omega, omega));
+  sizes = (omega, omega);
+}

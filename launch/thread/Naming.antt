@@ -1,0 +1,110 @@
+-- From the proof that rattle-ptx writes of a kernel to what `Starting` takes: its functions, with their numbers and their MIR, its tables and its entry.
+
+mod Naming where
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Starting use IsKernel, Kernel
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.String use String
+from RattleLanguage.Layout.Scalars use Layout
+from RattleLanguage.Syntax use Function, FunctionId, StaticId
+from RattleLanguage.Types use Concrete
+from RattlePtx.Checker use find_part
+from RattlePtx.Entry use IsNamed, Result
+from RattlePtx.Machine use find_function
+from RattlePtx.Proved use Claim, parts_of
+from RattlePtx.Statement use Part, Table, callee_of, decode_function, decode_types, file_of
+from RattlePtx.Thread use RunsKernel
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+mod _ {ptx_file : String} {function_bytes type_bytes : List (ℕ × List ℕ)} (proof : RunsKernel ptx_file function_bytes type_bytes)
+    (gives : Concrete) (layout : Layout) (context : StaticId) where
+  abbrev pub kernel_of : Kernel
+  kernel_of = record {
+    parts = proof.has_functions.parts;
+    tables = proof.has_functions.tables;
+    types = decode_types type_bytes;
+    entry = proof.has_entry.entry;
+    kernel = proof.has_entry.kernel;
+    result = gives;
+    layout = layout;
+    context = context;
+  }
+
+-- Whether each of these parts, from this number on, is the first in the file with its name in MIR
+abbrev pub is_at : Option ℕ → ℕ → Bool
+is_at (some found) index = eqb found index
+is_at none _ = false
+
+abbrev pub each_is_first : (all rest : List Part) (from : ℕ) → Bool
+each_is_first _ [] _ = true
+each_is_first all (part ∷ rest) from = is_at (find_part (part.id, part.generic_args) all) from && each_is_first all rest (suc from)
+
+first_there : (all rest : List Part) (from : ℕ) → each_is_first all rest from ≡ true
+    → (index : ℕ) (part : Part) → get_elem? rest index ≡ some part
+    → find_part (part.id, part.generic_args) all ≡ some (from + index)
+first_there _ [] _ _ _ part never = absurd (none-ne-some part never)
+first_there all (own ∷ rest) from each zero part found =
+    subst (λ (it : Part). find_part (it.id, it.generic_args) all ≡ some (from + 0)) (some-injective own part found) (
+      by_found (find_part (own.id, own.generic_args) all) refl (left_of each))
+  where
+    by_found : (found : Option ℕ) → find_part (own.id, own.generic_args) all ≡ found → is_at found from ≡ true
+        → find_part (own.id, own.generic_args) all ≡ some (from + 0)
+    by_found (some at) same is_it = same ∙ ap some (grind only is_it)
+    by_found none _ never = absurd (false≢true never)
+first_there all (own ∷ rest) from each (suc index) part found =
+    first_there all rest (suc from) (right_of (is_at (find_part (own.id, own.generic_args) all) from) each) index part found ∙ ap some omega
+
+-- Whether it is this function, which has no generic arguments
+abbrev pub is_it : FunctionId → Part → Bool
+is_it id part = eqb part.id id && elim part.generic_args [ [] ↦ true | _ ∷ _ ↦ false ]
+
+abbrev pub calls_it : FunctionId → (parts : List Part) → Option ℕ → Bool
+calls_it id parts (some index) = elim (get_elem? parts index) [ some part ↦ is_it id part | none ↦ false ]
+calls_it _ _ none = false
+
+-- What AnTT runs for a file: that no two of its functions are one, and that the entry calls this one.
+abbrev pub is_so : Option (List Part) → (callee : String) → FunctionId → Bool
+is_so none _ _ = false
+is_so (some parts) callee id = each_is_first parts parts 0 && calls_it id parts (find_function callee (file_of parts))
+
+mod _ {ptx_file : String} {function_bytes type_bytes : List (ℕ × List ℕ)} (proof : RunsKernel ptx_file function_bytes type_bytes)
+    (tables : List Table) (claims : List Claim) (name callee : String) (result : Result)
+    (named : IsNamed function_bytes type_bytes tables claims name callee result proof)
+    (id : FunctionId) (so : is_so (parts_of function_bytes claims) callee id ≡ true)
+    (gives : Concrete) (layout : Layout) (context : StaticId) where
+  passes : is_so (some proof.has_functions.parts) callee id ≡ true
+  passes = subst (λ found. is_so found callee id ≡ true) named.are_parts so
+
+  pub is_kernel : IsKernel (kernel_of proof gives layout context)
+  is_kernel = record {
+    is_one = proof.has_entry.is_kernel;
+    are_apart = λ index part found.
+        first_there proof.has_functions.parts proof.has_functions.parts 0
+            (left_of {a = each_is_first proof.has_functions.parts proof.has_functions.parts 0} passes) index part found
+        ∙ ap some omega;
+  }
+
+  pub is_callee : callee_of proof.has_entry.kernel ≡ record { id = id; generic_args = [] }
+  is_callee =
+      let calls : calls_it id proof.has_functions.parts (some proof.has_entry.is_kernel.0) ≡ true =
+        subst (λ found. calls_it id proof.has_functions.parts found ≡ true) named.is_callee
+          (right_of (each_is_first proof.has_functions.parts proof.has_functions.parts 0) passes) in
+      let its : is_it id proof.has_entry.kernel ≡ true =
+        subst (λ found. elim found [ some part ↦ is_it id part | none ↦ false ] ≡ true) proof.has_entry.is_kernel.1 calls in
+      let same : proof.has_entry.kernel.id ≡ id = grind only (left_of {a = eqb proof.has_entry.kernel.id id} its) in
+      λ i. record { id = same i; generic_args = no_arguments proof.has_entry.kernel.generic_args (right_of (eqb proof.has_entry.kernel.id id) its) i }
+    where
+      no_arguments : (arguments : List Concrete) → elim arguments [ [] ↦ true | _ ∷ _ ↦ false ] ≡ true → arguments ≡ []
+      no_arguments [] _ = refl
+      no_arguments (_ ∷ _) never = absurd (false≢true never)
+
+  -- A program with all of the file's MIR has the kernel's functions.
+  pub has_functions : (functions : FunctionId → Option Function)
+      → ((id : FunctionId) (f : Function) → decode_function function_bytes id ≡ some f → functions id ≡ some f)
+      → (index : ℕ) (part : Part) → get_elem? proof.has_functions.parts index ≡ some part → functions part.id ≡ some part.mir
+  has_functions functions all index part found = all part.id part.mir (proof.has_functions.has_mir index part found)

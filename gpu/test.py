@@ -8,6 +8,7 @@ usage: test.py [OUT_DIR]             (default: out/gpu; about two and a half min
     in Rattle, that comparison fails.
   - A failure of any function of the driver, a PTX file with another hash and a missing one or a broken driver end the
     program with an error and no picture. A picture with no pixels and a scene with no things work.
+  - A scene of 2^31 things or throws of noise isn't launched, and one with fewer by one is. A picture with no pixels needs no launch, whatever the scene.
   - Copies of the crate with one thing wrong have no proof, each because of the claim that it breaks.
 
 The driver is gpu/tests/fake_cuda.c. Not part of scripts/check.sh. Needs scripts/setup.sh's environment.
@@ -263,14 +264,39 @@ def test_errors(harness):
         and b"".join(simulate(i, launched)[0] for i in range(6)) == bare.pixels, wrong)
 
 
+def test_sizes():
+    """`launch_pixels` itself, with lengths that no Rattle program here can make. Where the size is refused it reads no thing, so a pointer to none will do. The largest
+    size that isn't refused gets to the driver, which fails here at once."""
+    for name, source, flags in (("sizes", launcher, []), ("sizes_unchecked", f"{out}/unchecked.c", [])):
+        if name == "sizes_unchecked":
+            shutil.copy(launcher, source)
+            edit(source, "if (things_length >= LARGEST || noise_length >= LARGEST)", "if (0)")
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", *flags, f"{root}/gpu/tests/sizes.c", source, "-o", f"{out}/{name}", "-ldl", "-lpthread"], check=True)
+
+    def gives(program, things, noise, width):
+        done = with_fake([f"{out}/{program}", str(things), str(noise), str(width)], FAKE_CUDA_FAIL="cuInit")
+        return done.stdout.decode().strip(), done.stderr.decode()
+
+    refused, limit = str(0xffffffff), 2**31
+    for what, things, noise in (("2^31 things", limit, 0), ("2^31 throws of noise", 0, limit), ("2^63 things", 2**63, 0)):
+        status, said = gives("sizes", things, noise, 4)
+        say(f"{what}: refused, and the driver isn't called", status == refused and "too many things" in said and "cuInit" not in said, (status, said))
+    status, said = gives("sizes", limit - 1, limit - 1, 4)
+    say("one less of both: on to the driver", status == "999" and "cuInit(0) failed" in said, (status, said))
+    status, said = gives("sizes", limit, limit, 0)
+    say("2^31 of both and no pixels: no launch, and no error", (status, said) == ("0", ""), (status, said))
+    status, said = gives("sizes_unchecked", limit, 0, 4)
+    say("a launcher without the check goes on to the driver with 2^31 things", status == "999" and "cuInit(0) failed" in said, (status, said))
+
+
 # ---- Broken copies
 
 # What is changed, and a part of the error about the claim that this breaks.
 BROKEN = {
     "the eye's place given as the corner's": ("src/lib.rt", "eye: raw_point(scene.camera.eye)", "eye: raw_point(scene.camera.corner)",
         "grind_qf only (known.prove, known.as_slice.ensures.value"),
-    "the launch promises each pixel's neighbor": ("specs/Lib.antt", "lines.throws at))", "lines.throws (at + 1)))",
-        "lines.throws`, and the other has `(i + 1)`"),
+    "the launch promises the first pixel's color for each pixel": ("specs/Launch.antt", "}) at (answer_of it)))", "}) 0 (answer_of it)))",
+        "and the other has `0` (found)"),
     "the launch's status isn't looked at": ("src/lib.rt", """    if status != 0 {
         panic!("the launch on the GPU failed");
     }
@@ -311,6 +337,7 @@ def main():
         test_layout(objects, harness)
         test_changed_rattle()
         test_errors(harness)
+        test_sizes()
         for (what, (_, _, _, claim)), (code, report) in zip(BROKEN.items(), proofs):
             say(f"{what}: no proof", code == 1 and "gpu: theorem: FAILED" in report and claim in report, report)
     print("render_gpu, without a GPU: " + (f"{bad} problems" if bad else "all as expected"))

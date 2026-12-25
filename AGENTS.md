@@ -2,9 +2,9 @@
 
 rattle-gpu compiles proven [Rattle](https://github.com/anthropics/rattle) kernels to NVIDIA PTX and checks
 them byte for byte against the CPU. Progress is measured on the **trust ladder** in `docs/ROADMAP.md`.
-Today the project is at Level 0, with most of Level 2 done: Rattle proves the kernel's MIR, and AnTT checks a proof that the PTX
-does what that MIR says, for all 88 functions of the pixel kernel and the `.entry` around it. The launch, ptxas, the driver and
-the GPU are trusted.
+Today the project is at Level 1 for the pixel kernel, with most of Level 2 done: Rattle proves the kernel's MIR, and AnTT checks a proof that the PTX
+does what that MIR says, for all 88 functions of the pixel kernel and the `.entry` around it, and that a launch of it gives what the kernel's contract
+allows. What the launcher and the driver do, ptxas and the GPU are trusted.
 
 ## Scope
 
@@ -57,6 +57,8 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 - **A `.rs` file is already in the Rust dialect.** Leave `#![dialect(Rust)]` to `.rt` files.
 - **`tools/ptxsim.py` needs Python 3.13** (`math.fma`) and runs about 25 million instructions a minute. Simulate
   a few pixels, in parallel.
+- **The proof of a launch is checked by hand.** If `scripts/check.sh` says that its files have changed, run `launch/ray_tracer/unfinished/link.sh`.
+  It needs the library proved from source once (the README beside it).
 - **`golden/` is committed reference output**; `build/` and `out/` are generated.
 - **The Rattle compiler from `scripts/setup.sh` is an unofficial build,** pinned by the SHA-256 that independent
   bootstraps give (E63). For results that matter, bootstrap upstream from source.

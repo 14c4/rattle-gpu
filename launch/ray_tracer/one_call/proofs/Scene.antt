@@ -1,0 +1,331 @@
+-- The ray tracer's scene, in memory that is only read. Its things and its noise are in a static each, and may be any number.
+
+mod Scene {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.alloc.contracts {𝓁} as alloc
+use Rattle.alloc.mir as alloc_mir
+use Rattle.alloc.types {𝓁} as alloc_types
+use Rattle.optics.contracts {𝓁} as optics
+use Rattle.optics.mir as mir
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.one_call.crate.proofs.Arrays {𝓁} use array_shares, list_reader
+from Rattle.alloc.specs.Lemmas.Vectors {𝓁} use global, vec_meaning, vec_name
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleChecker.Goals.Constants {𝓁} use
+    ConstantReader, accept_fields, data_reader, no_reader, read_fields, scalar_reader
+from RattleChecker.Proofs.Constants {𝓁} use CanShare, ReadsAs, reads_data, reads_scalar
+from RattleDescriptions.DataType {𝓁} use DataType, owning_fields
+from RattleDescriptions.Linking.Constant {𝓁} use Witnesses
+from RattleGenerated.Prelude use ThisTarget
+from RattleLanguage.Syntax use
+    Constant, StaticId, Ty, TypeDefinition, aggregate_constant, i16, next_constant, no_constants, scalar_constant,
+    static_constant, u16, u8
+from Rattle.alloc.specs.Vec use fields, header, header_type
+from RattleSep.Typing use HaveTypes, field_values
+from RattleSep.Places.Offsets {𝓁} use first_field
+from RattleLanguage.Types use Concrete, Declarations, instance_of, to_args, witness_of
+from RattleOwnership.Builtin {𝓁} use HasBuiltins, Scalar, name_at, variant_concretes
+from RattleOwnership.Name {𝓁} use Name, args, concrete_of, nothing
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use Array
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleLanguage.Value use Pointer, Value, Values, aggregate, ptr, to_values
+from RattleOwnership.Values use
+    FieldValues, HasType, HasVariants, IsPlace, field_pointer, non_null_type, pointer_of, usize_type
+from RattleSep.Places.Typing use IsAggregateValue, declared_variants, is_aggregate, is_non_null
+from RattleStatements.ReadOnly {𝓁} use IsValueIn
+from RattleStatements.Proofs.DataType {𝓁} use owns_its_fields
+from RattleTyping.Holders.Data {𝓁} use Datatype, IsDeclared
+from RattleTyping.Items {𝓁} use arguments_of, datatype_at, declared_from
+from native.List use get_elem?
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Logic use Lift
+from std.Option use some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- How each part is read from a constant
+
+abbrev pub point_reader : ConstantReader
+point_reader = data_reader [ [ scalar_reader, scalar_reader, scalar_reader ] ]
+
+abbrev pub color_reader : ConstantReader
+color_reader = data_reader [ [ scalar_reader, scalar_reader, scalar_reader ] ]
+
+abbrev pub shape_reader : ConstantReader
+shape_reader = data_reader [ [ point_reader, scalar_reader ], [ point_reader, point_reader ] ]
+
+abbrev pub thing_reader : ConstantReader
+thing_reader = data_reader [ [ shape_reader, color_reader, scalar_reader, color_reader ] ]
+
+abbrev pub sun_reader : ConstantReader
+sun_reader = data_reader [ [ point_reader, scalar_reader, color_reader ] ]
+
+abbrev pub camera_reader : ConstantReader
+camera_reader = data_reader [ [ point_reader, point_reader, point_reader, point_reader ] ]
+
+abbrev pub dice_reader : ConstantReader
+dice_reader = list_reader scalar_reader 16
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub point : Datatype
+  point = datatype_at (optics.Point-type mir.Point) (optics.Point-source S.declarations).name
+
+  abbrev pub color : Datatype
+  color = datatype_at (optics.Color-type mir.Color) (optics.Color-source S.declarations).name
+
+  abbrev pub shape : Datatype
+  shape = datatype_at (optics.Shape-type mir.Shape) (optics.Shape-source S.declarations).name
+
+  abbrev pub thing : Datatype
+  thing = datatype_at (optics.Thing-type mir.Thing) (optics.Thing-source S.declarations).name
+
+  abbrev pub sun : Datatype
+  sun = datatype_at (optics.Sun-type mir.Sun) (optics.Sun-source S.declarations).name
+
+  abbrev pub camera : Datatype
+  camera = datatype_at (optics.Camera-type mir.Camera) (optics.Camera-source S.declarations).name
+
+  abbrev pub scene : Datatype
+  scene = datatype_at (optics.Scene-type mir.Scene) (optics.Scene-source S.declarations).name
+
+  abbrev pub global_alloc : Datatype
+  global_alloc =
+      datatype_at (alloc.alloc-Global-type alloc_mir.alloc-Global)
+        (alloc.alloc-Global-source S.declarations).name
+
+  -- What a type's crate says of it.
+  abbrev pub Known : DataType → Type (𝓁 + 1)
+  Known T =
+      Lift {0, 𝓁 + 1} (S.declarations.types T.head.id ≡ some T.mir)
+      × Defines T.head.id (owning_fields T S.declarations)
+
+  pub is_point : ⦃B : HasBuiltins⦄ → Known (optics.Point-type mir.Point) → IsDeclared point
+  is_point (is, defines) =
+      declared_from (optics.Point-type mir.Point) (optics.Point-source S.declarations).name
+        (owns_its_fields (optics.Point-type mir.Point) defines (arguments_of (optics.Point-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_color : ⦃B : HasBuiltins⦄ → Known (optics.Color-type mir.Color) → IsDeclared color
+  is_color (is, defines) =
+      declared_from (optics.Color-type mir.Color) (optics.Color-source S.declarations).name
+        (owns_its_fields (optics.Color-type mir.Color) defines (arguments_of (optics.Color-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_shape : ⦃B : HasBuiltins⦄ → Known (optics.Shape-type mir.Shape) → IsDeclared shape
+  is_shape (is, defines) =
+      declared_from (optics.Shape-type mir.Shape) (optics.Shape-source S.declarations).name
+        (owns_its_fields (optics.Shape-type mir.Shape) defines (arguments_of (optics.Shape-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_thing : ⦃B : HasBuiltins⦄ → Known (optics.Thing-type mir.Thing) → IsDeclared thing
+  is_thing (is, defines) =
+      declared_from (optics.Thing-type mir.Thing) (optics.Thing-source S.declarations).name
+        (owns_its_fields (optics.Thing-type mir.Thing) defines (arguments_of (optics.Thing-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_sun : ⦃B : HasBuiltins⦄ → Known (optics.Sun-type mir.Sun) → IsDeclared sun
+  is_sun (is, defines) =
+      declared_from (optics.Sun-type mir.Sun) (optics.Sun-source S.declarations).name
+        (owns_its_fields (optics.Sun-type mir.Sun) defines (arguments_of (optics.Sun-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_camera : ⦃B : HasBuiltins⦄ → Known (optics.Camera-type mir.Camera) → IsDeclared camera
+  is_camera (is, defines) =
+      declared_from (optics.Camera-type mir.Camera) (optics.Camera-source S.declarations).name
+        (owns_its_fields (optics.Camera-type mir.Camera) defines (arguments_of (optics.Camera-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_scene : ⦃B : HasBuiltins⦄ → Known (optics.Scene-type mir.Scene) → IsDeclared scene
+  is_scene (is, defines) =
+      declared_from (optics.Scene-type mir.Scene) (optics.Scene-source S.declarations).name
+        (owns_its_fields (optics.Scene-type mir.Scene) defines (arguments_of (optics.Scene-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  pub is_global_alloc : ⦃B : HasBuiltins⦄ → Known (alloc.alloc-Global-type alloc_mir.alloc-Global) → IsDeclared global_alloc
+  is_global_alloc (is, defines) =
+      declared_from (alloc.alloc-Global-type alloc_mir.alloc-Global) (alloc.alloc-Global-source S.declarations).name
+        (owns_its_fields (alloc.alloc-Global-type alloc_mir.alloc-Global) defines (arguments_of (alloc.alloc-Global-source S.declarations).name))
+        (declared_variants is.lower (to_args []) refl)
+
+  mod _ ⦃B : HasBuiltins⦄ (E : Witnesses) where
+    abbrev reads : (ty : Ty) → ReadsAs {E = E} (Scalar ty) scalar_reader
+    reads _ = reads_scalar
+
+    -- What each type's crate says of it.
+    pub record Parts : Type (𝓁 + 1) where
+      pub point : IsDeclared point
+      pub color : IsDeclared color
+      pub shape : IsDeclared shape
+      pub thing : IsDeclared thing
+      pub sun : IsDeclared sun
+      pub camera : IsDeclared camera
+
+    mod _ (is : Parts) where
+      pub reads_point : ReadsAs {E = E} point.name point_reader
+      reads_point =
+          reads_data [ [ scalar_reader, scalar_reader, scalar_reader ] ] is.point (λ _ _. tt)
+            ((reads (Ty.int i16), (reads (Ty.int i16), (reads (Ty.int i16), tt))), tt)
+
+      pub reads_color : ReadsAs {E = E} color.name color_reader
+      reads_color =
+          reads_data [ [ scalar_reader, scalar_reader, scalar_reader ] ] is.color (λ _ _. tt)
+            ((reads (Ty.int u8), (reads (Ty.int u8), (reads (Ty.int u8), tt))), tt)
+
+      pub reads_shape : ReadsAs {E = E} shape.name shape_reader
+      reads_shape =
+          reads_data [ [ point_reader, scalar_reader ], [ point_reader, point_reader ] ] is.shape
+            (λ _ _. tt)
+            ((reads_point, (reads (Ty.int i16), tt)), ((reads_point, (reads_point, tt)), tt))
+
+      pub reads_thing : ReadsAs {E = E} thing.name thing_reader
+      reads_thing =
+          reads_data [ [ shape_reader, color_reader, scalar_reader, color_reader ] ] is.thing
+            (λ _ _. tt)
+            ((reads_shape, (reads_color, (reads (Ty.int u8), (reads_color, tt)))), tt)
+
+      pub reads_sun : ReadsAs {E = E} sun.name sun_reader
+      reads_sun =
+          reads_data [ [ point_reader, scalar_reader, color_reader ] ] is.sun (λ _ _. tt)
+            ((reads_point, (reads (Ty.int i16), (reads_color, tt))), tt)
+
+      pub reads_camera : ReadsAs {E = E} camera.name camera_reader
+      reads_camera =
+          reads_data [ [ point_reader, point_reader, point_reader, point_reader ] ] is.camera
+            (λ _ _. tt)
+            ((reads_point, (reads_point, (reads_point, (reads_point, tt)))), tt)
+
+      mod _ ⦃A : HasSlices⦄ where
+        pub shares_things : (count : ℕ)
+            → CanShare {E = E} (Array thing.name count) (list_reader thing_reader count)
+        shares_things count = array_shares E thing.name thing_reader count (reads_thing).shares
+
+        shares_dice : CanShare {E = E} (Array (Scalar (Ty.int u16)) 16) dice_reader
+        shares_dice =
+            array_shares E (Scalar (Ty.int u16)) scalar_reader 16 (reads (Ty.int u16)).shares
+
+        pub shares_noise : (count : ℕ)
+            → CanShare {E = E} (Array (Array (Scalar (Ty.int u16)) 16) count)
+                (list_reader dice_reader count)
+        shares_noise count =
+            array_shares E (Array (Scalar (Ty.int u16)) 16) dice_reader count shares_dice
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub vec_type : Name → Concrete
+  vec_type T =
+      instance_of alloc_types.vec-Vec-head.id
+        (to_args
+          [ concrete_of T, concrete_of global_alloc.name, witness_of 1494803350192591208 (to_args []) ])
+
+  abbrev pub vec_of : Name → Name
+  vec_of T = vec_name (vec_type T) global T global_alloc.name
+
+  abbrev pub dice_name : Name
+  dice_name = Array (Scalar (Ty.int u16)) 16
+
+  abbrev pub scene_fields : Name
+  scene_fields =
+      args (vec_of thing.name) (
+        args sun.name (
+          args color.name (
+            args camera.name (
+              args (Scalar (Ty.int u16)) (
+                args (Scalar (Ty.int u16)) (args (vec_of dice_name) nothing))))))
+
+  has_these_fields : name_at scene.variants 0 ≡ scene_fields
+  has_these_fields = refl
+
+-- A value of a type with one variant, taken apart.
+pub record Taken ⦃D : Declarations⦄ (c : Concrete) (types : List Concrete) (v : Value) : Type 0 where
+  pub values : FieldValues types
+  pub is_so : aggregate c 0 (field_values types values) ≡ v
+  pub typed : HaveTypes types values
+
+pub taken : ⦃D : Declarations⦄ {c : Concrete} {types : List Concrete} {v : Value}
+    → IsAggregateValue c [ types ] v
+    → Taken c types v
+taken {c} {types} {v} it =
+    (elim it.variant as (λ k.
+        get_elem? [ types ] k ≡ some it.types
+        → aggregate c k (field_values it.types it.values) ≡ v
+        → Taken c types v) [
+      | zero ↦ λ found is.
+          subst
+            (λ all. (values : FieldValues all) → aggregate c 0 (field_values all values) ≡ v → HaveTypes all values → Taken c types v)
+            (some-injective types it.types found)
+            (λ values is typed. record { values = values; is_so = is; typed = typed })
+            it.values is it.typed
+      | suc _ ↦ λ found _. absurd (cc only found)
+    ]) it.found it.is
+
+-- ---- The constant for a `Vec`
+
+abbrev pub header_constant : (header_ty : Ty) (items : StaticId) (count : ℕ) → Constant
+header_constant header_ty items count =
+    aggregate_constant header_ty 0 (
+      next_constant (static_constant items 0) (
+        next_constant (scalar_constant Ty.usize count) (
+          next_constant (scalar_constant Ty.usize count) no_constants)))
+
+abbrev pub vec_constant : (ty header_ty alloc_ty : Ty) (items : StaticId) (count : ℕ) → Constant
+vec_constant ty header_ty alloc_ty items count =
+    aggregate_constant ty 0 (
+      next_constant (header_constant header_ty items count)
+        (next_constant (aggregate_constant alloc_ty 0 no_constants) no_constants))
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  -- What the crate `alloc` says of a `Vec`.
+  pub record KnownVec : Type (𝓁 + 2) where
+    pub meaning : Defines alloc_types.vec-Vec-head.id (vec_meaning S.declarations)
+    pub outer : S.declarations.types alloc_types.vec-Vec-head.id ≡ some alloc_mir.vec-Vec
+    pub inner : S.declarations.types alloc_types.vec-Header-head.id ≡ some alloc_mir.vec-Header
+    pub allocator : IsDeclared global_alloc
+
+  mod _ (E : Witnesses) (is : KnownVec) (T : Name) where
+    pub vec_variants :
+        HasVariants (vec_type T) false [ [ header_type (concrete_of T), concrete_of global_alloc.name ] ]
+    vec_variants =
+        declared_variants is.outer
+          (to_args
+            [ concrete_of T, concrete_of global_alloc.name, witness_of 1494803350192591208 (to_args []) ])
+          refl
+
+    header_variants :
+        HasVariants (header_type (concrete_of T)) false [ [ non_null_type, usize_type, usize_type ] ]
+    header_variants = declared_variants is.inner (to_args [ concrete_of T ]) refl
+
+    pub at_start : (p : Pointer) → IsPlace (vec_type T) p → field_pointer (vec_type T) 0 0 p ≡ p
+    at_start p it = first_field it.has_layout vec_variants is.outer refl p
+
+    -- What a `Vec` in a static is, from its bytes.
+    pub record IsVecValue (items : StaticId) (count : ℕ) (v : Value) : Type 0 where
+      pub buffer : Pointer
+      pub alloc : Value
+      pub is_at : S.machine.static_pointer items ≡ some buffer
+      pub allocator : IsValueIn E (aggregate_constant (Ty.generic 0) 0 no_constants) alloc
+      pub is_vec :
+          fields (vec_type T) (header (concrete_of T) buffer count count) alloc ≡ v
+
+    pub is_vec_value : (ty header_ty alloc_ty : Ty) (items : StaticId) (count : ℕ) (v : Value)
+        → HasType (vec_type T) v
+        → IsValueIn E (vec_constant ty header_ty alloc_ty items count) v
+        → IsVecValue items count v
+    is_vec_value ty header_ty alloc_ty items count v typed denotes =
+        let outer = taken (is_aggregate vec_variants typed) in
+        let d = subst (IsValueIn E (vec_constant ty header_ty alloc_ty items count)) (sym outer.is_so) denotes in
+        let h = outer.values.0 in
+        let inner = taken (is_aggregate header_variants outer.typed.0) in
+        let i = subst (IsValueIn E (header_constant header_ty items count)) (sym inner.is_so) d.1.1 in
+        let at = is_non_null inner.typed.0 in
+        let is_header : header (concrete_of T) at.0 count count ≡ h =
+          (λ j. aggregate (header_type (concrete_of T)) 0
+            (to_values [ at.1 j, i.1.2.1 refl j, i.1.2.2.1 refl j ]))
+          ∙ inner.is_so in
+        record {
+          buffer = at.0;
+          alloc = outer.values.1.0;
+          is_at = i.1.1 ∙ ap (λ w. some (pointer_of w)) (sym at.1);
+          allocator = d.1.2.1;
+          is_vec = (λ j. fields (vec_type T) (is_header j) outer.values.1.0) ∙ outer.is_so;
+        }

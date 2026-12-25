@@ -1,0 +1,238 @@
+-- **From the linker's program to a thread:** what `Linked` and `Stored` ask of a program, for `link` of the crate of `main` and any crates below it.
+--
+-- What is left to say of the crates below is closed: that they have the kernel's 88 functions, its types and `ask`, that all their functions pass the test of their text,
+-- and that their statics are only read (`Checks`). `antt-core` computes that for the real ones, and has `Final.alone` (E69) for the runs. launch/ray_tracer/joined says how.
+
+mod Joined where
+use decoding
+from LaunchThread.Blocks use left_of, right_of
+from LaunchThread.Calling use is_quiet
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use IsDone, Question, yes
+from PixelThread.Answers use stores_a_color_of
+from PixelThread.Bits use ColorBits, main-mir
+from PixelThread.Decoded use mir, types
+from PixelThread.Linked use IsLinked, SceneStatics, pixel
+from PixelThread.Program use ask_id, ask_mir
+from PixelThread.Stores use color_at, colors_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.mir.specs.Internal.Sound use loaded
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleFunction.Processor use Cpu
+from RattleGuarantees.Crates use CrateCode, all_code, any_trait_id, link, with_id
+from RattleGuarantees.Guarantee use main_call
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Function, FunctionId, Static, TypeDefinition, TypeId
+from RattleLanguage.Target use x86_64
+from RattleMachine.Machine use MayEnd, faulted
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Machine use Globals, Registers
+from RattlePtx.Statement use decode, decode_function, decode_types, definition_in
+from RattlePtx.Thread use index_of
+use RattlePtxFiles as Given'
+from native.Bool use eqb
+from native.List use get_elem?
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The program
+
+-- What `main` adds: itself, and the scene's statics
+abbrev pub code_of_main : SceneStatics → (index : ℕ) → ColorBits → CrateCode
+code_of_main s index wanted = record {
+  types = [];
+  impls = [];
+  functions = [ (204, main-mir index wanted) ];
+  statics = [ s.things, s.noise, s.scene ];
+  thread_locals = [];
+}
+
+-- The linker's own program, on a host for a thread of a GPU: no system calls
+abbrev pub program_of : List CrateCode → SceneStatics → (index : ℕ) → ColorBits → Program
+program_of below s index wanted = link x86_64 (record { max_type_depth = 128 }) (λ _. none) (code_of_main s index wanted ∷ below)
+
+abbrev pub question : List CrateCode → SceneStatics → Question
+question below s =
+    let code = all_code below in
+    colors_of (with_id code.types) (with_id code.impls) any_trait_id (with_id code.thread_locals)
+      (λ index wanted. with_id ((204, main-mir index wanted) ∷ code.functions)) code.statics (λ _. none) no_foreign_code s
+
+-- ## What is asked of the crates below
+
+abbrev pub all_quiet : List (ℕ × Function) → Bool
+all_quiet [] = true
+all_quiet (one ∷ rest) = is_quiet one.1.body && all_quiet rest
+
+abbrev pub all_constant : List Static → Bool
+all_constant [] = true
+all_constant (one ∷ rest) = not one.writable && all_constant rest
+
+-- What a list of MIR has, but for what isn't there: a type's place may hold a declaration of another sort.
+abbrev pub what_is : {X : Type 0} → List (ℕ × Option X) → List (Option X)
+what_is [] = []
+what_is ((_, some x) ∷ rest) = some x ∷ what_is rest
+what_is ((_, none) ∷ rest) = what_is rest
+
+-- What some code has by the same ids
+abbrev pub found_in : {X : Type 0} → (code : List (ℕ × X)) → List (ℕ × Option X) → List (Option X)
+found_in _ [] = []
+found_in code ((id, some _) ∷ rest) = with_id code id ∷ found_in code rest
+found_in code ((_, none) ∷ rest) = found_in code rest
+
+pub record Checks (below : List CrateCode) : Type 0 where
+  pub are_functions : found_in (all_code below).functions mir ≡ what_is mir
+  pub are_types : found_in (all_code below).types types ≡ what_is types
+  pub is_ask : with_id (all_code below).functions ask_id ≡ some ask_mir
+  pub is_quiet : all_quiet (all_code below).functions ≡ true
+  pub is_constant : all_constant (all_code below).statics ≡ true
+
+-- ## From these to `IsLinked`
+
+first_of : {X : Type 0} {a b : Option X} {xs ys : List (Option X)} → a ∷ xs ≡ b ∷ ys → a ≡ b
+first_of {a} same = ap (λ it. elim it [ [] ↦ a | first ∷ _ ↦ first ]) same
+
+others_of : {X : Type 0} {a b : Option X} {xs ys : List (Option X)} → a ∷ xs ≡ b ∷ ys → xs ≡ ys
+others_of same = ap (λ it. elim it [ [] ↦ [] | _ ∷ rest ↦ rest ]) same
+
+-- The first in the list with this id
+abbrev pub at_id : {X : Type 0} → List (ℕ × Option X) → ℕ → Option X
+at_id [] _ = none
+at_id ((own, it) ∷ rest) id = cond (eqb own id) it (at_id rest id)
+
+is_found : {X : Type 0} (code : List (ℕ × X)) (all : List (ℕ × Option X)) → found_in code all ≡ what_is all
+    → (id : ℕ) (x : X) → at_id all id ≡ some x → with_id code id ≡ some x
+is_found _ [] _ _ x never = absurd (none-ne-some x never)
+is_found code ((own, it) ∷ rest) same id x found = by_id (eqb own id) it refl same found (λ all. is_found code rest all id x)
+  where
+    by_id : (b : Bool) (it : Option _) → eqb own id ≡ b → found_in code ((own, it) ∷ rest) ≡ what_is ((own, it) ∷ rest)
+        → cond b it (at_id rest id) ≡ some x
+        → (found_in code rest ≡ what_is rest → at_id rest id ≡ some x → with_id code id ≡ some x)
+        → with_id code id ≡ some x
+    by_id true none _ _ never _ = absurd (none-ne-some x never)
+    by_id true (some y) is_it all here _ =
+        let its_id : own ≡ id = grind only is_it in
+        ap (with_id code) (sym its_id) ∙ first_of all ∙ here
+    by_id false none _ all later again = again all later
+    by_id false (some _) _ all later again = again (others_of all) later
+
+-- What rattle-ptx was given is what `Decoded` has.
+decoded : (all : List (ℕ × List ℕ)) (id : FunctionId) → decode_function all id ≡ at_id (map (λ (one : ℕ × List ℕ). (one.0, decode one.1)) all) id
+decoded [] _ = refl
+decoded ((own, bytes) ∷ rest) id = ap (cond (eqb own id) (decode bytes)) (decoded rest id)
+
+abbrev definition_from : List ℕ → Option TypeDefinition
+definition_from bytes = bind (loaded Shapes.declaration Grammar.declaration bytes) definition_in
+
+declared : (all : List (ℕ × List ℕ)) (id : TypeId) → decode_types all id ≡ at_id (map (λ (one : ℕ × List ℕ). (one.0, definition_from one.1)) all) id
+declared [] _ = refl
+declared ((own, bytes) ∷ rest) id = ap (cond (eqb own id) (definition_from bytes)) (declared rest id)
+
+are_decoded : map (λ (one : ℕ × List ℕ). (one.0, decode one.1)) Given'.functions ≡ mir
+unfolding decoding
+are_decoded = refl
+
+are_declared : map (λ (one : ℕ × List ℕ). (one.0, definition_from one.1)) Given'.types ≡ types
+unfolding decoding
+are_declared = refl
+
+quiet_there : (all : List (ℕ × Function)) → all_quiet all ≡ true → (id : FunctionId) (f : Function) → with_id all id ≡ some f → is_quiet f.body ≡ true
+quiet_there [] _ _ f never = absurd (none-ne-some f never)
+quiet_there (one ∷ rest) quiet id f found =
+    by_id (eqb one.0 id) (left_of {a = is_quiet one.1.body} quiet) (quiet_there rest (right_of (is_quiet one.1.body) quiet) id f) found
+  where
+    by_id : (b : Bool) → is_quiet one.1.body ≡ true → (with_id rest id ≡ some f → is_quiet f.body ≡ true)
+        → elim b [ true ↦ some one.1 | false ↦ with_id rest id ] ≡ some f → is_quiet f.body ≡ true
+    by_id true here _ same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective one.1 f same) here
+    by_id false _ later same = later same
+
+constant_there : (all : List Static) → all_constant all ≡ true → (index : ℕ) (static : Static) → get_elem? all index ≡ some static → static.writable ≡ false
+constant_there [] _ _ static never = absurd (none-ne-some static never)
+constant_there (one ∷ _) all zero static same =
+    subst (λ (it : Static). it.writable ≡ false) (some-injective one static same) (is_false one.writable (left_of {a = not one.writable} all))
+  where
+    is_false : (b : Bool) → not b ≡ true → b ≡ false
+    is_false false _ = refl
+    is_false true never = sym never
+constant_there (one ∷ rest) all (suc index) static same = constant_there rest (right_of (not one.writable) all) index static same
+
+-- `main` isn't one of the kernel's functions.
+no_main : at_id mir 204 ≡ none
+no_main = refl
+
+mod _ (below : List CrateCode) (s : SceneStatics) (checks : Checks below) (index : ℕ) (wanted : ColorBits) where
+  abbrev code : CrateCode
+  code = all_code below
+
+  abbrev functions : FunctionId → Option Function
+  functions = with_id ((204, main-mir index wanted) ∷ code.functions)
+
+  pub is_linked : IsLinked (with_id code.types) (with_id code.impls) any_trait_id (with_id code.thread_locals) functions
+      (s.things ∷ s.noise ∷ s.scene ∷ code.statics) (λ _. none) no_foreign_code s index wanted
+  is_linked = record {
+    is_main = refl;
+    is_ask = checks.is_ask;
+    has_functions = λ id f found.
+        let there : at_id mir id ≡ some f = ap (λ all. at_id all id) (sym are_decoded) ∙ sym (decoded Given'.functions id) ∙ found in
+        not_main id f there (eqb 204 id) refl (is_found code.functions mir checks.are_functions id f there);
+    has_types = λ id definition found.
+        is_found code.types types checks.are_types id definition
+          (ap (λ all. at_id all id) (sym are_declared) ∙ sym (declared Given'.types id) ∙ found);
+    others = code.statics;
+    has_statics = refl;
+    are_read_only = constant_there code.statics checks.is_constant;
+    is_quiet = record {
+      are_all_quiet = quiet_there ((204, main-mir index wanted) ∷ code.functions) checks.is_quiet;
+      has_no_foreign_code = λ _ _ _. refl;
+    };
+  }
+    where
+      not_main : (id : FunctionId) (f : Function) → at_id mir id ≡ some f → (b : Bool) → eqb 204 id ≡ b → with_id code.functions id ≡ some f
+          → elim b [ true ↦ some (main-mir index wanted) | false ↦ with_id code.functions id ] ≡ some f
+      not_main id f there true is_it _ =
+          let same : id ≡ 204 = grind only is_it in
+          absurd (none-ne-some f (sym no_main ∙ ap (at_id mir) (sym same) ∙ there))
+      not_main _ _ _ false _ found = found
+
+-- ## The claim, and its proof
+
+mod _ (below : List CrateCode) (s : SceneStatics) (pixels : ℕ) where
+  -- What `Final.alone` has of the program's runs: for each index in the picture and each color of three bytes, a run that says yes shows that the contract allows the
+  -- color, and no run does anything undefined.
+  pub record RunsAreRight {ℓ} (Allowed : (index : ℕ) → ColorBits → Type ℓ) : Type ℓ where
+    pub gives : (index : ℕ) (wanted : ColorBits) → index < pixels → index < 2 ^ 32
+        → wanted.red < 2 ^ 8 → wanted.green < 2 ^ 8 → wanted.blue < 2 ^ 8
+        → (trace : List Event) → MayEnd (program_of below s index wanted) (main_call 204) yes trace → Allowed index wanted
+    pub never_faults : (index : ℕ) (wanted : ColorBits) → index < pixels → index < 2 ^ 32
+        → wanted.red < 2 ^ 8 → wanted.green < 2 ^ 8 → wanted.blue < 2 ^ 8
+        → (trace : List Event) → MayEnd (program_of below s index wanted) (main_call 204) faulted trace → ⊥
+
+  -- **The claim.** In a launch of no more threads with work than the picture has pixels, a thread that the driver started (`IsDone`) and that has ended has left a color
+  -- that the contract allows for its index, in its three bytes of the array.
+  abbrev pub ThreadsAreRight {ℓ} : (Allowed : (index : ℕ) → ColorBits → Type ℓ) → Type ℓ
+  ThreadsAreRight Allowed =
+      (placement : Placement x86_64) (globals : Globals) (it : Launch) (first : Memory) (start ended : Cpu Registers)
+      → it.count ≤ pixels
+      → IsDone pixel (question below s) placement globals it first start ended
+      → Allowed (index_of globals) (color_at ended.bytes (it.results + index_of globals * 3))
+
+  pub threads_are_right {ℓ} : (Allowed : (index : ℕ) → ColorBits → Type ℓ) → Checks below → RunsAreRight Allowed → ThreadsAreRight Allowed
+  threads_are_right Allowed checks runs placement globals it first start ended few done =
+      let code = all_code below in
+      let index = index_of globals in
+      let in_picture : index < pixels = omega (done.has_work, few) in
+      let small : index < 2 ^ 32 = mod-lt _ omega in
+      stores_a_color_of (with_id code.types) (with_id code.impls) any_trait_id (with_id code.thread_locals)
+        (λ index wanted. with_id ((204, main-mir index wanted) ∷ code.functions)) code.statics (λ _. none) no_foreign_code s
+        placement globals it first start ended (Allowed index) (is_linked below s checks index)
+        (record {
+          gives_the_contract = λ bytes all at.
+              runs.gives index (color_at bytes at) in_picture small (all at) (all (at + 1)) (all (at + 2));
+          never_faults = λ bytes all at.
+              runs.never_faults index (color_at bytes at) in_picture small (all at) (all (at + 1)) (all (at + 2));
+        })
+        done

@@ -1,0 +1,262 @@
+-- A launch that meets all that `Launches` assumes, with a whole run of it: 2 blocks of 2 threads, for 3 results on the context 2. The threads take turns, one
+-- instruction each, and thread 3 has no result to compute. It leaves 0, 2 and 4.
+
+mod LaunchExample where
+from LaunchThread.Launches use IsALaunch, may_read, may_write
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State, Step, after_thread, goes, is_there, seen_by
+from LaunchThread.Statement use IsLaunched, Launch, double_code, the_file
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from RattleFunction.Processor use Access, reads, updates, writes
+from RattleLanguage.Bytes use range
+from RattleLanguage.Syntax use u32, u64
+from RattlePtx.Abi use nothing, stored as a_cell
+from RattlePtx.Machine use
+    Globals, GoesOn, HasRoom, Registers, Unknown, Window, access_of, execute, fetched, number_at, passes_nothing
+from RattlePtx.Syntax use Instruction, call, check_local, integer, ret, trap
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, subst⁻¹, ◌≡◌
+
+-- ## The launch
+
+abbrev grid : Grid
+grid = record {
+  blocks = 2;
+  block_size = 2;
+  globals = λ who. record {
+    address = λ _. 4096;
+    generic = λ address. address;
+    generic_local = λ address. address + 65536;
+    is_local = λ _. false;
+    stack = range 65536 4096;
+    thread = who % 2;
+    block = who / 2;
+    block_size = 2;
+  };
+}
+
+abbrev launch : Launch
+launch = record { context = 8192; results = 20480; count = 3 }
+
+abbrev window : Window
+window = record {
+  own = 1;
+  pc = 0;
+  p = λ _. 0;
+  rs = λ _. 0;
+  r = λ _. 0;
+  rd = λ _. 0;
+  fd = λ _. 0;
+  parameters = λ n.
+      cond (eqb n 0) (a_cell (integer u64) 0 8192 nothing)
+        (cond (eqb n 1) (a_cell (integer u64) 0 20480 nothing)
+          (cond (eqb n 2) (a_cell (integer u32) 0 3 nothing) nothing));
+  frame = range 0 0;
+  passing = passes_nothing;
+}
+
+-- Shared memory has 2 at 8192, and 7 in each byte of the array and after it. All stacks have the same addresses, and other bytes.
+abbrev first : State
+first = record {
+  registers = λ _. record { now = window; callers = [] };
+  shared = λ address. cond (eqb address 8192) 2 (cond (ltb address 20480) 0 7);
+  stacks = λ who _. who % 256;
+}
+
+starts : (who : ℕ) → who < 4 → IsLaunched 2 (grid.globals who) launch (seen_by the_file grid first who)
+starts who _ = record {
+  is_at_entry = refl;
+  is_at_first = refl;
+  has_no_caller = refl;
+  has_no_frame = refl;
+  has_context = refl;
+  has_results = refl;
+  has_count = refl;
+  few = omega;
+  is_context = refl;
+  are_bytes = λ address. grind;
+  context_is_aligned = refl;
+  context_is_apart = λ at small. grind only small;
+  results_are_aligned = refl;
+  results_end = omega;
+  context_is_mapped = (omega, omega);
+  stack_is_mapped = (omega, omega);
+}
+
+is_a_launch : IsALaunch 2 grid launch first
+is_a_launch = record {
+  has_thread = λ _ _. refl;
+  has_block = λ _ _. refl;
+  has_block_size = λ _ _. refl;
+  are_enough = omega;
+  are_few = omega;
+  starts = starts;
+  context_is_apart = λ at small. grind only small;
+  stacks_are_apart = λ _ _ address inside. grind only inside;
+}
+
+-- ## The run
+
+abbrev fresh : Unknown
+fresh = record { window = record window { frame = range 1024 0 }; nan = 0 }
+
+abbrev or_trap : Option Instruction → Instruction
+or_trap (some it) = it
+or_trap none = trap
+
+abbrev next : (who : ℕ) → State → State
+next who now =
+    after_thread the_file grid now who
+      (execute (grid.globals who) the_file fresh (or_trap (fetched the_file (now.registers who).now))
+        (seen_by the_file grid now who))
+
+abbrev after : (turns : List ℕ) → State → State
+after [] now = now
+after (who ∷ turns) now = after turns (next who now)
+
+-- It has an instruction to do that asks nothing more of `GoesOn`: neither a call nor a check of an address, nor the end.
+abbrev is_plain : Option Instruction → List Window → Bool
+is_plain (some (call _ _ _)) _ = false
+is_plain (some (check_local _ _)) _ = false
+is_plain (some ret) [] = false
+is_plain (some _) _ = true
+is_plain none _ = false
+
+abbrev may_go : ℕ → State → Bool
+may_go who now = ltb who 4 && is_plain (fetched the_file (now.registers who).now) (now.registers who).callers
+
+abbrev all_may_go : List ℕ → State → Bool
+all_may_go [] _ = true
+all_may_go (who ∷ turns) now = may_go who now && all_may_go turns (next who now)
+
+both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ never = absurd (false≢true never)
+
+is_there_so : (o : Option Instruction) (callers : List Window) → is_plain o callers ≡ true → o ≡ some (or_trap o)
+is_there_so (some _) _ _ = refl
+is_there_so none _ never = absurd (false≢true never)
+
+not_the_end : (o : Option Instruction) (callers : List Window) → is_plain o callers ≡ true
+    → (callers ≡ []) × (o ≡ some ret) → ⊥
+not_the_end o callers plain (nobody, at_ret) =
+    absurd (false≢true (subst (λ it. is_plain it [] ≡ true) at_ret (subst (λ it. is_plain o it ≡ true) nobody plain)))
+
+plain_goes_on : (globals : Globals) (o : Option Instruction) (callers : List Window) (after : Registers)
+    → is_plain o callers ≡ true → GoesOn globals the_file (or_trap o) after
+plain_goes_on _ none _ _ never = absurd (false≢true never)
+plain_goes_on _ (some (call _ _ _)) _ _ never = absurd (false≢true never)
+plain_goes_on _ (some (check_local _ _)) _ _ never = absurd (false≢true never)
+plain_goes_on _ (some _) _ _ _ = tt
+
+goes_plainly : (turns : List ℕ) (now : State) → all_may_go turns now ≡ true
+    → {end : State} → RunsTo the_file grid (after turns now) end → RunsTo the_file grid now end
+goes_plainly [] _ _ rest = rest
+goes_plainly (who ∷ turns) now may rest =
+    let (here, later) = both (may_go who now) (all_may_go turns (next who now)) may in
+    let (is_one, plain) = both (ltb who 4) (is_plain (fetched the_file (now.registers who).now) (now.registers who).callers) here in
+    let o = fetched the_file (now.registers who).now in
+    let callers = (now.registers who).callers in
+    goes
+      (record {
+        who = who;
+        is_thread = grind only is_one;
+        goes_on = not_the_end o callers plain;
+        instruction = or_trap o;
+        is_next = is_there_so o callers plain;
+        unknown = fresh;
+        sees = _;
+        is_done = refl;
+        has_room = plain_goes_on (grid.globals who) o callers _ plain;
+        is_after = refl;
+      })
+      (goes_plainly turns (next who now) later rest)
+
+-- Ten rounds of all four, after which thread 3 has ended, and seven of the three others. Then each calls the kernel, and thirteen rounds more.
+abbrev rounds : ℕ → List ℕ → List ℕ
+rounds zero _ = []
+rounds (suc n) turns = turns ++ rounds n turns
+
+abbrev early : State
+early = after (rounds 10 [ 0, 1, 2, 3 ] ++ rounds 7 [ 0, 1, 2 ]) first
+
+abbrev called : State
+called = after [ 0, 1, 2 ] early
+
+abbrev last : State
+last = after (rounds 13 [ 0, 1, 2 ]) called
+
+-- Each of the three calls finds room: the frame has no bytes, and it is on the thread's stack.
+room : (who : ℕ) (callers : List Window) → HasRoom (grid.globals who) double_code fresh.window callers
+room _ _ = (omega, omega, refl, refl, λ address inside. grind only inside)
+
+calls : (who : ℕ) (now : State) → who < 4
+    → (now.registers who).callers ≡ []
+    → fetched the_file (now.registers who).now ≡ some (call "f_double__double_0" 2 true)
+    → Step the_file grid now (next who now)
+calls who now small nobody is_call =
+    let o = fetched the_file (now.registers who).now in
+    record {
+      who = who;
+      is_thread = small;
+      goes_on = λ ended. absurd (cc only (ended.1, is_call));
+      instruction = or_trap o;
+      is_next = subst⁻¹ (λ it. it ≡ some (or_trap it)) is_call refl;
+      unknown = fresh;
+      sees = _;
+      is_done = refl;
+      has_room =
+          subst⁻¹
+            (λ it. GoesOn (grid.globals who) the_file (or_trap it)
+                (execute (grid.globals who) the_file fresh (or_trap it) (seen_by the_file grid now who)).registers)
+            is_call (double_code, refl, room who ((called_from who now) ∷ (now.registers who).callers));
+      is_after = refl;
+    }
+  where
+    called_from : (who : ℕ) (now : State) → Window
+    called_from who now = record (now.registers who).now { pc = suc (now.registers who).now.pc }
+
+runs : RunsTo the_file grid first last
+runs =
+    goes_plainly (rounds 10 [ 0, 1, 2, 3 ] ++ rounds 7 [ 0, 1, 2 ]) first refl (
+      goes (calls 0 early omega refl refl) (
+        goes (calls 1 (next 0 early) omega refl refl) (
+          goes (calls 2 (next 1 (next 0 early)) omega refl refl) (goes_plainly (rounds 13 [ 0, 1, 2 ]) called refl is_there))))
+
+leaves : (number_at 8 last.shared 20480 ≡ 0) × (number_at 8 last.shared 20488 ≡ 2) × (number_at 8 last.shared 20496 ≡ 4)
+    × (last.shared 20504 ≡ 7) × (last.shared 8192 ≡ 2)
+leaves = (refl, refl, refl, refl, refl)
+
+all_have_ended : AllHaveEnded the_file grid last
+all_have_ended = elim [
+  | zero ↦ λ _. (refl, refl)
+  | suc zero ↦ λ _. (refl, refl)
+  | suc (suc zero) ↦ λ _. (refl, refl)
+  | suc (suc (suc zero)) ↦ λ _. (refl, refl)
+  | suc (suc (suc (suc _))) ↦ λ less. absurd omega
+]
+
+-- ## What they touch
+
+-- The second claim of `Launches`, tried on this run: each byte that an instruction reads or writes is one that its thread may.
+abbrev all_of : (size : ℕ) → (ℕ → Bool) → Bool
+all_of zero _ = true
+all_of (suc n) test = test n && all_of n test
+
+abbrev is_allowed : (who : ℕ) → Option Access → Bool
+is_allowed _ none = true
+is_allowed who (some (reads part)) = all_of part.size λ at. may_read grid launch who (part.start + at)
+is_allowed who (some (writes part)) = all_of part.size λ at. may_write grid launch who (part.start + at)
+is_allowed _ (some (updates _)) = false
+
+abbrev all_allowed : List ℕ → State → Bool
+all_allowed [] _ = true
+all_allowed (who ∷ turns) now =
+    is_allowed who (access_of (or_trap (fetched the_file (now.registers who).now)) (seen_by the_file grid now who))
+    && all_allowed turns (next who now)
+
+touch_only_theirs :
+    all_allowed (rounds 10 [ 0, 1, 2, 3 ] ++ rounds 7 [ 0, 1, 2 ] ++ [ 0, 1, 2 ] ++ rounds 13 [ 0, 1, 2 ]) first ≡ true
+touch_only_theirs = refl

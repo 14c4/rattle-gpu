@@ -1,63 +1,7 @@
-from Prim.Axiom use resize
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
-from Rattle.gpu.types use RawColor, RawPoint, RawThing, RawView
-from Rattle.optics.specs.May use May, ◌∈◌
-from Rattle.optics.specs.Picture use pixel
-from Rattle.optics.types use Ball, Block, Camera, Color, Point, Scene, Shape, Sun, Thing
-from Rattle.plain_gpu.specs.Lines use lines
-from Rattle.plain_gpu.specs.Refines use ε
-from native.List use get_elem?, length
-from std.Bool use false, true
-from std.List use List, map
-from std.Logic use ∥∥₁_prop
-from std.Option use some
-from std.Path use ◌≡◌
+-- `Given` is written by hand, and rattle-ptx writes `Launch` (gpu/launch.py).
 
--- ---- The scene that the numbers stand for
-
-abbrev pub point_of : RawPoint → Point
-point_of p = record { x = p.x; y = p.y; z = p.z }
-
-abbrev pub color_of : RawColor → Color
-color_of c = record { red = c.red; green = c.green; blue = c.blue }
-
-abbrev pub shape_of : RawThing → Shape
-shape_of t = elim t.is_ball [
-  | true ↦ Ball (point_of t.low) t.radius
-  | false ↦ Block (point_of t.low) (point_of t.high)
-  ]
-
-abbrev pub thing_of : RawThing → Thing
-thing_of t = record {
-  shape = shape_of t; color = color_of t.color; gloss = t.gloss; glow = color_of t.glow }
-
-abbrev pub scene_of : List RawThing → List (List ℕ) → RawView → Scene
-scene_of things noise v = record {
-  things = map thing_of things;
-  sun = record { center = point_of v.sun_center; radius = v.sun_radius; color = color_of v.sun_color };
-  sky = color_of v.sky;
-  camera = record {
-    eye = point_of v.eye; corner = point_of v.corner; right = point_of v.right; down = point_of v.down };
-  width = v.width;
-  height = v.height;
-  noise = noise;
-}
-
--- ---- What a launch needs and gives
-
--- A launch starts whole blocks of 128 threads, enough for each index. A thread computes its index in 32 bits, so with
--- 2 ^ 32 threads or more, two of them could write one pixel.
-abbrev pub threads : (count : ℕ) → ℕ
-threads count = (count + 127) / 128 * 128
-
--- P holds. An import's contract has to be a `Type 0`, and `pixel` gives a `Type 1`. By excluded middle this is
--- equivalent to ∥ P ∥₁.
-unfoldable pub Holds : Type 1 → Type 0
-Holds P = (resize {1, 0} ∥ P ∥₁ ∥∥₁_prop).0
-
--- Each pixel is one that `pixel_kernel`'s contract allows for its index.
-unfoldable pub Launched : Scene → List RawColor → Type 0
-Launched scene out =
-    (length out ≡ scene.width * scene.height)
-    × ((at : ℕ) (c : RawColor) → get_elem? out at ≡ some c
-        → Holds (color_of c ∈ pixel ε scene lines.throws at))
+pub mod Given
+pub mod Launch
+pub from Rattle.gpu.specs.Given use color_of, point_of, scene_of, shape_of, thing_of, threads
+unfoldable pub from Rattle.gpu.specs.Given use Holds
+unfoldable pub from Rattle.gpu.specs.Launch use Launched

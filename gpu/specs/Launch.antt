@@ -1,0 +1,29 @@
+-- Written by rattle-ptx --launch: what a launch of the kernel gives, for each index what the kernel's own contract ensures.
+--
+-- `Given` is written by hand. It has the kernel's context (`Context`), an answer as it stands in the array (`Answer`), the
+-- result that this is (`answer_of`), and how many there are (`count_of`).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Launch ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.gpu.specs.Given use Answer, Context, Holds, answer_of, count_of
+use Rattle.plain_gpu.contracts {0} as kernel
+from RattleDescriptions.Calls use ThisCall
+from RattleOwnership.Model use nil
+from RattleOwnership.Stage use everything
+from RattleTriples.Measure use unbounded
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- A clause may name the call it is about. A kernel's thread has nothing that such a clause could speak of.
+abbrev pub a_call : ThisCall
+a_call = record { ends = λ _. nil; lock_limit = 0; alive = everything; depth = unbounded }
+
+-- Each answer is one that the contract of `plain_gpu::pixel_kernel` allows for its index.
+unfoldable pub Launched : Context → List Answer → Type 0
+Launched context out =
+    (length out ≡ count_of context)
+    × ((at : ℕ) (it : Answer) → get_elem? out at ≡ some it
+        → Holds (kernel.pixel_kernel-ensures-as-written _ a_call (record { now = context }) at (answer_of it)))

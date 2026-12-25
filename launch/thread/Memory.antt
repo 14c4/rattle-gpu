@@ -1,0 +1,47 @@
+-- What MIR has at the start of the program for one call: the context in read-only memory, where the driver put it.
+
+mod Memory where
+from LaunchThread.Code use program
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, number_bytes, overwrite, range
+from RattleLanguage.Target use little_endian
+from RattleLanguage.Value use fits, from_bits, no_provenance, to_bits, uninit
+from native.Bool use eqb, leb, ltb
+from std.Bool use false, true
+from RattleLanguage.Syntax use u32
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Block, new_block, static
+from RattleMemory.Result use done
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub placement : (context : ℕ) → Placement RattleLanguage.Target.x86_64
+placement context = record {
+  of_static = λ _. context;
+  of_nans = λ _. 0;
+  of_function = λ _ _. (1, omega);
+  of_table = λ _ _. (1, omega);
+}
+
+-- The context's four bytes, as MIR has them
+abbrev pub context_bytes : (c : ℕ) → Bytes
+context_bytes c = number_bytes little_endian 4 c no_provenance
+
+abbrev pub context_block : (c context : ℕ) → Block
+context_block c context =
+    record (new_block (static 101) (range context 4) (overwrite (range context 4) (context_bytes c) λ _. uninit)) {
+      writable = false;
+    }
+
+pub loads : (c i v context : ℕ) → c < 2 ^ 32 → 4096 ≤ context → context % 4 ≡ 0 → context + 4100 ≤ 2 ^ 47
+    → initial_memory (program c i v) (placement context) ≡ done [ context_block c context ]
+loads c i v context small above aligned below =
+    let a : leb 1 context ≡ true = grind in
+    let b : eqb (context % 4) 0 ≡ true = grind only aligned in
+    let d : ltb (context + 4) (2 ^ 64) ≡ true = grind in
+    let e : ltb c (2 ^ 32) ≡ true = grind in
+    let f : from_bits u32 c ≡ pos c = grind in
+    let g : fits u32 (pos c) ≡ true = grind in
+    let h : to_bits u32 (pos c) ≡ c = grind in
+    simp (a, b, d, e, f, g, h) refl

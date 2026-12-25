@@ -1,0 +1,322 @@
+-- MIR's side of a thread that `Statement` describes: its setting, its memory, and that the theorem behind C34 speaks of it.
+
+mod Start where
+from LaunchThread.Code use double-mir, double_id, program
+from LaunchThread.Main use calls_double
+from LaunchThread.Memory use context_block
+from LaunchThread.Statement use IsLaunched, Launch, double_code, double_entry, the_file
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Program use enter
+from RattleFunction.Agreement use Agree, Encodes, IsWellFormed, block_is, has_byte, is_private, is_real, shadow
+from RattleFunction.Frames use call_frame
+from RattleFunction.Function use CallSite
+from RattleFunction.Operations use resumed
+from RattleFunction.Processor use Cpu, Setting, function
+from RattleFunction.Simulation use State
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use digits, end_of, in_range, range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Options use any
+from RattleLanguage.Syntax use Ty, TypeDefinition, TypeId, non_null, u32, u64
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Byte, byte, int, no_provenance, ptr
+from RattleMachine.Thread use Caller
+from RattleMemory.Memory use Block, Memory, has_address, pointer_into
+from RattlePtx.Abi use a_pointer, an_integer
+from RattlePtx.Checker use Places, accept_all, find_part, single, unknown
+from RattlePtx.Entry use a_number, numbers_suit, runs_entry
+from RattlePtx.Machine use Globals, Registers, number_at, ptx
+from RattlePtx.Sound use part_found
+from RattlePtx.Statement use Contains, Part, callee_of
+from RattlePtx.Syntax use b64
+use RattlePtx.Thread as Thread
+from RattlePtx.Thread use RunsThread, Starts, index_of
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## The setting
+
+abbrev pub part : Part
+part = record { id = double_id; generic_args = []; mir = double-mir; code = double_code }
+
+abbrev pub parts : List Part
+parts = [ part ]
+
+-- Where rattle-ptx says that MIR's variables are (golden/proved). The checker of refinement/ goes over the code with these.
+abbrev pub hints : List Places
+hints = [ [
+    single (a_pointer, 1),
+    single (an_integer u32, 0),
+    single (an_integer u64, 2),
+    single (an_integer u64, 3),
+    single (an_integer u64, 4),
+    single (an_integer u32, 1),
+    single (a_pointer, 5),
+    single (a_pointer, 6),
+    single (an_integer u64, 7),
+    single (an_integer u32, 2),
+    unknown,
+    single (a_pointer, 8),
+    single (a_pointer, 9),
+    single (a_pointer, 10),
+] ]
+
+abbrev pub no_types : TypeId → Option TypeDefinition
+no_types _ = none
+
+accepted : accept_all no_types [] parts parts hints ≡ true
+accepted = refl
+
+same_file : Thread.with_entry parts double_entry ≡ the_file
+same_file = refl
+
+abbrev pub setting_of : (c i v : ℕ) (globals : Globals) (context : ℕ) → Setting
+setting_of c i v globals context = record {
+  program = program c i v;
+  image = record {
+    bytes = λ _. none;
+    code = range 0 0;
+    entry = elim [
+      | function callee _ _ ↦ find_part (callee.id, callee.generic_args) parts
+      | _ ↦ none
+    ];
+    static_address = λ _. context;
+    thread_local_offset = λ _ _ _. none;
+    cache_words = range 0 0;
+    table_space = range 0 0;
+    instance = λ _. [];
+  };
+  stack = globals.stack;
+  thread_pointer = 0;
+}
+
+-- What has a byte is the context.
+is_context : (c context address : ℕ) → has_byte address (context_block c context) ≡ true
+    → in_range (range context 4) address ≡ true
+is_context c context address has = grind_qf only has
+
+mod _ (c i v : ℕ) (globals : Globals) (context : ℕ) where
+  abbrev setting : Setting
+  setting = setting_of c i v globals context
+
+  pub contains : Contains setting globals parts [] no_types
+  contains = record {
+    has_functions = elim [
+      | zero ↦ λ part same.
+          subst (λ (it : Part). setting.program.functions it.id ≡ some it.mir) (some-injective _ part same) refl
+      | suc _ ↦ λ part never. absurd (none-ne-some part never)
+    ];
+    has_types = λ _ definition never. absurd (none-ne-some definition never);
+    has_depth = omega;
+    is_x86_64 = refl;
+    has_no_instances = λ _. refl;
+    is_placed = elim [
+      | zero ↦ λ part same result way.
+          subst (λ (it : Part). setting.image.entry (function (callee_of it) result way) ≡ some 0)
+            (some-injective _ part same) refl
+      | suc _ ↦ λ part never _ _. absurd (none-ne-some part never)
+    ];
+    has_no_others = λ callee _ _ address is_there.
+        let (part, is_part, same) = part_found (callee.id, callee.generic_args) parts address is_there in
+        (address, part, is_part, λ i. record { id = (sym same i).0; generic_args = (sym same i).1 });
+    has_tables = λ _ table never. absurd (none-ne-some table never);
+  }
+
+  -- ## Memory
+
+  mod _ (above : 4096 ≤ context) (below : context + 4100 ≤ 2 ^ 47) (stack_above : 4096 ≤ globals.stack.start)
+      (stack_below : end_of globals.stack + 4096 ≤ 2 ^ 47)
+      (apart : (at : ℕ) → at < 4 → in_range globals.stack (context + at) ≡ false) where
+    abbrev memory : Memory
+    memory = [ context_block c context ]
+
+    is_there : (address : ℕ) → in_range (range context 4) address ≡ true → in_range globals.stack address ≡ false
+    is_there address inside =
+        let within : (context ≤ address) × (address < context + 4) = grind only inside in
+        subst (λ it. in_range globals.stack it ≡ false) omega (apart (address - context) omega)
+
+    empty : (address : ℕ) → in_range (range 0 0) address || in_range (range 0 0) address ≡ true → ⊥
+    empty address never = grind only never
+
+    mapped : (address : ℕ)
+        → any (has_byte address) memory || in_range globals.stack address
+            || (in_range (range 0 0) address || in_range (range 0 0) address) ≡ true
+        → 4096 ≤ address × address + 4096 < 2 ^ 47
+    mapped address where_it_is =
+        by_place (has_byte address (context_block c context)) (in_range globals.stack address) refl refl where_it_is
+      where
+        by_place : (one two : Bool)
+            → has_byte address (context_block c context) ≡ one → in_range globals.stack address ≡ two
+            → one || false || two || (in_range (range 0 0) address || in_range (range 0 0) address) ≡ true
+            → 4096 ≤ address × address + 4096 < 2 ^ 47
+        by_place true _ has _ _ =
+            let within : (context ≤ address) × (address < context + 4) = grind only (is_context c context address has) in
+            (omega, omega)
+        by_place false true _ on _ =
+            let within : (globals.stack.start ≤ address) × (address < end_of globals.stack) = grind only on in
+            (omega (within, stack_above), omega (within, stack_below))
+        by_place false false _ _ never = absurd (empty address never)
+
+    pub is_well_formed : (bytes : ℕ → ℕ) → ((address : ℕ) → bytes address < 256) → IsWellFormed setting memory bytes
+    is_well_formed bytes are_bytes = record {
+      has_bytes = are_bytes;
+      has_image = λ _ n never. absurd (none-ne-some n never);
+      is_mapped = mapped;
+      image_is_apart = λ address never. absurd (empty address never);
+      cache_is_apart = λ address never. absurd (empty address never);
+      has_statics = elim [
+        | zero ↦ λ block item same holds.
+            subst (λ (it : Block). (is_real it ≡ true) × (it.addresses.start ≡ context)) (some-injective _ block same) (
+              grind, refl)
+        | suc _ ↦ λ block _ never _. absurd (none-ne-some block never)
+      ];
+      are_disjoint = one_block;
+      owns_stack = elim [
+        | zero ↦ λ block address same has on_stack.
+            let here : has_address (context_block c context) address ≡ true =
+              subst⁻¹ (λ (it : Block). has_address it address ≡ true) (some-injective _ block same) has in
+            let inside : in_range (range context 4) address ≡ true = grind_qf only here in
+            absurd (off_stack address inside on_stack)
+        | suc _ ↦ λ block _ never _ _. absurd (none-ne-some block never)
+      ];
+    }
+      where
+        one_block : (id other : ℕ) (address : ℕ)
+            → block_is (has_byte address) memory id && block_is (has_byte address) memory other ≡ true
+            → id ≡ other
+        one_block zero zero _ _ = refl
+        one_block zero (suc _) address never = grind_qf only never
+        one_block (suc _) _ _ never = absurd (cc only never)
+
+        off_stack : (address : ℕ) → in_range (range context 4) address ≡ true
+            → in_range globals.stack address || in_range (shadow globals.stack) address ≡ true → ⊥
+        off_stack address inside on_stack =
+            let within : (context ≤ address) × (address < context + 4) = grind only inside in
+            let far : in_range (shadow globals.stack) address ≡ false = grind only (within, below) in
+            absurd (cc only (on_stack, far, is_there address inside))
+
+-- ## The start
+
+-- The four bytes at an address, if their number is known
+bytes_of : (c : ℕ) (bytes : ℕ → ℕ) (context : ℕ)
+    → ((address : ℕ) → bytes address < 256)
+    → number_at 4 bytes context ≡ c
+    → (at : ℕ) → at < 4
+    → (digits c no_provenance at ≡ byte (bytes (context + at)) no_provenance)
+bytes_of c bytes context small is_c = elim [
+  | zero ↦ λ _. as_byte (grind only (is_c, small context))
+  | suc zero ↦ λ _. as_byte (grind only (is_c, small context, small (context + 1)))
+  | suc (suc zero) ↦ λ _. as_byte (grind only (is_c, small context, small (context + 1), small (context + 2)))
+  | suc (suc (suc zero)) ↦ λ _.
+    as_byte (grind only (is_c, small context, small (context + 1), small (context + 2), small (context + 3)))
+  | suc (suc (suc (suc _))) ↦ λ less. absurd omega
+]
+  where
+    as_byte : {a b : ℕ} → a ≡ b → byte a no_provenance ≡ byte b no_provenance
+    as_byte same = ap (λ n. byte n no_provenance) same
+
+mod _ (c v : ℕ) (globals : Globals) (it : Launch) (start : Cpu Registers) (launched : IsLaunched c globals it start) (callers : List Caller) where
+  abbrev i : ℕ
+  i = index_of globals
+
+  abbrev the_setting : Setting
+  the_setting = setting_of c i v globals it.context
+
+  abbrev pub site : CallSite
+  site = record {
+    callee = record { id = double_id; generic_args = [] };
+    arguments = [ ptr (pointer_into 0 it.context), int u32 (pos i) ];
+    result_type = scalar (Ty.int u64);
+    way = 0;
+    callers = callers;
+  }
+
+  abbrev pub start_state : State (ptx globals the_file)
+  start_state = record {
+    thread = resumed (enter (program c i v) (calls_double i (pointer_into 0 it.context))) callers;
+    memory = [ context_block c it.context ];
+    frames = [ call_frame ];
+    touched = [];
+    steps = 0;
+    cpu = start;
+    tables = tt;
+    instructions = 0;
+  }
+
+  abbrev launch : Thread.Launch
+  launch = record { context = pointer_into 0 it.context; results = it.results; count = it.count }
+
+  is_public_so : is_real (context_block c it.context) ≡ true
+  is_public_so =
+      let bounds = launched.context_is_mapped in
+      let a : ltb 0 it.context ≡ true = grind only bounds.0 in
+      let b : ltb it.context (2 ^ 63) ≡ true = grind only bounds.1 in
+      cc only (a, b)
+
+  agrees : Agree (λ _. Unit {0}) [ context_block c it.context ] start.bytes
+  agrees zero block address same has =
+      subst (λ (it : Block). Encodes (λ _. Unit {0}) memory_here (it.contents address) (start.bytes address))
+        (some-injective _ block same) (
+          subst⁻¹ (λ (one : Byte). Encodes (λ _. Unit {0}) memory_here one (start.bytes address)) known (refl, tt))
+    where
+      memory_here : Memory
+      memory_here = [ context_block c it.context ]
+
+      known : (context_block c it.context).contents address ≡ byte (start.bytes address) no_provenance
+      known =
+          let here : has_byte address (context_block c it.context) ≡ true =
+            subst⁻¹ (λ (it : Block). has_byte address it ≡ true) (some-injective _ block same) has in
+          let inside : in_range (range it.context 4) address ≡ true = is_context c it.context address here in
+          let within : (it.context ≤ address) × (address < it.context + 4) = grind only inside in
+          let there : it.context + (address - it.context) ≡ address = omega in
+          rw inside (
+            bytes_of c start.bytes it.context launched.are_bytes launched.is_context (address - it.context) omega
+            ∙ ap (λ at. byte (start.bytes at) no_provenance) there)
+  agrees (suc _) block _ never _ = absurd (none-ne-some block never)
+
+  is_free : (address : ℕ) → in_range globals.stack address ≡ true
+      → is_private the_setting [ context_block c it.context ] address ≡ true
+  is_free address on_stack = by_test (has_byte address (context_block c it.context)) refl
+    where
+      by_test : (b : Bool) → has_byte address (context_block c it.context) ≡ b
+          → is_private the_setting [ context_block c it.context ] address ≡ true
+      by_test false not_there = cc only (on_stack, not_there)
+      by_test true has =
+          let inside : in_range (range it.context 4) address ≡ true = is_context c it.context address has in
+          let within : (it.context ≤ address) × (address < it.context + 4) = grind only inside in
+          let off : in_range globals.stack address ≡ false =
+            subst (λ at. in_range globals.stack at ≡ false) omega
+              (launched.context_is_apart (address - it.context) omega) in
+          absurd (cc only (on_stack, off))
+
+  starts : Starts globals the_setting parts double_entry launch site start_state
+  starts = record {
+    is_at_entry = launched.is_at_entry;
+    is_at_first = launched.is_at_first;
+    has_no_caller = launched.has_no_caller;
+    has_no_frame = launched.has_no_frame;
+    has_context = launched.has_context;
+    has_results = launched.has_results;
+    has_count = launched.has_count;
+    are_numbers = (omega launched.context_is_mapped.1, launched.few);
+    has_entered = refl;
+    has_frame = refl;
+    in_sync = agrees;
+    is_public = is_public_so;
+    same_stack = refl;
+    stack_is_free = is_free;
+    owns_nothing = elim [ zero ↦ refl | suc _ ↦ refl ];
+  }
+
+  pub runs_thread : RunsThread globals the_setting parts double_entry launch site (int_layout x86_64 u64) start_state
+  runs_thread =
+      runs_entry no_types [] parts hints accepted the_setting (contains c i v globals it.context) "double"
+        "f_double__double_0" (a_number b64) 0
+        part refl refl refl refl (scalar non_null) refl refl launch site
+        (int_layout x86_64 u64) (record { is_kernel = refl; has_arguments = refl; has_type = refl }) refl
+        (numbers_suit the_setting (scalar (Ty.int u64)) b64 refl) launched.results_are_aligned launched.results_end start_state
+        starts

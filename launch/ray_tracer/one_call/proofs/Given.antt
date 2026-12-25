@@ -1,0 +1,264 @@
+-- How a `Scene` stands in memory: each number as its bits, in the statics of `Numbers`. `reads_the_scene`: Rattle reads the same scene back from them.
+--
+-- **Trusted, down to `NumbersFit`,** for a launch from `gpu/`: launcher/pixel_launch.c has to put `scene_bits` of the scene in the GPU's memory that its arguments stand for.
+
+mod Given {(𝓁 ≥ 1)} ⦃this_target : ThisTarget⦄ where
+use Rattle.optics.contracts {𝓁} as optics_contracts
+from RattleChecker.Goals.Constants {𝓁} use on_target, read_fields, scalar_reader
+from RattleLanguage.Options use repeat
+from RattleLanguage.Target use x86_64
+from RattleOwnership.Model use Model, listed, nil, number_of, unlisted
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Source {𝓁} use decode_signed
+from Rattle.one_call.crate.proofs.Scene {𝓁} use color_reader, dice_reader, point_reader, thing_reader
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.one_call.crate.proofs.Example {𝓁} use a_scene, gray
+from Rattle.one_call.crate.proofs.Launch {𝓁} use its_scene
+from Rattle.one_call.crate.proofs.Loads {𝓁} use Each, PointFits, SceneFits, ShapeFits, ThingFits
+from Rattle.one_call.crate.proofs.Numbers {𝓁} use ColorBits, PointBits, SceneBits, ShapeBits, Sixteen, ThingBits, ball, block, all_of, color_constant, dice_constant, noise_model, point_constant, thing_constant, things_model
+from Rattle.optics.types use Ball, Block, Camera, Color, Point, Scene, Shape, Sun, Thing
+from RattleGenerated.Prelude use ThisTarget
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Syntax use IntTy, Ty, i16, scalar_constant, u16, u8
+from RattleLanguage.Value use fits, from_bits, int, to_bits
+from RattleLanguage.Proofs.Value use from_bits-to_bits, to_bits-lt
+from native.Bool use ltb
+from native.List use length, length-map
+from std.Bool use true
+from std.List use List, [], map, ◌∷◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A scene's bits
+
+-- A coordinate has 16 bits, in two's complement.
+abbrev pub point_bits : Point → PointBits
+point_bits p = record { x = to_bits i16 p.x; y = to_bits i16 p.y; z = to_bits i16 p.z }
+
+abbrev pub color_bits : Color → ColorBits
+color_bits c = record { red = c.red; green = c.green; blue = c.blue }
+
+abbrev pub shape_bits : Shape → ShapeBits
+shape_bits (Ball center radius) = ball (point_bits center) (to_bits i16 radius)
+shape_bits (Block low high) = block (point_bits low) (point_bits high)
+
+abbrev pub thing_bits : Thing → ThingBits
+thing_bits t = record { shape = shape_bits t.shape; color = color_bits t.color; gloss = t.gloss; glow = color_bits t.glow }
+
+abbrev pub scene_bits : Scene → SceneBits
+scene_bits s = record {
+  things = map thing_bits s.things;
+  sun_center = point_bits s.sun.center;
+  sun_radius = to_bits i16 s.sun.radius;
+  sun_color = color_bits s.sun.color;
+  sky = color_bits s.sky;
+  eye = point_bits s.camera.eye;
+  corner = point_bits s.camera.corner;
+  right = point_bits s.camera.right;
+  down = point_bits s.camera.down;
+  width = s.width;
+  height = s.height;
+  noise = s.noise;
+}
+
+-- ## What Rust's types say of a scene's numbers
+
+abbrev pub PointIsSmall : Point → Type 0
+PointIsSmall p = (fits i16 p.x ≡ true) × (fits i16 p.y ≡ true) × (fits i16 p.z ≡ true)
+
+abbrev pub ColorIsSmall : Color → Type 0
+ColorIsSmall c = (c.red < 2 ^ 8) × (c.green < 2 ^ 8) × (c.blue < 2 ^ 8)
+
+abbrev pub ShapeIsSmall : Shape → Type 0
+ShapeIsSmall (Ball center radius) = PointIsSmall center × (fits i16 radius ≡ true)
+ShapeIsSmall (Block low high) = PointIsSmall low × PointIsSmall high
+
+abbrev pub ThingIsSmall : Thing → Type 0
+ThingIsSmall t = ShapeIsSmall t.shape × ColorIsSmall t.color × (t.gloss < 2 ^ 8) × ColorIsSmall t.glow
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All _ [] = Unit {0}
+All P (one ∷ rest) = P one × All P rest
+
+pub record NumbersFit (s : Scene) : Type 0 where
+  pub things : All ThingIsSmall s.things
+  pub sun : PointIsSmall s.sun.center × (fits i16 s.sun.radius ≡ true) × ColorIsSmall s.sun.color
+  pub sky : ColorIsSmall s.sky
+  pub camera : PointIsSmall s.camera.eye × PointIsSmall s.camera.corner × PointIsSmall s.camera.right × PointIsSmall s.camera.down
+  pub sizes : (s.width < 2 ^ 16) × (s.height < 2 ^ 16)
+  -- A throw of noise is a `[u16; 16]`.
+  pub noise : Sixteen s.noise × All (All λ n. n < 2 ^ 16) s.noise
+
+-- ## The claim
+
+-- **What Rattle reads from these statics is the scene.** `its_scene` is what `main`'s contract speaks of (E69). It is the same for each index and color.
+abbrev pub ReadsTheScene : Type 0
+ReadsTheScene = (s : Scene) → NumbersFit s → (at : ℕ) (color : ColorBits) → its_scene (scene_bits s) at color ≡ s
+
+-- ## Tried on the scene of `Example`
+
+abbrev pub gray_color : Color
+gray_color = record { red = 128; green = 128; blue = 128 }
+
+abbrev pub example : Scene
+example = record {
+  things = [
+    record { shape = Ball (record { x = pos 0; y = pos 0; z = pos 0 }) (pos 8192); color = gray_color; gloss = 0; glow = gray_color },
+    record {
+      shape = Block (record { x = pos 100; y = pos 0; z = negsuc 0 }) (record { x = pos 200; y = pos 10; z = pos 3 });
+      color = gray_color; gloss = 255; glow = gray_color
+    },
+  ];
+  sun = record { center = record { x = pos 0; y = pos 16384; z = pos 16384 }; radius = pos 512; color = gray_color };
+  sky = gray_color;
+  camera = record {
+    eye = record { x = pos 0; y = pos 0; z = pos 24576 };
+    corner = record { x = negsuc 8191; y = pos 8192; z = negsuc 16383 };
+    right = record { x = pos 16384; y = pos 0; z = pos 0 };
+    down = record { x = pos 0; y = negsuc 16383; z = pos 0 };
+  };
+  width = 2;
+  height = 2;
+  noise = [ [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65535 ] ];
+}
+
+-- Its bits are those of `Example`, whose bytes stand in launch/ray_tracer/thread, with the numbers below zero as 65535, 57344, 49152 and 49152.
+its_bits : scene_bits example ≡ a_scene
+its_bits = refl
+
+-- And Rattle reads it back.
+is_read : its_scene a_scene 3 gray ≡ example
+is_read = refl
+
+-- ## The proof
+
+-- What Rattle reads from one number of a constant
+abbrev reads : (type : IntTy) (bits : ℕ) → Model
+reads type bits = scalar_reader.read (scalar_constant (Ty.int type) bits)
+
+byte_so : (n : ℕ) → n < 2 ^ 8 → number_of (reads u8 n) ≡ n
+byte_so n small =
+    let low : ltb n 256 ≡ true = grind only small in
+    let is : from_bits u8 n ≡ pos n = grind_qf only small in
+    rw low (rw is refl)
+
+word_so : (n : ℕ) → n < 2 ^ 16 → number_of (reads u16 n) ≡ n
+word_so n small =
+    let low : ltb n 65536 ≡ true = grind only small in
+    let is : from_bits u16 n ≡ pos n = grind_qf only small in
+    rw low (rw is refl)
+
+decodes : (n : ℤ) → fits i16 n ≡ true → decode_signed i16 (scalar_model (int i16 n)) ≡ n
+decodes (pos _) _ = refl
+decodes (negsuc m) fit = from_bits-to_bits i16 (negsuc m) fit
+
+short_so : (n : ℤ) → fits i16 n ≡ true → decode_signed i16 (reads i16 (to_bits i16 n)) ≡ n
+short_so n fit =
+    let small : to_bits i16 n < 2 ^ 16 = to_bits-lt i16 n in
+    let low : ltb (to_bits i16 n) 65536 ≡ true = grind only small in
+    rw low (rw (from_bits-to_bits i16 n fit) (decodes n fit))
+
+abbrev read_point : Model → Point
+read_point = (optics_contracts.Point-source (on_target x86_64)).decode (λ _. nil)
+
+abbrev read_color : Model → Color
+read_color = (optics_contracts.Color-source (on_target x86_64)).decode (λ _. nil)
+
+abbrev read_thing : Model → Thing
+read_thing = (optics_contracts.Thing-source (on_target x86_64)).decode (λ _. nil)
+
+color_so : (n : ℕ) (c : Color) → ColorIsSmall c → read_color (color_reader.read (color_constant n (color_bits c))) ≡ c
+color_so _ c (red, green, blue) = λ i. record { red = byte_so c.red red i; green = byte_so c.green green i; blue = byte_so c.blue blue i }
+
+point_so : (n : ℕ) (p : Point) → PointIsSmall p → read_point (point_reader.read (point_constant n (point_bits p))) ≡ p
+point_so _ p (x, y, z) = λ i. record { x = short_so p.x x i; y = short_so p.y y i; z = short_so p.z z i }
+
+thing_so : (t : Thing) → ThingIsSmall t → read_thing (thing_reader.read (thing_constant (thing_bits t))) ≡ t
+thing_so t (shape, color, gloss, glow) = by_shape t.shape shape
+  where
+    by_shape : (shape : Shape) → ShapeIsSmall shape
+        → read_thing (thing_reader.read (thing_constant (thing_bits (record t { shape = shape })))) ≡ record t { shape = shape }
+    by_shape (Ball center radius) (c, r) = λ i. record {
+      shape = Ball (point_so 2 center c i) (short_so radius r i);
+      color = color_so 3 t.color color i;
+      gloss = byte_so t.gloss gloss i;
+      glow = color_so 3 t.glow glow i;
+    }
+    by_shape (Block low high) (a, b) = λ i. record {
+      shape = Block (point_so 2 low a i) (point_so 2 high b i);
+      color = color_so 3 t.color color i;
+      gloss = byte_so t.gloss gloss i;
+      glow = color_so 3 t.glow glow i;
+    }
+
+things_so : (all : List Thing) → All ThingIsSmall all → map read_thing (unlisted (things_model (map thing_bits all))) ≡ all
+things_so [] _ = refl
+things_so (one ∷ rest) (small, later) = λ i. thing_so one small i ∷ things_so rest later i
+
+words_so : (all : List ℕ) → All (λ n. n < 2 ^ 16) all
+    → map number_of (unlisted (listed (read_fields (repeat (length all) scalar_reader) (all_of (scalar_constant (Ty.int u16)) all)))) ≡ all
+words_so [] _ = refl
+words_so (one ∷ rest) (small, later) = λ i. word_so one small i ∷ words_so rest later i
+
+throws_so : (all : List (List ℕ)) → Sixteen all → All (All λ n. n < 2 ^ 16) all
+    → map (λ m. map number_of (unlisted m)) (unlisted (noise_model all)) ≡ all
+throws_so [] _ _ = refl
+throws_so (one ∷ rest) (is_16, are_16) (small, later) =
+    let first : map number_of (unlisted (dice_reader.read (dice_constant one))) ≡ one =
+      subst (λ n. map number_of (unlisted (listed (read_fields (repeat n scalar_reader) (all_of (scalar_constant (Ty.int u16)) one)))) ≡ one) is_16
+        (words_so one small) in
+    λ i. first i ∷ throws_so rest are_16 later i
+
+-- **Rattle reads the scene back.**
+pub reads_the_scene : ReadsTheScene
+reads_the_scene s fit at color = λ i. record {
+  things = things_so s.things fit.things i;
+  sun = record { center = point_so 13 s.sun.center fit.sun.0 i; radius = short_so s.sun.radius fit.sun.1 i; color = color_so 11 s.sun.color fit.sun.2 i };
+  sky = color_so 11 s.sky fit.sky i;
+  camera = record {
+    eye = point_so 13 s.camera.eye fit.camera.0 i;
+    corner = point_so 13 s.camera.corner fit.camera.1 i;
+    right = point_so 13 s.camera.right fit.camera.2 i;
+    down = point_so 13 s.camera.down fit.camera.3 i;
+  };
+  width = word_so s.width fit.sizes.0 i;
+  height = word_so s.height fit.sizes.1 i;
+  noise = throws_so s.noise fit.noise.0 fit.noise.1 i;
+}
+
+-- ## Its bits fit, as `Loads` asks
+
+point_fits : (p : Point) → PointFits (point_bits p)
+point_fits p = (to_bits-lt i16 p.x, to_bits-lt i16 p.y, to_bits-lt i16 p.z)
+
+thing_fits : (t : Thing) → ThingIsSmall t → ThingFits (thing_bits t)
+thing_fits t (_, color, gloss, glow) = (by_shape t.shape, color, gloss, glow)
+  where
+    by_shape : (shape : Shape) → ShapeFits (shape_bits shape)
+    by_shape (Ball center radius) = (point_fits center, to_bits-lt i16 radius)
+    by_shape (Block low high) = (point_fits low, point_fits high)
+
+things_fit_so : (all : List Thing) → All ThingIsSmall all → Each ThingFits (map thing_bits all)
+things_fit_so [] _ = tt
+things_fit_so (one ∷ rest) (small, later) = (thing_fits one small, things_fit_so rest later)
+
+words_fit : (all : List ℕ) → All (λ n. n < 2 ^ 16) all → Each (λ n. n < 2 ^ 16) all
+words_fit [] _ = tt
+words_fit (_ ∷ rest) (small, later) = (small, words_fit rest later)
+
+noise_fits_so : (all : List (List ℕ)) → All (All λ n. n < 2 ^ 16) all → Each (Each λ n. n < 2 ^ 16) all
+noise_fits_so [] _ = tt
+noise_fits_so (one ∷ rest) (small, later) = (words_fit one small, noise_fits_so rest later)
+
+pub bits_fit : (s : Scene) → NumbersFit s → SceneFits (scene_bits s)
+bits_fit s fit = record {
+  things = things_fit_so s.things fit.things;
+  noise = noise_fits_so s.noise fit.noise.1;
+  sun = (point_fits s.sun.center, to_bits-lt i16 s.sun.radius, fit.sun.2);
+  sky = fit.sky;
+  camera = (point_fits s.camera.eye, point_fits s.camera.corner, point_fits s.camera.right, point_fits s.camera.down);
+  sizes = fit.sizes;
+}
+
+-- As many things as there were, whatever they were made from
+pub as_many : {A : Type 0} (f : A → Thing) (all : List A) → length all < 2 ^ 31 → length (map thing_bits (map f all)) < 2 ^ 31
+as_many f all few = subst (λ n. n < 2 ^ 31) (sym (length-map (map f all) thing_bits ∙ length-map all f)) few

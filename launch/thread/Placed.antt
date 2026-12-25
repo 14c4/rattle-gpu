@@ -1,0 +1,244 @@
+-- What memory a program starts with, when nothing in it may be written: a block for each static, where the linker put it, and all of them apart. This is about
+-- upstream's `initial_memory`, for any program.
+
+mod Placed where
+from LaunchThread.Blocks use Put, add_puts, all_at, allocates, block_there, never_both
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Program use Program
+from RattleFunction.Agreement use block_is
+from RattleFunction.Proofs.Blocks use by_equality, when_done
+from RattleLanguage.Bytes use Bytes, overwrite, range
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use all, bind
+from RattleLanguage.Syntax use Static, StaticId
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use instantiate
+from RattleLanguage.Value use BlockId, Pointer, uninit
+from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, position_of, value_of_constant
+from RattleMemory.Memory use Block, Memory, allocate, find_block, has_address, perform_memory, pointer_into, holds_static, is_clear_of, new_block, static
+from RattleMemory.Proofs.Memory use if_done-bind, is_clear
+from RattleMemory.Result use Result, done, impossible, require, required, undefined, ◌>>=◌
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (program : Program) (placement : Placement program.declarations.target) where
+  -- The block of a static
+  pub record IsOf (item : Static) (block : Block) : Type 0 where
+    pub kind : block.kind ≡ static item.id
+    pub start : block.addresses.start ≡ placement.of_static item.id
+    pub writable : block.writable ≡ item.writable
+    pub live : block.live ≡ true
+    pub holes : block.holes ≡ []
+
+  -- What holds of memory all along: each block is that of a static that nothing may write, and no two share an address.
+  pub record AreConstants (memory : Memory) : Type 0 where
+    pub each : (id : BlockId) (block : Block) → get_elem? memory id ≡ some block
+        → (item : Static) × (item.writable ≡ false) × IsOf item block
+    pub are_disjoint : (id other : BlockId) (address : ℕ)
+        → block_is (λ block. has_address block address) memory id ≡ true
+        → block_is (λ block. has_address block address) memory other ≡ true
+        → id ≡ other
+
+  pub data AllOf : List Static → Memory → Type 0 where
+    none_left : AllOf [] []
+    one_of : {item : Static} {block : Block} {statics : List Static} {memory : Memory}
+        → IsOf item block → AllOf statics memory → AllOf (item ∷ statics) (block ∷ memory)
+
+  mod _ (contents : Static → Context → Layout → Option Bytes) where
+    pub record Added (item : Static) (memory larger : Memory) : Type 0 where
+      pub block : Block
+      pub is_of : IsOf item block
+      pub is_clear : all (is_clear_of block.addresses) memory ≡ true
+      pub is_after : memory ++ [ block ] ≡ larger
+
+    adds : (item : Static) (memory larger : Memory) → add_static program placement contents item memory ≡ done larger → Added item memory larger
+    adds item memory larger went = when_done (Added item memory) (add_static program placement contents item memory) went (
+        if_done-bind (Added item memory) (require (all (λ old. not (holds_static item.id old)) memory)) _ λ _ _.
+          if_done-bind (Added item memory) (required (instantiate program.declarations (record { parameter_count = 0; terms = item.terms }) [])) _
+            λ environment _.
+              let context : Context = record { declarations = program.declarations; environment = environment } in
+              if_done-bind (Added item memory) (required (type_layout context item.type)) _ λ layout _.
+                if_done-bind (Added item memory) (required (contents item context layout)) _ λ bytes _.
+                  let addresses = range (placement.of_static item.id) layout.size in
+                  let block : Block = record (new_block (static item.id) addresses (overwrite addresses bytes λ _. uninit)) { writable = item.writable } in
+                  if_done-bind (Added item memory) (allocate program.declarations.target block layout.align memory) (λ allocated. done allocated.1)
+                    λ allocated is_it.
+                      let (clear, _, after) = allocates program.declarations.target memory block layout.align allocated.0 allocated.1 is_it in
+                      record {
+                        block = block;
+                        is_of = record { kind = refl; start = refl; writable = refl; live = refl; holes = refl };
+                        is_clear = clear;
+                        is_after = after;
+                      })
+
+    -- One after another
+    first_added : (item : Static) (rest : List Static) (memory last : Memory)
+        → add_statics program placement contents (item ∷ rest) memory ≡ done last
+        → (larger : Memory) × (add_static program placement contents item memory ≡ done larger)
+          × (add_statics program placement contents rest larger ≡ done last)
+    first_added item rest memory last = by_result (add_static program placement contents item memory) refl
+      where
+        by_result : (result : Result Memory) → add_static program placement contents item memory ≡ result
+            → (result >>= λ larger. add_statics program placement contents rest larger) ≡ done last
+            → (larger : Memory) × (add_static program placement contents item memory ≡ done larger)
+              × (add_statics program placement contents rest larger ≡ done last)
+        by_result (done larger) same went = (larger, same, went)
+        by_result undefined _ never = absurd (cc only never)
+        by_result impossible _ never = absurd (cc only never)
+
+    after_adding : {item : Static} {memory larger : Memory} → item.writable ≡ false → Added item memory larger → AreConstants memory → AreConstants larger
+    after_adding {item} {memory} {larger} fixed added so_far = subst AreConstants added.is_after (record {
+      each = λ id block found. by_equality id (length memory)
+          (λ same.
+            let is_new : added.block ≡ block =
+              some-injective added.block block (sym put.here ∙ ap (get_elem? (memory ++ [ added.block ])) (sym same) ∙ found) in
+            (item, fixed, subst (IsOf item) is_new added.is_of))
+          λ differs. so_far.each id block (sym (put.elsewhere id differs) ∙ found);
+      are_disjoint = λ id other address has_id has_other.
+          by_equality id (length memory)
+            (λ same. by_equality other (length memory) (λ same_other. same ∙ sym same_other)
+              λ differs. absurd (clash address (here address id same has_id) other (there address other differs has_other)))
+            λ differs. by_equality other (length memory)
+              (λ same_other. absurd (clash address (here address other same_other has_other) id (there address id differs has_id)))
+              λ differs_other. so_far.are_disjoint id other address (there address id differs has_id) (there address other differs_other has_other);
+    })
+      where
+        put : Put memory (length memory) added.block (memory ++ [ added.block ])
+        put = add_puts memory added.block
+
+        here : (address : ℕ) (id : BlockId) → id ≡ length memory
+            → block_is (λ block. has_address block address) (memory ++ [ added.block ]) id ≡ true
+            → has_address added.block address ≡ true
+        here address id same has =
+            subst (λ it. elim it [ some block ↦ has_address block address | none ↦ false ] ≡ true) (ap (get_elem? (memory ++ [ added.block ])) same ∙ put.here) has
+
+        there : (address : ℕ) (id : BlockId) → (id ≡ length memory → ⊥)
+            → block_is (λ block. has_address block address) (memory ++ [ added.block ]) id ≡ true
+            → block_is (λ block. has_address block address) memory id ≡ true
+        there address id differs has =
+            subst (λ it. elim it [ some block ↦ has_address block address | none ↦ false ] ≡ true) (put.elsewhere id differs) has
+
+        clash : (address : ℕ) → has_address added.block address ≡ true
+            → (id : BlockId) → block_is (λ block. has_address block address) memory id ≡ true → ⊥
+        clash address has_new id has_old =
+            let (old, found, has) = block_there (λ block. has_address block address) memory id has_old in
+            never_both (is_clear added.block.addresses old address (all_at (is_clear_of added.block.addresses) memory id old added.is_clear found) (grind_qf only has_new)) has
+
+    all_added : (statics : List Static) (memory last : Memory)
+        → ((index : ℕ) (item : Static) → get_elem? statics index ≡ some item → item.writable ≡ false)
+        → add_statics program placement contents statics memory ≡ done last
+        → AreConstants memory → AreConstants last
+    all_added [] memory last _ went so_far = subst AreConstants (when_done (λ it. memory ≡ it) (done memory) went refl) so_far
+    all_added (item ∷ rest) memory last fixed went so_far =
+        let (larger, one, others) = first_added item rest memory last went in
+        all_added rest larger last (λ index. fixed (suc index)) others (after_adding (fixed 0 item refl) (adds item memory larger one) so_far)
+
+    -- What is added is a block for each static, in their order.
+    block_for_each : (statics : List Static) (memory last : Memory)
+        → add_statics program placement contents statics memory ≡ done last
+        → (more : Memory) × (memory ++ more ≡ last) × AllOf statics more
+    block_for_each [] memory last went = ([], append-nil memory ∙ when_done (λ it. memory ≡ it) (done memory) went refl, none_left)
+    block_for_each (item ∷ rest) memory last went =
+        let (larger, one, others) = first_added item rest memory last went in
+        let added = adds item memory larger one in
+        let (more, is_all, each) = block_for_each rest larger last others in
+        (added.block ∷ more,
+          sym (append_assoc memory [ added.block ] more) ∙ ap (λ it. it ++ more) added.is_after ∙ is_all,
+          one_of added.is_of each)
+
+  -- ## The memory that the program starts with
+
+  abbrev the_contents : Static → Context → Layout → Option Bytes
+  the_contents item context layout = bind (value_of_constant program placement item.id context item.initial) (layout.encode (placement.of_nans item.id))
+
+  -- The first pass only checks the places.
+  second_pass : (first : Memory) → initial_memory program placement ≡ done first
+      → add_statics program placement the_contents program.statics [] ≡ done first
+  second_pass first = by_first (add_statics program placement (λ _ _ _. some λ _. uninit) program.statics [])
+    where
+      by_first : (checked : Result Memory)
+          → (checked >>= λ _. add_statics program placement the_contents program.statics []) ≡ done first
+          → add_statics program placement the_contents program.statics [] ≡ done first
+      by_first (done _) went = went
+      by_first undefined never = absurd (cc only never)
+      by_first impossible never = absurd (cc only never)
+
+  pub are_constants : (first : Memory) → initial_memory program placement ≡ done first
+      → ((index : ℕ) (item : Static) → get_elem? program.statics index ≡ some item → item.writable ≡ false)
+      → AreConstants first
+  are_constants first loads fixed =
+      all_added the_contents program.statics [] first fixed (second_pass first loads) (record {
+        each = λ _ block never. absurd (none-ne-some block never);
+        are_disjoint = λ _ _ _ never. absurd (false≢true never);
+      })
+
+  -- **Memory is a block for each static, in their order.**
+  pub all_of : (first : Memory) → initial_memory program placement ≡ done first → AllOf program.statics first
+  all_of first loads =
+      let (more, is_all, each) = block_for_each the_contents program.statics [] first (second_pass first loads) in
+      subst (AllOf program.statics) is_all each
+
+  -- So a static is at its number in the program's list, and that is where MIR finds it.
+  pub record Found (id : StaticId) (position : BlockId) (memory : Memory) : Type 0 where
+    pub block : Block
+    pub is_there : get_elem? memory position ≡ some block
+    pub starts : block.addresses.start ≡ placement.of_static id
+    pub is_first : (from : BlockId) → find_block (holds_static id) from memory ≡ some (from + position, block)
+
+  mod _ (id : StaticId) (item : Static) (block : Block) (statics : List Static) (memory : Memory) (is_of : IsOf item block)
+      (again : (next : BlockId) → position_of id statics ≡ some next → Found id next memory) where
+    holds_it : (b : Bool) → eqb item.id id ≡ b → holds_static id block ≡ b
+    holds_it b same = ap (λ kind. elim kind [ static own ↦ eqb own id | _ ↦ false ]) is_of.kind ∙ same
+
+    skips : (b : Bool) (from : BlockId) → holds_static id block ≡ b
+        → find_block (holds_static id) from (block ∷ memory) ≡ cond b (some (from, block)) (find_block (holds_static id) (from + 1) memory)
+    skips _ from same = ap (λ b. cond b (some (from, block)) (find_block (holds_static id) (from + 1) memory)) same
+
+    one_more : (found : Option BlockId) (position : BlockId) → position_of id statics ≡ found → bind found (λ later. some (later + 1)) ≡ some position
+        → eqb item.id id ≡ false → Found id position (block ∷ memory)
+    one_more none position _ never _ = absurd (none-ne-some position never)
+    one_more (some next) position is_next same isn't =
+        let it = again next is_next in
+        let is_after : suc next ≡ position = omega (some-injective (next + 1) position same) in
+        subst (λ at. Found id at (block ∷ memory)) is_after (record {
+          block = it.block;
+          is_there = it.is_there;
+          starts = it.starts;
+          is_first = λ from. skips false from (holds_it false isn't) ∙ it.is_first (from + 1) ∙ ap (λ at. some (at, it.block)) omega;
+        })
+
+    here_or_later : (b : Bool) (position : BlockId) → eqb item.id id ≡ b
+        → cond b (some 0) (bind (position_of id statics) λ later. some (later + 1)) ≡ some position
+        → Found id position (block ∷ memory)
+    here_or_later true position is_it same = subst (λ at. Found id at (block ∷ memory)) (some-injective 0 position same) (record {
+      block = block;
+      is_there = refl;
+      starts = is_of.start ∙ ap placement.of_static (grind only is_it);
+      is_first = λ from. skips true from (holds_it true is_it) ∙ ap (λ at. some (at, block)) omega;
+    })
+    here_or_later false position isn't same = one_more (position_of id statics) position refl same isn't
+
+  found_in : {statics : List Static} {memory : Memory} → AllOf statics memory → (id : StaticId) (position : BlockId)
+      → position_of id statics ≡ some position → Found id position memory
+  found_in none_left id position never = absurd (none-ne-some position never)
+  found_in (one_of {item} {block} {statics} {memory} is_of others) id position found =
+      here_or_later id item block statics memory is_of (found_in others id) (eqb item.id id) position refl found
+
+  pub context_at : (first : Memory) → initial_memory program placement ≡ done first → (id : StaticId) (position : BlockId)
+      → position_of id program.statics ≡ some position
+      → Found id position first
+  context_at first loads = found_in (all_of first loads)
+
+  pub finds_static : (first : Memory) → initial_memory program placement ≡ done first → (id : StaticId) (position : BlockId)
+      → position_of id program.statics ≡ some position
+      → perform_memory x86_64 (find_static id) tt first ≡ done (pointer_into position (placement.of_static id), first)
+  finds_static first loads id position found =
+      let it = context_at first loads id position found in
+      ap (λ found. ◌>>=◌ {B = Pointer × Memory} (required found) λ found. done (pointer_into found.0 found.1.addresses.start, first)) (it.is_first 0)
+      ∙ ap₂ (λ at start. done (pointer_into at start, first)) omega it.starts

@@ -1,0 +1,503 @@
+-- What an instruction does depends on the thread's registers and on the bytes that it reads, and changes no byte but those that it writes. `access_of` in
+-- refinement/ says which those are.
+
+mod Touching where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleFunction.Processor use Access, Cpu, Rights, reads, writes
+from RattleLanguage.Bytes use in_range
+from RattlePtx.Abi use bytes_in
+from RattlePtx.Machine use
+    File, Globals, IsSafe, Permits, Registers, Runs, Unknown, access_of, address_in, execute, extended, get, into, jumped, number_at, target_in
+from RattlePtx.Syntax use
+    Function, Instruction, pred, register_for, add_u128, address_of_frame, address_of_global, begin_call, binary, binary_constant,
+    binary_f64, bra, bra_if, bra_unless, call, check_local, convert, declare_answer, declare_argument, end_call,
+    fma_f64, global_to_generic, integer_to_f64, label, ld, ld_param, local_to_generic, mad_lo_u32, mad_lo_u64,
+    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, read_block, read_block_size, read_thread, ret,
+    saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, sqrt_f64, st, st_param, sub_from_u32, trap
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+abbrev pub is_written : Option Access → (address : ℕ) → Bool
+is_written (some (writes part)) address = in_range part address
+is_written _ _ = false
+
+-- Two memories agree on what is read.
+abbrev pub AgreeOnReads : Option Access → (one other : (address : ℕ) → ℕ) → Type 0
+AgreeOnReads (some (reads part)) one other = (i : ℕ) → i < part.size → one (part.start + i) ≡ other (part.start + i)
+AgreeOnReads _ _ _ = Unit {0}
+
+abbrev with_bytes : Registers → (bytes : (address : ℕ) → ℕ) → Cpu Registers
+with_bytes registers bytes = record { registers = registers; bytes = bytes }
+
+-- The same thread with two memories does the same.
+pub record DoesTheSame (globals : Globals) (file : File) (unknown : Unknown) (instruction : Instruction)
+    (registers : Registers) (one other : (address : ℕ) → ℕ) : Type 0 where
+  pub same_registers :
+      (execute globals file unknown instruction (record { registers = registers; bytes = one })).registers
+      ≡ (execute globals file unknown instruction (record { registers = registers; bytes = other })).registers
+  pub keeps_one : (address : ℕ)
+      → is_written (access_of instruction (record { registers = registers; bytes = one })) address ≡ false
+      → (execute globals file unknown instruction (record { registers = registers; bytes = one })).bytes address ≡ one address
+  pub keeps_other : (address : ℕ)
+      → is_written (access_of instruction (record { registers = registers; bytes = one })) address ≡ false
+      → (execute globals file unknown instruction (record { registers = registers; bytes = other })).bytes address
+        ≡ other address
+  pub same_written : (address : ℕ)
+      → is_written (access_of instruction (record { registers = registers; bytes = one })) address ≡ true
+      → (execute globals file unknown instruction (record { registers = registers; bytes = one })).bytes address
+        ≡ (execute globals file unknown instruction (record { registers = registers; bytes = other })).bytes address
+
+pub same_number : (size : ℕ) (one other : (address : ℕ) → ℕ) (address : ℕ)
+    → ((i : ℕ) → i < size → one (address + i) ≡ other (address + i))
+    → number_at size one address ≡ number_at size other address
+same_number zero _ _ _ _ = refl
+same_number (suc size) one other address same =
+    let here : one address ≡ other address = ap one omega ∙ same 0 omega ∙ ap other omega in
+    let later : number_at size one (address + 1) ≡ number_at size other (address + 1) =
+      same_number size one other (address + 1) λ i less. ap one omega ∙ same (suc i) omega ∙ ap other omega in
+    grind only (here, later)
+
+jumped_registers : (to : Option ℕ) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → (jumped to (with_bytes registers one)).registers ≡ (jumped to (with_bytes registers other)).registers
+jumped_registers (some _) _ _ _ = refl
+jumped_registers none _ _ _ = refl
+
+jumped_bytes : (to : Option ℕ) (registers : Registers) (bytes : (address : ℕ) → ℕ) (address : ℕ)
+    → (jumped to (with_bytes registers bytes)).bytes address ≡ bytes address
+jumped_bytes (some _) _ _ _ = refl
+jumped_bytes none _ _ _ = refl
+
+-- The same for a step that touches no memory, of any two results
+record Same (after_one after_other : Cpu Registers) (one other : (address : ℕ) → ℕ) : Type 0 where
+  same_registers : after_one.registers ≡ after_other.registers
+  keeps_one : (address : ℕ) → after_one.bytes address ≡ one address
+  keeps_other : (address : ℕ) → after_other.bytes address ≡ other address
+
+jumps : (to : Option ℕ) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → Same (jumped to (with_bytes registers one)) (jumped to (with_bytes registers other)) one other
+jumps to registers one other = record {
+  same_registers = jumped_registers to registers one other;
+  keeps_one = jumped_bytes to registers one;
+  keeps_other = jumped_bytes to registers other;
+}
+
+stays_there : (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → Same (with_bytes registers one) (with_bytes registers other) one other
+stays_there _ _ _ = record { same_registers = refl; keeps_one = λ _. refl; keeps_other = λ _. refl }
+
+may_jump : (b : Bool) (to : Option ℕ) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → Same (cond b (jumped to (with_bytes registers one)) (with_bytes registers one))
+        (cond b (jumped to (with_bytes registers other)) (with_bytes registers other)) one other
+may_jump true to = jumps to
+may_jump false _ = stays_there
+
+may_stay : (b : Bool) (to : Option ℕ) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → Same (cond b (with_bytes registers one) (jumped to (with_bytes registers one)))
+        (cond b (with_bytes registers other) (jumped to (with_bytes registers other))) one other
+may_stay true _ = stays_there
+may_stay false to = jumps to
+
+pub does_the_same : (globals : Globals) (file : File) (unknown : Unknown) (instruction : Instruction) (registers : Registers)
+    (one other : (address : ℕ) → ℕ)
+    → AgreeOnReads (access_of instruction (record { registers = registers; bytes = one })) one other
+    → DoesTheSame globals file unknown instruction registers one other
+does_the_same _ _ _ (ld item to place offset) registers one other same = record {
+  same_registers =
+      ap
+        (λ n. (into (register_for item) to (extended item n)
+            (with_bytes (record registers { now.pc = suc registers.now.pc }) one)).registers)
+        (same_number (bytes_in item) one other (address_in place offset registers.now) same);
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (st item from place offset) registers one other _ = record {
+  same_registers = refl;
+  keeps_one = λ address outside. rw outside refl;
+  keeps_other = λ address outside. rw outside refl;
+  same_written = λ address inside. rw inside refl;
+}
+does_the_same _ file _ (bra n) registers one other _ =
+    let it = jumps (target_in file registers.now.own n) (record registers { now.pc = suc registers.now.pc }) one other in
+    record {
+      same_registers = it.same_registers;
+      keeps_one = λ address _. it.keeps_one address;
+      keeps_other = λ address _. it.keeps_other address;
+      same_written = λ _ never. absurd (false≢true never);
+    }
+does_the_same _ file _ (bra_if test n) registers one other _ =
+    let it = may_jump (eqb (get pred test registers.now) 1) (target_in file registers.now.own n)
+        (record registers { now.pc = suc registers.now.pc }) one other in
+    record {
+      same_registers = it.same_registers;
+      keeps_one = λ address _. it.keeps_one address;
+      keeps_other = λ address _. it.keeps_other address;
+      same_written = λ _ never. absurd (false≢true never);
+    }
+does_the_same _ file _ (bra_unless test n) registers one other _ =
+    let it = may_stay (eqb (get pred test registers.now) 1) (target_in file registers.now.own n)
+        (record registers { now.pc = suc registers.now.pc }) one other in
+    record {
+      same_registers = it.same_registers;
+      keeps_one = λ address _. it.keeps_one address;
+      keeps_other = λ address _. it.keeps_other address;
+      same_written = λ _ never. absurd (false≢true never);
+    }
+does_the_same _ _ _ (ld_param _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (address_of_frame _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (local_to_generic _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mov _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mov_constant _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (binary _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (binary_constant _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (convert _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (binary_f64 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (sqrt_f64 _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (fma_f64 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mov_b64_f64 _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mov_f64_b64 _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (integer_to_f64 _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (saturate_f64 _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (address_of_global _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (global_to_generic _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mad_lo_u64 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mad_lo_u64_of _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (mad_lo_u32 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (read_thread _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (read_block _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (read_block_size _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (sub_from_u32 _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (add_u128 _ _ _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (setp_eq_b32 _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (selp_1_0 _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (selp_0 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (selp_1 _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (selp_b64 _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (st_param _ _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ begin_call _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ end_call _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (declare_argument _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (declare_answer _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (call _ _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ ret _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ trap _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (check_local _ _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+does_the_same _ _ _ (label _) _ _ _ _ = record {
+  same_registers = refl;
+  keeps_one = λ _ _. refl;
+  keeps_other = λ _ _. refl;
+  same_written = λ _ never. absurd (false≢true never);
+}
+
+-- ## Whether an instruction may run
+
+-- That is a matter of the thread's registers alone.
+safe_too : (file : File) (f : Function) (instruction : Instruction) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → IsSafe file f instruction (record { registers = registers; bytes = one })
+    → IsSafe file f instruction (record { registers = registers; bytes = other })
+safe_too _ _ (ld _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (st _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (bra _) _ _ _ safe = safe
+safe_too _ _ (bra_if _ _) _ _ _ safe = safe
+safe_too _ _ (bra_unless _ _) _ _ _ safe = safe
+safe_too _ _ (ld_param _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (address_of_frame _) _ _ _ safe = safe
+safe_too _ _ (local_to_generic _ _) _ _ _ safe = safe
+safe_too _ _ (mov _ _ _) _ _ _ safe = safe
+safe_too _ _ (mov_constant _ _ _) _ _ _ safe = safe
+safe_too _ _ (binary _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (binary_constant _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (convert _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (binary_f64 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (sqrt_f64 _ _) _ _ _ safe = safe
+safe_too _ _ (fma_f64 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (mov_b64_f64 _ _) _ _ _ safe = safe
+safe_too _ _ (mov_f64_b64 _ _) _ _ _ safe = safe
+safe_too _ _ (integer_to_f64 _ _ _) _ _ _ safe = safe
+safe_too _ _ (saturate_f64 _ _ _) _ _ _ safe = safe
+safe_too _ _ (address_of_global _ _) _ _ _ safe = safe
+safe_too _ _ (global_to_generic _ _) _ _ _ safe = safe
+safe_too _ _ (mad_lo_u64 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (mad_lo_u64_of _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (mad_lo_u32 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (read_thread _) _ _ _ safe = safe
+safe_too _ _ (read_block _) _ _ _ safe = safe
+safe_too _ _ (read_block_size _) _ _ _ safe = safe
+safe_too _ _ (sub_from_u32 _ _ _) _ _ _ safe = safe
+safe_too _ _ (add_u128 _ _ _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (setp_eq_b32 _ _ _) _ _ _ safe = safe
+safe_too _ _ (selp_1_0 _ _) _ _ _ safe = safe
+safe_too _ _ (selp_0 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (selp_1 _ _ _) _ _ _ safe = safe
+safe_too _ _ (selp_b64 _ _ _ _) _ _ _ safe = safe
+safe_too _ _ (st_param _ _ _ _) _ _ _ safe = safe
+safe_too _ _ begin_call _ _ _ safe = safe
+safe_too _ _ end_call _ _ _ safe = safe
+safe_too _ _ (declare_argument _ _) _ _ _ safe = safe
+safe_too _ _ (declare_answer _) _ _ _ safe = safe
+safe_too _ _ (call _ _ _) _ _ _ safe = safe
+safe_too _ _ ret _ _ _ safe = safe
+safe_too _ _ trap _ _ _ safe = safe
+safe_too _ _ (check_local _ _) _ _ _ safe = safe
+safe_too _ _ (label _) _ _ _ safe = safe
+
+same_access : (instruction : Instruction) (registers : Registers) (one other : (address : ℕ) → ℕ)
+    → access_of instruction (record { registers = registers; bytes = one })
+      ≡ access_of instruction (record { registers = registers; bytes = other })
+same_access (ld _ _ _ _) _ _ _ = refl
+same_access (st _ _ _ _) _ _ _ = refl
+same_access (bra _) _ _ _ = refl
+same_access (bra_if _ _) _ _ _ = refl
+same_access (bra_unless _ _) _ _ _ = refl
+same_access (ld_param _ _ _ _) _ _ _ = refl
+same_access (address_of_frame _) _ _ _ = refl
+same_access (local_to_generic _ _) _ _ _ = refl
+same_access (mov _ _ _) _ _ _ = refl
+same_access (mov_constant _ _ _) _ _ _ = refl
+same_access (binary _ _ _ _) _ _ _ = refl
+same_access (binary_constant _ _ _ _) _ _ _ = refl
+same_access (convert _ _ _ _) _ _ _ = refl
+same_access (binary_f64 _ _ _ _) _ _ _ = refl
+same_access (sqrt_f64 _ _) _ _ _ = refl
+same_access (fma_f64 _ _ _ _) _ _ _ = refl
+same_access (mov_b64_f64 _ _) _ _ _ = refl
+same_access (mov_f64_b64 _ _) _ _ _ = refl
+same_access (integer_to_f64 _ _ _) _ _ _ = refl
+same_access (saturate_f64 _ _ _) _ _ _ = refl
+same_access (address_of_global _ _) _ _ _ = refl
+same_access (global_to_generic _ _) _ _ _ = refl
+same_access (mad_lo_u64 _ _ _ _) _ _ _ = refl
+same_access (mad_lo_u64_of _ _ _ _) _ _ _ = refl
+same_access (mad_lo_u32 _ _ _ _) _ _ _ = refl
+same_access (read_thread _) _ _ _ = refl
+same_access (read_block _) _ _ _ = refl
+same_access (read_block_size _) _ _ _ = refl
+same_access (sub_from_u32 _ _ _) _ _ _ = refl
+same_access (add_u128 _ _ _ _ _ _) _ _ _ = refl
+same_access (setp_eq_b32 _ _ _) _ _ _ = refl
+same_access (selp_1_0 _ _) _ _ _ = refl
+same_access (selp_0 _ _ _ _) _ _ _ = refl
+same_access (selp_1 _ _ _) _ _ _ = refl
+same_access (selp_b64 _ _ _ _) _ _ _ = refl
+same_access (st_param _ _ _ _) _ _ _ = refl
+same_access begin_call _ _ _ = refl
+same_access end_call _ _ _ = refl
+same_access (declare_argument _ _) _ _ _ = refl
+same_access (declare_answer _) _ _ _ = refl
+same_access (call _ _ _) _ _ _ = refl
+same_access ret _ _ _ = refl
+same_access trap _ _ _ = refl
+same_access (check_local _ _) _ _ _ = refl
+same_access (label _) _ _ _ = refl
+
+pub runs_too : {file : File} {rights : Rights} {from registers : Registers} {one other : (address : ℕ) → ℕ}
+    → from ≡ registers
+    → Runs file rights (record { registers = from; bytes = one })
+    → Runs file rights (record { registers = registers; bytes = other })
+runs_too {file} {rights} {from} {one} {other} same safe =
+    subst (λ it. Runs file rights (record { registers = it; bytes = other })) same (record {
+      f = safe.f;
+      is_own = safe.is_own;
+      instruction = safe.instruction;
+      is_next = safe.is_next;
+      is_declared = safe.is_declared;
+      is_safe = safe_too file safe.f safe.instruction from one other safe.is_safe;
+      is_permitted = subst (Permits rights) (same_access safe.instruction from one other) safe.is_permitted;
+    })

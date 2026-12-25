@@ -1,0 +1,168 @@
+-- `Answered` applied to the thread of `StoredExample`: the kernel's proof, the program for every answer and the whole run of 67 instructions are all there, so nothing that
+-- the theorem asks is out of reach. Only Rattle's own proof about the program is left as an assumption.
+
+mod AnsweredExample where
+from LaunchThread.Answered use stores_right
+from LaunchThread.Calling use IsQuietProgram, is_quiet
+from LaunchThread.Ending use is_number
+from LaunchThread.Main use Node', after_call, after_room, after_static
+use LaunchThread.Reaching as Reaching
+from LaunchThread.Starting use HasCalled, OneCall
+use LaunchThread.StartingExample as Starts'
+from LaunchThread.StartingExample use first, is_kernel, it, kernel, line, outer, placement, start
+from LaunchThread.Stored use AreBytes, Asks, HasProof, IsProved, Question, asks, yes
+from LaunchThread.StoredExample use ended, is_done, main_mir, question
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Operations use call, for_frame, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Syntax use Constant, Function, Static, Ty, non_null, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use fits, int, ptr
+from RattleMachine.Machine use Steps, halted, running
+from RattleMachine.Thread use at_node
+from RattleMemory.Memory use Memory, perform_memory, pointer_into
+from RattleMemory.Result use done
+from RattlePtx.Entry use Suits, a_number, numbers_suit, runs_entry
+use RattlePtx.Example as Example
+from RattlePtx.Machine use Globals, number_at
+from RattlePtx.Statement use Part, callee_of
+from RattlePtx.Storing use number_below
+from RattlePtx.Syntax use b64
+from RattlePtx.Thread use index_of, result_type
+from RattleTrees.Node use op, ret
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, pure, root
+from native.Bool use eqb, ltb
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- What `Stored` asks of the kernel: C34's theorem for its entry.
+pub has_proof : HasProof kernel
+has_proof setting globals contains launch site is_site is_layout aligned ends start starts =
+    let gives : result_type setting site.callee ≡ some kernel.result =
+      ap (result_type setting) is_site.is_kernel ∙ rw (contains.has_functions 0 outer refl) refl in
+    let same : kernel.result ≡ site.result_type = some-injective _ _ (sym gives ∙ is_site.has_type) in
+    runs_entry Example.declared Example.tables Example.parts Example.hints refl setting contains "example" "outer" (a_number b64) 0
+      outer refl refl refl refl (scalar non_null) refl refl launch site kernel.layout is_site is_layout
+      (subst (λ type. Suits setting type (a_number b64)) same (numbers_suit setting kernel.result b64 refl)) aligned ends start starts
+
+-- The same question about another scene: `outer` gives other numbers for it. `memory` is what the program's statics load to, with the scene first.
+abbrev pub about : Constant → Question
+about scene = record question { statics = [ record Starts'.scene { initial = scene }, Starts'.table ] }
+
+abbrev pub FindsScene : Memory → Type 0
+FindsScene memory = perform_memory x86_64 (find_static 101) tt memory ≡ done (pointer_into 0 8192, memory)
+
+-- The program that asks about any scene, any index and any number of 64 bits
+mod _ (scene : Constant) (memory : Memory) (finds : FindsScene memory) (index : ℕ) (few : index < 2 ^ 32) (v : ℕ) (small : v < 2 ^ 64) where
+  abbrev its : Program
+  its = asks (about scene) index v
+
+  is_a_quiet_program : IsQuietProgram its
+  is_a_quiet_program = record {
+    are_all_quiet = λ id f same. by_id (eqb id 204) (eqb id 8) (eqb id 7) f same;
+    has_no_foreign_code = λ _ _ _. refl;
+  }
+    where
+      by_id : (a b c : Bool) (f : Function)
+          → cond a (some (main_mir index v)) (cond b (some outer.mir) (cond c (some line.mir) none)) ≡ some f → is_quiet f.body ≡ true
+      by_id true _ _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+      by_id false true _ f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+      by_id false false true f same = subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective _ f same) refl
+      by_id false false false f never = absurd (none-ne-some f never)
+
+  one_call : OneCall kernel its 0
+  one_call = record {
+    has_functions = elim [
+      | zero ↦ λ part same. subst (λ (it : Part). its.functions it.id ≡ some it.mir) (some-injective _ part same) refl
+      | suc zero ↦ λ part same. subst (λ (it : Part). its.functions it.id ≡ some it.mir) (some-injective _ part same) refl
+      | suc (suc _) ↦ λ part never. absurd (none-ne-some part never)
+    ];
+    has_types = λ _ _ same. same;
+    has_depth = omega;
+    is_x86_64 = refl;
+    are_read_only = elim [
+      | zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+      | suc zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+      | suc (suc _) ↦ λ static never. absurd (none-ne-some static never)
+    ];
+    is_quiet = is_a_quiet_program;
+    has_context = refl;
+    gives = λ _ _. refl;
+    has_layout = λ _ _. refl;
+  }
+
+  abbrev first_node : Node'
+  first_node = root (enter its (main_call 204))
+
+  abbrev second_node : Node'
+  second_node = after_room first_node
+
+  abbrev third_node : Node'
+  third_node = after_static second_node (pointer_into 0 8192)
+
+  first_is : first_node ≡ op (inl (reserve for_frame)) λ _. node second_node
+  first_is = simp (root-node, node-bind) refl
+
+  second_is : second_node ≡ op (inl (on_world (plain (find_static 101)))) λ pointer. node (after_static second_node pointer)
+  second_is = simp (root-node, node-bind) refl
+
+  third_is : third_node ≡ op (inr (call (callee_of outer) [ ptr (pointer_into 0 8192), int u32 (pos index) ] (scalar (Ty.int u64)))) (after_call third_node)
+  third_is =
+      let i : ltb index (2 ^ 32) ≡ true = grind only few in
+      let j : fits u32 (pos index) ≡ true = grind only few in
+      simp (i, j, root-node, node-bind) refl
+
+  called : HasCalled kernel its 204 placement 0 index memory
+  called =
+      Reaching.has_called kernel its 204 placement 0 index memory [ after_call third_node, pure ] refl (
+        Reaching.calls (
+          Reaching.as_well first_is (
+            Reaching.reserves (
+              Reaching.as_well (root-node _ ∙ second_is) (
+                Reaching.finds (pointer_into 0 8192) finds (
+                  Reaching.as_well (root-node _ ∙ third_is) (Reaching.calls Reaching.is_there)))))))
+
+  yes_to_it : root (after_call third_node (int u64 (pos v))) ≡ ret (int u8 (pos 1))
+  yes_to_it =
+      let i : ltb index (2 ^ 32) ≡ true = grind only few in
+      let j : fits u32 (pos index) ≡ true = grind only few in
+      let a : ltb v (2 ^ 64) ≡ true = grind only small in
+      let b : fits u64 (pos v) ≡ true = grind only small in
+      let c : eqb_ℤ (pos v) (pos v) ≡ true = grind in
+      simp (i, j, a, b, c, root-node, node-bind) refl
+
+-- All that `Stored` asks of the program, for whatever eight bytes hold
+pub asks_it : (scene : Constant) (memory : Memory) → FindsScene memory → (globals : Globals)
+    → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ) → Asks kernel (about scene) placement globals memory bytes at
+unfolding called
+asks_it scene memory finds globals bytes are_bytes at =
+    let v = number_at 8 bytes at in
+    let small : v < 2 ^ 64 = number_below 8 bytes at are_bytes in
+    let index = index_of globals in
+    let few : index < 2 ^ 32 = mod-lt _ omega in
+    record {
+      position = 0;
+      one_call = one_call scene memory finds index few v small;
+      called = called scene memory finds index few v small;
+      says_yes = λ result nans encoded memory' is_encoded has world awake quiet.
+          let P = its scene memory finds index few v small in
+          subst⁻¹ (λ value. Steps P (running [ at_node (ret value) (called scene memory finds index few v small).callers ] world) (halted yes []))
+            (is_number memory' nans result encoded bytes at is_encoded has) (
+              Reaching.gives_back P awake (yes_to_it scene memory finds index few v small) (
+                Reaching.gives_back P awake (root-node (ret (int u8 (pos 1)))) (Reaching.is_over P awake quiet)));
+    }
+
+-- **So the theorem applies.** Whatever contract Rattle proves of `outer` for the index 21, it allows the 164 that this thread has stored.
+allows_164 : (Allowed : ℕ → Type 0) → IsProved question (index_of Example.globals) Allowed → Allowed 164
+allows_164 Allowed proved =
+    stores_right kernel question placement Example.globals it first start ended Allowed has_proof is_kernel refl
+      (λ bytes are_bytes at _. asks_it Starts'.scene.initial first refl Example.globals bytes are_bytes at) proved is_done

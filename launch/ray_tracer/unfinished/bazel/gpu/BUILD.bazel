@@ -1,0 +1,9 @@
+load("//bazel:rules.bzl", "rattle_library")
+
+# `launch_pixels` is C, and stays an axiom here. `Holds` in its specs rests on excluded middle.
+rattle_library(
+    name = "gpu",
+    axioms = ["Prim.Axiom.lem"],
+    cc_deps = [],
+    deps = ["//gpu/lemmas", "//gpu/optics", "//gpu/plain_gpu", "//library/std"],
+)
