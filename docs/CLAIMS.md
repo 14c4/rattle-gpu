@@ -23,7 +23,7 @@ full statement is the one that counts.
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
 | C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI on every push | E8, E63 |
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
-| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, 49 of the 54 small kernels and the 45 proved ones. The five of E130 and E131 haven't run there | shown on one GPU, an RTX 4080 SUPER | E65, `scripts/gpu_test.sh` |
+| [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 54 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E65, E133, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |
 | C11 | rattle-ptx handles programs beyond this kernel | **open**. Of 296 upstream programs, 80 pass in the simulator, 2 more pass but check nothing themselves, 214 are refused, and none gives a wrong result | E90, E132, `tests/upstream/run.py`. Refused: the heap, printing, files and threads, and `dyn`, indirect calls, SIMD, atomics, statics that a thread can write or that lead back to themselves, coroutines, 128-bit division, float remainders and a few more (E91). Each program outside E10, E13 to E15, E17 and E90 is untested |
 | C12 | rattle-ptx is correct in general | **open** (Level 0: rattle-ptx is trusted, not verified). The functions of C20 and C24 are proved | ROADMAP.md, Levels 1–2 |
@@ -33,7 +33,7 @@ full statement is the one that counts.
 | C16 | `launcher/gpu_run` reads both forms of dump, passes equal results and any NaN for another, and finds a wrong value | shown on a fake driver | E10, `scripts/check.sh` |
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
-| C19 | A kernel that writes through its context traps, and leaves the context as it was: 9 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call, a struct, two bulk copies and a fill | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, E130, `scripts/check.sh` |
+| C19 | A kernel that writes through its context traps, and leaves the context as it was: 9 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call, a struct, two bulk copies and a fill | shown in the simulator. On an RTX 4080 SUPER, `write_cell` and `write_copied` make their launches fail | E17, E18, E130, E133, `scripts/check.sh` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -143,13 +143,13 @@ Evidence: E12, E16, E27.
 
 ### C9. The GPU runs
 
-**An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and 49 of the small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the 45 kernels whose PTX is proved (C20), for 1,024 indices and one context each.
+**An NVIDIA GPU produces the CPU's bytes**: the ray tracer's `stairs` at 64×48 and 320×240, the image filter at both sizes, and all 54 small kernels, `sin_cos` at large angles among them, any NaN equal to any other. So do the 45 kernels whose PTX is proved (C20), for 1,024 indices and one context each.
 
 **Status:** shown on one GPU, an RTX 4080 SUPER (sm_89) under WSL2, from managed memory.
 
-The last run covers the PTX in `golden/` as it is now, with the simpler `.entry` (E61, E65), but for what E130 and E131 added. An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
+The last run covers the PTX in `golden/` as it is now, with bulk copies and statics that point to statics (E133). An earlier one failed on the ray tracer, because ptxas shared a loop's counter between threads, and led to a fix (E27).
 
-Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65, `scripts/gpu_test.sh`.
+Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, E59, E65, E133, `scripts/gpu_test.sh`.
 
 ### C10. The MIR is the proved one
 

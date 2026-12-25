@@ -66,6 +66,7 @@ CLAIMS.md.
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 - [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 - [E84](#e84-render_gpu-on-a-gpu-again-with-the-launchers-size-check-m6). `render_gpu` on a GPU again, with the launcher's size check (M6)
+- [E133](#e133-the-seventeenth-run-on-a-gpu-all-107-tests-pass-with-bulk-copies-and-linked-tables-m9). The seventeenth run on a GPU: all 107 tests pass, with bulk copies and linked tables (M9)
 
 **Proofs from MIR to PTX**
 
@@ -3168,8 +3169,8 @@ shared counter in it.
 
 **Upstream's programs:** `language/lexical` and `language/macros/statements` pass now. None gives a wrong result.
 
-**No proof:** the model of PTX in `refinement/` has no theorem about these loops, and `--proof` refuses a function that has one. The new kernels haven't run on a GPU. `scripts/gpu_test.sh`
-runs the four, and `write_copied`, whose launch has to fail.
+**No proof:** the model of PTX in `refinement/` has no theorem about these loops, and `--proof` refuses a function that has one. `scripts/gpu_test.sh`
+runs the four, and `write_copied`, whose launch has to fail. They have since passed on a GPU (E133).
 
 Rerun: `scripts/make_kernel.sh out/regen`, then `python3.13 tests/kernels/run.py`. `scripts/check.sh` runs both.
 
@@ -3184,7 +3185,7 @@ A static with a pointer to another one was refused. Its bytes now hold the other
 
 **ptxas first.** Before anything else was written, ptxas 12.9 got a small file by hand, with a table that points into a table that points into a third. It took it for sm_75 and sm_89
 with no warning. In both, each of the 24 bytes is a relocation of its own against the right table, with the right offset (`R_CUDA_G8_0` to `R_CUDA_G8_56`). The driver fills these in when it loads the
-code, and no GPU has run it yet.
+code, and has since done so on a GPU (E133).
 
 - The statics that one leads to come before it in the file. One that leads back to itself is refused, since a name has to be declared first.
 - One that points to a static that a thread can write is refused, as using that static is.
@@ -3239,3 +3240,37 @@ The heap and printing together would free 63 more. `language/constants` has a st
 Nothing here ran on a GPU.
 
 Rerun: as E90.
+
+## E133. The seventeenth run on a GPU: all 107 tests pass, with bulk copies and linked tables (M9)
+
+`scripts/gpu_test.sh` at commit `3cd088d`, on the machine of E16. The project's owner ran it. All 107 tests passed: the 101 of E65, the four kernels of E130 with `write_copied`, and
+`linked_tables` of E131. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-25T05:19Z
+commit  3cd088d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  bulk_comparisons             PASS  0.000 s
+  copies_and_fills             PASS  0.000 s
+  copies_in_a_loop             PASS  0.001 s
+  linked_tables                PASS  0.000 s
+  overlapping_copies           PASS  0.000 s
+  a write to the context       PASS
+  a copy to the context        PASS
+  ray tracer 64x48             PASS  2.610 s
+  ray tracer 320x240           PASS  15.141 s
+  ray tracer 64x48, managed    PASS  2.505 s
+
+ALL 107 PASS
+```
+
+- **The driver fills in the pointers between tables,** and a load through them finds the other table: `linked_tables` follows up to three.
+- **Copies in a loop with a call are right,** though its threads take calls of different lengths. That is where E27 went wrong. No version without the zero of `keep_per_thread()` was tried, so this doesn't show that it is needed here.
+- **A copy to the context makes the launch fail,** as `write_cell` does.
+
+Upstream's programs (E132) haven't run on a GPU.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU

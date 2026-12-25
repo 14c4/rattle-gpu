@@ -118,8 +118,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 ### M9. More of upstream's programs
 - Implement what most of the 222 refused programs of E91 need: bulk copies, statics that point to statics, the heap, and
   printing. All four together free 71 programs, and the first two alone 8, by the causes in `tests/upstream/results.tsv`. Then 128-bit division.
-- Done: bulk copies, with fills and comparisons (E130), and statics that point to statics (E131). They freed those 8, so 82 of 296 pass
-  and none is wrong (E132). The heap, printing and 128-bit division are left. So is a proof from MIR to PTX of functions that use either.
+- Done: bulk copies, with fills and comparisons (E130), and statics that point to statics (E131). Their test kernels passed on a GPU (E133). They freed those 8 programs, so 82 of 296 pass
+  in the simulator and none is wrong (E132). The heap, printing and 128-bit division are left. So is a proof from MIR to PTX of functions that use either.
 - Measure again with `tests/upstream/run.py`, and run the programs that pass on a GPU. So far they ran in the simulator only.
 - **Done when** rattle-ptx compiles all five, the new pass rate is in EVIDENCE.md with no wrong result, and the passing programs
   gave the CPU's answer on a GPU.
