@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.optics.specs.Throws use Throw
+use Rattle.single.crate.given
+from Rattle.single.crate.proofs.Sums use IsSum, term
+from Rattle.single.specs.Casts use CastsAmong
+from Rattle.single.specs.Dice use Filled, IsFace
+from Rattle.single.specs.Pixels use Flies, holding, nth
+from Rattle.single.specs.Refines use triple
+
+abbrev pub dice-impl-Dice-new {𝓁} : given.dice-impl-Dice-new-given {𝓁, _}
+dice-impl-Dice-new = record { loop-face = λ now. Filled now.face now.turns IsFace; }
+
+abbrev pub cast-cast {𝓁} : given.cast-cast-given {𝓁, _}
+cast-cast = record {
+  loop-number = λ now.
+      (i : ℕ) → CastsAmong now.things.now now.number now.wanted now.args.rays.old now.rays.old i;
+}
+
+abbrev pub pixel-impl-Tracer-a-pixel {𝓁} : given.pixel-impl-Tracer-a-pixel-given {𝓁, _}
+pixel-impl-Tracer-a-pixel = record {
+  loop-throw = λ now.
+      (now.throw ≤ 289)
+      × IsSum (term now.self.now.scene.now now.self.now.at) 0 now.throw now.throw (triple now.total 0);
+}
+
+abbrev pub pixel-impl-Tracer-a-path {𝓁} : given.pixel-impl-Tracer-a-path-given {𝓁, _}
+pixel-impl-Tracer-a-path = record {
+  loop-bounce = λ now.
+      (now.bounce ≤ 4) × Flies now.bounce (nth now.self.now now.throw) (holding now.paths now.rays now.sun);
+}

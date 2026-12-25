@@ -1,0 +1,208 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Changed for rattle-gpu, from upstream's `fast` (Search/Stopping.antt): one ray meets one thing after another.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Cast ⦃this_target : ThisTarget⦄ where
+from RattleLanguage.Target use address_space
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.lanes.specs.Lanes use nought
+from Rattle.lemmas.specs.Floats use real
+from Rattle.lemmas.specs.Linear use atom, follows, linear, ◌&◌, ◌≺◌
+from Rattle.lemmas.specs.Prelude use ≤_refl, ≤_trans
+from Rattle.optics.specs.Solids use Ray
+from Rattle.optics.specs.Space use whole, ℝ_field, 𝟘, ◌≤◌
+from Rattle.optics.types use Ball, Block, Shape, Thing
+use Rattle.single.crate.needs
+from Rattle.single.crate.proofs.Light.Tests use sign
+from Rattle.single.specs.Casts use Any, CastsAmong, First, IsMeetingWith, IsStopped, Wanted
+from Rattle.single.specs.Refines use Course, IsTime, Rays, Tracks, course, far
+from Rattle.single.specs.Shapes use Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets
+from Rattle.single.specs.Walks use if_first, stopped
+from RattleFloats.Value use val
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.List.Memᴰ use Memᴰ, head, tail
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either true = inl refl
+either false = inr refl
+
+listed : {A : Type 0} (list : List A) (n : ℕ) {a : A}
+    → get_elem? list n ≡ some a
+    → Memᴰ a list × (n Nat.< length list)
+listed [] _ found = absurd cc
+listed (_ ∷ _) zero found = (head cc, grind_qf)
+listed (_ ∷ rest) (suc n) found = let it = listed rest n found in (tail it.0, grind_qf it.1)
+
+Clears-sooner :
+    {r : Ray} {shape : Shape} (s t : Float) → real s ≤ real t → Clears r shape t → Clears r shape s
+Clears-sooner _ _ order clears time started inside =
+    let (late, bounded) = clears time started inside in (≤_trans _ _ _ order late, bounded)
+
+mod _ where
+  unfolding follows val
+
+  ends : (IsTime nought × (real nought ≤ 𝟘)) × (IsTime far × (whole 16 ≤ real far))
+  ends = (((tt, linear tt (reify atom)), linear tt (reify atom)), ((tt, linear tt (reify atom)),
+      linear tt (reify atom)))
+
+no_later : (wanted : Wanted) (t : Float)
+    → IsTime t
+    → IsTime (if_first wanted t nought) × (real (if_first wanted t nought) ≤ real t)
+no_later First _ time = (time, ≤_refl _)
+no_later Any _ time = (ends.0.0, ≤_trans _ _ _ ends.0.1 time.1.0)
+
+if_first-either : (P : ℕ → Type 0) (wanted : Wanted) {a b : ℕ} → P a → P b → P (if_first wanted a b)
+if_first-either _ First h _ = h
+if_first-either _ Any _ h = h
+
+as_wanted :
+    (wanted : Wanted) (things : List Thing) {ray : Course} {t : Float} (n : ℕ) {old : ℕ} {r : Ray}
+    → IsStopped things First ray t n r
+    → IsStopped things wanted ray (if_first wanted t nought) (if_first wanted n old) r
+as_wanted First _ _ it = it
+as_wanted Any things n (it, found, stops, _) =
+    (it, ∣ (listed things n found).0 ∣₁, stops.touches.0, stops.touches.1)
+
+mod _ (things : List Thing) (wanted : Wanted) (old now : Rays) (it : Meeting) (n i : ℕ)
+    (thing : Thing) where
+  pub one_more : get_elem? things n ≡ some thing
+      → IsMeetingWith thing.shape now it
+      → CastsAmong things n wanted old now i
+      → CastsAmong things (suc n) wanted old (stopped wanted now it n) i
+  unfolding follows
+  one_more found meets was = elim (either (it.met i)) [
+    | inr missed ↦
+        let kept = if_first-either (λ m. m ≡ now.thing i) wanted refl refl in
+        record {
+          same = was.same;
+          idle = λ h. rw missed (was.idle h);
+          finds = λ free r tracks.
+              let before = was.finds free r tracks in
+              record {
+                time = rw missed before.time;
+                clears = λ late m other small there.
+                    let later = rw missed at late in
+                    let cases : (m Nat.< n) ⊎ (m ≡ n) = omega in
+                    elim cases [
+                      | inl early ↦ rw missed (before.clears later m other early there)
+                      | inr same ↦
+                          let is : other ≡ thing = grind_qf in
+                          rw missed (
+                            rw missed at (
+                              ((meets i).1 before.time).clears r other.shape
+                                (rw was.same tracks) (rw is)))
+                    ];
+                cause = rw (missed, kept) before.cause;
+              };
+        }
+    | inl met ↦ record {
+      same = was.same;
+      idle = λ h.
+          let (time, before) =
+            rw (was.idle h) at (((meets i).1 (rw (was.idle h) ends.0.0)).sooner met) in
+          absurd (before (≤_trans _ _ _ ends.0.1 time.1.0));
+      finds = λ free r tracks.
+          let before = was.finds free r tracks in
+          let follows_now : Tracks (course now i) r = rw was.same tracks in
+          let hit = (meets i).1 before.time in
+          let early = hit.sooner met in
+          let stop = no_later wanted (it.t i) early.0 in
+          record {
+            time = rw met stop.0;
+            clears = λ late m other small there.
+                let later = rw met at late in
+                let cases : (m Nat.< n) ⊎ (m ≡ n) = omega in
+                elim cases [
+                  | inl sooner ↦
+                      rw met (
+                        Clears-sooner _ (now.t i) (linear (stop.1 & early.1) (reify atom))
+                          (before.clears (linear (later & stop.1 & early.1) (reify atom)) m other
+                            sooner there))
+                  | inr same ↦
+                      let is : other ≡ thing = grind_qf in
+                      rw met (
+                        Clears-sooner _ (it.t i) stop.1
+                          (rw met at (hit.clears r other.shape follows_now (rw is))))
+                ];
+            cause =
+                rw met (
+                  inr (linear (before.time.1 & stop.1 & early.1) (reify atom),
+                    as_wanted wanted things n
+                      (thing, found, hit.stops r thing.shape follows_now refl met, (meets i).0 met)));
+          };
+    }
+  ]
+
+-- A test of a box says as much of the one shape that is in it.
+only {κ} : {IsWithin : Shape → Type κ} {Is : Shape → Type 0} {ray : Course} {end t : Float}
+    {met : Bool} (shape : Shape)
+    → IsWithin shape
+    → Is shape
+    → Meets IsWithin Is ray end met t
+    → Meets (λ s. s ≡ shape) (λ s. s ≡ shape) ray end met t
+only shape within is it = record {
+  sooner = it.sooner;
+  clears = λ r s tracks same. rw same (it.clears r shape tracks within);
+  stops = λ r s tracks same met. rw same (it.stops r shape tracks is met);
+}
+
+pub cast-meet-returns {𝓁} : needs.cast-meet-returns-goal {𝓁}
+cast-meet-returns known i =
+    let shape = known.args.shape in
+    let (fits, encloses) = (rw known.in-Some.is at known.around-bounds.ensures.value) i in
+    elim known.match-shape.branch [
+      | inl way ↦
+          let is : IsBallOf _ shape = (fits, rw way.in-Ball.is) in
+          rw way.value-is
+            (λ _. (_, fits), λ time. only shape is is (way.meet_ball.ensures.value i time))
+      | inr way ↦
+          let is : IsBlockOf _ shape = (fits, rw way.in-Block.is) in
+          rw way.value-is (λ _. (_, fits), λ time. only shape encloses is (way.meet.ensures.value i time))
+    ]
+
+pub cast-cast-loop-number-init {𝓁} : needs.cast-cast-loop-number-init-goal {𝓁}
+cast-cast-loop-number-init known i = record {
+  same = refl;
+  idle = λ h. h;
+  finds = λ free r tracks. record {
+      time = rw free ends.1.0;
+      clears = λ _ m _ small. absurd omega;
+      cause = inl free;
+    };
+}
+
+pub cast-cast-returns-then-not-any {𝓁} : needs.cast-cast-returns-then-not-any-goal {𝓁}
+cast-cast-returns-then-not-any known i =
+    let was = known.loop-number.invariant i in
+    let still =
+      rw (known.if-not-any.is, known.is_positive.ensures.value) at known.any.ensures.value in
+    rw known.end-rays record {
+      same = was.same;
+      idle = was.idle;
+      finds = λ free r tracks.
+          let before = was.finds free r tracks in
+          record {
+            time = before.time;
+            clears = λ late. absurd (late ((sign _ before.time.0).1 (still i)));
+            cause = before.cause;
+          };
+    }
+
+pub cast-cast-loop-number-preserved {𝓁} : needs.cast-cast-loop-number-preserved-goal {𝓁}
+cast-cast-loop-number-preserved known i =
+    let next :
+      (known.loop-number.number Nat.+ 1) Nat.% address_space known.target
+      ≡ suc known.loop-number.number = grind_qf in
+    rw (next, known.stop.ensures.value)
+      (one_more known.args.things.now known.args.wanted known.args.rays.old known.loop-number.rays
+        known.meet-meeting.result known.loop-number.number i known.element-things.value
+        known.element-things.is known.meet-meeting.ensures.value (known.loop-number.invariant i))

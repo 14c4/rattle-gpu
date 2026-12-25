@@ -1,0 +1,61 @@
+//! One pixel at a time in `f32`, for one thread of a GPU. It takes the slack and the formulas of upstream's `fast`, one ray
+//! in place of eight, and tests every thing in place of a tree. `assemble.py` adds the files that are upstream's.
+//!
+//! Only the contracts of `pixel_kernel` and `World::new` have to be read. The others are lemmas on the way to them.
+
+#![total]
+
+mod balls;
+mod blocks;
+mod boxes;
+mod camera;
+mod cast;
+mod dice;
+mod mean;
+mod numbers;
+mod paths;
+mod pixel;
+mod rays;
+mod spans;
+mod surfaces;
+
+use crate::dice::Dice;
+use crate::pixel::Tracer;
+use optics::{Color, Scene};
+
+ghost { from Rattle.optics.specs.May use ◌∈◌ };
+ghost { use Rattle.optics.specs.Picture as spec };
+ghost { from Rattle.single.specs.Net use net };
+ghost { from Rattle.single.specs.Refines use ε };
+
+/// The slack that this renderer takes, as upstream's `fast` does.
+const EPSILON: f32 = 3e-5;
+
+/// What a launch reads: a scene, and a table of sines that is the same for every scene.
+#[derive(Drop)]
+pub struct World {
+    pub scene: Scene,
+    pub dice: Dice,
+}
+
+impl World {
+    pub fn new(scene: Scene) -> World
+        ensures { result.scene ≡ scene }
+    {
+        World {
+            scene,
+            dice: Dice::new(),
+        }
+    }
+}
+
+/// The GPU kernel. No allocation, IO or threads. The color is one that the spec allows for this pixel.
+pub fn pixel_kernel<level l>(world: &World, at: u32) -> Color
+where
+    l >= 1,
+    logic l
+    requires { at < world.now.scene.width * world.now.scene.height }
+    ensures { ∥ result ∈ spec.pixel ε world.now.scene net.throws at ∥₁ }
+{
+    Tracer::new(&world.scene, &world.dice, at).pixel()
+}

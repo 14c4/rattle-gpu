@@ -1,0 +1,24 @@
+-- The pattern of throws is that of upstream's `plain`, in the words of upstream's `fast`.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.optics.specs.Throws use Pattern, Throw, shifted
+from Rattle.single.specs.Lines use get_or-line, line, lines, on_line
+from native.List use get_or
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub thrown : (n i : ℕ) → ℕ
+thrown = on_line
+
+abbrev pub throw : ℕ → Throw
+throw = line
+
+-- What one of a pixel's dice shows in each throw.
+abbrev pub faces : (noise : List Throw) (pixel i n : ℕ) → ℕ
+faces noise pixel i n = shifted noise pixel (throw n) i
+
+pub get_or-throw : (n i : ℕ) → i < 16 → get_or (throw n) i 0 ≡ thrown n i
+get_or-throw = get_or-line
+
+abbrev pub net : Pattern
+net = lines

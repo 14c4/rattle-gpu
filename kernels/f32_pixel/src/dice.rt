@@ -1,0 +1,162 @@
+// pbrt is Copyright(c) 1998-2020 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
+// The pbrt source code is licensed under the Apache License, Version 2.0.
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Changed for rattle-gpu, from upstream's `fast` and `plain`.
+
+//! The numbers that steer a path. In the pattern of upstream's `plain`, a die shows one of 289 faces, so there is one table for
+//! all dice.
+
+use core::f32::consts::TAU;
+use lanes::{Floats, Vectors};
+
+ghost {
+  from Rattle.single.specs.Dice use
+    Counts, IsDie, IsSphere, IsTable, IsTurn, Points, Shows, shift
+};
+ghost { from Rattle.single.specs.Net use faces, thrown };
+
+type Noise = [u16; 16];
+
+/// A die's 16 bits pick a step, and it stands for that step's middle. So we count in half steps.
+const HALF_STEP: f32 = 0.5 / 65536.0;
+const FACES: usize = 289;
+
+#[derive(Drop)]
+pub struct Dice {
+    turns: [Turns; FACES],
+    ghost is_right: { IsTable turns },
+}
+
+/// A part of a full turn, with its cosine and sine.
+#[derive(Clone, Copy)]
+pub struct Turns {
+    pub part: Floats,
+    pub cos: Floats,
+    pub sin: Floats,
+}
+
+/// One of a pixel's dice, for all of its throws.
+#[derive(Clone, Copy)]
+pub struct Die<'a> {
+    pub turns: &'a [Turns; FACES],
+    pub i: u32,
+    pub shift: Floats,
+    ghost few: { i < 16 },
+}
+
+/// Two of them, which pick a point on the unit sphere.
+#[derive(Clone, Copy)]
+pub struct Sphere<'a> {
+    pub depth: Die<'a>,
+    pub turns: &'a [Turns; FACES],
+    pub i: u32,
+    pub shift: Turns,
+    ghost few: { i < 16 },
+}
+
+impl Dice {
+    pub fn new() -> Dice {
+        let mut turns = [Turns::all(0); FACES];
+        for face in 0..FACES {
+            turns[face] = Turns::all(454 * face as u32);
+        }
+        Dice { turns }
+    }
+
+    pub fn die(&self, noise: &[Noise], pixel: u32, i: u32) -> Die<'_>
+        requires { i < 16 }
+        ensures { IsDie result (faces noise.now pixel i) }
+    {
+        Die {
+            turns: &self.turns,
+            i,
+            shift: part(shift(noise, pixel, i)),
+        }
+    }
+
+    pub fn sphere(&self, noise: &[Noise], pixel: u32, i: u32) -> Sphere<'_>
+        requires { i < 15 }
+        ensures { IsSphere result (faces noise.now pixel i) (faces noise.now pixel (i + 1)) }
+    {
+        let shift = Turns::all(shift(noise, pixel, i + 1));
+        Sphere {
+            depth: self.die(noise, pixel, i),
+            turns: &self.turns,
+            i: i + 1,
+            shift,
+        }
+    }
+}
+
+/// Which row of the table a throw picks.
+fn row(throw: u32, i: u32) -> usize
+    requires { throw < 289 × i < 16 }
+    ensures { (result * 227 ≡ thrown throw i) × result < 289 }
+{
+    let (slope, start) = (throw / 17, throw % 17);
+    ((slope * i + start) % 17 * 17 + slope) as usize
+}
+
+impl Die<'_> {
+    /// Nothing here rounds, since a float has 24 bits and these numbers need 18.
+    pub fn roll(&self, throw: u32) -> Floats
+        requires { throw < 289 }
+        ensures { (a : _) → IsDie self.now a → Shows result a throw }
+    {
+        let (sum, one) = (self.turns[row(throw, self.i)].part + self.shift, Floats::all(1.0));
+        sum - one.only(one.below(sum))
+    }
+}
+
+impl Sphere<'_> {
+    /// The noise turns all of a pixel's angles alike, so no path needs a sine of its own.
+    pub fn roll(&self, throw: u32) -> Vectors
+        requires { throw < 289 }
+        ensures { (a b : _) → IsSphere self.now a b → Points result a b throw }
+    {
+        let (angle, shift) = (self.turns[row(throw, self.i)], self.shift);
+        let cos = angle.cos * shift.cos - angle.sin * shift.sin;
+        let sin = angle.sin * shift.cos + angle.cos * shift.sin;
+        let depth = Floats::all(2.0) * self.depth.roll(throw);
+        let radius = (depth * (Floats::all(2.0) - depth)).sqrt();
+        Vectors {
+            x: radius * cos,
+            y: radius * sin,
+            z: Floats::all(1.0) - depth,
+        }
+    }
+}
+
+impl Turns {
+    fn all(halves: u32) -> Turns
+        requires { halves < 2 * 65536 }
+        ensures { (lane : ℕ) → IsTurn result lane halves }
+    {
+        let part = part(halves);
+        let (sin, cos) = (Floats::all(TAU) * part).get(0).sin_cos();
+        Turns {
+            part,
+            cos: Floats::all(cos),
+            sin: Floats::all(sin),
+        }
+    }
+}
+
+fn shift(noise: &[Noise], pixel: u32, i: u32) -> u32
+    requires { i < 16 }
+    ensures { (result ≡ 2 * shift noise.now pixel i + 1) × result < 2 * 65536 }
+{
+    if noise.is_empty() {
+        1
+    } else {
+        2 * noise[pixel as usize % noise.len()][i as usize] as u32 + 1
+    }
+}
+
+fn part(halves: u32) -> Floats
+    requires { halves < 2 * 65536 }
+    ensures { (lane : ℕ) → Counts (result lane) halves }
+{
+    Floats::all(halves as f32) * Floats::all(HALF_STEP)
+}

@@ -1,0 +1,44 @@
+//! What a ray meets first, by trying every thing.
+
+use crate::boxes::Boxes;
+use crate::rays::{Meeting, Rays, Wanted};
+use lanes::{Flags, Floats};
+use optics::{Shape, Thing};
+
+ghost { from Rattle.single.specs.Casts use IsCast, IsMeetingWith };
+
+/// Shortens the ray to the thing in its way. For a shadow, any thing in its way will do.
+pub fn cast<level l>(things: &[Thing], rays: &mut Rays, wanted: Wanted)
+where
+    l >= 1,
+    logic l
+    ensures { IsCast things.now wanted rays.old rays.new }
+{
+    for number in 0..things.len() {
+        // Nothing is nearer than 0.
+        if !rays.t.is_positive().any() {
+            return;
+        }
+        let meeting = meet(things[number].shape, rays);
+        rays.stop(meeting, number, wanted);
+    }
+}
+
+fn meet<level l>(shape: Shape, rays: &Rays) -> Meeting
+where
+    l >= 1,
+    logic l
+    ensures { IsMeetingWith shape rays.now result }
+{
+    // A shape that is inside out has no points.
+    let Some(bounds) = Boxes::around(shape) else {
+        return Meeting {
+            met: Flags::all(false),
+            t: Floats::all(0.0),
+        }
+    };
+    match shape {
+        Shape::Ball { .. } => bounds.meet_ball(rays),
+        Shape::Block { .. } => bounds.meet(rays)
+    }
+}

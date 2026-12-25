@@ -1,0 +1,36 @@
+-- A list's members, by their numbers.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.lemmas.specs.Floats use real
+from Rattle.lemmas.specs.Linear use ◌≺◌
+from Rattle.lemmas.specs.Outcomes.Merely use ◌>>=◌
+from Rattle.lemmas.specs.Prelude use ∥∥₁_elim
+from Rattle.optics.specs.Solids use Ray
+from Rattle.optics.specs.Space use ℝ_field, 𝟘
+from Rattle.optics.types use Thing
+from Rattle.single.specs.Casts use Finds, Wanted
+from Rattle.single.specs.Refines use Rays
+from Rattle.single.specs.Shapes use Clears
+from native.List use get_elem?, length
+from reals.Field.FieldLaws use ≤_prop
+from std.List use List, Mem, [], ◌∷◌
+from std.List.Memᴰ use Memᴰ, head, tail
+from std.Option use some
+from std.Path use ap, ◌≡◌
+
+placed : {A : Type 0} {a : A} (list : List A)
+    → Memᴰ a list
+    → (n : ℕ) × (n Nat.< length list) × (get_elem? list n ≡ some a)
+placed [] member = elim member [ ]
+placed (_ ∷ _) (head is) = (0, omega, ap some cc)
+placed (_ ∷ rest) (tail later) =
+    let (n, small, there) = placed rest later in (suc n, omega, there)
+
+pub clear_of : {things : List Thing} {wanted : Wanted} {rays : Rays} {i : ℕ} {r : Ray}
+    → Finds things wanted rays i r
+    → 𝟘 ≺ real (rays.t i)
+    → (it : Thing) → Mem it things
+    → Clears r it.shape (rays.t i)
+clear_of {things} finds late it among s begun inside = ∥∥₁_elim among (hlevel ≤_prop) λ member.
+    let (n, small, there) = placed things member in finds.clears late n it small there s begun inside

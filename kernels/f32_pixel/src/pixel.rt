@@ -1,0 +1,119 @@
+//! A pixel is the mean of its 289 paths, one after another.
+
+use crate::camera::View;
+use crate::cast::cast;
+use crate::dice::{Dice, Die, Sphere};
+use crate::mean::develop;
+use crate::numbers::color;
+use crate::paths::Paths;
+use crate::rays::{Rays, Wanted};
+use crate::surfaces::Surfaces;
+use lanes::{Flags, Indices, Vectors};
+use optics::{Color, Scene};
+
+ghost { from Rattle.optics.specs.May use ◌∈◌ };
+ghost { from Rattle.single.specs.Net use net };
+ghost { from Rattle.single.specs.Pixels use Gives, IsReady };
+ghost { from Rattle.single.specs.Refines use ε };
+ghost { use Rattle.optics.specs.Picture as spec };
+
+const THROWS: u32 = 289;
+const BOUNCES: usize = 4;
+
+/// All that a pixel's paths have in common.
+#[derive(Clone, Copy)]
+pub struct Tracer<'a> {
+    pub scene: &'a Scene,
+    pub at: u32,
+    pub view: View<'a>,
+    /// For each bounce, the die that picks a mirror or a matte bounce, and the two that scatter the light.
+    pub gloss: [Die<'a>; 4],
+    pub scatter: [Sphere<'a>; 3],
+    pub sky: Vectors,
+    pub sun: Vectors,
+}
+
+impl<'a, level l> Tracer<'a>
+where
+    l >= 1,
+    logic l
+{
+    pub fn new(scene: &'a Scene, dice: &'a Dice, at: u32) -> Tracer<'a>
+        requires { at < scene.now.width * scene.now.height }
+        ensures { IsReady result × (result.scene.now ≡ scene.now) × (result.at ≡ at) }
+    {
+        let noise = scene.noise.as_slice();
+        Tracer {
+            scene,
+            at,
+            view: View::new(scene, dice, at),
+            gloss: [
+                dice.die(noise, at, 6),
+                dice.die(noise, at, 9),
+                dice.die(noise, at, 12),
+                dice.die(noise, at, 15),
+            ],
+            scatter: [
+                dice.sphere(noise, at, 4),
+                dice.sphere(noise, at, 7),
+                dice.sphere(noise, at, 10),
+            ],
+            sky: color(scene.sky),
+            sun: color(scene.sun.color),
+        }
+    }
+
+    pub fn pixel(&self) -> Color
+        requires { IsReady self.now }
+        ensures { ∥ result ∈ spec.pixel ε self.now.scene.now net.throws self.now.at ∥₁ }
+    {
+        let mut total = Vectors::all(0.0);
+        for throw in 0..THROWS {
+            total = self.path(throw) + total;
+        }
+        Color {
+            red: develop(total.x),
+            green: develop(total.y),
+            blue: develop(total.z),
+        }
+    }
+
+    /// The light of one path.
+    fn path(&self, throw: u32) -> Vectors
+        requires { IsReady self.now × throw < 289 }
+        ensures { Gives self.now throw result }
+    {
+        let (zero, things) = (Vectors::all(0.0), self.scene.things.as_slice());
+        let mut paths = Paths {
+            light: zero,
+            weight: zero,
+            normal: zero,
+            matte: Flags::all(false),
+        };
+        let mut rays = Rays {
+            from: zero,
+            toward: zero,
+            inverse: zero,
+            t: zero.x,
+            thing: Indices::all(0),
+        };
+        let mut sun = rays;
+        self.view.start(throw, &mut paths, &mut rays, &mut sun);
+        for bounce in 0..BOUNCES {
+            cast(things, &mut rays, Wanted::First);
+            if !paths.escape(&rays, self.sky) {
+                return paths.light;
+            }
+            let surfaces = Surfaces::at(things, rays.thing.one());
+            paths.strike(&mut rays, surfaces, self.gloss[bounce].roll(throw));
+            let wanted = paths.sunny(&sun);
+            sun.start(rays.from, wanted);
+            cast(things, &mut sun, Wanted::Any);
+            paths.bask(&sun, self.sun);
+            if bounce + 1 < BOUNCES {
+                paths.scatter(&mut rays, self.scatter[bounce].roll(throw));
+            }
+        }
+        paths.light
+    }
+}
