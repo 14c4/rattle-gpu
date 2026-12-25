@@ -1,4 +1,4 @@
-//! UNPROVEN. Builds a tree for `kernel/narrow.rs`, on the CPU: two to a node by the surface area heuristic, and then as many as fit.
+//! UNPROVEN. Builds a tree for `kernel/narrow.rt`, on the CPU: two to a node by the surface area heuristic, and then as many as fit.
 
 use lanes::Vectors;
 use single::boxes::Boxes;
@@ -63,12 +63,10 @@ fn split(solids: &[Solid], items: &[usize]) -> Part {
 }
 
 /// Gives a node's number. Its branches are the part's own parts, and theirs in place of the largest while there is room.
-fn place(branches: &mut Vec<Branch>, part: Part) -> u32 {
-    let start = branches.len();
+fn place(nodes: &mut Vec<[Branch; WIDTH]>, part: Part) -> u32 {
+    let start = nodes.len();
     let far = Vectors::all(99.0);
-    for _ in 0..WIDTH {
-        branches.push(Branch { bounds: Boxes { low: far, high: far }, link: NOTHING });
-    }
+    nodes.push([Branch { bounds: Boxes { low: far, high: far }, link: NOTHING }; WIDTH]);
     let mut row = if part.parts.is_empty() { vec![part] } else { part.parts };
     while row.len() < WIDTH {
         let (mut largest, mut area) = (row.len(), -1.0);
@@ -88,11 +86,11 @@ fn place(branches: &mut Vec<Branch>, part: Part) -> u32 {
     let mut lane = 0;
     for it in row {
         let bounds = it.bounds;
-        let link = if it.parts.is_empty() { it.leaf } else { 4 * place(branches, it) + NODE };
-        branches[start + lane] = Branch { bounds, link };
+        let link = if it.parts.is_empty() { it.leaf } else { 4 * place(nodes, it) + NODE };
+        nodes[start][lane] = Branch { bounds, link };
         lane += 1;
     }
-    (start / WIDTH) as u32
+    start as u32
 }
 
 pub fn build(_things: &[optics::Thing], solids: &[Solid]) -> Tree {
@@ -102,18 +100,16 @@ pub fn build(_things: &[optics::Thing], solids: &[Solid]) -> Tree {
             items.push(number);
         }
     }
-    let mut branches = Vec::new();
+    let mut nodes = Vec::new();
     if items.is_empty() {
-        for _ in 0..WIDTH {
-            branches.push(Branch { bounds: Boxes::empty(), link: NOTHING });
-        }
+        nodes.push([Branch { bounds: Boxes::empty(), link: NOTHING }; WIDTH]);
     } else {
-        place(&mut branches, split(solids, &items));
+        place(&mut nodes, split(solids, &items));
     }
-    Tree { branches }
+    Tree { nodes }
 }
 
 /// The tree's buffers, for a dump: a name, where it is, and its size in bytes.
 pub fn regions(tree: &Tree) -> Vec<(&'static str, usize, usize)> {
-    vec![("branches", tree.branches.as_ptr() as usize, tree.branches.len() * std::mem::size_of::<Branch>())]
+    vec![("nodes", tree.nodes.as_ptr() as usize, tree.nodes.len() * std::mem::size_of::<[Branch; WIDTH]>())]
 }

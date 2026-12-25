@@ -15,12 +15,12 @@ All four have the source of the proved `f32` kernel (`kernels/f32_pixel`), and w
 | Name | Search |
 |---|---|
 | `loop` | every thing, with a proof: `kernels/f32_pixel/gpu/optimized_f32.ptx` |
-| `tree_2`, `tree_4` | a tree with 2 or 4 boxes to a node, by `narrow_builder.rs`, the nearest box first (`kernel/narrow.rs`) |
-| `tree_8` | the tree that upstream's `fast` builds, which has a proof there, with its way down for one ray (`kernel/wide.rs`), one box at a time |
+| `tree_2`, `tree_4` | a tree with 2 or 4 boxes to a node, by `narrow_builder.rs`, the nearest box first (`kernel/narrow.rt`) |
+| `tree_8` | the tree that upstream's `fast` builds, which has a proof there, with its way down for one ray (`kernel/wide.rt`), one box at a time |
 
 If `tree_8` is about as fast as the others, it is the one to prove, since its proofs exist for eight lanes.
 
-There is no recursion. A pixel makes one stack of 64 entries for all its rays: with one for each ray, as at first, the trees were slower than `loop` on `stairs` (E112). If that is too small, the ray tries every thing (`kernel/search.rs`).
+There is no recursion. A pixel makes one stack of 64 entries for all its rays: with one for each ray, as at first, the trees were slower than `loop` on `stairs` (E112). If that is too small, the ray tries every thing (`kernel/search.rt`).
 
 The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each round starts each kernel once, in turn, and runs it four times.
 The first run also moves the scene to the GPU, so it doesn't count. Every run's picture has to be the CPU's, byte for byte, where the CPU ran the same source.
@@ -28,6 +28,10 @@ The first run also moves the scene to the GPU, so it doesn't count. Every run's 
 ## The pictures
 
 The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes differ for `stairs`, and up to 215 for `town`, by at most 6 of 255. A ray that meets two things at the same time gets the one that was tried first, and that is all that differs in the rays that were compared (E111, E112).
+
+## The proof of the PTX
+
+`experiments/bvh_speed/prove_ptx.py`, after `build.py`, has AnTT check that the PTX of `tree_2` and `tree_4` does what their optimized MIR says. It accepts both, and refuses `tree_8`'s (E113). This says nothing of the contract.
 
 ## Building it again
 

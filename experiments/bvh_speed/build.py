@@ -60,8 +60,8 @@ def make_kernel(width):
     crate = f"{work}/tree_{width}/single"
     shutil.rmtree(f"{work}/tree_{width}", ignore_errors=True)
     shutil.copytree(f"{work}/base/single", crate)
-    shutil.copyfile(f"{here}/kernel/{'wide' if width == 8 else 'narrow'}.rs", f"{crate}/src/tree.rs")
-    shutil.copyfile(f"{here}/kernel/search.rs", f"{crate}/src/search.rs")
+    shutil.copyfile(f"{here}/kernel/{'wide' if width == 8 else 'narrow'}.rt", f"{crate}/src/tree.rt")
+    shutil.copyfile(f"{here}/kernel/search.rt", f"{crate}/src/search.rt")
     with open(f"{crate}/src/width.rs", "w") as file:
         file.write(f"pub const WIDTH: usize = {width};\n")
     change(f"{crate}/src/lib.rt", ("#![total]\n", ""), ("mod boxes;", "pub mod boxes;"), ("mod cast;", "pub mod cast;"),

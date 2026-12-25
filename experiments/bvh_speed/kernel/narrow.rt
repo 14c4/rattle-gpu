@@ -4,7 +4,7 @@ use crate::boxes::Boxes;
 use crate::rays::{FAR, Rays, Wanted};
 use crate::width::WIDTH;
 
-/// A link is 4 times an index, plus a kind. This kind leads to a node, whose branches are together.
+/// A link is 4 times an index, plus a kind. This kind leads to a node, a place in `nodes`.
 pub const NODE: u32 = 0;
 /// These two give the number of a thing, which fills the link's box.
 pub const BLOCK: u32 = 1;
@@ -19,9 +19,10 @@ pub struct Branch {
     pub link: u32,
 }
 
+#[derive(Drop)]
 pub struct Tree {
-    /// `WIDTH` for each node. The root is the first node.
-    pub branches: Vec<Branch>,
+    /// The root is the first. With an array for each node, no index has to be multiplied.
+    pub nodes: Vec<[Branch; WIDTH]>,
 }
 
 /// A node that is yet to be visited, and when the ray enters its box.
@@ -39,7 +40,8 @@ pub fn stack() -> Stack {
 }
 
 impl Tree {
-    /// Shortens the ray to the thing in its way. False if the stack was too small, and then the ray is as it was.
+    /// Shortens the ray to the thing in its way. If this gives false, the ray is as it was, and has to try every thing: that is so if the
+    /// stack is too small. An index out of bounds would give false too, but there is none, so a proof has no panic to rule out.
     #[inline(always)]
     pub fn walk(&self, rays: &mut Rays, wanted: Wanted, stack: &mut Stack) -> bool {
         let mut ray = *rays;
@@ -49,8 +51,13 @@ impl Tree {
             // The nearest of this node's goes next, with no turn on the stack. The others go there, in any order.
             let mut next = Entry { node: 0, t: FAR };
             let mut is_deeper = false;
+            let Some(branches) = self.nodes.get(node as usize) else {
+                return false;
+            };
             for lane in 0..WIDTH {
-                let it = &self.branches[node as usize * WIDTH + lane];
+                let Some(it) = branches.get(lane) else {
+                    return false;
+                };
                 let link = it.link;
                 let kind = link % 4;
                 if kind == NOTHING {
@@ -69,21 +76,19 @@ impl Tree {
                 if !meeting.met.any() {
                     continue;
                 }
-                let entry = Entry { node: link / 4, t: meeting.t.get(0) };
+                let mut later = Entry { node: link / 4, t: meeting.t.get(0) };
                 if !is_deeper {
-                    next = entry;
+                    next = later;
                     is_deeper = true;
                     continue;
                 }
-                if depth >= DEPTH {
+                if later.t < next.t {
+                    (next, later) = (later, next);
+                }
+                let Some(place) = stack.get_mut(depth) else {
                     return false;
-                }
-                if entry.t < next.t {
-                    stack[depth] = next;
-                    next = entry;
-                } else {
-                    stack[depth] = entry;
-                }
+                };
+                *place = later;
                 depth += 1;
             }
             // The next one that isn't behind what the ray has met. Nothing is, once a shadow ray has met a thing, since its time is 0.
@@ -94,7 +99,10 @@ impl Tree {
                     return true;
                 }
                 depth -= 1;
-                next = stack[depth];
+                let Some(place) = stack.get(depth) else {
+                    return false;
+                };
+                next = *place;
                 is_deeper = true;
             }
             node = next.node;

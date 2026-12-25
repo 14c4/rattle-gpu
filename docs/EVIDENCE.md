@@ -83,6 +83,7 @@ CLAIMS.md.
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
 - [E111](#e111-a-speed-test-for-a-tree-built-and-not-yet-run-on-a-gpu-m7). A speed test for a tree, built and not yet run on a GPU (M7)
 - [E112](#e112-a-gpu-runs-the-trees-much-faster-on-a-big-scene-slower-on-a-small-one-m7). A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
+- [E113](#e113-the-proof-of-ptx-covers-a-tree-with-its-stack-in-the-frame-m7). The proof of PTX covers a tree, with its stack in the frame (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3541,6 +3542,27 @@ What E111 says of the first version was checked again for the changed one. The s
 Of the 230,400 bytes of `town` at 320×240, 13, 112 and 215 differ from the loop's, by up to 6. No ray of the sample needs more than 24 entries.
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E113. The proof of PTX covers a tree, with its stack in the frame (M7)
+
+The question was whether the proof that rattle-ptx writes can cover a kernel with a tree. Its stack is an array in the thread's frame, written and read at places that the code computes.
+
+**AnTT accepts the proof for `tree_2` and `tree_4`, with no axioms:** 9 functions each, and the `.entry`. Nothing in `refinement/` or rattle-ptx changed, so no trusted file did. The kernels had to change, in what the checker doesn't cover:
+
+| It has no | So the kernel has |
+|---|---|
+| overflow check of a product of two `usize` | an array for each node, so that no index is multiplied |
+| `None` as an argument, for the panic of an index out of bounds | `get`, and a ray that tries every thing if there is nothing there |
+| `u32 as usize` as ordinary Rust compiles it | the search in Rattle's dialect, where the cast is another one |
+
+**`tree_8` is refused.** The checker stops at the store of an entry of its stack, a `usize` and an `f32` with 4 bytes of padding. With a field in place of the padding it stops at the same store. To cover it takes a change to the checker, which isn't trusted.
+
+- The contract of these kernels is still **unproven**. This is about the step from optimized MIR to PTX alone.
+- No wrong version was tried here. `kernels/f32_pixel/prove_ptx.py` does that for the same checker and another kernel.
+- The changed kernels give the pictures of E112's second version, byte for byte, and pass its other checks again: the simulator for the same pixels, the 573,280 rays, and the stack.
+- For pixel 2285 of `stairs` at 64×48, `tree_4` now takes 7.0 million steps in the simulator, where the version of E111 took 8.7 million and the loop takes 10.4 million. **It hasn't run on a GPU.**
+
+Rerun: `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 
