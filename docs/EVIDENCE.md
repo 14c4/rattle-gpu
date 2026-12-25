@@ -62,6 +62,7 @@ CLAIMS.md.
 - [E59](#e59-the-fifteenth-run-on-a-gpu-all-101-tests-pass-with-sliced-and-given). The fifteenth run on a GPU: all 101 tests pass, with `sliced` and `given`
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 - [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
+- [E84](#e84-render_gpu-on-a-gpu-again-with-the-launchers-size-check-m6). `render_gpu` on a GPU again, with the launcher's size check (M6)
 
 **Proofs from MIR to PTX**
 
@@ -2961,7 +2962,7 @@ of the array.
 | more things allowed, fewer pixels launched, a shorter `out`, one that isn't a copy, coordinates that needn't fit, the eye's bits in the corner's place, a scene with the two exchanged | refused, each where the proof needs it |
 
 **What this doesn't show.**
-- That `pixel_launch.c` does what `MayGiveZero` says, for every scene. It is C, and tested: here, in E71 and on a GPU (E72).
+- That `pixel_launch.c` does what `MayGiveZero` says, for every scene. It is C, and tested: here, in E71 and on a GPU (E72, and E84 with this check).
 - That the verdict of `gpu/program` rests on fewer axioms. Rattle still takes the import's contract as an axiom, since a verdict can't see into C. M6's last step is that its text comes from the kernel's own contract.
 - What else that axiom gives Rattle: that the call is safe, gives valid values, and doesn't end the process.
 
@@ -2991,6 +2992,45 @@ clause as text, but MIR has no contracts to copy, and a copy can go stale. The p
 - `--launch` was tried for one kernel. A clause that isn't in `Type 1`, or a kernel with ghosts, isn't covered.
 
 Rerun: `python3 gpu/launch.py out/proved out/gpu_launch`, half a minute, after `scripts/check.sh`, and `launch/ray_tracer/unfinished/link.sh WORK_DIR`, three minutes, after steps 1 and 2 of the README beside it
+
+## E84. `render_gpu` on a GPU again, with the launcher's size check (M6)
+
+`gpu/gpu_test.sh` at commit `40418a3`, run by the project's owner on an RTX 4080 SUPER with the driver of E72. The launcher has its check for 2^31 things or throws of noise (E82), and the axiom names the kernel's contract (E83). Both are newer than E72. The report:
+
+```
+render_gpu on a GPU
+date    2026-12-25T03:28Z
+commit  40418a3
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47
+ptx     d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38  golden/pixel.ptx
+
+== stairs 64x48
+pixel_launch: 3072 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+== stairs 320x240
+pixel_launch: 76800 pixels from NVIDIA GeForce RTX 4080 SUPER
+PASS: the picture is the CPU's, byte for byte
+
+ALL PASS
+```
+
+On the same machine and in the same checkout, the owner also ran:
+
+| Command | Result |
+|---|---|
+| `scripts/check.sh --full` | GREEN, all 15 lines, with nine simulated pixels and `gpu/launch.py` |
+| `python3.13 gpu/test.py` | `all as expected`, with the six cases of E82 for the sizes. It built the program that ran on the GPU |
+
+`gpu/launch.py` found every file as `accepted.txt` has it. One of them is rattle-ptx's proof of `pixel_kernel`, which was written anew there.
+
+**What this doesn't show.**
+- **That the launcher refuses a scene that is too large, with a real driver.** `stairs` is far below the limit, so here the check let it through. The refusals are from `gpu/test.py`, on a fake driver, which isn't called.
+- Other scenes, sizes or GPUs, as in E72.
+- That `antt-core` accepts `Final.launch_pixels` on that machine. `scripts/check.sh` compares hashes, and this report has no run of `link.sh`.
+
+Rerun: `scripts/check.sh --full`, `python3.13 gpu/test.py`, then `gpu/gpu_test.sh`, on a machine with an NVIDIA GPU
 
 ## E90. Upstream's programs: the pass rate (M4)
 
