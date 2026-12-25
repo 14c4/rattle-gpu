@@ -90,6 +90,7 @@ assumption about ptxas, the driver and the GPU.
 
 ## Not claimed
 
+- That an `f32` kernel is proved. Upstream's proofs of where a ray meets a shape hold for one lane (E103), and the rest of the kernel has none.
 - Anything of the kernels in `experiments/f32_speed` but their times (E102). They are unproven.
 - That it is fast. The timings in EVIDENCE.md compare rattle-ptx with its own earlier output (E28), and not with another ray tracer.
 

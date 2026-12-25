@@ -63,11 +63,12 @@ CLAIMS.md.
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 - [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 
-**An unproven `f32` kernel, for M7**
+**An `f32` kernel, for M7: a speed test, and the first proofs**
 
 - [E100](#e100-an-unproven-f32-kernel-for-a-speed-test-m7). An unproven `f32` kernel for a speed test (M7)
 - [E101](#e101-two-reported-faults-of-nvidias-compiler). Two reported faults of NVIDIA's compiler
 - [E102](#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7). The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
+- [E103](#e103-upstreams-proofs-about-shapes-hold-for-one-lane-m7). Upstream's proofs about shapes hold for one lane (M7)
 
 **Proofs from MIR to PTX**
 
@@ -2720,3 +2721,29 @@ Every picture is the CPU's, byte for byte.
   The model of `refinement/` has these three instructions, so a proof wouldn't notice (CLAIMS.md, C26).
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E103. Upstream's proofs about shapes hold for one lane (M7)
+
+Upstream's `fast` computes with eight `f32`s at a time, which rattle-ptx refuses. Its contracts speak of one lane, for every lane. So a crate `lanes` with one value in place of eight, and upstream's own contracts,
+might leave the proofs as they are. `experiments/one_lane/check.py` makes that crate and cuts `fast` down to rays and shapes, all from upstream's text:
+
+| Crate | What changed | Rattle's theorem and typing steps |
+|---|---|---|
+| `lanes` | `MaybeNan<f32>`, `bool` and `usize` in place of vectors. 12 functions that tell lanes apart are gone. No contract that is left has changed, and no proof is written by hand | pass |
+| `fast` | 22 files as upstream has them, and 8 cut, of which none has a new lemma. The code: where a ray is aimed, meets a ball or a block, and lands on it, with a box around each shape, and a thing's surface | pass |
+
+So about 2,000 lines of proof hold for one lane. They check in seconds.
+
+**Broken on purpose,** in eight ways, one at a time: a sign in the test of a ball or a block, a smallest chord of 0, boxes that are too large, directions that can be 0, a rounded gloss, `<=` in place of `<`, and a `mul_add` that rounds twice.
+Each is refused at the theorem.
+
+**On a GPU:** a kernel that aims a ray at a ball or a block, meets it and lands on it with this code gives PTX with 60 functions, nothing refused and no `f64`, and ptxas 12.9 accepts it. That was tried once by hand. It hasn't run anywhere.
+
+**Not covered:**
+
+- The dice, the camera, a whole path, the mean of a pixel, and the search for the nearest thing. In `fast` these proofs speak of packets, of 256 throws or of the tree. `plain` has some of them for `f64` and 289 throws.
+- A verdict. There is no program yet, so Rattle checked two libraries and not all that is below them.
+- `experiments/f32_speed`. Its formulas are near these, but it isn't this code.
+- Anything of PTX. `refinement/` has no `f32`.
+
+Rerun: `experiments/one_lane/check.py --broken` (a little over a minute on 4 cores)
