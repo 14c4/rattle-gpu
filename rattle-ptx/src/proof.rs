@@ -196,6 +196,9 @@ const FLOAT_OPERATIONS: [(&str, &str, &str); 8] = [
     ("div.rn.f32", "binary_f32", "div_f64"),
 ];
 
+/// How many lines a function has that is very long.
+const LONG: usize = 2000;
+
 /// The file for a function and all that it calls, in the order of the .ptx file, with the tables that they read. Fails if the model of PTX has no such instruction.
 /// `entry` has the name of the entry around the first of them, that function's name in the .ptx file and what it gives. The entry is a
 /// template, refinement/src/Entry.antt has it, and these three say which one it is.
@@ -223,8 +226,11 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str
     out.push_str(UNFOLDING);
     out.push_str("accepted = refl\n\npub theorem : Refines Given.ptx Given.functions Given.types\n");
     out.push_str(UNFOLDING);
-    // With the types left out, AnTT would run the checker again to find them.
-    out.push_str("theorem = refines Given.functions {type_bytes = Given.types} tables claims Given.others refl accepted refl λ _ _. refl\n");
+    // For a very long function, AnTT would run the checker again to find the types, past its limit of steps. With the types given, it says less
+    // exactly what is wrong with a wrong proof, so only such a function has them.
+    let longest = parts.iter().map(|part| part.text.lines().count()).max().unwrap_or(0);
+    let given = if longest > LONG { " {type_bytes = Given.types}" } else { "" };
+    out.push_str(format!("theorem = refines Given.functions{} tables claims Given.others refl accepted refl λ _ _. refl\n", given).as_str());
     if let Some((name, callee, result)) = entry {
         out.push_str("\n-- And that each thread of a launch computes its index, calls the kernel with it, and stores the result.\n");
         out.push_str("pub entry_theorem : RunsKernel Given.ptx Given.functions Given.types\n");
