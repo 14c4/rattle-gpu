@@ -71,6 +71,7 @@ CLAIMS.md.
 - [E102](#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7). The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
 - [E103](#e103-upstreams-proofs-about-shapes-hold-for-one-lane-m7). Upstream's proofs about shapes hold for one lane (M7)
 - [E104](#e104-an-f32-pixel-kernel-with-a-proof-of-its-contract-m7). An `f32` pixel kernel with a proof of its contract (M7)
+- [E105](#e105-the-proved-f32-kernel-on-a-gpu-24-times-as-fast-m7). The proved `f32` kernel on a GPU: 24 times as fast (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3275,3 +3276,35 @@ struct for each float, and a ray with more than eight numbers is in memory. What
 **Not covered:** a GPU, the launch, and that the PTX does what the MIR says.
 
 Rerun: `kernels/f32_pixel/check.py --broken`, then `kernels/f32_pixel/make_gpu_files.py`, and on a machine with an NVIDIA GPU `experiments/f32_speed/run.sh`
+
+## E105. The proved `f32` kernel on a GPU: 24 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `3349319`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T04:48Z
+commit  3349319
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64           2.468      2.375      2.569   1.00
+  new_f64           0.232      0.224      0.245   10.64
+  new_f32           0.080      0.079      0.084   30.85
+  proved_f32        0.259      0.254      0.267   9.53
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64          17.056     16.285     17.848   1.00
+  new_f64           1.312      1.284      1.339   13.00
+  new_f32           0.259      0.246      0.278   65.85
+  proved_f32        0.705      0.701      0.711   24.19
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **The proved `f32` kernel (E104) renders 320×240 in 0.705 s,** where `golden/pixel.ptx` takes 17.1 s. Both have a proof of their contract by Rattle. The slack is 3e-5 in place of 1e-9, and only the `f64` one has a proof
+  from MIR to PTX.
+- **It takes 2.7 times as long as `new_f32`,** whose picture is the same but for 2 bytes. The simulator has 2.6 times as many steps. For pixel 0, 64% of the instructions move arguments and results of calls, most of them of functions that do one operation on one
+  float, and 1.5% are arithmetic. The accesses to memory are 1.9 times as many. Which of these costs the time isn't measured.
+- The faults of the driver are as in E102.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
