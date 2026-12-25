@@ -1,0 +1,206 @@
+-- A version of `walk`'s functions that is `AreDerived`, by upstream's rules, for the example: `begin` with `step` inlined.
+--
+-- **It isn't what tools/mir_optimize writes.** That inlines both calls in `walk` too, and goes on from there (E140). This was written by hand.
+
+mod Inlined where
+from OptimizedLaunch.Code use begin-mir, begin_id, place_id, program, step-mir, step_id, walk-mir, walk_id
+from OptimizedLaunch.Walk use around
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use
+    Body, Function, FunctionId, assign, binary, bit_xor, cast, constant, construct, copy, deref, div, extract, function, generic,
+    int, load, local_types, operand, return, skip, strict, u32, u64, ◌⨾◌
+from RattleLanguage.Types use Environment, instance_of, to_args
+from RattleMirOptimizer.Copying use
+    CopiesAt, Host, Inlining, Instances, IsPlaced, Returning, Starts, copy_assign, copy_next, copy_nothing, copy_return, host_of, inline_body,
+    last_return, local_type, names, never, shifted, to_caller
+from RattleMirOptimizer.Foreign use no_code_is_tame
+from RattleMirOptimizer.Inlined use Functions, plain_callee
+from RattleMirOptimizer.Matching use
+    next_pair, no_pairs, same_binary, same_cast, same_construct, same_deref, same_extract, same_load
+from RattleMirOptimizer.Optimized use AreDerived, Derived, after_copying, as_shared, as_written, offering
+from RattleMirOptimizer.Renaming use new_context, old_context, same_constant, same_copy
+from RattleTables.Table use IsIn
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The locals of `step` come after those of `begin`, from 14 on.
+abbrev pub inlined-mir : Function
+inlined-mir = record begin-mir {
+  variables = begin-mir.variables ++ local_types step-mir;
+  body =
+      assign 5 (load (deref (copy 0) (int u32)))
+      ⨾ assign 4 (cast (int u32) (int u64) (copy 5))
+      ⨾ assign 3 (construct (generic 0) 0 [ copy 4, copy 1 ])
+      ⨾ assign 14 (operand (copy 3))
+      ⨾ assign 15 (operand (constant (int u32) 5))
+      ⨾ assign 19 (extract (copy 14) 0 0)
+      ⨾ assign 17 (binary (div strict) (int u64) (copy 19) (constant (int u64) 2))
+      ⨾ assign 20 (extract (copy 14) 0 1)
+      ⨾ assign 18 (binary bit_xor (int u32) (copy 20) (copy 15))
+      ⨾ assign 16 (construct (generic 0) 0 [ copy 17, copy 18 ])
+      ⨾ assign 2 (operand (copy 16))
+      ⨾ return (copy 2)
+      ⨾ skip;
+}
+
+abbrev pub kernel : Functions
+kernel id = cond (eqb walk_id id) (some walk-mir) (cond (eqb begin_id id) (some inlined-mir) (cond (eqb step_id id) (some step-mir) none))
+
+-- To show something of each number below another, one by one
+abbrev AllBelow : ℕ → (ℕ → Type 0) → Type 0
+AllBelow zero _ = Unit {0}
+AllBelow (suc n) P = P n × AllBelow n P
+
+for_all_below : (n : ℕ) (P : ℕ → Type 0) → AllBelow n P → (x : ℕ) → x < n → P x
+for_all_below zero _ _ _ below = absurd (omega only below)
+for_all_below (suc n) P (last, others) x below =
+    let which : (n ≡ x) ⊎ (x < n) = omega in
+    elim which [ inl same ↦ subst P same last | inr less ↦ for_all_below n P others x less ]
+
+-- The program finds a function in its list, one id after another, as `kernel` does.
+one_more : {A : Type 0} (b : Bool) {here rest others : A} → rest ≡ others → cond b here rest ≡ elim b [ true ↦ here | false ↦ others ]
+one_more true _ = refl
+one_more false same = same
+
+not_this : {A : Type 0} (b : Bool) {here there rest others : A} → b ≡ false → rest ≡ others → cond b here rest ≡ elim b [ true ↦ there | false ↦ others ]
+not_this true it_isn't _ = absurd (false≢true (sym it_isn't))
+not_this false _ same = same
+
+mod _ (c index answer : ℕ) where
+  abbrev its : Program
+  its = program c index answer
+
+  abbrev no_instances : Instances
+  no_instances _ = none
+
+  abbrev terms : Environment
+  terms = [ some (instance_of place_id (to_args [])) ]
+
+  begin_starts : Starts its.declarations begin-mir [] terms
+  begin_starts = record { has_terms = refl; has_layouts = refl }
+
+  inlined_starts : Starts its.declarations inlined-mir [] terms
+  inlined_starts = record { has_terms = refl; has_layouts = refl }
+
+  step_starts : Starts its.declarations step-mir [] terms
+  step_starts = record { has_terms = refl; has_layouts = refl }
+
+  abbrev host : Host
+  host = host_of (offering its (λ _. none) its.functions) no_instances inlined-mir terms
+
+  -- The new function has a local of the same type for each.
+  abbrev KeepsType : Function → (first : ℕ) → Returning → (x : ℕ) → Type 0
+  KeepsType f first how x =
+      let r = names host (shifted f terms first how) in
+      local_type (old_context r) (local_types f) x ≡ local_type (new_context r) host.types (first + x)
+
+  abbrev KeepsTypes : Function → (first : ℕ) → Returning → Type 0
+  KeepsTypes f first how = (x : ℕ) → x < length (local_types f) → KeepsType f first how x
+
+  copies : CopiesAt (offering its (λ _. none) its.functions) no_instances begin-mir [] inlined-mir []
+  copies = record {
+    old_terms = terms;
+    new_terms = terms;
+    local = λ x. some (0 + x);
+    is_dead = λ _. false;
+    old_starts = begin_starts;
+    new_starts = inlined_starts;
+    keeps_parameters = λ _ _. ap some omega;
+    parts = (next_pair refl (next_pair refl no_pairs), refl, placed begin-mir 0 to_caller own_types,
+        copy_next (refl, refl) (copy_assign refl (same_load (same_deref (same_copy refl) refl))) (
+          copy_next (refl, refl) (copy_assign refl (same_cast refl refl (same_copy refl))) (
+            copy_next (refl, refl) (copy_assign refl (same_construct refl (next_pair (same_copy refl) (next_pair (same_copy refl) no_pairs)))) (
+              inline_body {news = [ copy 3, constant (int u32) 5 ]} {start = before_its_end} {ending = return (copy 2) ⨾ skip} {body = its_copy}
+                {last = assign 2 (operand (copy 16)) ⨾ skip} {new = return (copy 2) ⨾ skip} site refl
+                (next_pair (same_copy refl) (next_pair (same_constant refl) no_pairs)) (placed step-mir 14 never its_types) refl
+                (copy_next (refl, refl) (copy_assign refl (same_extract (same_copy refl))) (
+                  copy_next (refl, refl) (copy_assign refl (same_binary refl (same_copy refl) (same_constant refl))) (
+                    copy_next (refl, refl) (copy_assign refl (same_extract (same_copy refl))) (
+                      copy_next (refl, refl) (copy_assign refl (same_binary refl (same_copy refl) (same_copy refl))) (
+                        copy_next (refl, refl) (copy_assign refl (same_construct refl (next_pair (same_copy refl) (next_pair (same_copy refl) no_pairs))))
+                          copy_nothing)))))
+                (last_return skip (same_copy refl)) (copy_next (refl, refl) (copy_return refl (same_copy refl)) copy_nothing)))));
+  }
+    where
+      -- `step` up to its `return`, and the same in `begin`
+      before_its_end : Body
+      before_its_end =
+          assign 5 (extract (copy 0) 0 0)
+          ⨾ assign 3 (binary (div strict) (int u64) (copy 5) (constant (int u64) 2))
+          ⨾ assign 6 (extract (copy 0) 0 1)
+          ⨾ assign 4 (binary bit_xor (int u32) (copy 6) (copy 1))
+          ⨾ assign 2 (construct (generic 0) 0 [ copy 3, copy 4 ])
+          ⨾ skip
+
+      its_copy : Body
+      its_copy =
+          assign 19 (extract (copy 14) 0 0)
+          ⨾ assign 17 (binary (div strict) (int u64) (copy 19) (constant (int u64) 2))
+          ⨾ assign 20 (extract (copy 14) 0 1)
+          ⨾ assign 18 (binary bit_xor (int u32) (copy 20) (copy 15))
+          ⨾ assign 16 (construct (generic 0) 0 [ copy 17, copy 18 ])
+          ⨾ skip
+
+      placed : (f : Function) (first : ℕ) (how : Returning) → KeepsTypes f first how
+          → IsPlaced host (shifted f terms first how)
+      placed f first how same =
+          let r = names host (shifted f terms first how) in
+          record {
+            in_range = λ x y p. omega (some-injective (first + x) y p);
+            apart = λ x x' y p q. omega (some-injective (first + x) y p, some-injective (first + x') y q);
+            typed = λ x y declared p. same x declared ∙ λ i. local_type (new_context r) host.types (some-injective (first + x) y p i);
+          }
+
+      own_types : KeepsTypes begin-mir 0 to_caller
+      own_types = for_all_below 14 (KeepsType begin-mir 0 to_caller) (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))
+
+      its_types : KeepsTypes step-mir 14 never
+      its_types = for_all_below 15 (KeepsType step-mir 14 never) (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt)))))))))))))))
+
+      site : Inlining host (shifted begin-mir terms 0 to_caller) (function step_id [])
+      site = record {
+        callee = plain_callee step_id;
+        f = step-mir;
+        terms = terms;
+        first = 14;
+        has_block = false;
+        is_named = refl;
+        is_defined = refl;
+        starts = step_starts;
+        is_later = (omega, λ x y declared p. omega (some-injective (0 + x) y p));
+      }
+
+  begin_is_derived : Derived its no_instances (plain_callee begin_id) inlined-mir
+  begin_is_derived =
+      after_copying (λ _. none) its.functions (as_written begin_id begin-mir terms refl begin_starts) (λ _ f none_is. absurd (none-ne-some f none_is))
+        (λ id f found. as_shared id f found) copies
+
+  pub are_derived : AreDerived its (around kernel index answer)
+  are_derived = record {
+    instances = no_instances;
+    are_new = λ _ callee nowhere. absurd (none-ne-some callee nowhere);
+    are_unused = λ _ _ _. refl;
+    changed = [ begin_id ];
+    shared = [];
+    others = λ id. by_id id (eqb begin_id id) refl;
+    derived = λ id listed. elim listed [
+      | inl same ↦
+          subst (λ id. (f : Function) × (around kernel index answer id ≡ some f) × Derived its no_instances (plain_callee id) f) (sym same)
+            (inlined-mir, refl, begin_is_derived)
+      | inr nowhere ↦ absurd nowhere
+    ];
+    still_shared = λ _ nowhere. absurd nowhere;
+    is_tame = no_code_is_tame;
+  }
+    where
+      -- Below `main` and `begin`, the functions are the program's own.
+      by_id : (id : FunctionId) (is_begin : Bool) → eqb begin_id id ≡ is_begin
+          → IsIn id [ begin_id ] ⊎ ((no_instances id ≡ none) × (IsIn id [] ⊎ (around kernel index answer id ≡ its.functions id)))
+      by_id id true it_is = inl (inl (grind only it_is))
+      by_id id false it_isn't = inr (refl, inr (one_more (eqb 104 id) (one_more (eqb walk_id id) (not_this (eqb begin_id id) it_isn't (one_more (eqb step_id id) refl)))))
