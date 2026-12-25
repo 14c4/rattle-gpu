@@ -1,9 +1,9 @@
 //! UNPROVEN. Builds a tree for `kernel/narrow.rt`, on the CPU: two to a node by the surface area heuristic, and then as many as fit.
 
-use lanes::Vectors;
 use single::boxes::Boxes;
+use single::branch::Branch;
 use single::cast::Solid;
-use single::tree::{BALL, BLOCK, Branch, NODE, NOTHING, Tree};
+use single::tree::{BALL, BLOCK, NODE, Tree};
 use single::width::WIDTH;
 
 /// Two parts, or a thing. `parts` and `leaf` say which.
@@ -63,10 +63,9 @@ fn split(solids: &[Solid], items: &[usize]) -> Part {
 }
 
 /// Gives a node's number. Its branches are the part's own parts, and theirs in place of the largest while there is room.
-fn place(nodes: &mut Vec<[Branch; WIDTH]>, part: Part) -> u32 {
+fn place(things: &[optics::Thing], nodes: &mut Vec<[Branch; WIDTH]>, part: Part) -> u32 {
     let start = nodes.len();
-    let far = Vectors::all(99.0);
-    nodes.push([Branch { bounds: Boxes { low: far, high: far }, link: NOTHING }; WIDTH]);
+    nodes.push([branches::nothing(); WIDTH]);
     let mut row = if part.parts.is_empty() { vec![part] } else { part.parts };
     while row.len() < WIDTH {
         let (mut largest, mut area) = (row.len(), -1.0);
@@ -86,14 +85,17 @@ fn place(nodes: &mut Vec<[Branch; WIDTH]>, part: Part) -> u32 {
     let mut lane = 0;
     for it in row {
         let bounds = it.bounds;
-        let link = if it.parts.is_empty() { it.leaf } else { 4 * place(nodes, it) + NODE };
-        nodes[start][lane] = Branch { bounds, link };
+        nodes[start][lane] = if it.parts.is_empty() {
+            branches::to_thing(things, bounds, it.leaf)
+        } else {
+            branches::to_node(bounds, 4 * place(things, nodes, it) + NODE)
+        };
         lane += 1;
     }
     start as u32
 }
 
-pub fn build(_things: &[optics::Thing], solids: &[Solid]) -> Tree {
+pub fn build(things: &[optics::Thing], solids: &[Solid]) -> Tree {
     let mut items = Vec::new();
     for number in 0..solids.len() {
         if solids[number].has_points {
@@ -102,9 +104,9 @@ pub fn build(_things: &[optics::Thing], solids: &[Solid]) -> Tree {
     }
     let mut nodes = Vec::new();
     if items.is_empty() {
-        nodes.push([Branch { bounds: Boxes::empty(), link: NOTHING }; WIDTH]);
+        nodes.push([branches::nothing(); WIDTH]);
     } else {
-        place(&mut nodes, split(solids, &items));
+        place(things, &mut nodes, split(solids, &items));
     }
     Tree { nodes }
 }

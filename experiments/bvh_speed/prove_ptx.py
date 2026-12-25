@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Asks whether AnTT takes the proof that a tree kernel's PTX does what its optimized MIR says, as kernels/f32_pixel/prove_ptx.py does for the proved kernel.
 
-usage: prove_ptx.py [WIDTH...]        (after build.py; default: 2 4, which it takes. 8 is refused. About a minute)
+usage: prove_ptx.py [WIDTH...]        (after build.py; default: 2 4 4_stack32 4_small 4_both, which it takes. 8 is refused. About two minutes)
 
 The kernels are UNPROVEN: no contract covers their MIR. This only shows whether rattle-ptx's proofs can cover such a kernel, with its stack in the frame.
 """
@@ -27,7 +27,7 @@ if not run.accepted(code, report, "RattlePtx"):
     sys.exit(f"the theorem behind the proofs: WRONG\n{report}")
 run.MOUNTS["RattlePtx"] = f"{out}/theorem"
 refused = 0
-for width in sys.argv[1:] or ["2", "4"]:
+for width in sys.argv[1:] or ["2", "4", "4_stack32", "4_small", "4_both"]:
     name = f"tree_{width}"
     shutil.copy(f"{root}/out/bvh_speed/{name}/optimized.mir", f"{out}/mir/{name}.mir")
     subprocess.run([os.environ.get("RATTLE_PTX", f"{root}/build/rattle-ptx"), "--verdict", f"{out}/mir/{name}.mir", "--kernel", "single::pixel_kernel",

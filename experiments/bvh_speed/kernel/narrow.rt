@@ -1,8 +1,9 @@
-//! UNPROVEN. One ray goes down a tree with `WIDTH` boxes to a node, the nearest first. build.py writes `width.rs`.
+//! UNPROVEN. One ray goes down a tree with `WIDTH` boxes to a node, the nearest first. build.py writes `width.rs`,
+//! and picks `branch.rt`: `full.rt` or `small.rt`.
 
-use crate::boxes::Boxes;
+use crate::branch::Branch;
 use crate::rays::{FAR, Rays, Wanted};
-use crate::width::WIDTH;
+use crate::width::{DEPTH, WIDTH};
 
 /// A link is 4 times an index, plus a kind. This kind leads to a node, a place in `nodes`.
 pub const NODE: u32 = 0;
@@ -11,13 +12,6 @@ pub const BLOCK: u32 = 1;
 pub const BALL: u32 = 2;
 /// For a place in a node that has no box. The ones after it have none either.
 pub const NOTHING: u32 = 3;
-const DEPTH: usize = 64;
-
-#[derive(Clone, Copy)]
-pub struct Branch {
-    pub bounds: Boxes,
-    pub link: u32,
-}
 
 #[derive(Drop)]
 pub struct Tree {
@@ -63,7 +57,7 @@ impl Tree {
                 if kind == NOTHING {
                     break;
                 }
-                let bounds = it.bounds;
+                let bounds = it.bounds(kind);
                 if kind == BALL {
                     ray.stop(bounds.meet_ball(&ray), (link / 4) as usize, wanted);
                     continue;

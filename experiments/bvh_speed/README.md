@@ -22,8 +22,20 @@ If `tree_8` is about as fast as the others, it is the one to prove, since its pr
 
 There is no recursion. A pixel makes one stack of 64 entries for all its rays: with one for each ray, as at first, the trees were slower than `loop` on `stairs` (E112). If that is too small, the ray tries every thing (`kernel/search.rt`).
 
-The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each round starts each kernel once, in turn, and runs it four times.
+The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each of five rounds starts each kernel once, in turn, and runs it four times. For E112 and E114 there were three rounds.
 The first run also moves the scene to the GPU, so it doesn't count. Every run's picture has to be the CPU's, byte for byte, where the CPU ran the same source.
+
+## Variants of `tree_4`
+
+`run.sh` now times these, against `tree_4`. `NAMES="loop tree_2 tree_4 tree_8" experiments/bvh_speed/run.sh` times the four above.
+
+| Name | What it changes |
+|---|---|
+| `tree_4_stack32` | 32 entries in the stack, in place of 64 |
+| `tree_4_small` | a node of 64 bytes, in place of 112 (`kernel/small.rt` in place of `kernel/full.rt`) |
+| `tree_4_both` | both |
+
+A change is kept if it makes `town` at 320×240 at least 10% faster, doesn't slow down `stairs`, and leaves the proof of the PTX accepted.
 
 ## What came of it
 
@@ -35,7 +47,7 @@ The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes d
 
 ## The proof of the PTX
 
-`experiments/bvh_speed/prove_ptx.py`, after `build.py`, has AnTT check that the PTX of `tree_2` and `tree_4` does what their optimized MIR says. It accepts both, and refuses `tree_8`'s (E113). This says nothing of the contract.
+`experiments/bvh_speed/prove_ptx.py`, after `build.py`, has AnTT check that the PTX of `tree_2`, `tree_4` and the variants does what their optimized MIR says. It accepts them, and refuses `tree_8`'s (E113, E115). This says nothing of the contract.
 
 ## Building it again
 

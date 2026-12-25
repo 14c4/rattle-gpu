@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# A speed test of a tree (BVH) against trying every thing, on this machine's NVIDIA GPU. The tree_ kernels are UNPROVEN. `loop` is the
+# A speed test of kernels with a tree (BVH), on this machine's NVIDIA GPU. The tree_ kernels are UNPROVEN. `loop` is the
 # proved f32 kernel after upstream's optimizer (kernels/f32_pixel/gpu/optimized_f32.ptx).
 #
 #   experiments/bvh_speed/run.sh          prints a report, and writes it to out/bvh_speed_gpu/report.txt
 #
 # Needs what scripts/gpu_test.sh needs: Linux or WSL2, a C compiler and NVIDIA's driver. README.md says what is compared.
-# SCENES (default "stairs town") says which scenes. ROUNDS (default 3) and RUNS (default 4) say how often: each round starts each kernel once, and runs it RUNS times.
+# NAMES says which kernels, and the first is what the others are compared with: by default tree_4 and its variants, and "loop tree_2 tree_4 tree_8"
+# gives E114's. SCENES (default "stairs town") says which scenes. ROUNDS (default 5) and RUNS (default 4) say how often: each round starts each kernel once, and runs it RUNS times.
 # Exits 1 if a picture isn't the CPU's.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cd "$root"
 out=${BVH_SPEED_OUT:-out/bvh_speed_gpu}
-rounds=${ROUNDS:-3}
+rounds=${ROUNDS:-5}
 runs=${RUNS:-4}
 [ "$runs" -ge 2 ] && [ "$rounds" -ge 1 ] || { echo "RUNS has to be 2 or more, and ROUNDS 1 or more" >&2; exit 2; }
 report=$out/report.txt
@@ -39,7 +40,8 @@ bad=0
 # median FILE
 median() { sort -n "$1" | awk '{ t[NR] = $1 } END { if (NR) print NR % 2 ? t[(NR + 1) / 2] : (t[NR / 2] + t[NR / 2 + 1]) / 2 }'; }
 
-names="loop tree_2 tree_4 tree_8"
+names=${NAMES:-tree_4 tree_4_stack32 tree_4_small tree_4_both}
+first=${names%% *}
 for scene in ${SCENES:-stairs town}; do
   for size in 64x48 320x240; do
     for name in $names; do
@@ -73,15 +75,15 @@ for scene in ${SCENES:-stairs town}; do
       done
     done
     [ -t 2 ] && printf '\r%60s\r' '' >&2
-    say '\n%-6s %-8s  median s      least       most   times as fast as loop\n' $scene $size
-    old=$(median "$out/loop.times")
+    say '\n%-6s %-8s    median s      least       most   times as fast as %s\n' $scene $size $first
+    old=$(median "$out/$first.times")
     for name in $names; do
       middle=$(median "$out/$name.times")
       if [ -z "$middle" ]; then
-        say '  %-13s no run gave the right picture\n' $name
+        say '  %-15s no run gave the right picture\n' $name
         continue
       fi
-      say '  %-13s %9.5f %10.5f %10.5f   %s\n' $name "$middle" "$(sort -n "$out/$name.times" | head -1)" \
+      say '  %-15s %9.5f %10.5f %10.5f   %s\n' $name "$middle" "$(sort -n "$out/$name.times" | head -1)" \
         "$(sort -n "$out/$name.times" | tail -1)" "$(awk -v a="${old:-0}" -v b="$middle" 'BEGIN { if (a > 0 && b > 0) printf "%.2f", a / b; else printf "-" }')"
     done
   done

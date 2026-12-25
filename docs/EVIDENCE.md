@@ -85,6 +85,7 @@ CLAIMS.md.
 - [E112](#e112-a-gpu-runs-the-trees-much-faster-on-a-big-scene-slower-on-a-small-one-m7). A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
 - [E113](#e113-the-proof-of-ptx-covers-a-tree-with-its-stack-in-the-frame-m7). The proof of PTX covers a tree, with its stack in the frame (M7)
 - [E114](#e114-a-gpu-runs-the-changed-trees-31-times-as-fast-on-a-big-scene-and-no-slower-on-a-small-one-m7). A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
+- [E115](#e115-two-changes-to-tree_4-built-and-not-yet-run-on-a-gpu-m7). Two changes to `tree_4`, built and not yet run on a GPU (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3605,6 +3606,25 @@ Every picture is the CPU's, byte for byte.
 - **The `tree_` kernels are unproven.**
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E115. Two changes to `tree_4`, built and not yet run on a GPU (M7)
+
+`experiments/bvh_speed` has three variants of `tree_4`, **unproven** as it is: `tree_4_stack32` with 32 entries in the stack in place of 64, `tree_4_small` with a node in 64 bytes in place of 112, and `tree_4_both`.
+A scene's coordinates have 16 bits, so a small node has two in a word. The boxes of things are the same to the bit, and those of nodes a little larger. The builder checks both for each box that it makes. `tree_4.ptx` is the file that E114 timed.
+
+- **AnTT accepts the proof from optimized MIR to PTX for all three,** with no axioms, for 9 functions and the `.entry` each. Nothing in `refinement/` or rattle-ptx changed.
+- The CPU's pictures are `tree_4`'s, but for 3 bytes of 230,400 of `town` at 320×240 with small nodes, by up to 2. Of 573,280 rays, as in E111, all meet something at the same time as in the loop, and 186 meet another thing at that time. That was with small nodes that load each word twice, and the pictures stayed the same without that.
+- None of these rays needed more than 32 entries. In the frame, `ptxas` counts 2,272 bytes for a thread in place of 2,784.
+- In the simulator, all four give the CPU's bytes for pixel 2285 at 64×48 in both scenes. Its instructions for `town`:
+
+| | All | Loads from the scene |
+|---|---|---|
+| `tree_4`, `tree_4_stack32` | 12.5 million | 353,000 |
+| `tree_4_small`, `tree_4_both` | 16.1 million | 230,000 |
+
+So small nodes load less and compute more, and only a GPU can say which counts.
+
+Rerun: `experiments/bvh_speed/build.py --quick`, `experiments/bvh_speed/prove_ptx.py`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

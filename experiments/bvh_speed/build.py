@@ -30,8 +30,16 @@ library = ["core", "os", "access", "heap", "global", "alloc", "std"]
 below = {"core": [], "os": ["core"], "access": ["core", "os"], "heap": ["core", "os", "access"], "global": ["core"], "alloc": ["core", "global"],
          "std": ["core", "os", "access", "heap", "global", "alloc"]}
 work, gpu = f"{root}/out/bvh_speed", f"{here}/gpu"
-# The boxes in a node. That of 8 is upstream's own tree, as it is for AVX2.
-WIDTHS = [2, 4, 8]
+# Each kernel's files in kernel/: its search and its branches, then the boxes in a node and the entries in a stack. That of 8 is upstream's own
+# tree, as it is for AVX2. Those after `tree_8` change one thing in `tree_4`, or both.
+KERNELS = {
+    "tree_2": ("narrow", "full", 2, 64),
+    "tree_4": ("narrow", "full", 4, 64),
+    "tree_8": ("wide", "full", 8, 64),
+    "tree_4_stack32": ("narrow", "full", 4, 32),
+    "tree_4_small": ("narrow", "small", 4, 64),
+    "tree_4_both": ("narrow", "small", 4, 32),
+}
 SCENES = ["stairs", "town"]
 SIZES = ["64x48", "320x240"]
 parts = os.cpu_count()
@@ -55,16 +63,18 @@ def change(path, *swaps):
         file.write(text)
 
 
-def make_kernel(width):
+def make_kernel(name):
     """The crate `single`, with the search in place of its loop."""
-    crate = f"{work}/tree_{width}/single"
-    shutil.rmtree(f"{work}/tree_{width}", ignore_errors=True)
+    search, branches, width, depth = KERNELS[name]
+    crate = f"{work}/{name}/single"
+    shutil.rmtree(f"{work}/{name}", ignore_errors=True)
     shutil.copytree(f"{work}/base/single", crate)
-    shutil.copyfile(f"{here}/kernel/{'wide' if width == 8 else 'narrow'}.rt", f"{crate}/src/tree.rt")
+    shutil.copyfile(f"{here}/kernel/{search}.rt", f"{crate}/src/tree.rt")
+    shutil.copyfile(f"{here}/kernel/{branches}.rt", f"{crate}/src/branch.rt")
     shutil.copyfile(f"{here}/kernel/search.rt", f"{crate}/src/search.rt")
     with open(f"{crate}/src/width.rs", "w") as file:
-        file.write(f"pub const WIDTH: usize = {width};\n")
-    change(f"{crate}/src/lib.rt", ("#![total]\n", ""), ("mod boxes;", "pub mod boxes;"), ("mod cast;", "pub mod cast;"),
+        file.write(f"pub const WIDTH: usize = {width};\npub const DEPTH: usize = {depth};\n")
+    change(f"{crate}/src/lib.rt", ("#![total]\n", ""), ("mod boxes;", "pub mod boxes;\npub mod branch;"), ("mod cast;", "pub mod cast;"),
            ("mod surfaces;", "mod search;\npub mod surfaces;\npub mod tree;\npub mod width;"), ("    pub none: Surfaces,\n", "    pub none: Surfaces,\n    pub tree: crate::tree::Tree,\n"),
            ("pub fn new(scene: Scene) -> World<l>", "pub fn new(scene: Scene, build: fn(&[optics::Thing], &[Solid]) -> crate::tree::Tree) -> World<l>"),
            ("        World {\n", "        let tree = build(&scene.things, &solids);\n        World {\n            tree,\n"),
@@ -92,18 +102,19 @@ def make_fast():
                     text.write(changed)
 
 
-def crates_of(width):
+def crates_of(name):
     base = f"{work}/base"
     return {"optics": (f"{base}/optics/src/lib.rt", []), "lemmas": (f"{base}/lemmas/src/lib.rt", ["optics"]), "lanes": (f"{base}/lanes/src/lib.rt", []),
-            "single": (f"{work}/tree_{width}/single/src/lib.rt", ["optics", "lanes", "lemmas"])}
+            "single": (f"{work}/{name}/single/src/lib.rt", ["optics", "lanes", "lemmas"])}
 
 
-def build_dump(width):
+def build_dump(name):
     base = f"{work}/base"
-    crates = crates_of(width)
+    search, branches, _, _ = KERNELS[name]
+    crates = crates_of(name)
     crates["scenes"] = (f"{base}/scenes/src/lib.rt", ["optics"])
     uses = ["optics", "lanes", "single"]
-    if width == 8:
+    if search == "wide":
         crates.update({"lanes8": (f"{base}/lanes8/src/lib.rt", []), "width": (f"{base}/width/src/lib.rt", []), "routine": (f"{base}/routine/src/lib.rt", ["lanes8", "width", "kernel"]),
                        "kernel": (f"{base}/kernel/src/lib.rt", ["width", "lanes8"]), "machine": (f"{base}/machine/src/lib.rt", ["kernel", "routine"]),
                        "fast": (f"{base}/fast/src/lib.rt", ["machine", "kernel", "lanes8", "lemmas", "optics"])})
@@ -111,9 +122,12 @@ def build_dump(width):
         crates["routine"] = crates.pop("routine")
         crates["machine"], crates["fast"] = crates.pop("machine"), crates.pop("fast")
         uses.append("fast")
-    crates["builder"] = (f"{here}/{'wide' if width == 8 else 'narrow'}_builder.rs", uses)
+    else:
+        crates["branches"] = (f"{here}/{branches}_branches.rs", uses)
+        uses = [*uses, "branches"]
+    crates["builder"] = (f"{here}/{search}_builder.rs", uses)
     crates["dump"] = (f"{here}/dump.rs", ["optics", "scenes", "single", "builder"])
-    run([f"{home}/bin/rattle", "build", "--unproved", "--crate-name", "dump", "--output", f"{work}/tree_{width}/dump", "--library-crates", ",".join(library),
+    run([f"{home}/bin/rattle", "build", "--unproved", "--crate-name", "dump", "--output", f"{work}/{name}/dump", "--library-crates", ",".join(library),
          *(f"{name}={home}/lib/{name}.rti" for name in library), *(f"{name}={path},{','.join(['core', 'std', *deps])}" for name, (path, deps) in crates.items())])
 
 
@@ -128,28 +142,28 @@ def build_loop():
         }
         let p = single::pixel_kernel(&world, at);
 """))
-    crates = {**crates_of(2), "single": (f"{base}/single/src/lib.rt", ["optics", "lanes", "lemmas"]), "scenes": (f"{base}/scenes/src/lib.rt", ["optics"]),
+    crates = {**crates_of("tree_2"), "single": (f"{base}/single/src/lib.rt", ["optics", "lanes", "lemmas"]), "scenes": (f"{base}/scenes/src/lib.rt", ["optics"]),
               "dump": (f"{place}/dump.rs", ["optics", "scenes", "single"])}
     run([f"{home}/bin/rattle", "build", "--unproved", "--crate-name", "dump", "--output", f"{place}/dump", "--library-crates", ",".join(library),
          *(f"{name}={home}/lib/{name}.rti" for name in library), *(f"{name}={path},{','.join(['core', 'std', *deps])}" for name, (path, deps) in crates.items())])
 
 
-def build_ptx(width):
+def build_ptx(name):
     """The whole program's MIR, unproven, then upstream's optimizer, rattle-ptx and ptxas."""
     crates = {name: (f"{source}/library/{name}/src/lib.rt", below[name]) for name in library}
-    crates.update({name: (path, ["core", "std", *deps]) for name, (path, deps) in crates_of(width).items()})
+    crates.update({crate: (path, ["core", "std", *deps]) for crate, (path, deps) in crates_of(name).items()})
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT, dereference=True) as tar:
-        for name, (path, _) in crates.items():
+        for crate, (path, _) in crates.items():
             for folder, _, files in sorted(os.walk(os.path.dirname(path), followlinks=True)):
                 for file in sorted(files):
-                    tar.add(f"{folder}/{file}", f"{name}/{os.path.relpath(f'{folder}/{file}', os.path.dirname(path))}")
+                    tar.add(f"{folder}/{file}", f"{crate}/{os.path.relpath(f'{folder}/{file}', os.path.dirname(path))}")
         main = b"fn main() {}\n"
         info = tarfile.TarInfo("program/lib.rs")
         info.size = len(main)
         tar.addfile(info, io.BytesIO(main))
     crates["program"] = ("lib.rs", ["core", "std", "single"])
-    place, name = f"{work}/tree_{width}", f"tree_{width}"
+    place = f"{work}/{name}"
     mir = run([f"{work}/unproved-mir", "mir", "--library-crates", ",".join(library), "--threads", "4",
                *(f"{crate}={crate}/{os.path.basename(path)},{','.join(deps)}".rstrip(",") for crate, (path, deps) in crates.items())], input=archive.getvalue())
     with open(f"{place}/whole.mir", "wb") as file:
@@ -226,11 +240,11 @@ def main():
     shutil.copytree(f"{tracer}/scenes", f"{work}/base/scenes")
     make_fast()
     run([sys.executable, f"{here}/unproved_mir/build.py"])
-    for width in WIDTHS:
-        make_kernel(width)
-    names = ["loop", *(f"tree_{width}" for width in WIDTHS)]
+    for name in KERNELS:
+        make_kernel(name)
+    names = ["loop", *KERNELS]
     with concurrent.futures.ThreadPoolExecutor(parts) as pool:
-        list(pool.map(lambda job: job[0](job[1]), [(step, width) for width in WIDTHS for step in (build_ptx, build_dump)] + [(lambda _: build_loop(), 0)]))
+        list(pool.map(lambda job: job[0](job[1]), [(step, name) for name in KERNELS for step in (build_ptx, build_dump)] + [(lambda _: build_loop(), 0)]))
         list(pool.map(write_scene, [(name, scene) for name in names for scene in SCENES]))
     print(f"wrote the kernels and scenes to {gpu}")
     for scene in SCENES:
