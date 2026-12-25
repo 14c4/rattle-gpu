@@ -76,6 +76,7 @@ CLAIMS.md.
 - [E107](#e107-the-optimized-f32-kernel-on-a-gpu-324-times-as-fast-m7). The optimized `f32` kernel on a GPU: 324 times as fast (M7)
 - [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
+- [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
 
 **Proofs from MIR to PTX**
 
@@ -3449,3 +3450,15 @@ Every picture is the CPU's, byte for byte.
 - The faults of the driver's compiler are as in E102: two sequences of instructions go wrong that rattle-ptx didn't write here. The 539 programs don't show them, since each instruction in them starts from values that the compiler can't know.
 
 Rerun, on a machine with an NVIDIA GPU: `tests/gpu_model/run.sh`, `experiments/f32_speed/run.sh`
+
+## E110. The launch's proof with `f32` in the model (M6, M7)
+
+M6's proofs rest on the four files that E108 changed, so all of them were made again.
+
+- **One trusted file changed,** with the project's owner's consent. `launch/thread/Statement.antt` has the PTX of `double` as a term, which now also says that it declares no `%f` (`f_count = 0;`). The claim is the same.
+- `Following`, `Resting` and `Touching` have a clause for each new instruction, and the two examples a value for the new registers. None of these is trusted. `launch/thread/check.py` accepts the whole and refuses its 67 wrong versions.
+- With the library proved from source again, `launch/ray_tracer/unfinished/link.sh` had `antt-core` check the final theorems. It accepts them all with the axioms that they had: excluded middle for `Final.launch_pixels`, and none for the others.
+
+All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
+
+Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
