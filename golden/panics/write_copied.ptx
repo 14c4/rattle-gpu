@@ -1,0 +1,254 @@
+// Written by rattle-ptx from Rattle MIR. Proofs cover functions, not the whole file: see docs/CLAIMS.md.
+.version 8.5
+.target sm_75
+.address_size 64
+
+.global .align 8 .b8 s_f_writes__file_path_0_0[256] = {
+    9, 119, 114, 105, 116, 101, 115, 46, 114, 115, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+.func (.param .b32 retval) f_writes__write_copied_0(.param .b64 p0, .param .b32 p1);
+.func f_core__ptr__copy_nonoverlapping_1(.param .b64 p0, .param .b64 p1, .param .b64 p2);
+.func f_core__slice__check_bound_2(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16]);
+.func f_core__slice__out_of_bounds_3(.param .align 8 .b8 p0[16]);
+
+// writes::write_copied
+.func (.param .b32 retval) f_writes__write_copied_0(.param .b64 p0, .param .b32 p1)
+{
+    .local .align 16 .b8 __frame[32];
+    .reg .b32 %r<15>;
+    .reg .b64 %rd<34>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    mov.u64 %rd19, s_f_writes__file_path_0_0;
+    cvta.global.u64 %rd19, %rd19;
+    mov.b64 %rd2, %rd19;
+    add.u64 %rd3, %rd0, 24;
+    mov.b32 %r2, %r0;
+    and.b32 %r2, %r2, 0x000000ff;
+    st.u8 [%rd0], %r2;
+    st.u8 [%rd0+1], %r2;
+    st.u8 [%rd0+2], %r2;
+    st.u8 [%rd0+3], %r2;
+    st.u8 [%rd0+4], %r2;
+    st.u8 [%rd0+5], %r2;
+    st.u8 [%rd0+6], %r2;
+    st.u8 [%rd0+7], %r2;
+    ld.u8 %r6, [%rd0];
+    st.u8 [%rd3], %r6;
+    ld.u8 %r7, [%rd0+1];
+    st.u8 [%rd3+1], %r7;
+    ld.u8 %r8, [%rd0+2];
+    st.u8 [%rd3+2], %r8;
+    ld.u8 %r9, [%rd0+3];
+    st.u8 [%rd3+3], %r9;
+    ld.u8 %r10, [%rd0+4];
+    st.u8 [%rd3+4], %r10;
+    ld.u8 %r11, [%rd0+5];
+    st.u8 [%rd3+5], %r11;
+    ld.u8 %r12, [%rd0+6];
+    st.u8 [%rd3+6], %r12;
+    ld.u8 %r13, [%rd0+7];
+    st.u8 [%rd3+7], %r13;
+    add.u64 %rd20, %rd3, 0;
+    mov.b64 %rd6, %rd20;
+    add.u64 %rd21, %rd6, 0;
+    mov.b64 %rd5, %rd21;
+    mov.b64 %rd4, %rd5;
+    add.u64 %rd22, %rd1, 0;
+    mov.b64 %rd8, %rd22;
+    mov.b64 %rd7, %rd8;
+    cvt.u64.u32 %rd10, %r0;
+    not.b64 %rd23, %rd10;
+    mov.b64 %rd11, %rd23;
+    mov.b64 %rd24, 0x0000000000000001;
+    setp.gt.u64 %p0, %rd24, %rd11;
+    selp.b32 %r14, 1, 0, %p0;
+    mov.b32 %r3, %r14;
+    setp.ne.u32 %p1, %r3, 0;
+    @!%p1 bra $L1;
+    trap;
+    bra $L2;
+$L1:
+$L2:
+    mov.b64 %rd25, 0x0000000000000001;
+    add.u64 %rd26, %rd25, %rd10;
+    mov.b64 %rd9, %rd26;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd4;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd7;
+    .param .b64 a2;
+    st.param.b64 [a2], %rd9;
+    call f_core__ptr__copy_nonoverlapping_1, (a0, a1, a2);
+    }
+    mov.b64 %rd27, 0x0000000000000000;
+    mov.b64 %rd12, %rd27;
+    st.u64 [%rd0+8], %rd2;
+    mov.b64 %rd28, 0x0000004300000004;
+    st.u64 [%rd0+16], %rd28;
+    mov.b64 %rd29, 0x0000000000000008;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd12;
+    .param .b64 a1;
+    st.param.b64 [a1], %rd29;
+    .param .align 8 .b8 a2[16];
+    ld.u64 %rd30, [%rd0+8];
+    st.param.u64 [a2], %rd30;
+    ld.u64 %rd31, [%rd0+16];
+    st.param.u64 [a2+8], %rd31;
+    call f_core__slice__check_bound_2, (a0, a1, a2);
+    }
+    mad.lo.u64 %rd32, %rd12, 1, %rd1;
+    add.u64 %rd33, %rd32, 0;
+    mov.b64 %rd17, %rd33;
+    ld.u8 %r4, [%rd17];
+    mov.b32 %r1, %r4;
+    st.param.b32 [retval], %r1;
+    ret;
+    trap;
+    ret;
+}
+
+// core::ptr::copy_nonoverlapping
+.func f_core__ptr__copy_nonoverlapping_1(.param .b64 p0, .param .b64 p1, .param .b64 p2)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<20>;
+    .reg .pred %p<3>;
+    mov.u32 %r2, %tid.x;
+    mad.lo.u32 %r2, %r2, %r2, %r2;
+    and.b32 %r2, %r2, 1;
+    cvt.u64.u32 %rd17, %r2;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b64 %rd3, [p2];
+    mov.b64 %rd12, 0x0000000000000001;
+    mov.b64 %rd5, %rd12;
+    mul.lo.u64 %rd13, %rd3, %rd5;
+    mov.b64 %rd4, %rd13;
+    setp.eq.u64 %p0, %rd4, 0;
+    @%p0 bra $Bulk1_end;
+    isspacep.local %p1, %rd2;
+    @!%p1 trap;
+    add.u64 %rd14, %rd4, %rd17;
+    mov.b64 %rd15, 0;
+    mov.b64 %rd16, 1;
+$Bulk1:
+    add.u64 %rd18, %rd2, %rd15;
+    add.u64 %rd19, %rd1, %rd15;
+    ld.u8 %r3, [%rd19];
+    st.u8 [%rd18], %r3;
+    add.u64 %rd15, %rd15, %rd16;
+    sub.u64 %rd14, %rd14, 1;
+    setp.ne.u64 %p2, %rd14, 0;
+    @%p2 bra $Bulk1;
+$Bulk1_end:
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::check_bound
+.func f_core__slice__check_bound_2(.param .b64 p0, .param .b64 p1, .param .align 8 .b8 p2[16])
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<13>;
+    .reg .pred %p<2>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.u64 %rd3, [p2];
+    st.u64 [%rd0], %rd3;
+    ld.param.u64 %rd4, [p2+8];
+    st.u64 [%rd0+8], %rd4;
+    setp.ge.u64 %p0, %rd1, %rd2;
+    selp.b32 %r2, 1, 0, %p0;
+    mov.b32 %r0, %r2;
+    setp.ne.u32 %p1, %r0, 0;
+    @!%p1 bra $L1;
+    {
+    .param .align 8 .b8 a0[16];
+    ld.u64 %rd11, [%rd0];
+    st.param.u64 [a0], %rd11;
+    ld.u64 %rd12, [%rd0+8];
+    st.param.u64 [a0+8], %rd12;
+    call f_core__slice__out_of_bounds_3, (a0);
+    }
+    trap;
+    bra $L2;
+$L1:
+$L2:
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::out_of_bounds
+.func f_core__slice__out_of_bounds_3(.param .align 8 .b8 p0[16])
+{
+    .local .align 16 .b8 __frame[16];
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<14>;
+    mov.u64 %rd0, __frame;
+    cvta.local.u64 %rd0, %rd0;
+    ld.param.u64 %rd1, [p0];
+    st.u64 [%rd0], %rd1;
+    ld.param.u64 %rd2, [p0+8];
+    st.u64 [%rd0+8], %rd2;
+    trap;
+    trap;
+    ret;
+}
+
+// For the index of each thread that is below p2: the result for the context at p0 goes into the array at p1.
+.visible .entry write_copied(.param .b64 p0, .param .b64 p1, .param .b32 p2)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<6>;
+    .reg .pred %p<2>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b32 %r1, [p2];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $L0;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 4, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b32 r;
+    call (r), f_writes__write_copied_0, (a0, a1);
+    ld.param.b32 %r6, [r];
+    st.u32 [%rd4], %r6;
+    }
+$L0:
+    ret;
+}

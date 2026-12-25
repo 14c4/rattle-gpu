@@ -61,4 +61,30 @@ pub fn write_through_a_struct(c: &Cell<u32>, i: u32) -> u32 {
     own
 }
 
+// traps: 0 1 2 3 4 5 6 7
+pub fn write_copied(c: &[u8; 8], i: u32) -> u32 {
+    let own = [i as u8; 8];
+    unsafe { std::ptr::copy_nonoverlapping(&own as *const [u8; 8] as *const u8, c as *const [u8; 8] as *mut u8, 1 + i as usize) };
+    c[0] as u32
+}
+
+// traps: 1 2 4 5 7
+pub fn write_moved(c: &[u8; 8], i: u32) -> u32 {
+    let start = c as *const [u8; 8] as *mut u8;
+    unsafe { std::ptr::copy(start as *const u8, start.add(1), i as usize % 3) };
+    c[1] as u32
+}
+
+// traps: 4 5 6 7
+pub fn write_filled(c: &[u8; 8], i: u32) -> u32 {
+    let mut own = [1u8; 8];
+    let shared = c as *const [u8; 8] as *mut u8;
+    // A fill of no bytes writes nothing, wherever it is.
+    unsafe {
+        std::ptr::write_bytes(shared, 7, 0);
+        std::ptr::write_bytes(if i < 4 { &mut own as *mut [u8; 8] as *mut u8 } else { shared }, 3, 1 + i as usize % 4);
+    }
+    own[0] as u32 + own[7] as u32
+}
+
 fn main() {}

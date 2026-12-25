@@ -22,6 +22,8 @@ CLAIMS.md.
 - [E25](#e25-scratch-slots-are-freed-at-the-end-of-each-statement-m3-first-step). Scratch slots are freed at the end of each statement (M3, first step)
 - [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
 - [E61](#e61-a-simpler-entry-m8-step-4-the-first-part). A simpler entry (M8, step 4, the first part)
+- [E130](#e130-bulk-copies-fills-and-comparisons-m9). Bulk copies, fills and comparisons (M9)
+- [E131](#e131-statics-that-point-to-statics-m9). Statics that point to statics (M9)
 
 **The simulator, and tests without a GPU**
 
@@ -35,6 +37,7 @@ CLAIMS.md.
 - [E14](#e14-a-second-kernel-and-the-gpu-test-script). A second kernel, and the GPU test script
 - [E90](#e90-upstreams-programs-the-pass-rate-m4). Upstream's programs: the pass rate (M4)
 - [E91](#e91-what-rattle-ptx-refuses-in-upstreams-programs-m4). What rattle-ptx refuses in upstream's programs (M4)
+- [E132](#e132-upstreams-programs-again-the-pass-rate-m9). Upstream's programs again: the pass rate (M9)
 
 **Proved MIR, and the launch**
 
@@ -63,6 +66,7 @@ CLAIMS.md.
 - [E65](#e65-the-sixteenth-run-on-a-gpu-all-101-tests-pass-with-the-simpler-entry). The sixteenth run on a GPU: all 101 tests pass, with the simpler entry
 - [E72](#e72-render_gpu-on-a-gpu-m5). `render_gpu` on a GPU (M5)
 - [E84](#e84-render_gpu-on-a-gpu-again-with-the-launchers-size-check-m6). `render_gpu` on a GPU again, with the launcher's size check (M6)
+- [E133](#e133-the-seventeenth-run-on-a-gpu-all-107-tests-pass-with-bulk-copies-and-linked-tables-m9). The seventeenth run on a GPU: all 107 tests pass, with bulk copies and linked tables (M9)
 
 **An `f32` kernel, for M7: a speed test, and the first proofs**
 
@@ -3465,6 +3469,146 @@ M6's proofs rest on the four files that E108 changed, so all of them were made a
 All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
+
+## E130. Bulk copies, fills and comparisons (M9)
+
+rattle-ptx refused MIR's `Bulk` statement, with its two copies, its fill and its comparison. It now writes a loop over bytes
+for each (`rattle-ptx/src/bulk.rs`), after upstream's `logic/semantics/denotation/src/Bulk.antt`:
+
+- `copy_bytes` may overlap. If the target comes after the source, the last byte goes first.
+- `compare_bytes` gives -1, 0 or 1 by the first bytes that differ, as numbers without a sign.
+- A copy or a fill of at least one byte traps if its target isn't on the thread's own stack, as a store does (E17). With no bytes, the
+  pointers aren't looked at.
+
+**The tests**, in the simulator. Four new kernels in `tests/kernels/main.rs` give the bytes of the CPU and of Rattle's interpreter:
+
+| Kernel | Indices | What |
+|---|---|---|
+| `overlapping_copies` | 648 | a copy of 0 to 31 bytes in one array, from each of 9 places to each of 9 |
+| `copies_and_fills` | 648 | copies from the context and between arrays, and fills, at any alignment |
+| `bulk_comparisons` | 2,048 | text that differs first at any of 32 places, on either side of 128, whole, in part and empty |
+| `copies_in_a_loop` | 256 | copies in a loop with a call that takes each thread another time, as in E27 |
+
+Three more in `writes.rs` copy or fill into the context, and trap for exactly the indices that write at least one byte there. The context stays as it was.
+
+**Do they notice a mistake?** With one change to the PTX, on every seventh index, scalars were wrong:
+
+| Change | Kernel | Wrong |
+|---|---|---|
+| Overlapping copies go the wrong way | `overlapping_copies` | 111 |
+| Bytes compared with a sign | `bulk_comparisons` | 292 |
+| Less and greater swapped | `bulk_comparisons` | 512 |
+
+`golden/pixel.ptx` is the same, byte for byte. ptxas takes the new PTX for sm_75 and sm_89 without a warning, and `tools/uniform.py` finds no
+shared counter in it.
+
+**Upstream's programs:** `language/lexical` and `language/macros/statements` pass now. None gives a wrong result.
+
+**No proof:** the model of PTX in `refinement/` has no theorem about these loops, and `--proof` refuses a function that has one. `scripts/gpu_test.sh`
+runs the four, and `write_copied`, whose launch has to fail. They have since passed on a GPU (E133).
+
+Rerun: `scripts/make_kernel.sh out/regen`, then `python3.13 tests/kernels/run.py`. `scripts/check.sh` runs both.
+
+## E131. Statics that point to statics (M9)
+
+A static with a pointer to another one was refused. Its bytes now hold the other's generic address, with the offset that MIR gives. The PTX is a
+`.u8` array with each byte of that address on its own, a form that PTX has had since version 7.1:
+
+```
+.global .align 8 .u8 s_b_1[8] = {0xFF(generic(s_a_0)+4), 0xFF00(generic(s_a_0)+4), 0xFF0000(generic(s_a_0)+4), ...};
+```
+
+**ptxas first.** Before anything else was written, ptxas 12.9 got a small file by hand, with a table that points into a table that points into a third. It took it for sm_75 and sm_89
+with no warning. In both, each of the 24 bytes is a relocation of its own against the right table, with the right offset (`R_CUDA_G8_0` to `R_CUDA_G8_56`). The driver fills these in when it loads the
+code, and has since done so on a GPU (E133).
+
+- The statics that one leads to come before it in the file. One that leads back to itself is refused, since a name has to be declared first.
+- One that points to a static that a thread can write is refused, as using that static is.
+- A static with no pointers has the text that it had. `golden/pixel.ptx` is the same, byte for byte.
+
+**The tests**, in the simulator, which knows this form now and refuses a pointer to a table that isn't declared yet. `linked_tables` goes through structs that point to structs, strings, slices and places in the middle of
+an array, up to four statics deep. It gives the bytes of the CPU and of Rattle's interpreter for 64 indices. `refused.rs` has a kernel for each of the two refusals.
+
+**Does it notice a mistake?** Of its 512 numbers:
+
+| Change | Wrong |
+|---|---|
+| Every offset 0 | 107 |
+| The address without `generic()` | 376 |
+| Two bytes of each pointer swapped | it stops at a misaligned load |
+
+**No proof:** the theorem of `refinement/` is about tables of numbers (`IsTable` in `Statement.antt`), and that stays as it was. `--proof` refuses a function that reads a table with pointers, or one that another
+table points to.
+
+Rerun: as E130.
+
+## E132. Upstream's programs again: the pass rate (M9)
+
+The measurement of E90, with E130 and E131. `tests/upstream/run.py` on the same 296 programs, in the simulator:
+
+| | `first_programs` | `programs` | `language` | All | In E90 |
+|---|---|---|---|---|---|
+| Passes | 0 | 29 | 51 | **80** | 72 |
+| Passes, but checks nothing itself | 0 | 0 | 2 | 2 | 2 |
+| **Wrong result** | 0 | 0 | 0 | **0** | 0 |
+| Refused | 26 | 87 | 101 | 214 | 222 |
+| All | 26 | 116 | 154 | 296 | 296 |
+
+The eight new ones are those that E91 gave for the two causes: `language/lexical`, and of `language/macros` `braced_header`, `docs`, `helpers`, `modules` and `statements`, and `language/constants/borrowed_values` with its `dropped`.
+They ran 259 to 22,193 instructions, and 144 of the 167 functions in their PTX.
+
+As in E90, the script's own table has `programs/orders/scalars` as "not finished". It wasn't run to its end again, since rattle-ptx gives the same PTX for it as before the two changes. That holds for all 74 programs that passed, but for the
+output folder's name, which nine of them have in a static.
+
+**What is left**, by cause, for those with the most programs alone:
+
+| Cause | Programs | Alone |
+|---|---|---|
+| The heap | 126 | 20 |
+| Printing and formatting | 90 | 20 |
+| Files, streams and system calls | 24 | 12 |
+| `dyn` | 45 | 5 |
+| Threads and locks | 33 | 5 |
+
+The heap and printing together would free 63 more. `language/constants` has a static that leads back to itself, among other causes.
+
+Nothing here ran on a GPU.
+
+Rerun: as E90.
+
+## E133. The seventeenth run on a GPU: all 107 tests pass, with bulk copies and linked tables (M9)
+
+`scripts/gpu_test.sh` at commit `3cd088d`, on the machine of E16. The project's owner ran it. All 107 tests passed: the 101 of E65, the four kernels of E130 with `write_copied`, and
+`linked_tables` of E131. From the report:
+
+```
+rattle-gpu, GPU tests
+date    2026-12-25T05:19Z
+commit  3cd088d
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+  bulk_comparisons             PASS  0.000 s
+  copies_and_fills             PASS  0.000 s
+  copies_in_a_loop             PASS  0.001 s
+  linked_tables                PASS  0.000 s
+  overlapping_copies           PASS  0.000 s
+  a write to the context       PASS
+  a copy to the context        PASS
+  ray tracer 64x48             PASS  2.610 s
+  ray tracer 320x240           PASS  15.141 s
+  ray tracer 64x48, managed    PASS  2.505 s
+
+ALL 107 PASS
+```
+
+- **The driver fills in the pointers between tables,** and a load through them finds the other table: `linked_tables` follows up to three.
+- **Copies in a loop with a call are right,** though its threads take calls of different lengths. That is where E27 went wrong. No version without the zero of `keep_per_thread()` was tried, so this doesn't show that it is needed here.
+- **A copy to the context makes the launch fail,** as `write_cell` does.
+
+Upstream's programs (E132) haven't run on a GPU.
+
+Rerun: `scripts/gpu_test.sh`, on a machine with an NVIDIA GPU
 
 ## E150. A proof held of files without the proved code (M11a)
 

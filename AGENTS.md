@@ -8,11 +8,13 @@ allows. What the launcher and the driver do, ptxas and the GPU are trusted.
 
 ## Scope
 
-- **In:** rattle-ptx (MIR → PTX), map kernels `fn(&Context, u32) -> T`, the GPU launcher, the PTX simulator,
-  the AnTT proofs that connect a launch to Rattle contracts, and the roadmap's milestones.
+- **In:** rattle-ptx (MIR → PTX), map kernels `fn(&Context, u32) -> T` and programs of several launches of them, upstream's
+  MIR optimizer as a step before rattle-ptx, the GPU launcher, the PTX simulator, the AnTT proofs that connect a launch to
+  Rattle contracts, and the roadmap's milestones.
 - **Fixed:** upstream Rattle, pinned at `3237c1496`. rattle-gpu builds against it and reads it; changes to
   upstream live in a separate fork.
-- **Later**, when a milestone opens them: shared memory, barriers, atomics, other GPU vendors.
+- **Later**, when the project's owner opens their milestone: shared memory and barriers (M14), atomics (M15), other GPU
+  vendors (M16).
 
 ## The loop
 
