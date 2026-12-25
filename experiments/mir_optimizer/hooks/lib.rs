@@ -18,8 +18,9 @@ fn print(text: &str) {
 /// With RECORD set, each version is printed as bytes too, for launch/optimized/derive: as the body of a function that has nothing else.
 fn record(what: &str, function: &PackedFunction) {
     if std::env::var("RECORD").is_ok() {
-        // `to_bytes` puts the length first, in four bytes.
-        println!("@@ {} {:?}", what, &encoding::to_bytes(function).as_slice()[4..]);
+        // `to_bytes` puts the length first, in four bytes, and a checksum last, in eight.
+        let bytes = encoding::to_bytes(function);
+        println!("@@ {} {:?}", what, &bytes.as_slice()[4..bytes.len() - 8]);
     }
 }
 
@@ -34,6 +35,12 @@ fn record_body(body: &BodyBuf) {
     }));
 }
 
+pub fn terms(what: &str, function: &Function<'_>) {
+    if std::env::var("RECORD").is_ok() {
+        println!("{} {:?}", what, function.generics.terms);
+    }
+}
+
 /// How many locals the function has after a pass.
 pub fn locals(count: u32) {
     if std::env::var("RECORD").is_ok() {
@@ -44,6 +51,9 @@ pub fn locals(count: u32) {
 /// What all the versions between the first and the last have but for their bodies. Those that come earlier have the first of these locals.
 pub fn header(terms: &TermBuf, locals: &[Ty], parameter_count: u32, result: Ty) {
     let count = parameter_count as usize;
+    if std::env::var("RECORD").is_ok() {
+        println!("@@ terms {:?}", terms.as_list());
+    }
     record("header", &PackedFunction::new(&Function {
         generics: Generics { parameter_count: 0, terms: terms.as_list() },
         parameters: List::new(&locals[..count]),
@@ -83,5 +93,6 @@ pub fn rewritten(old: &BodyBuf, new: &BodyBuf) {
 }
 
 pub fn optimized(id: &ItemId, name: &Name, function: &PackedFunction) {
+    terms("@@ finished", &function.get());
     print(format!("-- finish\n@id {:?}\n{}", id, show::function(name.as_str(), &function.get())).as_str());
 }

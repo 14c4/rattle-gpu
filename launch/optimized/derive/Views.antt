@@ -1,0 +1,91 @@
+-- The names under which a copy has a function's locals and types: the same ones, for inlining and sweeping, or others, for specializing and finishing.
+--
+-- The lists of names come from outside, and nothing here trusts them. A name counts only if the way back leads to the same local and the types are equal.
+
+mod Views where
+from Derive.Copier use View
+from Derive.Forms use compare_types, is_same
+from Derive.Tables use Table, empty, get, put
+from Prim.Native.Nat use suc, ℕ
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use Local, TermIndex, Ty, array, generic, maybe_uninit, simd
+from RattleLanguage.Target use Target
+from RattleLanguage.Types use Concrete, Environment, compare_concrete, concrete_type
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- What a list has at each place, and this from the place `at` on
+abbrev pub numbered : {A : Type 0} → (at : ℕ) → List A → Table A → Table A
+numbered _ [] table = table
+numbered at (first ∷ rest) table = numbered (suc at) rest (put table at (some first))
+
+abbrev pub with_pairs : {A : Type 0} → List (ℕ × A) → Table A → Table A
+with_pairs [] table = table
+with_pairs ((key, it) ∷ rest) table = with_pairs rest (put table key (some it))
+
+abbrev pub is_listed : Table Bool → ℕ → Bool
+is_listed table x = elim (get table x) [ some b ↦ b | none ↦ false ]
+
+abbrev pub all_listed : List ℕ → Table Bool → Table Bool
+all_listed [] table = table
+all_listed (first ∷ rest) table = all_listed rest (put table first (some true))
+
+-- ## The same names
+
+abbrev pub is_equal : Ty → Ty → Bool
+is_equal = is_same compare_types
+
+abbrev pub kept_view : Environment → (type_of : Local → Option Ty) → (count : ℕ) → (dead : List Local) → View
+kept_view terms type_of count dead =
+    let table = all_listed dead empty in
+    record { terms = terms; new_name = some; is_dead = is_listed table; type_of = type_of; are_same_types = is_equal; bound = some count }
+
+-- ## Other names
+
+-- A type with no other type in it. MIR's files have no others.
+abbrev pub is_flat : Ty → Bool
+is_flat (generic _) = false
+is_flat (array _ _) = false
+is_flat (simd _ _) = false
+is_flat (maybe_uninit _) = false
+is_flat _ = true
+
+abbrev pub is_same_value : Option Concrete → Option Concrete → Bool
+is_same_value (some a) (some b) = elim (compare_concrete a b) [ yes _ ↦ true | no _ ↦ false ]
+is_same_value _ _ = false
+
+mod _ (target : Target) (old_terms new_terms : Environment) where
+  -- The new type for each of the old function's terms, of those that are equal in value
+  abbrev pub right_types : List (TermIndex × Ty) → Table Ty → Table Ty
+  right_types [] table = table
+  right_types ((index, ty) ∷ rest) table =
+      right_types rest
+        (cond (is_same_value (concrete_type target old_terms (generic index)) (concrete_type target new_terms ty)) (put table index (some ty)) table)
+
+  abbrev pub types_by : Table Ty → Ty → Ty → Bool
+  types_by table (generic index) t = elim (get table index) [ some ty ↦ is_equal ty t | none ↦ false ]
+  types_by _ s t = is_flat s && is_equal s t
+
+abbrev pub renamed_view :
+    Target
+    → (old_terms new_terms : Environment) (type_of new_type_of : Local → Option Ty) (names : List (Local × Local)) (types : List (TermIndex × Ty)) (dead : List Local) → View
+renamed_view target old_terms new_terms type_of new_type_of names types dead =
+    let forth = with_pairs names empty in
+    let back = with_pairs (swapped names) empty in
+    let same = types_by target old_terms new_terms (right_types target old_terms new_terms types empty) in
+    let gone = all_listed dead empty in
+    record {
+      terms = old_terms;
+      new_name = λ x. bind (get forth x) λ y.
+          bind (get back y) λ x'. bind (type_of x) λ s. bind (new_type_of y) λ t. cond (eqb x x' && same s t) (some y) none;
+      is_dead = is_listed gone;
+      type_of = type_of;
+      are_same_types = same;
+      bound = none;
+    }
+  where
+    swapped : List (Local × Local) → List (Local × Local)
+    swapped [] = []
+    swapped ((x, y) ∷ rest) = (y, x) ∷ swapped rest

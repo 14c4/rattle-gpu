@@ -195,6 +195,7 @@ fn show_all(what: &str, crates: &[Unit]) {
         println!("== crate {}: {} functions, {} declarations", number, unit.functions().len(), unit.declarations().len());
         for named in unit.functions() {
             println!("@id {:?}\\n{}", named.id(), hooks::show::function(named.name().as_str(), &named.item().get()));
+            hooks::terms("@@ given", &named.item().get());
         }
     }
 }

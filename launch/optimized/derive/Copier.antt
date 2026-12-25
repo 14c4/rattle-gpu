@@ -1,0 +1,269 @@
+-- Whether one body is a copy of another in the sense of upstream's `Copies`, as a test that a computer can run. `Copied` proves that a yes is right, so nothing here has to be
+-- trusted.
+--
+-- Specializing, inlining, sweeping and finishing are all copies. The test goes through the old body and takes what belongs to each of its statements from the front of the new one.
+-- So it always knows what is left of the new body, also after a function that was inlined.
+
+mod Copier where
+from Derive.Forms use are_pairs, compare_types, is_same, places_match, rvalues_match
+from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleDenotation.Context use Context
+from RattleDenotation.Tables use late_method
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Syntax use
+    AbortKind, Body, Function, FunctionId, FunctionRef, Local, Operand, Rvalue, Statement, Ty, abort, assign, block, call, constant, copy, exit, function, label,
+    local_types, loop, operand, return, skip, store, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Declarations, Environment
+from RattleMirOptimizer.Copying use Returning, by_exit, is_pure, never, to_caller
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.HLevel use Discrete
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- What the test knows of the function whose body it copies
+pub record View : Type 0 where
+  pub terms : Environment
+  pub new_name : Local → Option Local
+  pub is_dead : Local → Bool  -- the copy never reads it
+  pub type_of : Local → Option Ty
+  pub are_same_types : Ty → Ty → Bool  -- one of the old function, and one of the new
+  pub bound : Option ℕ  -- its locals' new names are below this. Without it nothing can be inlined
+
+-- A function that may be inlined
+pub record Offer : Type 0 where
+  pub f : Function
+  pub terms : Environment
+  pub are_same_types : Ty → Ty → Bool
+  pub has_block : Bool  -- its body gets a block, which each `return` but the last leaves by an `exit`
+
+-- Where the old body ended
+pub data End : Type 0 where
+  at_its_end : (left : Body) → End
+  at_a_return : (left : Body) → End  -- the last one of a body that is inlined
+
+abbrev pub left_by : End → Body
+left_by (at_its_end left) = left
+left_by (at_a_return left) = left
+
+abbrev pub is_name : Option Local → Local → Bool
+is_name (some x) y = eqb x y
+is_name none _ = false
+
+abbrev pub compare_kinds : Discrete AbortKind
+compare_kinds = hlevel
+
+abbrev pub is_early : Statement → Bool
+is_early s = not (is_some (late_method s))
+
+mod _ (it : View) where
+  abbrev pub operands_match : Operand → Operand → Bool
+  operands_match (copy x) (copy y) = not (it.is_dead x) && is_name (it.new_name x) y
+  operands_match (constant s bits) (constant t bits') = eqb bits bits' && it.are_same_types s t
+  operands_match _ _ = false
+
+  abbrev pub are_copied : Rvalue → Rvalue → Bool
+  are_copied = rvalues_match operands_match it.are_same_types (places_match operands_match it.are_same_types)
+
+  -- A type is some local's
+  abbrev pub have_same_type : Local → Local → Bool
+  have_same_type x y = elim (it.type_of x) [
+    | some s ↦ elim (it.type_of y) [ some t ↦ is_same compare_types s t | none ↦ false ]
+    | none ↦ false
+  ]
+
+abbrev pub callees_match : FunctionRef → FunctionRef → Bool
+callees_match (function id []) (function id' []) = eqb id id'
+callees_match _ _ = false
+
+abbrev pub callee_of : FunctionRef → Option FunctionId
+callee_of (function id []) = some id
+callee_of _ = none
+
+-- ## Inlining
+
+-- The host's local from this one on have the types of the function's.
+abbrev pub have_room : (host_type : Local → Option Ty) (are_same_types : Ty → Ty → Bool) (types : List Ty) (at : Local) → Bool
+have_room _ _ [] _ = true
+have_room host_type are_same_types (first ∷ rest) at =
+    elim (host_type at) [ some t ↦ are_same_types first t | none ↦ false ] && have_room host_type are_same_types rest (suc at)
+
+-- The arguments, assigned to the locals from this one on, and what follows
+abbrev pub after_arguments : View → List Operand → (at : Local) → Body → Option Body
+after_arguments _ [] _ new = some new
+after_arguments it (a ∷ others) at new = bind (as_assign new) λ found.
+    elim found.1 [
+      | operand b ↦ if_so (eqb found.0 at && operands_match it a b) (after_arguments it others (suc at) found.2)
+      | _ ↦ none
+    ]
+
+abbrev from_option : Option ℕ → ℕ
+from_option (some n) = n
+from_option none = 0
+
+abbrev pub is_free : Option ℕ → Local → Bool
+is_free (some bound) first = leb bound first
+is_free none _ = false
+
+abbrev pub first_target : Body → Option Local
+first_target (assign x _ ⨾ _) = some x
+first_target (call x _ _ ⨾ _) = some x
+first_target (with_storage x _ _ ⨾ _) = some x
+first_target _ = none
+
+-- Where the function's locals start among the host's. This is only a guess, and `have_room` and the copy itself would refuse a wrong one.
+abbrev pub first_local : View → List Operand → Offer → Body → Local
+first_local _ (_ ∷ _) _ new = elim (first_target new) [ some x ↦ x | none ↦ 0 ]
+first_local it [] offer new =
+    let inside = cond offer.has_block (elim (as_block new) [ some (body, _) ↦ body | none ↦ skip ]) new in
+    elim (first_target offer.f.body) [
+      | some x ↦ elim (first_target inside) [ some y ↦ y - x | none ↦ from_option it.bound ]
+      | none ↦ from_option it.bound
+    ]
+
+abbrev pub inside : Offer → (first : Local) → View
+inside offer first = record {
+  terms = offer.terms;
+  new_name = λ x. some (first + x);
+  is_dead = λ _. false;
+  type_of = λ x. get_elem? (local_types offer.f) x;
+  are_same_types = offer.are_same_types;
+  bound = some (first + length (local_types offer.f));
+}
+
+-- ## The test
+
+mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library : FunctionId → Option Offer) where
+  abbrev context_of : View → Context
+  context_of it = record { declarations = declarations; environment = it.terms }
+
+  -- `again` is the test itself, for smaller bodies. `last` is set at the end of a body that is inlined: the local that gets its result.
+  mod _ (again : View → Returning → (last : Option Local) → (depth : ℕ) → Body → Body → Option End) where
+    mod _ (it : View) (how : Returning) (last : Option Local) (depth : ℕ) where
+      abbrev pub onward : Body → Body → Option End
+      onward = again it how last depth
+
+      -- Whether all of the new body is a copy of the old one, inside a statement
+      abbrev pub is_whole : (depth : ℕ) → Body → Body → Bool
+      is_whole depth old new = elim (again it how none depth old new) [
+        | some (at_its_end left) ↦ is_empty left
+        | _ ↦ false
+      ]
+
+      -- The assignment goes, if nothing in the copy reads its local.
+      abbrev pub dropped : Local → Rvalue → Body → Body → Option End
+      dropped x e old new = if_so (it.is_dead x && is_pure (context_of it) e) (onward old new)
+
+      -- `t = e; x = t` becomes `x = e`.
+      abbrev pub joined : Local → Rvalue → Body → Body → Option End
+      joined t e old new = bind (as_assign old) λ moved.
+          bind (as_assign new) λ found.
+            elim moved.1 [
+              | operand (copy t') ↦
+                  if_so
+                    (eqb t t' && it.is_dead t && is_name (it.new_name moved.0) found.0 && are_copied it e found.1 && is_early (assign t e) && is_early (assign found.0 found.1))
+                    (onward moved.2 found.2)
+              | _ ↦ none
+            ]
+
+      abbrev pub or_dropped : Local → Rvalue → Body → Body → Option End
+      or_dropped x e old new = elim (joined x e old new) [ some found ↦ some found | none ↦ dropped x e old new ]
+
+      abbrev pub assigned : Local → Rvalue → Body → Body → Option End
+      assigned x e old new = elim (as_assign new) [
+        | some (y, f, rest) ↦
+            cond (is_name (it.new_name x) y && are_copied it e f && is_early (assign x e) && is_early (assign y f)) (onward old rest) (or_dropped x e old new)
+        | none ↦ dropped x e old new
+      ]
+
+      abbrev pub inlined : Local → FunctionRef → List Operand → Body → Body → Option End
+      inlined x name olds old new = bind (callee_of name) λ id.
+          bind (library id) λ offer.
+            bind (it.new_name x) λ y.
+              let first = first_local it olds offer new in
+              bind (after_arguments it olds first new) λ body.
+                if_so (is_free it.bound first && have_room host_type offer.are_same_types (local_types offer.f) first)
+                  (cond offer.has_block
+                    (bind (as_block body) λ found.
+                      if_so
+                        (elim (again (inside offer first) (by_exit y) (some y) 0 offer.f.body found.0) [
+                          | some (at_its_end _) ↦ true
+                          | some (at_a_return left) ↦ is_empty left
+                          | none ↦ false
+                        ])
+                        (onward old found.1))
+                    (bind (again (inside offer first) never (some y) 0 offer.f.body body) λ found. onward old (left_by found)))
+
+      abbrev pub called : Local → FunctionRef → List Operand → Body → Body → Option End
+      called x name olds old new = elim (as_call new) [
+        | some (y, name', news, rest) ↦
+            cond (callees_match name name' && are_pairs (operands_match it) olds news)
+              (cond (is_name (it.new_name x) y)
+                (onward old rest)
+                (bind (as_assign old) λ moved.
+                  elim moved.1 [
+                    | operand (copy t) ↦ if_so (eqb x t && it.is_dead x && is_name (it.new_name moved.0) y && have_same_type it x moved.0) (onward moved.2 rest)
+                    | _ ↦ none
+                  ]))
+              (inlined x name olds old new)
+        | none ↦ inlined x name olds old new
+      ]
+
+      -- A `return` of an inlined body assigns the result, and leaves the block unless it is the last.
+      abbrev pub result_left : Local → Operand → Body → Option End
+      result_left y a new = bind (as_assign new) λ found.
+          elim found.1 [
+            | operand b ↦
+                if_so (eqb found.0 y && operands_match it a b)
+                  (elim how [
+                    | by_exit _ ↦ elim (as_exit found.2) [
+                      | some (levels, _) ↦ if_so (eqb levels depth) (some (at_its_end skip))
+                      | none ↦ if_so (is_some last) (some (at_a_return found.2))
+                    ]
+                    | _ ↦ if_so (is_some last) (some (at_a_return found.2))
+                  ])
+            | _ ↦ none
+          ]
+
+      abbrev pub returned : Operand → Body → Body → Option End
+      returned a old new = elim how [
+        | to_caller ↦ bind (as_return new) λ found. if_so (operands_match it a found.0) (onward old found.1)
+        | by_exit y ↦ result_left y a new
+        | never ↦ bind last λ y. result_left y a new
+      ]
+
+      abbrev pub branched : Operand → Body → Body → Body → Body → Option End
+      branched a on_true on_false old new = elim (as_cond new) [
+        | some (b, on_true', on_false', rest) ↦
+            cond (operands_match it a b && is_whole depth on_true on_true' && is_whole depth on_false on_false')
+              (onward old rest) (if_so (is_whole depth on_true skip && is_whole depth on_false skip) (onward old new))
+        | none ↦ if_so (is_whole depth on_true skip && is_whole depth on_false skip) (onward old new)
+      ]
+
+      abbrev pub first_copied : Statement → Body → Body → Option End
+      first_copied (assign x e) old new = assigned x e old new
+      first_copied (store p a) old new = bind (as_store new) λ found.
+          if_so (places_match (operands_match it) it.are_same_types p found.0 && operands_match it a found.1) (onward old found.2)
+      first_copied (call x name olds) old new = called x name olds old new
+      first_copied (return a) old new = returned a old new
+      first_copied (with_storage x ty body) old new = bind (as_storage new) λ found.
+          if_so (is_name (it.new_name x) found.0 && it.are_same_types ty found.1 && is_whole depth body found.2) (onward old found.3)
+      first_copied (Statement.cond a on_true on_false) old new = branched a on_true on_false old new
+      first_copied (block body) old new = bind (as_block new) λ found. if_so (is_whole (suc depth) body found.0) (onward old found.1)
+      first_copied (loop body) old new = bind (as_loop new) λ found. if_so (is_whole (suc depth) body found.0) (onward old found.1)
+      first_copied (exit levels) old new = bind (as_exit new) λ found. if_so (eqb levels found.0 && ltb levels depth) (onward old found.1)
+      first_copied (label number) old new = elim (as_label new) [
+        | some (number', rest) ↦ cond (eqb number number') (onward old rest) (onward old new)
+        | none ↦ onward old new
+      ]
+      first_copied (abort kind) old new = bind (as_abort new) λ found. if_so (is_same compare_kinds kind found.0) (onward old found.1)
+      first_copied unreachable old new = bind (as_unreachable new) λ rest. onward old rest
+      first_copied _ _ _ = none
+
+  -- **The test.** The fuel has to be more than the statements on any way through the bodies. A no says nothing.
+  abbrev pub copied : (fuel : ℕ) → View → Returning → (last : Option Local) → (depth : ℕ) → Body → Body → Option End
+  copied zero _ _ _ _ _ _ = none
+  copied (suc _) _ _ _ _ skip new = some (at_its_end new)
+  copied (suc fuel) it how last depth (s ⨾ old) new = first_copied (copied fuel) it how last depth s old new

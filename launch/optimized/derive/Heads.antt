@@ -1,0 +1,135 @@
+-- What a body begins with, for the checkers of this folder: a test for each kind of statement, and a proof that the body is what the test found.
+
+mod Heads where
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Coroutine use append
+from RattleLanguage.Syntax use
+    AbortKind, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, exit, label, loop, return, skip, store, unreachable,
+    with_storage, ◌⨾◌
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub as_assign : Body → Option (Local × Rvalue × Body)
+as_assign (assign x e ⨾ rest) = some (x, e, rest)
+as_assign _ = none
+
+pub is_assign : (it : Body) {x : Local} {e : Rvalue} {rest : Body} → as_assign it ≡ some (x, e, rest) → it ≡ (assign x e ⨾ rest)
+is_assign (assign x' e' ⨾ rest') {x} {e} {rest} found = λ i. let it = some-injective (x', e', rest') (x, e, rest) found in assign (it i).0 (it i).1 ⨾ (it i).2
+is_assign _ {x} {e} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_store : Body → Option (Place × Operand × Body)
+as_store (store p a ⨾ rest) = some (p, a, rest)
+as_store _ = none
+
+pub is_store : (it : Body) {p : Place} {a : Operand} {rest : Body} → as_store it ≡ some (p, a, rest) → it ≡ (store p a ⨾ rest)
+is_store (store p' a' ⨾ rest') {p} {a} {rest} found = λ i. let it = some-injective (p', a', rest') (p, a, rest) found in store (it i).0 (it i).1 ⨾ (it i).2
+is_store _ {p} {a} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_call : Body → Option (Local × FunctionRef × List Operand × Body)
+as_call (call x name olds ⨾ rest) = some (x, name, olds, rest)
+as_call _ = none
+
+pub is_call : (it : Body) {x : Local} {name : FunctionRef} {olds : List Operand} {rest : Body} → as_call it ≡ some (x, name, olds, rest) → it ≡ (call x name olds ⨾ rest)
+is_call (call x' name' olds' ⨾ rest') {x} {name} {olds} {rest} found = λ i. let it = some-injective (x', name', olds', rest') (x, name, olds, rest) found in call (it i).0 (it i).1 (it i).2 ⨾ (it i).3
+is_call _ {x} {name} {olds} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_return : Body → Option (Operand × Body)
+as_return (return a ⨾ rest) = some (a, rest)
+as_return _ = none
+
+pub is_return : (it : Body) {a : Operand} {rest : Body} → as_return it ≡ some (a, rest) → it ≡ (return a ⨾ rest)
+is_return (return a' ⨾ rest') {a} {rest} found = λ i. let it = some-injective (a', rest') (a, rest) found in return (it i).0 ⨾ (it i).1
+is_return _ {a} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_exit : Body → Option (ℕ × Body)
+as_exit (exit n ⨾ rest) = some (n, rest)
+as_exit _ = none
+
+pub is_exit : (it : Body) {n : ℕ} {rest : Body} → as_exit it ≡ some (n, rest) → it ≡ (exit n ⨾ rest)
+is_exit (exit n' ⨾ rest') {n} {rest} found = λ i. let it = some-injective (n', rest') (n, rest) found in exit (it i).0 ⨾ (it i).1
+is_exit _ {n} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_abort : Body → Option (AbortKind × Body)
+as_abort (abort kind ⨾ rest) = some (kind, rest)
+as_abort _ = none
+
+pub is_abort : (it : Body) {kind : AbortKind} {rest : Body} → as_abort it ≡ some (kind, rest) → it ≡ (abort kind ⨾ rest)
+is_abort (abort kind' ⨾ rest') {kind} {rest} found = λ i. let it = some-injective (kind', rest') (kind, rest) found in abort (it i).0 ⨾ (it i).1
+is_abort _ {kind} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_unreachable : Body → Option (Body)
+as_unreachable (unreachable ⨾ rest) = some rest
+as_unreachable _ = none
+
+pub is_unreachable : (it : Body) {rest : Body} → as_unreachable it ≡ some rest → it ≡ (unreachable ⨾ rest)
+is_unreachable (unreachable ⨾ rest') {rest} found = ap (λ rest. unreachable ⨾ rest) (some-injective rest' rest found)
+is_unreachable _ {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_label : Body → Option (ℕ × Body)
+as_label (label n ⨾ rest) = some (n, rest)
+as_label _ = none
+
+pub is_label : (it : Body) {n : ℕ} {rest : Body} → as_label it ≡ some (n, rest) → it ≡ (label n ⨾ rest)
+is_label (label n' ⨾ rest') {n} {rest} found = λ i. let it = some-injective (n', rest') (n, rest) found in label (it i).0 ⨾ (it i).1
+is_label _ {n} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_storage : Body → Option (Local × Ty × Body × Body)
+as_storage (with_storage x ty body ⨾ rest) = some (x, ty, body, rest)
+as_storage _ = none
+
+pub is_storage : (it : Body) {x : Local} {ty : Ty} {body : Body} {rest : Body} → as_storage it ≡ some (x, ty, body, rest) → it ≡ (with_storage x ty body ⨾ rest)
+is_storage (with_storage x' ty' body' ⨾ rest') {x} {ty} {body} {rest} found = λ i. let it = some-injective (x', ty', body', rest') (x, ty, body, rest) found in with_storage (it i).0 (it i).1 (it i).2 ⨾ (it i).3
+is_storage _ {x} {ty} {body} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_cond : Body → Option (Operand × Body × Body × Body)
+as_cond (Statement.cond a on_true on_false ⨾ rest) = some (a, on_true, on_false, rest)
+as_cond _ = none
+
+pub is_cond : (it : Body) {a : Operand} {on_true : Body} {on_false : Body} {rest : Body} → as_cond it ≡ some (a, on_true, on_false, rest) → it ≡ (Statement.cond a on_true on_false ⨾ rest)
+is_cond (Statement.cond a' on_true' on_false' ⨾ rest') {a} {on_true} {on_false} {rest} found = λ i. let it = some-injective (a', on_true', on_false', rest') (a, on_true, on_false, rest) found in Statement.cond (it i).0 (it i).1 (it i).2 ⨾ (it i).3
+is_cond _ {a} {on_true} {on_false} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_block : Body → Option (Body × Body)
+as_block (block body ⨾ rest) = some (body, rest)
+as_block _ = none
+
+pub is_block : (it : Body) {body : Body} {rest : Body} → as_block it ≡ some (body, rest) → it ≡ (block body ⨾ rest)
+is_block (block body' ⨾ rest') {body} {rest} found = λ i. let it = some-injective (body', rest') (body, rest) found in block (it i).0 ⨾ (it i).1
+is_block _ {body} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_loop : Body → Option (Body × Body)
+as_loop (loop body ⨾ rest) = some (body, rest)
+as_loop _ = none
+
+pub is_loop : (it : Body) {body : Body} {rest : Body} → as_loop it ≡ some (body, rest) → it ≡ (loop body ⨾ rest)
+is_loop (loop body' ⨾ rest') {body} {rest} found = λ i. let it = some-injective (body', rest') (body, rest) found in loop (it i).0 ⨾ (it i).1
+is_loop _ {body} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub is_empty : Body → Bool
+is_empty skip = true
+is_empty _ = false
+
+pub append_append : (a b c : Body) → append (append a b) c ≡ append a (append b c)
+append_append skip _ _ = refl
+append_append (s ⨾ rest) b c = ap (λ rest. s ⨾ rest) (append_append rest b c)
+
+pub append_skip : (a : Body) → append a skip ≡ a
+append_skip skip = refl
+append_skip (s ⨾ rest) = ap (λ rest. s ⨾ rest) (append_skip rest)
+
+-- Which way a test went
+pub which : {A : Type 0} (test : Bool) {one other found : A} → cond test one other ≡ found → ((test ≡ true) × (one ≡ found)) ⊎ (other ≡ found)
+which true same = inl (refl, same)
+which false same = inr same
+
+-- A test that has to hold for there to be an answer
+abbrev pub if_so : {A : Type 0} → Bool → Option A → Option A
+if_so true it = it
+if_so false _ = none
+
+pub so : {A : Type 0} (test : Bool) (it : Option A) {found : A} → if_so test it ≡ some found → (test ≡ true) × (it ≡ some found)
+so true _ same = (refl, same)
+so false _ never = absurd (none-ne-some _ never)

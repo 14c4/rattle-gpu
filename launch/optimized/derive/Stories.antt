@@ -1,0 +1,168 @@
+-- A function's whole way through the optimizer, as a test: from its source by each version to what the optimizer wrote. `Derives` proves that a yes gives upstream's `Derived`.
+--
+-- A story has the versions as bytes of MIR, and hints. The optimizer keeps one list of terms and one of locals for all versions, to which it only adds, so these stand in the
+-- story once.
+
+mod Stories where
+from Derive.Copier use Offer, View, at_a_return, at_its_end, copied
+from Derive.Heads use is_empty
+from Derive.Propagator use nothing_known, propagated
+from Derive.Tables use Table, empty, get
+from Derive.Views use is_equal, kept_view, numbered, renamed_view, right_types, types_by
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from RattleDenotation.Context use Context
+from RattleDenotation.Denotation use can_start
+from RattleLanguage.Options use bind, ◌>>=◌
+from RattleLanguage.Syntax use Arms, Body, Function, FunctionId, Local, Statement, TermIndex, Ty, block, local_types, loop, return, skip, with_storage, ◌⨾◌
+from RattleLanguage.Types use Declarations, Environment, instantiate
+from RattleMirOptimizer.Copying use to_caller
+from RattleMirOptimizer.Inlined use Functions
+from RattlePtx.Statement use decode
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The new names of a function's locals and types
+pub record Renames : Type 0 where
+  pub locals : List (Local × Local)
+  pub types : List (TermIndex × Ty)
+
+pub data Step : Type 0 where
+  copying : (dead : List Local) → Step  -- inlining or sweeping
+  propagating : (outers : List Ty) → Step
+
+pub record Version : Type 0 where
+  pub step : Step  -- from the version before
+  pub count : ℕ  -- of locals, with the parameters
+  pub bytes : List ℕ  -- of a function that has only this version's body
+
+pub record Story : Type 0 where
+  pub id : FunctionId
+  pub header : List ℕ  -- a function with the terms and all the locals, and no body
+  pub names : Renames  -- from the source to the first version
+  pub first_count : ℕ
+  pub first_bytes : List ℕ
+  pub versions : List Version
+  pub last_names : Renames  -- from the last version to what the optimizer wrote
+  pub inlined : List (FunctionId × List (TermIndex × Ty))  -- the functions that it inlines, with what their types are here
+
+abbrev pub in_list : {A : Type 0} → List (ℕ × A) → ℕ → Option A
+in_list [] _ = none
+in_list ((key, it) ∷ rest) id = cond (eqb key id) (some it) (in_list rest id)
+
+-- How many `return`s, up to two
+abbrev mutual
+  returns_in : Body → ℕ
+  returns_in skip = 0
+  returns_in (s ⨾ rest) = returns_by s + returns_in rest
+
+  returns_by : Statement → ℕ
+  returns_by (return _) = 1
+  returns_by (Statement.cond _ on_true on_false) = returns_in on_true + returns_in on_false
+  returns_by (block body) = returns_in body
+  returns_by (loop body) = returns_in body
+  returns_by (with_storage _ _ body) = returns_in body
+  returns_by _ = 0
+
+abbrev ends_in_return : Body → Bool
+ends_in_return (return _ ⨾ skip) = true
+ends_in_return (_ ⨾ rest) = ends_in_return rest
+ends_in_return skip = false
+
+-- When the optimizer puts a block around a body that it inlines
+abbrev pub needs_block : Body → Bool
+needs_block body = not (ends_in_return body && leb (returns_in body) 1)
+
+abbrev pub local_in : List Ty → Local → Option Ty
+local_in types = get (numbered 0 types empty)
+
+-- An early version has only the first of all the locals.
+abbrev pub up_to : ℕ → (Local → Option Ty) → Local → Option Ty
+up_to count type_of x = cond (ltb x count) (type_of x) none
+
+-- The function in this version
+abbrev pub in_version : Function → ℕ → Body → Function
+in_version header count body = record header { variables = take (count - length header.parameters) header.variables; body = body }
+
+-- More steps than any body has
+abbrev pub enough : ℕ
+enough = 1000000
+
+mod _ (declarations : Declarations) where
+  abbrev pub in_terms : Environment → Context
+  in_terms terms = record { declarations = declarations; environment = terms }
+
+  abbrev pub is_copy : (host_type : Local → Option Ty) (library : FunctionId → Option Offer) → View → (old new : Body) → Bool
+  is_copy host_type library it old new = elim (copied declarations host_type library enough it to_caller none 0 old new) [
+    | some (at_its_end left) ↦ is_empty left
+    | _ ↦ false
+  ]
+
+  -- What may be inlined, of the functions that are done
+  abbrev pub offered : (closed : Functions) (terms : Environment) → List (FunctionId × List (TermIndex × Ty)) → FunctionId → Option Offer
+  offered closed terms inlined id = bind (in_list inlined id) λ types.
+      bind (closed id) λ f.
+        bind (instantiate declarations f.generics []) λ own.
+          cond (can_start (in_terms own) f)
+            (some (record {
+              f = f;
+              terms = own;
+              are_same_types = types_by declarations.target own terms (right_types declarations.target own terms types empty);
+              has_block = needs_block f.body;
+            }))
+            none
+
+  -- Specializing and finishing: a copy under other names
+  abbrev pub is_renamed : (old_terms new_terms : Environment) → Renames → (old new : Function) → Bool
+  is_renamed old_terms new_terms names old new =
+      let own_types = local_in (local_types old) in
+      let new_types = local_in (local_types new) in
+      let it = renamed_view declarations.target old_terms new_terms own_types new_types names.locals names.types [] in
+      keeps_parameters it 0 old.parameters new.parameters && it.are_same_types old.result new.result && is_copy new_types (λ _. none) it old.body new.body
+    where
+      keeps_parameters : View → ℕ → List Ty → List Ty → Bool
+      keeps_parameters _ _ [] [] = true
+      keeps_parameters it at (s ∷ olds) (t ∷ news) =
+          elim (it.new_name at) [ some y ↦ eqb at y | none ↦ false ] && it.are_same_types s t && keeps_parameters it (suc at) olds news
+      keeps_parameters _ _ _ _ = false
+
+  -- One step in between
+  abbrev pub is_step : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → List (FunctionId × List (TermIndex × Ty))
+      → Step → (count new_count : ℕ) → (old new : Body) → Bool
+  is_step closed terms all_types inlined (copying dead) count new_count old new =
+      is_copy (up_to new_count all_types) (offered closed terms inlined) (kept_view terms (up_to count all_types) count dead) old new
+  is_step _ terms all_types _ (propagating outers) count new_count old new =
+      elim (propagated (in_terms terms) count (up_to count all_types) (up_to new_count all_types) outers enough nothing_known old new) [
+        | some (_, left) ↦ is_empty left
+        | none ↦ false
+      ]
+
+  -- All the steps between the first version and the last, which it gives
+  abbrev pub last_version : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → List (FunctionId × List (TermIndex × Ty))
+      → List Version → (count : ℕ) (body : Body) → Option (ℕ × Body)
+  last_version _ _ _ _ [] count body = some (count, body)
+  last_version closed terms all_types inlined (next ∷ rest) count body = bind (decode next.bytes) λ f.
+      cond (leb count next.count && is_step closed terms all_types inlined next.step count next.count body f.body)
+        (last_version closed terms all_types inlined rest next.count f.body) none
+
+  -- **The whole way.** `old` is the source's function, and `new` what the optimizer wrote.
+  abbrev pub is_told : (closed : Functions) → Story → (old new : Function) → Bool
+  is_told closed story old new = holds (do
+      header ← decode story.header
+      first ← decode story.first_bytes
+      old_terms ← instantiate declarations old.generics []
+      terms ← instantiate declarations header.generics []
+      new_terms ← instantiate declarations new.generics []
+      let all_types = local_in (local_types header)
+      last ← last_version closed terms all_types story.inlined story.versions story.first_count first.body
+      some (
+          can_start (in_terms old_terms) old && can_start (in_terms terms) header && can_start (in_terms new_terms) new
+          && leb (length header.parameters) story.first_count
+          && is_renamed old_terms terms story.names old (in_version header story.first_count first.body)
+          && is_renamed terms new_terms story.last_names (in_version header last.0 last.1) new))
+    where
+      holds : Option Bool → Bool
+      holds (some b) = b
+      holds none = false
