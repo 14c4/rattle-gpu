@@ -22,6 +22,7 @@ CLAIMS.md.
 - [E25](#e25-scratch-slots-are-freed-at-the-end-of-each-statement-m3-first-step). Scratch slots are freed at the end of each statement (M3, first step)
 - [E26](#e26-small-structs-in-registers-m3-second-step). Small structs in registers (M3, second step)
 - [E61](#e61-a-simpler-entry-m8-step-4-the-first-part). A simpler entry (M8, step 4, the first part)
+- [E130](#e130-bulk-copies-fills-and-comparisons-m9). Bulk copies, fills and comparisons (M9)
 
 **The simulator, and tests without a GPU**
 
@@ -3130,3 +3131,42 @@ Where rattle-ptx says only "this intrinsic" or "this rvalue", the function's MIR
 - The two types with no layout are futures that hold themselves. Upstream expects both to abort.
 
 Rerun: as E90, which prints these tables. `out/upstream/refusals.txt` then has every refusal, in rattle-ptx's words.
+
+## E130. Bulk copies, fills and comparisons (M9)
+
+rattle-ptx refused MIR's `Bulk` statement, with its two copies, its fill and its comparison. It now writes a loop over bytes
+for each (`rattle-ptx/src/bulk.rs`), after upstream's `logic/semantics/denotation/src/Bulk.antt`:
+
+- `copy_bytes` may overlap. If the target comes after the source, the last byte goes first.
+- `compare_bytes` gives -1, 0 or 1 by the first bytes that differ, as numbers without a sign.
+- A copy or a fill of at least one byte traps if its target isn't on the thread's own stack, as a store does (E17). With no bytes, the
+  pointers aren't looked at.
+
+**The tests**, in the simulator. Four new kernels in `tests/kernels/main.rs` give the bytes of the CPU and of Rattle's interpreter:
+
+| Kernel | Indices | What |
+|---|---|---|
+| `overlapping_copies` | 648 | a copy of 0 to 31 bytes in one array, from each of 9 places to each of 9 |
+| `copies_and_fills` | 648 | copies from the context and between arrays, and fills, at any alignment |
+| `bulk_comparisons` | 2,048 | text that differs first at any of 32 places, on either side of 128, whole, in part and empty |
+| `copies_in_a_loop` | 256 | copies in a loop with a call that takes each thread another time, as in E27 |
+
+Three more in `writes.rs` copy or fill into the context, and trap for exactly the indices that write at least one byte there. The context stays as it was.
+
+**Do they notice a mistake?** With one change to the PTX, on every seventh index, scalars were wrong:
+
+| Change | Kernel | Wrong |
+|---|---|---|
+| Overlapping copies go the wrong way | `overlapping_copies` | 111 |
+| Bytes compared with a sign | `bulk_comparisons` | 292 |
+| Less and greater swapped | `bulk_comparisons` | 512 |
+
+`golden/pixel.ptx` is the same, byte for byte. ptxas takes the new PTX for sm_75 and sm_89 without a warning, and `tools/uniform.py` finds no
+shared counter in it.
+
+**Upstream's programs:** `language/lexical` and `language/macros/statements` pass now. None gives a wrong result.
+
+**No proof:** the model of PTX in `refinement/` has no theorem about these loops, and `--proof` refuses a function that has one. The new kernels haven't run on a GPU. `scripts/gpu_test.sh`
+runs the four, and `write_copied`, whose launch has to fail.
+
+Rerun: `scripts/make_kernel.sh out/regen`, then `python3.13 tests/kernels/run.py`. `scripts/check.sh` runs both.

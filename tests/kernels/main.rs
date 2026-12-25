@@ -1102,6 +1102,111 @@ pub fn frames_in_recursion(c: &Pairs, i: u32) -> [u64; 3] {
     [wrong + a + b + differing(&own.0, x), one, other]
 }
 
+const COUNTS: [usize; 8] = [0, 1, 2, 7, 8, 9, 16, 31];
+
+/// 40 bytes, all different.
+fn bytes_of(c: &Pairs, i: u32) -> [u8; 40] {
+    let first = a_of(c, i % 64) as u8;
+    let mut bytes = [0u8; 40];
+    for at in 0..40 {
+        bytes[at] = (at as u8).wrapping_mul(7).wrapping_add(first);
+    }
+    bytes
+}
+
+fn words_of(bytes: &[u8; 40]) -> [u64; 5] {
+    let mut words = [0; 5];
+    for at in 0..40 {
+        words[at / 8] = words[at / 8] << 8 | bytes[at] as u64;
+    }
+    words
+}
+
+/// A copy of 0 to 31 bytes within one array, to any of 9 places from any of 9. Most overlap, the target before the source or after it.
+pub fn overlapping_copies(c: &Pairs, i: u32) -> [u64; 5] {
+    let (to, from, count) = (i as usize % 9, i as usize / 9 % 9, COUNTS[i as usize / 81 % 8]);
+    let mut bytes = bytes_of(c, i);
+    let start = &mut bytes as *mut [u8; 40] as *mut u8;
+    unsafe { std::ptr::copy(start.add(from), start.add(to), count) };
+    words_of(&bytes)
+}
+
+/// Copies from the context and between two arrays, and a fill, at any alignment. The bytes beside them stay.
+pub fn copies_and_fills(c: &Pairs, i: u32) -> [u64; 10] {
+    let (to, from, count) = (i as usize % 9, i as usize / 9 % 9, COUNTS[i as usize / 81 % 8]);
+    let mut copied = bytes_of(c, i);
+    let mut filled = copied;
+    let start = &mut copied as *mut [u8; 40] as *mut u8;
+    let other = &mut filled as *mut [u8; 40] as *mut u8;
+    unsafe {
+        std::ptr::copy_nonoverlapping((c as *const Pairs as *const u8).add(8 * (i as usize % 60) + from), start.add(to), count);
+        std::ptr::write_bytes(other.add(from), i as u8 ^ 0xa5, count);
+        std::ptr::copy_nonoverlapping(start.add(from) as *const u8, other.add(to), count / 2);
+    }
+    let (a, b) = (words_of(&copied), words_of(&filled));
+    [a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4]]
+}
+
+fn order_of(x: &str, y: &str) -> i32 {
+    match x.cmp(y) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// Orders of text, whose first bytes that differ are at any place, on either side of 128 and with greater ones after them. Then of a part of it, and of none.
+pub fn bulk_comparisons(c: &Pairs, i: u32) -> [i32; 5] {
+    const BYTES: [u8; 8] = [0, 1, 0x7f, 0x80, 0x81, 0xfe, 0xff, 0x40];
+    let (at, count) = (i as usize % 32, 1 + i as usize / 32 % 32);
+    let mut x = bytes_of(c, i);
+    let mut y = x;
+    x[at] = BYTES[i as usize % 7];
+    y[at] = BYTES[i as usize / 7 % 8];
+    x[at + 1] = !y[at];
+    y[at + 1] = !x[at];
+    let (x, y) = unsafe { (std::str::from_utf8_unchecked(&x), std::str::from_utf8_unchecked(&y)) };
+    unsafe {
+        [
+            order_of(x, y),
+            order_of(x.get_unchecked(..count), y.get_unchecked(..count)),
+            order_of(x.get_unchecked(..count), y),
+            order_of(x.get_unchecked(..0), y.get_unchecked(..0)),
+            (x.get_unchecked(..count) == y.get_unchecked(..count)) as i32,
+        ]
+    }
+}
+
+#[inline(never)]
+fn collatz(mut x: u64) -> u32 {
+    let mut steps = 0;
+    while x > 1 {
+        x = if x % 2 == 0 { x / 2 } else { 3 * x + 1 };
+        steps += 1;
+    }
+    steps
+}
+
+/// Bulk operations in a loop with a call that takes each thread another time. So the threads come to the same copy apart, as in E27.
+pub fn copies_in_a_loop(c: &Pairs, i: u32) -> [u64; 6] {
+    let mut bytes = bytes_of(c, i);
+    let mut wrong = 0;
+    for round in 0..12 {
+        let steps = collatz((i as u64 + 1).wrapping_mul(round + 1));
+        let start = &mut bytes as *mut [u8; 40] as *mut u8;
+        let before = bytes;
+        unsafe {
+            std::ptr::copy(start, start.add(1), 39);
+            std::ptr::write_bytes(start, steps as u8, 1);
+        }
+        for at in 0..39 {
+            wrong += (bytes[at + 1] != before[at]) as u64;
+        }
+    }
+    let words = words_of(&bytes);
+    [wrong, words[0], words[1], words[2], words[3], words[4]]
+}
+
 fn main() {
     let values: [u64; 4] = [0x8123_4567_89ab_cdef, 0x7edc_ba98_7654_3280, 5, 0x8000_0000_8000_8080];
     let amounts: [u32; 16] = [0, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 65, 127, 128, 4294967295];
@@ -1232,4 +1337,8 @@ fn main() {
     dump("index_edges", "u64*6", 40, &at_numbers, index_edges);
     dump("frames_apart", "u64*4", 1024, &pairs, frames_apart);
     dump("frames_in_recursion", "u64*3", 1024, &pairs, frames_in_recursion);
+    dump("overlapping_copies", "u64*5", 648, &pairs, overlapping_copies);
+    dump("copies_and_fills", "u64*10", 648, &pairs, copies_and_fills);
+    dump("bulk_comparisons", "s32*5", 2048, &pairs, bulk_comparisons);
+    dump("copies_in_a_loop", "u64*6", 256, &pairs, copies_in_a_loop);
 }

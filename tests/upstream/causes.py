@@ -42,7 +42,6 @@ RVALUES = {
 }
 MESSAGES = [
     ("a static that a thread can write", "statics that a thread can write"),
-    ("bulk operations", "bulk copies, fills and comparisons"),
     ("vector operations", SIMD),
     ("a static that points to another static", "statics that point to statics"),
     ("method calls through a table", DYN), ("opening a table", DYN), ("a generic argument read from a table", DYN),

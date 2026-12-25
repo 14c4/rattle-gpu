@@ -10,8 +10,8 @@ other checks pass.
 | `ptxas.log` | What ptxas says of it, with each function's stack | the same |
 | `pixel_proofs.txt` | Which of its functions have a proof | `tests/refinement/survey.py` |
 | `proved/` | The 45 small kernels with a proof: PTX, and the CPU's results | `kernels/`, by `tests/proved/run.py` |
-| `kernels/` | The 49 small kernels that test the compiler: the same | `tests/kernels/main.rs`, by `tests/kernels/run.py` |
-| `panics/` | Two kernels whose launch has to fail | `tests/kernels/panics.rs` and `writes.rs`, by the same |
+| `kernels/` | The 53 small kernels that test the compiler: the same | `tests/kernels/main.rs`, by `tests/kernels/run.py` |
+| `panics/` | Three kernels whose launch has to fail | `tests/kernels/panics.rs` and `writes.rs`, by the same |
 | `filter/` | The image filter | `kernels/filter`, by the same |
 
 These aren't compared by `check.sh`, and were made once:

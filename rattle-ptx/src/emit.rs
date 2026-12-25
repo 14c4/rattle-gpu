@@ -1151,7 +1151,7 @@ impl<'p> Compiler<'p> {
         self.f.lines.push(String::from(text));
     }
 
-    fn label(&mut self) -> u32 {
+    pub fn label(&mut self) -> u32 {
         self.f.labels += 1;
         self.f.labels
     }
@@ -1167,12 +1167,12 @@ impl<'p> Compiler<'p> {
         format!("{}{}", PREFIX[class_index(kind)], number)
     }
 
-    fn temp(&mut self, kind: Kind) -> String {
+    pub fn temp(&mut self, kind: Kind) -> String {
         let number = self.new_reg(kind);
         self.name_of(kind, number)
     }
 
-    fn pred(&mut self) -> String {
+    pub fn pred(&mut self) -> String {
         let number = self.f.counts[RPRED];
         self.f.counts[RPRED] += 1;
         format!("%p{}", number)
@@ -1668,7 +1668,7 @@ impl<'p> Compiler<'p> {
         self.f.frame_top = top;
         if self.f.calling_loops > 0 && done.is_ok() {
             match statement {
-                Statement::Assign(target, _) | Statement::Call(target, _, _) | Statement::ReadConstant(target, _, _, _) => {
+                Statement::Assign(target, _) | Statement::Call(target, _, _) | Statement::Bulk(target, _, _) | Statement::ReadConstant(target, _, _, _) => {
                     self.keep_per_thread(*target)
                 }
                 _ => {}
@@ -1706,11 +1706,7 @@ impl<'p> Compiler<'p> {
             if kind != Kind::B32 && kind != Kind::B64 {
                 continue;
             }
-            let zeros = match self.f.zeros {
-                Some(zeros) => zeros,
-                None => (self.new_reg(Kind::B32), self.new_reg(Kind::B64)),
-            };
-            self.f.zeros = Some(zeros);
+            let zeros = self.zeros();
             let name = self.name_of(kind, reg);
             if kind == Kind::B64 {
                 self.line(format!("add.u64 {}, {}, {};", name, name, self.name_of(kind, zeros.1)).as_str());
@@ -1720,16 +1716,33 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    /// The registers with the zero of `keep_per_thread`, which the function sets first of all.
+    pub fn zeros(&mut self) -> (u32, u32) {
+        let zeros = match self.f.zeros {
+            Some(zeros) => zeros,
+            None => (self.new_reg(Kind::B32), self.new_reg(Kind::B64)),
+        };
+        self.f.zeros = Some(zeros);
+        zeros
+    }
+
+    /// Traps if a pointer about to be written, whose address is in `base`, isn't into the thread's own frames. Every
+    /// thread shares all other memory.
+    pub fn check_frame(&mut self, pointer: Operand, base: &str) {
+        if !points_to_frame(Some(pointer), &self.f.in_frame) {
+            let p = self.pred();
+            self.line(format!("isspacep.local {}, {};", p, base).as_str());
+            self.line(format!("@!{} trap;", p).as_str());
+        }
+    }
+
     fn statement(&mut self, statement: &Statement<'_>) -> Lower<()> {
         match statement {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {
                 let (base, offset, ty, unaligned) = self.place(place)?;
-                if self.info(ty)?.size > 0 && !points_to_frame(Some(place.pointer), &self.f.in_frame) {
-                    // Every thread shares all other memory.
-                    let p = self.pred();
-                    self.line(format!("isspacep.local {}, {};", p, base).as_str());
-                    self.line(format!("@!{} trap;", p).as_str());
+                if self.info(ty)?.size > 0 {
+                    self.check_frame(place.pointer, base.as_str());
                 }
                 if !unaligned {
                     return self.store_operand(*source, ty, base.as_str(), offset);
@@ -1830,7 +1843,7 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             Statement::Vector(_, _) => no("vector operations are outside v0"),
-            Statement::Bulk(_, _, _) => no("bulk operations are outside v0"),
+            Statement::Bulk(target, op, operands) => self.bulk(*target, *op, operands),
             Statement::ReadConstant(target, GenericArg::Known(witness), trait_id, index) => {
                 let witness = self.lookup(*witness)?;
                 self.read_constant(*target, witness, *trait_id, *index)

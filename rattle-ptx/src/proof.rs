@@ -294,6 +294,9 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             if let Some(variable) = line.strip_prefix(".param ") {
                 remember(variable, &mut numbers);
             }
+            if line.contains("$Bulk") {
+                return no("a bulk copy, fill or comparison", line);
+            }
             if line.starts_with("add.cc.u64 ") {
                 body.push(sum(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);
                 continue;

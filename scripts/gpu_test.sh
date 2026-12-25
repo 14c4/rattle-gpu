@@ -73,6 +73,7 @@ for ptx in golden/proved/*.ptx; do
 done
 one "a kernel that panics" golden/panics/index_out_of_bounds.ptx index_out_of_bounds golden/panics/index_out_of_bounds.dump
 one "a write to the context" golden/panics/write_cell.ptx write_cell golden/panics/write_cell.dump
+one "a copy to the context" golden/panics/write_copied.ptx write_copied golden/panics/write_copied.dump
 one "filter 64x48" golden/filter/filter.ptx filter golden/filter/filter_64x48.dump
 one "filter 320x240" golden/filter/filter.ptx filter golden/filter/filter_320x240.dump --out "$out/filter.ppm"
 one "ray tracer 64x48" golden/pixel.ptx pixel golden/stairs_64x48.dump

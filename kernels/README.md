@@ -36,4 +36,4 @@ which the proofs came to cover them.
 To add one, write it here, then add it to `SMALL` in `tests/proved/run.py`, with its result's type and a context, and to
 `PROOFS` in `tests/refinement/run.py`. `scripts/check.sh --update-golden` then adds it to `golden/proved`.
 
-The 49 small kernels in [`tests/kernels/`](../tests/kernels/main.rs) are others. They test the compiler and have no proof.
+The 53 small kernels in [`tests/kernels/`](../tests/kernels/main.rs) are others. They test the compiler and have no proof.
