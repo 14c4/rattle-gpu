@@ -65,6 +65,8 @@ pixel-impl-Tracer-a-new-returns known =
     (record {
         inside = known.requires.0;
         solids = known.requires.1;
+        surfaces = known.requires.2;
+        none = known.requires.3;
         view = known.new.ensures.value;
         rolls = record {
           tosses =
@@ -116,7 +118,6 @@ pixel-impl-Tracer-a-path-loop-bounce-preserved known =
     let next : (b Nat.+ 1) Nat.% address_space known.target ≡ b Nat.+ 1 = grind_qf in
     let live = rw (early {b = b} omega) at known.loop-bounce.invariant.1 in
     let now = holding known.loop-bounce.paths known.loop-bounce.rays known.loop-bounce.sun in
-    let all = known.as_slice.ensures.value in
     let flight = flown b it now {rays = known.borrow-cast.new} live
         (known.cast.ensures.value it.scene.things ready.solids) in
     let striking : AreStriking it b known.borrow-escape.new known.borrow-cast.new =
@@ -124,7 +125,8 @@ pixel-impl-Tracer-a-path-loop-bounce-preserved known =
     let landed : HaveLanded it b known.borrow-strike-2.new known.borrow-strike.new =
       known.strike.ensures.value it b omega striking
         (known.roll.ensures.value _ (ready.rolls.tosses _ _ known.element-self-gloss.is))
-        λ i _. rw known.one.ensures.value (rw all at (known.at-surfaces.ensures.value i)) in
+        λ i _. rw known.one.ensures.value
+          (known.at-surfaces.ensures.value it.scene.things ready.surfaces i) in
     let asked = holding known.borrow-strike-2.new known.borrow-strike.new known.borrow-start-4.new in
     let basks : Basks b it (holding asked.paths asked.rays known.borrow-cast-2.new) =
       looked b it asked {sun = known.borrow-cast-2.new}

@@ -16,6 +16,8 @@ ghost { from Rattle.single.specs.Casts use AreSolids };
 ghost { from Rattle.single.specs.Net use net };
 ghost { from Rattle.single.specs.Pixels use Gives, IsReady };
 ghost { from Rattle.single.specs.Refines use ε };
+ghost { from Rattle.single.specs.Tables use AreDepicted, HasColor };
+ghost { from Rattle.single.specs.Surfaces use surface };
 ghost { use Rattle.optics.specs.Picture as spec };
 
 const THROWS: u32 = 289;
@@ -26,6 +28,8 @@ const BOUNCES: usize = 4;
 pub struct Tracer<'a> {
     pub scene: &'a Scene,
     pub solids: &'a [Solid],
+    pub surfaces: &'a [Surfaces],
+    pub none: &'a Surfaces,
     pub at: u32,
     pub view: View<'a>,
     /// For each bounce, the die that picks a mirror or a matte bounce, and the two that scatter the light.
@@ -40,9 +44,17 @@ where
     l >= 1,
     logic l
 {
-    pub fn new(scene: &'a Scene, solids: &'a [Solid], dice: &'a Dice, at: u32) -> Tracer<'a>
+    pub fn new(
+        scene: &'a Scene,
+        solids: &'a [Solid],
+        surfaces: &'a [Surfaces],
+        none: &'a Surfaces,
+        dice: &'a Dice,
+        at: u32,
+    ) -> Tracer<'a>
         requires {
             at < scene.now.width * scene.now.height × AreSolids scene.now.things solids.now
+            × AreDepicted scene.now.things surfaces.now × ((i : ℕ) → HasColor (surface none.now i))
         }
         ensures { IsReady result × (result.scene.now ≡ scene.now) × (result.at ≡ at) }
     {
@@ -50,6 +62,8 @@ where
         Tracer {
             scene,
             solids,
+            surfaces,
+            none,
             at,
             view: View::new(scene, dice, at),
             gloss: [
@@ -88,7 +102,7 @@ where
         requires { IsReady self.now × throw < 289 }
         ensures { Gives self.now throw result }
     {
-        let (zero, things) = (Vectors::all(0.0), self.scene.things.as_slice());
+        let zero = Vectors::all(0.0);
         let mut paths = Paths {
             light: zero,
             weight: zero,
@@ -109,7 +123,7 @@ where
             if !paths.escape(&rays, self.sky) {
                 return paths.light;
             }
-            let surfaces = Surfaces::at(things, rays.thing.one());
+            let surfaces = *Surfaces::at(self.surfaces, self.none, rays.thing.one());
             paths.strike(&mut rays, surfaces, self.gloss[bounce].roll(throw));
             let wanted = paths.sunny(&sun);
             sun.start(rays.from, wanted);

@@ -5,7 +5,7 @@ from RattleFunction.Agreement use Encodes, IsPublic
 from RattleFunction.Proofs.Blocks use by_test
 use RattleIeee.Bits
 from RattleIeee.Bits use nan_bits
-from RattleIeee.Float use binary64, canonical_nan
+from RattleIeee.Float use binary32, binary64, canonical_nan
 from RattleLanguage.Bytes use Bytes, digits, in_range, number_bytes, overwrite, range
 from RattleLanguage.Floats use is_pattern, some_nan
 from RattleLanguage.Layout use Layout, layout_of, layout_within, scalar_layout
@@ -23,9 +23,10 @@ from RattleLanguage.Value use
     Provenance, Value, Values, aggregate, byte, has_nan, have_nan, next_value, no_provenance,
     no_values, uninit
 from RattleMemory.Memory use Memory
+use RattleSep.Places.Typing
 from RattlePtx.Abi use
-    IsScalar, Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits_in, bytes_in,
-    fields_of, is_halved, item_of, offset_of, scalar_of, unsigned
+    IsScalar, Scalar, a_bool, a_float, a_float_f32, a_maybe_nan, a_maybe_nan_f32, a_pointer,
+    an_integer, bits_in, bytes_in, fields_of, is_halved, item_of, offset_of, scalar_of, unsigned
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Expression, Leaf, Put, Sized, Tree, Trees, all_apart, all_leaves_of, leaf_apart, leaf_of,
@@ -166,6 +167,24 @@ item_fits a_bool _ = (refl, omega)
 item_fits a_pointer _ = (refl, omega)
 item_fits a_float _ = (refl, omega)
 item_fits a_maybe_nan _ = (refl, omega)
+item_fits a_float_f32 _ = (refl, omega)
+item_fits a_maybe_nan_f32 _ = (refl, omega)
+
+-- MIR writes a value whichever bits it chooses for its NaNs, if it does for some.
+pub any_choice :
+    (declarations : Declarations) (type : Concrete) (layout : Layout) (value : Value) (one : Bytes)
+    (first nans : ℕ)
+    → layout_of declarations type ≡ some layout
+    → layout.encode first value ≡ some one
+    → (new : Bytes) × (layout.encode nans value ≡ some new)
+any_choice declarations type layout value one first nans is_layout is_one =
+    let has_layout = Typing.has_layout_if ⦃D = declarations⦄ type layout is_layout in
+    let same = Typing.layout_is ⦃D = declarations⦄ type layout is_layout in
+    let typed =
+      Typing.typed_by ⦃D = declarations⦄ first has_layout
+        (ap (λ (it : Layout). it.encode first value) same ∙ is_one) in
+    let it = Typing.stored_with ⦃D = declarations⦄ nans typed in
+    (it.bytes, ap (λ (own : Layout). own.encode nans value) (sym same) ∙ it.encodes)
 
 -- ## The bytes of one number in MIR
 
@@ -200,7 +219,7 @@ mod _ (memory : Memory) where
         ≡ some layout
       → IsScalar Shown own (bits_in (item_of own)) value n
       → n < 2 ^ bits_in (item_of own)
-      → (has_nan value ≡ true → nans % 2 ^ 64 ≡ n)
+      → (has_nan value ≡ true → nans % 2 ^ bits_in (item_of own) ≡ n)
       → ((i : ℕ) → i < bytes_in (item_of own) → bytes (place + i) ≡ n / 256 ^ i % 256)
       → layout.encode nans value ≡ some new
       → (i : ℕ) → i < bytes_in (item_of own)
@@ -369,6 +388,11 @@ mod _ (memory : Memory) where
             (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
             same_own there))
     where
+      good_here : has_nan value ≡ true → nans % 2 ^ bits_in (item_of a_maybe_nan) ≡ n
+      good_here a_nan =
+          subst⁻¹ (λ it. nans % 2 ^ bits_in (item_of it) ≡ n)
+            (some-injective a_maybe_nan own is_own) (good a_nan)
+
       by_value :
           IsScalar Shown a_maybe_nan (bits_in (item_of a_maybe_nan)) value n
           → (maybe_nan_layout x86_64 binary64).encode nans value ≡ some new
@@ -381,7 +405,7 @@ mod _ (memory : Memory) where
               -- MIR took the bits of its NaN from what the code has stored.
               let is_none : value ≡ Value.maybe_nan binary64 none = is_float ∙ rw a_nan refl in
               let chosen : some_nan binary64 nans ≡ n =
-                let same_bits : nans % 256 ^ 8 ≡ n = good (ap has_nan is_none) in
+                let same_bits : nans % 256 ^ 8 ≡ n = good_here (ap has_nan is_none) in
                 ap
                   (λ bits. cond (nan_bits binary64 bits) bits (Bits.to_bits binary64 canonical_nan))
                   same_bits
@@ -399,6 +423,92 @@ mod _ (memory : Memory) where
                   ∙ subst (λ it. (maybe_nan_layout x86_64 binary64).encode nans it ≡ some new)
                       is_some encoded) in
               shows_digits n 8 no_provenance new place bytes same_digits tt there'
+  scalar_encodes own (scalar (Ty.float binary32)) value n nans layout new place bytes is_own
+        is_layout is_value small good there is_new =
+      let same_own = some-injective a_float_f32 own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      by_value :
+          IsScalar Shown a_float_f32 (bits_in (item_of a_float_f32)) value n
+          → (float_layout x86_64 binary32).encode nans value ≡ some new
+          → ((i : ℕ) → i < bytes_in (item_of a_float_f32) → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_float_f32)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value is_float encoded there' =
+          let (_, same_digits) = only_if_found _ _ (
+            subst (λ it. (float_layout x86_64 binary32).encode nans it ≡ some new) is_float
+              encoded) in
+          shows_digits n 4 no_provenance new place bytes same_digits tt there'
+  scalar_encodes own (scalar (Ty.maybe_nan binary32)) value n nans layout new place bytes is_own
+        is_layout is_value small good there is_new =
+      let same_own = some-injective a_maybe_nan_f32 own is_own in
+      let encoded =
+        subst⁻¹ (λ (l : Layout). l.encode nans value ≡ some new) (some-injective _ layout is_layout)
+          is_new in
+      subst
+        (λ it.
+          (i : ℕ)
+          → i < bytes_in (item_of it)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i)))
+        same_own
+        (by_value
+          (subst⁻¹ (λ it. IsScalar Shown it (bits_in (item_of it)) value n) same_own is_value)
+          encoded
+          (subst⁻¹
+            (λ it. (i : ℕ) → i < bytes_in (item_of it) → bytes (place + i) ≡ n / 256 ^ i % 256)
+            same_own there))
+    where
+      good_here : has_nan value ≡ true → nans % 2 ^ bits_in (item_of a_maybe_nan_f32) ≡ n
+      good_here a_nan =
+          subst⁻¹ (λ it. nans % 2 ^ bits_in (item_of it) ≡ n)
+            (some-injective a_maybe_nan_f32 own is_own) (good a_nan)
+
+      by_value :
+          IsScalar Shown a_maybe_nan_f32 (bits_in (item_of a_maybe_nan_f32)) value n
+          → (maybe_nan_layout x86_64 binary32).encode nans value ≡ some new
+          → ((i : ℕ)
+              → i < bytes_in (item_of a_maybe_nan_f32)
+              → bytes (place + i) ≡ n / 256 ^ i % 256)
+          → (i : ℕ) → i < bytes_in (item_of a_maybe_nan_f32)
+          → Encodes (λ _. Unit) memory (new i) (bytes (place + i))
+      by_value is_float encoded there' =
+          by_test (nan_bits binary32 n)
+            (λ a_nan.
+              -- MIR took the bits of its NaN from what the code has stored.
+              let is_none : value ≡ Value.maybe_nan binary32 none = is_float ∙ rw a_nan refl in
+              let chosen : some_nan binary32 nans ≡ n =
+                let same_bits : nans % 256 ^ 4 ≡ n = good_here (ap has_nan is_none) in
+                ap
+                  (λ bits. cond (nan_bits binary32 bits) bits (Bits.to_bits binary32 canonical_nan))
+                  same_bits
+                ∙ rw a_nan refl in
+              let (_, same_digits) = only_if_found _ _ (
+                subst (λ it. (maybe_nan_layout x86_64 binary32).encode nans it ≡ some new) is_none
+                  encoded) in
+              shows_digits n 4 no_provenance new place bytes
+                (ap (λ it. digits it no_provenance) (sym chosen) ∙ same_digits) tt there')
+            λ no_nan.
+              let is_some : value ≡ Value.maybe_nan binary32 (some n) = is_float ∙ rw no_nan refl in
+              let (_, same_digits) =
+                only_if_found (is_pattern binary32 n) (digits n no_provenance) (
+                  sym (rw no_nan refl)
+                  ∙ subst (λ it. (maybe_nan_layout x86_64 binary32).encode nans it ≡ some new)
+                      is_some encoded) in
+              shows_digits n 4 no_provenance new place bytes same_digits tt there'
   scalar_encodes own _ _ _ _ _ _ _ _ never _ _ _ _ _ _ = absurd (none-ne-some own never)
 
 mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Globals)
@@ -749,20 +859,14 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
       (is_layout,
         ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
           ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_maybe_nan own is_own))
+  has_scalar_layout (scalar (Ty.float binary32)) own (suc _) layout is_own is_layout = (is_layout,
+      ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+        ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_float_f32 own is_own))
+  has_scalar_layout (scalar (Ty.maybe_nan binary32)) own (suc _) layout is_own is_layout =
+      (is_layout,
+        ap (λ (it : Layout). it.size) (sym (some-injective _ layout is_layout))
+          ∙ ap (λ it. bytes_in (item_of it)) (some-injective a_maybe_nan_f32 own is_own))
   has_scalar_layout _ own _ _ never _ = absurd (none-ne-some own never)
-
-  -- Only a float may be a NaN.
-  nan_is_wide : (own : Scalar) (width : ℕ) (value : Value) (n : ℕ)
-      → IsScalar Public own width value n
-      → has_nan value ≡ true
-      → bits_in (item_of own) ≡ 64
-  nan_is_wide (an_integer _) _ _ _ (_, same, _, _) a_nan =
-      absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
-  nan_is_wide a_bool _ _ _ (_, same, _) a_nan = absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
-  nan_is_wide a_pointer _ _ _ (_, same, _, _) a_nan =
-      absurd (false≢true (sym (ap has_nan same) ∙ a_nan))
-  nan_is_wide a_float _ _ _ _ _ = refl
-  nan_is_wide a_maybe_nan _ _ _ _ _ = refl
 
   mod _ (align size place : ℕ) (final : ℕ → ℕ) (has_bytes : (at : ℕ) → final at < 256) where
     -- MIR's choice for the bits of a NaN, as a part of the value at this offset sees it.
@@ -819,10 +923,8 @@ mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Gl
               (number_of it) fine small is_value))
           (mod-lt (number_of it) (two-pow-pos (bits_in (item_of own))))
           (λ a_nan.
-            ap (λ m. m % 2 ^ 64) (good a_nan)
-            ∙ ap (λ m. number_at size final place / 256 ^ at % m)
-                (sym (
-                  powers ∙ ap (λ m. 2 ^ m) (nan_is_wide own _ value (number_of it) is_value a_nan)))
+            ap (λ m. m % 2 ^ bits_in (item_of own)) (good a_nan)
+            ∙ ap (λ m. number_at size final place / 256 ^ at % m) (sym powers)
             ∙ number_within size at count final place has_bytes fits_in
             ∙ number_is count n final (place + at) each
             ∙ ap (λ m. n % m) powers

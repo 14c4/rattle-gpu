@@ -15,6 +15,8 @@ from Rattle.single.specs.Paths use
     AreDone, AreFlying, AreSunward, HaveLanded, HaveLooked, IsColor, IsGathered, Packet, sample_of,
     sunny
 from Rattle.single.specs.Refines use Rays, started, triple
+from Rattle.single.specs.Tables use AreDepicted, HasColor
+from Rattle.single.specs.Surfaces use surface
 from Rattle.single.specs.Views use IsView
 from Rattle.single.types use
     dice-Die as Die, dice-Sphere as Sphere, paths-Paths as Paths, pixel-Tracer as Tracer
@@ -59,6 +61,8 @@ pub record AreRolls (noise : List (List ℕ)) (at : ℕ) (gloss : List Die) (sca
 pub record IsReady (it : Tracer) : Type 1 where
   pub inside : it.at < it.scene.now.width * it.scene.now.height
   pub solids : AreSolids it.scene.now.things it.solids.now
+  pub surfaces : AreDepicted it.scene.now.things it.surfaces.now
+  pub none : (i : ℕ) → HasColor (surface it.none.now i)
   pub view : IsView it.scene.now it.at it.view
   pub rolls : AreRolls it.scene.now.noise it.at it.gloss it.scatter
   pub sky : IsColor it.sky it.scene.now.sky

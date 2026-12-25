@@ -6,19 +6,12 @@ use optics::{Shape, Thing};
 
 ghost { from Rattle.single.specs.Casts use AreSolids, IsCast, IsSolid };
 
-/// The box of a thing's shape, and which of the two that it can hold it is.
+/// The box of a thing's shape, and which of the two shapes it is. A shape that is inside out has no points.
 #[derive(Clone, Copy)]
 pub struct Solid {
+    pub has_points: bool,
+    pub is_ball: bool,
     pub bounds: Boxes,
-    pub kind: Kind,
-}
-
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Ball,
-    Block,
-    /// A shape that is inside out has no points.
-    Nothing,
 }
 
 impl Solid {
@@ -30,15 +23,20 @@ impl Solid {
     {
         let Some(bounds) = Boxes::around(shape) else {
             return Solid {
+                has_points: false,
+                is_ball: false,
                 bounds: Boxes::empty(),
-                kind: Kind::Nothing,
             }
         };
-        let kind = match shape {
-            Shape::Ball { .. } => Kind::Ball,
-            Shape::Block { .. } => Kind::Block
+        let is_ball = match shape {
+            Shape::Ball { .. } => true,
+            Shape::Block { .. } => false
         };
-        Solid { bounds, kind }
+        Solid {
+            has_points: true,
+            is_ball,
+            bounds,
+        }
     }
 }
 
@@ -69,11 +67,14 @@ where
         if !rays.t.is_positive().any() {
             return;
         }
-        let Solid { bounds, kind } = solids[number];
-        match kind {
-            Kind::Ball => rays.stop(bounds.meet_ball(rays), number, wanted),
-            Kind::Block => rays.stop(bounds.meet(rays), number, wanted),
-            Kind::Nothing => {}
+        let Solid {
+            has_points,
+            is_ball,
+            bounds,
+        } = solids[number];
+        if has_points {
+            let meeting = if is_ball { bounds.meet_ball(rays) } else { bounds.meet(rays) };
+            rays.stop(meeting, number, wanted);
         }
     }
 }

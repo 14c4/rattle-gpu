@@ -31,18 +31,21 @@ def make(size):
     lines = subprocess.run([f"{work}/dump", "stairs", *size.split("x")], check=True, capture_output=True, text=True).stdout.split("\n")
     with open(f"{root}/golden/stairs_{size}.dump") as file:
         golden = file.read().split("\n")
-    # size, world, its bytes, pointers, things, their bytes, solids, their bytes, noise, its bytes, pixels
-    assert lines[0] == golden[0] and lines[5] == golden[5] and lines[9] == golden[7], "the scene isn't golden's"
+    # size, world, its bytes, pointers, things, their bytes, solids, their bytes, surfaces, their bytes, noise, its bytes, pixels
+    assert lines[0] == golden[0] and lines[5] == golden[5] and lines[11] == golden[7], "the scene isn't golden's"
     # Below golden's regions, so that none overlaps.
-    solids, places = lines[7], {"things": int(golden[4].split(" ")[1], 16), "noise": int(golden[6].split(" ")[1], 16), "solids": 0x20000}
-    moved = {int(line.split(" ")[1], 16): places[line.split(" ")[0]] for line in (lines[4], lines[6], lines[8])}
+    solids, surfaces = lines[7], lines[9]
+    places = {"things": int(golden[4].split(" ")[1], 16), "noise": int(golden[6].split(" ")[1], 16), "solids": 0x20000, "surfaces": 0x28000}
+    assert len(solids) // 2 <= 0x8000, "too many things"
+    moved = {int(line.split(" ")[1], 16): places[line.split(" ")[0]] for line in (lines[4], lines[6], lines[8], lines[10])}
     world = bytearray.fromhex(lines[2])
     offsets = [int(word) for word in lines[3].split(" ")[2:]]
-    assert len(offsets) == 3
+    assert len(offsets) == 4
     for offset in offsets:
         old = int.from_bytes(world[offset:offset + 8], "little")
         world[offset:offset + 8] = moved[old].to_bytes(8, "little")
-    text = "\n".join([lines[0], f"world 10000 {len(world)}", world.hex(), lines[3], f"solids 20000 {len(solids) // 2}", solids, lines[10], ""])
+    text = "\n".join([lines[0], f"world 10000 {len(world)}", world.hex(), lines[3], f"solids 20000 {len(solids) // 2}", solids,
+                      f"surfaces 28000 {len(surfaces) // 2}", surfaces, lines[12], ""])
     with open(f"{here}/gpu/{size}.gz", "wb") as file:
         file.write(gzip.compress(text.encode(), 9, mtime=0))
 

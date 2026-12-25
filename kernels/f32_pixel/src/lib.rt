@@ -22,6 +22,7 @@ mod surfaces;
 use crate::cast::{Solid, solids};
 use crate::dice::Dice;
 use crate::pixel::Tracer;
+use crate::surfaces::Surfaces;
 use optics::{Color, Scene};
 
 ghost { from Rattle.optics.specs.May use ◌∈◌ };
@@ -29,11 +30,13 @@ ghost { use Rattle.optics.specs.Picture as spec };
 ghost { from Rattle.single.specs.Casts use AreSolids };
 ghost { from Rattle.single.specs.Net use net };
 ghost { from Rattle.single.specs.Refines use ε };
+ghost { from Rattle.single.specs.Tables use AreDepicted, HasColor };
+ghost { from Rattle.single.specs.Surfaces use surface };
 
 /// The slack that this renderer takes, as upstream's `fast` does.
 const EPSILON: f32 = 3e-5;
 
-/// What a launch reads: a scene, the boxes of its things, and a table of sines that is the same for every scene.
+/// What a launch reads: a scene, the boxes and the surfaces of its things, and a table of sines that is the same for every scene.
 #[derive(Drop)]
 pub struct World<level l>
 where
@@ -42,8 +45,12 @@ where
 {
     pub scene: Scene,
     pub solids: Vec<Solid>,
+    pub surfaces: Vec<Surfaces>,
+    pub none: Surfaces,
     pub dice: Dice,
     ghost fits: { AreSolids scene.things solids },
+    ghost depicts: { AreDepicted scene.things surfaces },
+    ghost colors: { (i : ℕ) → HasColor (surface none i) },
 }
 
 impl<level l> World<l>
@@ -55,9 +62,12 @@ where
         ensures { result.scene ≡ scene }
     {
         let solids = solids(&scene.things);
+        let surfaces = Surfaces::each(&scene.things);
         World {
             scene,
             solids,
+            surfaces,
+            none: Surfaces::none(),
             dice: Dice::new(),
         }
     }
@@ -71,5 +81,13 @@ where
     requires { at < world.now.scene.width * world.now.scene.height }
     ensures { ∥ result ∈ spec.pixel ε world.now.scene net.throws at ∥₁ }
 {
-    Tracer::new(&world.scene, &world.solids, &world.dice, at).pixel()
+    Tracer::new(
+        &world.scene,
+        &world.solids,
+        &world.surfaces,
+        &world.none,
+        &world.dice,
+        at,
+    )
+    .pixel()
 }

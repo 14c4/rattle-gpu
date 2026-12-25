@@ -17,10 +17,10 @@ from Rattle.single.specs.Refines use Course, IsTime, Rays, Tracks, course, far, 
 from Rattle.single.specs.Shapes use
     Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets, Stops, box
 pub from Rattle.single.types use
-    Any, Ball, Block, First, Nothing, cast-Kind as Kind, cast-Solid as Solid, rays-Wanted as Wanted
+    Any, First, cast-Solid as Solid, rays-Wanted as Wanted
 from RattleIeee.Float use Float
 from native.List use get_elem?, length
-from std.Bool use true
+from std.Bool use cond, true
 from std.List use List, Mem
 from std.Logic use ◌⊎◌
 from std.Option use some
@@ -76,12 +76,13 @@ IsMeetingWith shape rays it =
 
 -- ---- The boxes that a cast reads
 
+unfoldable pub IsKind : Shape → Solid → Type 1
+IsKind shape it = cond it.is_ball
+    ((i : ℕ) → IsBallOf (box it.bounds i) shape × Encloses (box it.bounds i) shape)
+    ((i : ℕ) → IsBlockOf (box it.bounds i) shape × Encloses (box it.bounds i) shape)
+
 unfoldable pub IsSolid : Shape → Solid → Type 1
-IsSolid shape it = elim it.kind [
-  | Nothing ↦ (p : Vec) → ¬ (p ∈ grown shape 𝟘)
-  | Ball ↦ (i : ℕ) → IsBallOf (box it.bounds i) shape × Encloses (box it.bounds i) shape
-  | Block ↦ (i : ℕ) → IsBlockOf (box it.bounds i) shape × Encloses (box it.bounds i) shape
-]
+IsSolid shape it = cond it.has_points (IsKind shape it) ((p : Vec) → ¬ (p ∈ grown shape 𝟘))
 
 -- The first `count` of them are made.
 pub record AreSolidsTo (count : ℕ) (things : List Thing) (solids : List Solid) : Type 1 where

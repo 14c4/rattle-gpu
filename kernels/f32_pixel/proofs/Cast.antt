@@ -17,19 +17,19 @@ from Rattle.optics.specs.Space use Vec, whole, ℝ_field, 𝟘, ◌≤◌
 from Rattle.optics.types use Ball, Block, Shape, Thing
 use Rattle.single.crate.needs
 from Rattle.single.crate.proofs.Light.Tests use sign
+from Rattle.single.crate.proofs.Light.Surfaces use has
 from Rattle.single.specs.Casts use
-    Any, AreSolids, AreSolidsTo, CastsAmong, First, IsMeetingWith, IsSolid, IsStopped, Solid, Wanted
+    Any, AreSolids, AreSolidsTo, CastsAmong, First, IsMeetingWith, IsKind, IsSolid, IsStopped, Solid, Wanted
 from Rattle.single.specs.Refines use Course, IsTime, Rays, Tracks, course, far
 from Rattle.single.specs.Shapes use
-    AllMeet, Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets
+    AllMeet, Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets, box
 from Rattle.single.specs.Walks use if_first, stopped
-use Rattle.single.types as Kinds
 from RattleFloats.Value use val
 from RattleIeee.Compare use lt
 from RattleIeee.Float use Float
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
 from native.List use get_elem?, get_elem?-eq-none, length, lengths
-from std.Bool use Bool, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.List.Memᴰ use Memᴰ, head, tail
 from std.Logic use inl, inr, ◌⊎◌
@@ -160,25 +160,45 @@ only shape within is it = record {
   stops = λ r s tracks same met. rw same (it.stops r shape tracks is met);
 }
 
+-- A solid has points and a kind, or it has none.
+kind_of : {shape : Shape} {it : Solid} → it.has_points ≡ true → IsSolid shape it → IsKind shape it
+unfolding IsSolid
+kind_of {shape} {it} is solid =
+    subst (λ b. cond b (IsKind shape it) ((p : Vec) → ¬ (p ∈ grown shape 𝟘))) is solid
+
+nowhere : {shape : Shape} {it : Solid}
+    → it.has_points ≡ false
+    → IsSolid shape it
+    → (p : Vec) → ¬ (p ∈ grown shape 𝟘)
+unfolding IsSolid
+nowhere {shape} {it} is solid =
+    subst (λ b. cond b (IsKind shape it) ((p : Vec) → ¬ (p ∈ grown shape 𝟘))) is solid
+
+-- `IsKind` for this answer.
+abbrev OfKind : Bool → Shape → Solid → Type 1
+OfKind is_ball shape it = cond is_ball
+    ((i : ℕ) → IsBallOf (box it.bounds i) shape × Encloses (box it.bounds i) shape)
+    ((i : ℕ) → IsBlockOf (box it.bounds i) shape × Encloses (box it.bounds i) shape)
+
 -- What a test of the box says of the shape.
 ball_meets : {shape : Shape} {it : Solid} {rays : Rays} {met : Meeting}
-    → it.kind ≡ Kinds.Ball
-    → IsSolid shape it
+    → it.is_ball ≡ true
+    → IsKind shape it
     → AllMeet IsBallOf IsBallOf it.bounds rays met
     → IsMeetingWith shape rays met
-unfolding IsSolid
-ball_meets {shape} is solid meets i =
-    let own = (rw is at solid) i in
+unfolding IsKind
+ball_meets {shape} {it} is solid meets i =
+    let own = subst (λ b. OfKind b shape it) is solid i in
     (λ _. (_, own.0.0), λ time. only shape own.0 own.0 (meets i time))
 
 block_meets : {shape : Shape} {it : Solid} {rays : Rays} {met : Meeting}
-    → it.kind ≡ Kinds.Block
-    → IsSolid shape it
+    → it.is_ball ≡ false
+    → IsKind shape it
     → AllMeet Encloses IsBlockOf it.bounds rays met
     → IsMeetingWith shape rays met
-unfolding IsSolid
-block_meets {shape} is solid meets i =
-    let own = (rw is at solid) i in
+unfolding IsKind
+block_meets {shape} {it} is solid meets i =
+    let own = subst (λ b. OfKind b shape it) is solid i in
     (λ _. (_, own.0.0), λ time. only shape own.1 own.0 (meets i time))
 
 -- A shape with no points is in no ray's way.
@@ -208,27 +228,20 @@ unmet {n = n} thing found empty was = record {
 
 -- ---- The boxes
 
-has : {A : Type 0} (list : List A) (n : ℕ)
-    → n Nat.< length list
-    → (a : A) × (get_elem? list n ≡ some a)
-has [] _ small = absurd grind_qf
-has (a ∷ _) zero _ = (a, refl)
-has (_ ∷ rest) (suc n) small = has rest n grind_qf
-
 pub cast-impl-Solid-of-returns-else-around {𝓁} :
     needs.cast-impl-Solid-of-returns-else-around-goal {𝓁}
 unfolding IsSolid
 cast-impl-Solid-of-returns-else-around known = rw known.in-None.is at known.around-bounds.ensures.value
 
 pub cast-impl-Solid-of-returns {𝓁} : needs.cast-impl-Solid-of-returns-goal {𝓁}
-unfolding IsSolid
+unfolding IsSolid IsKind
 cast-impl-Solid-of-returns known =
     let around = rw known.in-Some.is at known.around-bounds.ensures.value in
     elim known.match-shape.branch [
       | inl way ↦
-          rw way.kind-is λ i. (((around i).0, rw way.in-Ball.is), (around i).1)
+          rw way.is_ball-is λ i. (((around i).0, rw way.in-Ball.is), (around i).1)
       | inr way ↦
-          rw way.kind-is λ i. (((around i).0, rw way.in-Block.is), (around i).1)
+          rw way.is_ball-is λ i. (((around i).0, rw way.in-Block.is), (around i).1)
     ]
 
 pub cast-solids-loop-number-init {𝓁} : needs.cast-solids-loop-number-init-goal {𝓁}
@@ -302,21 +315,27 @@ cast-cast-loop-number-preserved known things solids i =
     let (thing, found) = has things n small in
     let solid = solids.each n thing known.element-solids.value found known.element-solids.is in
     rw next (
-      elim known.match-kind.branch [
-        | inl way ↦
-            rw (way.rays-is, way.stop.ensures.value)
-              (one_more things known.args.wanted known.args.rays.old known.loop-number.rays
-                way.meet_ball.result n i thing found
-                (ball_meets {rays = known.loop-number.rays} way.in-Ball.is solid way.meet_ball.ensures.value) was)
-        | inr (inl way) ↦
-            rw (way.rays-is, way.stop-in-Block.ensures.value)
-              (one_more things known.args.wanted known.args.rays.old known.loop-number.rays
-                way.meet.result n i thing found
-                (block_meets {rays = known.loop-number.rays} way.in-Block.is solid way.meet.ensures.value) was)
-        | inr (inr way) ↦
-            rw way.rays-is
-              (unmet thing found
-                (unfold IsSolid in rw way.in-Nothing.is at solid) was)
+      elim known.if-has_points.branch [
+        | inl some_points ↦
+            let its_kind = kind_of some_points.if-has_points.is solid in
+            let rays = known.loop-number.rays in
+            let meets : IsMeetingWith thing.shape rays some_points.if-is_ball.meeting =
+              elim some_points.if-is_ball.branch [
+                | inl way ↦
+                    rw way.meeting-is
+                      (ball_meets {rays = rays} way.if-is_ball.is its_kind
+                        way.meet_ball-meeting.ensures.value)
+                | inr way ↦
+                    rw way.meeting-is
+                      (block_meets {rays = rays} way.if-is_ball.is its_kind
+                        way.meet-meeting.ensures.value)
+              ] in
+            rw (some_points.rays-is, some_points.stop.ensures.value)
+              (one_more things known.args.wanted known.args.rays.old rays
+                some_points.if-is_ball.meeting n i thing found meets was)
+        | inr no_points ↦
+            rw no_points.rays-is
+              (unmet thing found (nowhere no_points.if-has_points.is solid) was)
       ])
 
 pub cast-cast-returns {𝓁} : needs.cast-cast-returns-goal {𝓁}

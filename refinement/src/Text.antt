@@ -10,16 +10,17 @@ from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Literal, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128,
     address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call,
-    binary, binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if,
-    bra_unless, call, check_local, compare, compare_f64, convert, decimal, declare_answer,
-    declare_argument, digits, div, div_f64, end_call, eq_f64, f64, field, fma_f64, ge_f64,
-    global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne,
-    label, ld, ld_param, le_f64, local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64,
-    mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo,
-    nan_f64, neu_f64, parameter, pred, read_block, read_block_size, read_thread, real, register_for,
-    register_of, rem, result_of, ret, retval, saturate_f64, saturated_to, second_of, selp_0, selp_1,
-    selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32,
-    trap, whole, width_of, word
+    binary, binary_constant, binary_f32, binary_f64, bits_and, bits_or, bits_xor, block, bra,
+    bra_if, bra_unless, call, check_local, compare, compare_f32, compare_f64, convert, decimal,
+    declare_answer, declare_argument, digits, div, div_f64, end_call, eq_f64, f32, f32_to_f64, f64,
+    f64_to_f32, field, fma_f32, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f32,
+    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
+    local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b32_f32,
+    mov_b64_f64, mov_constant, mov_f32_b32, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64,
+    neu_f64, parameter, pred, read_block, read_block_size, read_thread, real, real_f32,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f32, saturate_f64,
+    saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f32,
+    sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -98,6 +99,7 @@ width b16 = "b16"
 width b32 = "b32"
 width b64 = "b64"
 width f64 = "f64"
+width f32 = "f32"
 
 abbrev pub register : Width → ℕ → String
 register pred n = "%p" ++ number n
@@ -105,6 +107,7 @@ register b16 n = "%rs" ++ number n
 register b32 n = "%r" ++ number n
 register b64 n = "%rd" ++ number n
 register f64 n = "%fd" ++ number n
+register f32 n = "%f" ++ number n
 
 -- A constant in base 16 has all of its register's digits.
 abbrev pub constant : Width → ℕ → String
@@ -113,11 +116,13 @@ constant b16 _ = "?"
 constant b32 n = "0x" ++ hexadecimal 8 n
 constant b64 n = "0x" ++ hexadecimal 16 n
 constant f64 n = "0d" ++ hexadecimal 16 n  -- a float's bits
+constant f32 n = "0f" ++ hexadecimal 8 n
 
 -- A constant operand, for a register of this width. A float has only its bits.
 abbrev pub literal : Width → Literal → String
 literal pred _ = "?"
 literal f64 (decimal _) = "?"
+literal f32 (decimal _) = "?"
 literal _ (decimal n) = number n
 literal w (digits n) = constant w n
 
@@ -173,6 +178,7 @@ operation (shl w) = "shl." ++ width w
 operation (shr type) = "shr." ++ integer_type type
 operation (compare o type) = "setp." ++ comparison_name o ++ "." ++ integer_type type
 operation (compare_f64 o) = "setp." ++ float_comparison_name o ++ ".f64"
+operation (compare_f32 o) = "setp." ++ float_comparison_name o ++ ".f32"
 
 abbrev pub float_operation : FloatOperation → String
 float_operation add_f64 = "add.rn.f64"
@@ -180,8 +186,14 @@ float_operation sub_f64 = "sub.rn.f64"
 float_operation mul_f64 = "mul.rn.f64"
 float_operation div_f64 = "div.rn.f64"
 
+abbrev pub float_operation_f32 : FloatOperation → String
+float_operation_f32 add_f64 = "add.rn.f32"
+float_operation_f32 sub_f64 = "sub.rn.f32"
+float_operation_f32 mul_f64 = "mul.rn.f32"
+float_operation_f32 div_f64 = "div.rn.f32"
+
 -- A `.param` variable, its kind and a part of it. rattle-ptx writes `.b64` for one that is a number, and `.u64` for a
--- number in a struct. A float has `.f64` in both, and there the two are read the same.
+-- number in a struct. A float has `.f64` or `.f32` in both, and there the two are read the same.
 abbrev pub declared : Kind → (name : String) → String
 declared (word w) name = ".param ." ++ width w ++ " " ++ name
 declared (block align size) name =
@@ -198,12 +210,14 @@ outgoing retval = "retval"
 abbrev pub item : Item → String
 item (integer type) = integer_type type
 item real = "f64"
+item real_f32 = "f32"
 
 -- All of a variable, which is a register's bits.
 abbrev pub suffix : Item → Spot → String
 suffix (integer u32) whole = "b32"
 suffix (integer u64) whole = "b64"
 suffix real whole = "f64"
+suffix real_f32 whole = "f32"
 suffix _ whole = "?"
 suffix i (field _) = item i
 
@@ -307,6 +321,51 @@ instruction (saturate_f64 type to from) =
     ++ ", "
     ++ register f64 from
     ++ ";"
+instruction (binary_f32 o to left right) =
+    float_operation_f32 o
+    ++ " "
+    ++ register f32 to
+    ++ ", "
+    ++ register f32 left
+    ++ ", "
+    ++ register f32 right
+    ++ ";"
+instruction (sqrt_f32 to from) =
+    "sqrt.rn.f32 " ++ register f32 to ++ ", " ++ register f32 from ++ ";"
+instruction (fma_f32 to left right addend) =
+    "fma.rn.f32 "
+    ++ register f32 to
+    ++ ", "
+    ++ register f32 left
+    ++ ", "
+    ++ register f32 right
+    ++ ", "
+    ++ register f32 addend
+    ++ ";"
+instruction (mov_b32_f32 to from) =
+    "mov.b32 " ++ register b32 to ++ ", " ++ register f32 from ++ ";"
+instruction (mov_f32_b32 to from) =
+    "mov.b32 " ++ register f32 to ++ ", " ++ register b32 from ++ ";"
+instruction (integer_to_f32 type to from) =
+    "cvt.rn.f32."
+    ++ integer_type type
+    ++ " "
+    ++ register f32 to
+    ++ ", "
+    ++ register (register_of type) from
+    ++ ";"
+instruction (saturate_f32 type to from) =
+    "cvt.rzi.sat."
+    ++ integer_type type
+    ++ ".f32 "
+    ++ register (saturated_to type) to
+    ++ ", "
+    ++ register f32 from
+    ++ ";"
+instruction (f32_to_f64 to from) =
+    "cvt.f64.f32 " ++ register f64 to ++ ", " ++ register f32 from ++ ";"
+instruction (f64_to_f32 to from) =
+    "cvt.rn.f32.f64 " ++ register f32 to ++ ", " ++ register f64 from ++ ";"
 instruction (address_of_global to variable) =
     "mov.u64 " ++ register b64 to ++ ", " ++ name variable ++ ";"
 instruction (global_to_generic to from) =
@@ -449,6 +508,7 @@ registers b16 (suc before) = "    .reg .b16 %rs<" ++ number (suc before) ++ ">;\
 registers b32 (suc before) = "    .reg .b32 %r<" ++ number (suc before) ++ ">;\n"
 registers b64 (suc before) = "    .reg .b64 %rd<" ++ number (suc before) ++ ">;\n"
 registers f64 (suc before) = "    .reg .f64 %fd<" ++ number (suc before) ++ ">;\n"
+registers f32 (suc before) = "    .reg .f32 %f<" ++ number (suc before) ++ ">;\n"
 
 -- A table's bytes, 16 to a line.
 abbrev pub numbers : (at : ℕ) → List ℕ → String
@@ -492,6 +552,7 @@ function f =
     ++ frame f.frame
     ++ registers b32 f.r_count
     ++ registers b64 f.rd_count
+    ++ registers f32 f.f_count
     ++ registers f64 f.fd_count
     ++ registers pred f.p_count
     ++ registers b16 f.rs_count
@@ -508,6 +569,7 @@ entry f =
     ++ ")\n{\n"
     ++ registers b32 f.r_count
     ++ registers b64 f.rd_count
+    ++ registers f32 f.f_count
     ++ registers f64 f.fd_count
     ++ registers pred f.p_count
     ++ registers b16 f.rs_count

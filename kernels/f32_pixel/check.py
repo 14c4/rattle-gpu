@@ -6,7 +6,7 @@ usage: check.py [WORK_DIR] [--broken]        (default: out/f32_pixel)
 Puts the crates together (assemble.py), proves a program that calls the kernel (scripts/prove.py), which has to need no axioms, and has
 rattle-ptx compile the verdict's MIR to WORK_DIR/pixel_f32.ptx, and what upstream's optimizer makes of it (tools/mir_optimize) to
 WORK_DIR/optimized_f32.ptx. ptxas has to accept both without warnings.
-With --broken it also breaks the code in seven ways, one at a time, and each has to be refused.
+With --broken it also breaks the code in eight ways, one at a time, and each has to be refused.
 Needs scripts/setup.sh's environment and build/rattle-ptx (or RATTLE_PTX) and build/mir-optimize (or MIR_OPTIMIZE). Takes about a minute, and about a minute more with --broken.
 """
 import os
@@ -25,7 +25,8 @@ BROKEN = [
     ("the tone curve is that of 256 paths", "single/src/mean.rt", "289.0 / 32.0", "8.0"),
     ("a bounce takes another's die", "single/src/pixel.rt", "dice.die(noise, at, 9)", "dice.die(noise, at, 8)"),
     ("the table of sines is a little off", "single/src/dice.rt", "454 * face", "452 * face"),
-    ("a ball is taken for a block", "single/src/cast.rt", "Shape::Ball { .. } => Kind::Ball", "Shape::Ball { .. } => Kind::Block"),
+    ("a ball is taken for a block", "single/src/cast.rt", "Shape::Ball { .. } => true", "Shape::Ball { .. } => false"),
+    ("a path that meets nothing is taken for one that does", "single/src/surfaces.rt", "&surfaces[number]", "&surfaces[0]"),
 ]
 
 
