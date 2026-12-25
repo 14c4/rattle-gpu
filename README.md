@@ -1,6 +1,6 @@
 # rattle-gpu
 
-[![check](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml)
+[![suite](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/14c4/rattle-gpu/actions/workflows/check.yml)
 
 **An NVIDIA PTX backend for Rattle with translation validation in AnTT.**
 

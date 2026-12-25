@@ -1,6 +1,6 @@
 # Tests
 
-`scripts/check.sh` runs all of these, in this order. Each script's head has its usage.
+`scripts/check.sh` runs all of these but `ci/`, in this order. Each script's head has its usage.
 
 | Folder | What it checks |
 |---|---|
@@ -10,6 +10,7 @@
 | `gpu_model/` | `run.sh` compares the proofs' model of PTX with a GPU, step by step, on random programs. It needs a GPU, so `check.sh` runs `test.py`, which tests `run.sh` on the fake driver |
 | `proved/` | rattle-ptx on the MIR that Rattle's verdict covers, for the ray tracer and for [`kernels/`](../kernels/README.md). A wrong kernel gets no verdict |
 | `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
+| `ci/` | What decides in GitHub Actions: which pushes a pull request's run already covers, and that its job `check` is green only if the whole suite passed for that commit. `.github/workflows/suite.yml` runs it, and it needs only Python |
 
 `scene_dump/` isn't a test. It writes the scenes in `golden/`.
 

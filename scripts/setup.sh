@@ -63,12 +63,16 @@ fi
 echo "at $(git -C "$env_dir/rattle" rev-parse --short HEAD)"
 
 step "4/7 the Rattle compiler ($commit)"
+compiler=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
 # fetch URL SHA256 FILE
 fetch() {
   curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
   echo "$2  $3" | sha256sum --check --status || die "$1 doesn't have the sha256 $2"
 }
 if [ -x "$HOME/.rattle/bin/rattle" ] && grep -q "${commit:0:9}" "$HOME/.rattle/UPSTREAM_COMMIT" 2> /dev/null; then
+  # The same number as for a new one, below. ~/.rattle may come out of a cache, or be damaged.
+  echo "$compiler  $HOME/.rattle/bin/rattle" | sha256sum --check --status ||
+    die "~/.rattle/bin/rattle isn't the compiler that upstream's bootstrap gives; move ~/.rattle away, or delete the cache that it came from"
   echo "already installed in ~/.rattle"
 else
   [ ! -e "$HOME/.rattle" ] || die "~/.rattle has another Rattle, or part of one; move it away first"
@@ -91,7 +95,7 @@ else
   git clone -q "$env_dir/rattle" "$work/source"
   mkdir "$work/source/rattle/build"
   tar -xzOf "$work/rattle.tar.gz" rattle-x86_64-unknown-linux-musl/rattle > "$work/source/rattle/build/rattle"
-  echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  $work/source/rattle/build/rattle" | sha256sum --check --status ||
+  echo "$compiler  $work/source/rattle/build/rattle" | sha256sum --check --status ||
     die "the archive's compiler isn't the one that upstream's bootstrap gives"
   chmod +x "$work/source/rattle/build/rattle"
   tar -xzf "$work/checked.tar.gz" --no-same-owner -C "$work/source/rattle/build"
