@@ -76,12 +76,13 @@ from RattleLanguage.Syntax use
     Ty, i128, i16, i32, i64, i8, int, non_null, raw_pointer, u128, u16, u32, u64, u8, unit
 from RattleLanguage.Types use
     a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
-from RattlePtx.Abi use a_bool, a_float, a_maybe_nan, a_pointer, an_integer
+from RattlePtx.Abi use a_bool, a_float, a_float_f32, a_maybe_nan, a_maybe_nan_f32, a_pointer, an_integer
 from RattlePtx.Checker use halves, kept, single, struct, to_trees, unknown
 from RattlePtx.Entry use IsNamed, a_number, a_struct, is_named, runs_kernel
 from RattlePtx.Proved use Claim, accepts_claims, refines
 from RattlePtx.Statement use Refines, Table
 from RattlePtx.Syntax use
+    f32, binary_f32, sqrt_f32, fma_f32, mov_b32_f32, mov_f32_b32, integer_to_f32, saturate_f32, f32_to_f64, f64_to_f32, compare_f32, real_f32,
     add, add_f64, add_u128, address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
     bits_xor, block, bra, bra_if, check_local, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
     eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
@@ -169,6 +170,9 @@ fn operation(op: &str) -> Option<String> {
     if ty == "f64" {
         return Some(format!("(compare_f64 {})", found(&FLOAT_COMPARISONS, comparison)?));
     }
+    if ty == "f32" {
+        return Some(format!("(compare_f32 {})", found(&FLOAT_COMPARISONS, comparison)?));
+    }
     Some(format!("(compare {} {})", found(&COMPARISONS, comparison)?, computed_type(ty)?))
 }
 
@@ -177,15 +181,26 @@ fn item(suffix: &str) -> Option<String> {
     if suffix == "f64" {
         return Some(String::from("real"));
     }
+    if suffix == "f32" {
+        return Some(String::from("real_f32"));
+    }
     Some(format!("(integer {})", found(&TYPES, suffix)?))
 }
 
-const FLOAT_OPERATIONS: [(&str, &str); 4] = [
-    ("add.rn.f64", "add_f64"),
-    ("sub.rn.f64", "sub_f64"),
-    ("mul.rn.f64", "mul_f64"),
-    ("div.rn.f64", "div_f64"),
+/// Of two `.f64` or, with the same names, of two `.f32`.
+const FLOAT_OPERATIONS: [(&str, &str, &str); 8] = [
+    ("add.rn.f64", "binary_f64", "add_f64"),
+    ("sub.rn.f64", "binary_f64", "sub_f64"),
+    ("mul.rn.f64", "binary_f64", "mul_f64"),
+    ("div.rn.f64", "binary_f64", "div_f64"),
+    ("add.rn.f32", "binary_f32", "add_f64"),
+    ("sub.rn.f32", "binary_f32", "sub_f64"),
+    ("mul.rn.f32", "binary_f32", "mul_f64"),
+    ("div.rn.f32", "binary_f32", "div_f64"),
 ];
+
+/// How many lines a function has that is very long.
+const LONG: usize = 2000;
 
 /// The file for a function and all that it calls, in the order of the .ptx file, with the tables that they read. Fails if the model of PTX has no such instruction.
 /// `entry` has the name of the entry around the first of them, that function's name in the .ptx file and what it gives. The entry is a
@@ -214,7 +229,11 @@ pub fn write(parts: &Vec<Part<'_>>, tables: &Vec<Table<'_>>, entry: Option<(&str
     out.push_str(UNFOLDING);
     out.push_str("accepted = refl\n\npub theorem : Refines Given.ptx Given.functions Given.types\n");
     out.push_str(UNFOLDING);
-    out.push_str("theorem = refines Given.functions tables claims Given.others refl accepted refl λ _ _. refl\n");
+    // For a very long function, AnTT would run the checker again to find the types, past its limit of steps. With the types given, it says less
+    // exactly what is wrong with a wrong proof, so only such a function has them.
+    let longest = parts.iter().map(|part| part.text.lines().count()).max().unwrap_or(0);
+    let given = if longest > LONG { " {type_bytes = Given.types}" } else { "" };
+    out.push_str(format!("theorem = refines Given.functions{} tables claims Given.others refl accepted refl λ _ _. refl\n", given).as_str());
     if let Some((name, callee, result)) = entry {
         out.push_str("\n-- And that each thread of a launch computes its index, calls the kernel with it, and stores the result.\n");
         out.push_str("pub entry_theorem : RunsKernel Given.ptx Given.functions Given.types\n");
@@ -266,7 +285,7 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             parameters.push(kind(parameter, expected.as_str())?);
         }
     }
-    let mut counts = [String::from("0"), String::from("0"), String::from("0"), String::from("0"), String::from("0")];
+    let mut counts = [String::from("0"), String::from("0"), String::from("0"), String::from("0"), String::from("0"), String::from("0")];
     let mut body: Vec<String> = Vec::new();
     let mut frame = String::from("0");
     // The `.param` variables that are one number, and not a struct's bytes.
@@ -292,6 +311,8 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             counts[3] = count;
         } else if let Some(count) = count(".reg .b16 %rs<") {
             counts[4] = count;
+        } else if let Some(count) = count(".reg .f32 %f<") {
+            counts[5] = count;
         } else {
             let line = line.trim_end_matches(';');
             if let Some(variable) = line.strip_prefix(".param ") {
@@ -317,7 +338,7 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
     out.push_str(format!("  code = record {{\n    name = \"{}\";\n    result = {};\n", function, result).as_str());
     out.push_str(format!("    parameters = [ {} ];\n", parameters.join(", ")).replace("[  ]", "[]").as_str());
     out.push_str(format!("    frame = {};\n", frame).as_str());
-    out.push_str(format!("    p_count = {};\n    rs_count = {};\n    r_count = {};\n    rd_count = {};\n    fd_count = {};\n", counts[0], counts[4], counts[1], counts[2], counts[3]).as_str());
+    out.push_str(format!("    p_count = {};\n    rs_count = {};\n    r_count = {};\n    rd_count = {};\n    fd_count = {};\n    f_count = {};\n", counts[0], counts[4], counts[1], counts[2], counts[3], counts[5]).as_str());
     out.push_str(format!("    body = [\n      {}\n    ];\n  }};\n", body.join(",\n      ")).as_str());
     let mut registers: Vec<String> = Vec::new();
     for place in part.places {
@@ -371,7 +392,7 @@ fn kind(text: &str, name: &str) -> Result<String, String> {
             }
         }
     } else if let Some((width, own)) = rest.split_once(" ") {
-        if own == name && (width == "b32" || width == "b64" || width == "f64") {
+        if own == name && (width == "b32" || width == "b64" || width == "f64" || width == "f32") {
             return Ok(format!("word {}", width));
         }
     }
@@ -379,7 +400,7 @@ fn kind(text: &str, name: &str) -> Result<String, String> {
 }
 
 /// A part of a `.param` variable, as `[name]` or `[name+8]`: the variable, what is there, and which part. A struct's have the type's suffix, as
-/// `.u64`, and a number has `.b64` or `.b32`. A float has `.f64` in both, so `numbers` has the names
+/// `.u64`, and a number has `.b64` or `.b32`. A float has `.f64` or `.f32` in both, so `numbers` has the names
 /// of the variables that are one number.
 fn spot<'t>(text: &'t str, suffix: &str, numbers: &Vec<&str>) -> Result<(&'t str, String, String), String> {
     let inside = text.trim_start_matches('[').trim_end_matches(']');
@@ -391,6 +412,7 @@ fn spot<'t>(text: &'t str, suffix: &str, numbers: &Vec<&str>) -> Result<(&'t str
         "b32" if offset == "0" => Ok((name, String::from("(integer u32)"), String::from("whole"))),
         "b64" if offset == "0" => Ok((name, String::from("(integer u64)"), String::from("whole"))),
         "f64" if numbers.contains(&name) => Ok((name, String::from("real"), String::from("whole"))),
+        "f32" if numbers.contains(&name) => Ok((name, String::from("real_f32"), String::from("whole"))),
         _ => match item(suffix) {
             Some(item) => Ok((name, item, format!("(field {})", offset))),
             None => no("this part of a parameter or result", text),
@@ -412,6 +434,9 @@ fn register(text: &str) -> Result<(&'static str, &str), String> {
     }
     if let Some(number) = text.strip_prefix("%fd") {
         return Ok(("f64", number));
+    }
+    if let Some(number) = text.strip_prefix("%f") {
+        return Ok(("f32", number));
     }
     if let Some(number) = text.strip_prefix("%rs") {
         return Ok(("b16", number));
@@ -570,6 +595,17 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         if let Some(ty) = types.strip_prefix("rzi.sat.").and_then(|it| it.strip_suffix(".f64")).and_then(|it| found(&TYPES, it)) {
             return Ok(format!("saturate_f64 {} {} {}", ty, to, from));
         }
+        match types {
+            "f64.f32" => return Ok(format!("f32_to_f64 {} {}", to, from)),
+            "rn.f32.f64" => return Ok(format!("f64_to_f32 {} {}", to, from)),
+            _ => {}
+        }
+        if let Some(ty) = types.strip_prefix("rn.f32.").and_then(|it| computed_type(it)) {
+            return Ok(format!("integer_to_f32 {} {} {}", ty, to, from));
+        }
+        if let Some(ty) = types.strip_prefix("rzi.sat.").and_then(|it| it.strip_suffix(".f32")).and_then(|it| found(&TYPES, it)) {
+            return Ok(format!("saturate_f32 {} {} {}", ty, to, from));
+        }
         if let Some((to_type, from_type)) = types.split_once(".") {
             if let (Some(to_type), Some(from_type)) = (found(&TYPES, to_type), found(&TYPES, from_type)) {
                 return Ok(format!("convert {} {} {} {}", to_type, from_type, to, from));
@@ -599,12 +635,12 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if op == "mov.u32" && operands[1] == "%tid.x" {
         return Ok(format!("read_thread {}", register(operands[0])?.1));
     }
-    if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" {
+    if op == "mov.b32" || op == "mov.b64" || op == "mov.f64" || op == "mov.f32" {
         let (width, to) = register(operands[0])?;
         if operands[1].starts_with("0x") {
             return Ok(format!("mov_constant {} {} (digits {})", width, to, operands[1]));
         }
-        if let Some(bits) = operands[1].strip_prefix("0d") {
+        if let Some(bits) = operands[1].strip_prefix("0d").or_else(|| operands[1].strip_prefix("0f")) {
             return Ok(format!("mov_constant {} {} (digits 0x{})", width, to, bits));
         }
         if operands[1].starts_with(|it: char| it.is_ascii_digit()) {
@@ -613,9 +649,11 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
         let (from_width, from) = register(operands[1])?;
         // Between a float and its bits, `mov.b64` has one register of each kind.
         return match (op, width, from_width) {
-            ("mov.b32", "b32", "b32") | ("mov.b64", "b64", "b64") | ("mov.f64", "f64", "f64") => Ok(format!("mov {} {} {}", width, to, from)),
+            ("mov.b32", "b32", "b32") | ("mov.b64", "b64", "b64") | ("mov.f64", "f64", "f64") | ("mov.f32", "f32", "f32") => Ok(format!("mov {} {} {}", width, to, from)),
             ("mov.b64", "b64", "f64") => Ok(format!("mov_b64_f64 {} {}", to, from)),
             ("mov.b64", "f64", "b64") => Ok(format!("mov_f64_b64 {} {}", to, from)),
+            ("mov.b32", "b32", "f32") => Ok(format!("mov_b32_f32 {} {}", to, from)),
+            ("mov.b32", "f32", "b32") => Ok(format!("mov_f32_b32 {} {}", to, from)),
             _ => no("this instruction", line),
         };
     }
@@ -633,14 +671,18 @@ fn instruction(line: &str, numbers: &Vec<&str>) -> Result<String, String> {
     if op == "sqrt.rn.f64" {
         return Ok(format!("sqrt_f64 {} {}", register(operands[0])?.1, register(operands[1])?.1));
     }
-    if op == "fma.rn.f64" {
-        let (to, left, right, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1, register(operands[3])?.1);
-        return Ok(format!("fma_f64 {} {} {} {}", to, left, right, addend));
+    if op == "sqrt.rn.f32" {
+        return Ok(format!("sqrt_f32 {} {}", register(operands[0])?.1, register(operands[1])?.1));
     }
-    for (text, name) in FLOAT_OPERATIONS {
+    if op == "fma.rn.f64" || op == "fma.rn.f32" {
+        let (to, left, right, addend) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1, register(operands[3])?.1);
+        let name = if op == "fma.rn.f64" { "fma_f64" } else { "fma_f32" };
+        return Ok(format!("{} {} {} {} {}", name, to, left, right, addend));
+    }
+    for (text, instruction, name) in FLOAT_OPERATIONS {
         if op == text {
             let (to, left, right) = (register(operands[0])?.1, register(operands[1])?.1, register(operands[2])?.1);
-            return Ok(format!("binary_f64 {} {} {} {}", name, to, left, right));
+            return Ok(format!("{} {} {} {} {}", instruction, name, to, left, right));
         }
     }
     no("this instruction", line)

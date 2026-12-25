@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from RattleFunction.Processor use Encoding, Setting
-from RattleIeee.Float use binary64
+from RattleIeee.Float use binary32, binary64
 from RattleIntegers.Integer use floor_div, modulo, pos, ℤ
 from RattleLanguage.Bytes use Bytes, from_offset
 from RattleLanguage.Floats use forget_nan
@@ -22,8 +22,8 @@ from RattleLanguage.Value use
     Callee, Pointer, Provenance, Value, Values, aggregate, bool, byte, fits, float, int, next_value,
     no_values, ptr, unsigned_of
 from RattlePtx.Syntax use
-    Item, Kind, Spot, Width, b16, b32, b64, block, f64, field, integer, pred, real, register_for,
-    whole, word
+    Item, Kind, Spot, Width, b16, b32, b64, block, f32, f64, field, integer, pred, real, real_f32,
+    register_for, whole, word
 from native.Bool use eqb, leb
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
@@ -36,10 +36,12 @@ bits b16 = 16
 bits b32 = 32
 bits b64 = 64
 bits f64 = 64
+bits f32 = 32
 
 abbrev pub bits_in : Item → ℕ
 bits_in (integer type) = Value.width type
 bits_in real = 64
+bits_in real_f32 = 32
 
 abbrev pub bytes_in : Item → ℕ
 bytes_in item = bits_in item / 8
@@ -67,6 +69,7 @@ unless_covered item offset at (some (own, number)) =
 abbrev pub unsigned : Item → Item
 unsigned (integer type) = integer (unsigned_of type)
 unsigned real = real
+unsigned real_f32 = real_f32
 
 -- `number` has no more bits than the item.
 abbrev pub stored : (item : Item) (offset number : ℕ) → Cells → Cells
@@ -84,6 +87,7 @@ offset_of (field offset) = offset
 pub data Scalar : Type 0 where
   an_integer : IntTy → Scalar
   a_bool a_pointer a_float a_maybe_nan : Scalar
+  a_float_f32 a_maybe_nan_f32 : Scalar  -- MIR's `f32`, with a NaN's bits and without
 
 abbrev pub scalar_of : Concrete → Option Scalar
 scalar_of (scalar (Ty.int type)) = only_if (leb (Value.width type) 64) (an_integer type)
@@ -92,6 +96,8 @@ scalar_of (scalar Ty.raw_pointer) = some a_pointer
 scalar_of (scalar Ty.non_null) = some a_pointer
 scalar_of (scalar (Ty.float binary64)) = some a_float
 scalar_of (scalar (Ty.maybe_nan binary64)) = some a_maybe_nan
+scalar_of (scalar (Ty.float binary32)) = some a_float_f32
+scalar_of (scalar (Ty.maybe_nan binary32)) = some a_maybe_nan_f32
 scalar_of _ = none
 
 -- What it is in memory and in a struct.
@@ -101,6 +107,8 @@ item_of a_bool = integer u8
 item_of a_pointer = integer u64
 item_of a_float = real
 item_of a_maybe_nan = real
+item_of a_float_f32 = real_f32
+item_of a_maybe_nan_f32 = real_f32
 
 -- How a number of this many bits stands for a value of such a type.
 abbrev pub IsScalar :
@@ -116,12 +124,15 @@ IsScalar IsPublic a_pointer _ value number =
 IsScalar _ a_float _ value number = value ≡ float binary64 number
 -- It has these bits if it is a number, and its NaN may be any.
 IsScalar _ a_maybe_nan _ value number = value ≡ forget_nan binary64 number
+IsScalar _ a_float_f32 _ value number = value ≡ float binary32 number
+IsScalar _ a_maybe_nan_f32 _ value number = value ≡ forget_nan binary32 number
 
 -- The item that a register's bits are, in a `.param` variable that is one number.
 abbrev pub item_in : Width → Option Item
 item_in b32 = some (integer u32)
 item_in b64 = some (integer u64)
 item_in f64 = some real
+item_in f32 = some real_f32
 item_in _ = none
 
 abbrev pub Holds : Encoding → Item → Scalar → Value → Cells → (offset : ℕ) → Type 0

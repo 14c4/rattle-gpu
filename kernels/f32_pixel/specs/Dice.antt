@@ -1,0 +1,77 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Changed for rattle-gpu, from upstream's `fast`: one table for all dice, and one throw in every lane.
+
+-- What the table of dice holds, and what rolling them gives.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.lanes.specs.Lanes use Floats, Vectors
+from Rattle.lemmas.specs.Integers use die
+from Rattle.lemmas.specs.Near use Near
+from Rattle.optics.specs.Light use on_sphere
+from Rattle.optics.specs.Space use whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌/◌
+from Rattle.optics.specs.Throws use Throw
+from Rattle.single.specs.Net use thrown
+from Rattle.single.specs.Refines use AllNear, triple, ε
+from Rattle.single.types use dice-Die as Die, dice-Sphere as Sphere, dice-Turns as Turns
+from RattleIeee.Float use Float
+from native.List use get_elem?, get_or, length
+from reals.Analysis.Pi use π
+from reals.Analysis.Trig use cos, sin
+from std.List use List, []
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub part : (halves : ℕ) → ℝ
+part halves = whole halves / 131072
+
+abbrev pub Counts : Float → (halves : ℕ) → Type 0
+Counts a halves = Near 𝟙 𝟘 a (part halves)
+
+abbrev pub IsTurn : Turns → (lane halves : ℕ) → Type 0
+IsTurn it lane halves =
+    Counts (it.part lane) halves
+    × Near 𝟙 (ε / 30) (it.cos lane) (cos (whole 2 * π * part halves))
+    × Near 𝟙 (ε / 30) (it.sin lane) (sin (whole 2 * π * part halves))
+
+-- The first items are right for their places.
+unfoldable pub Filled : {A : Type 0} (count : ℕ) → List A → (A → ℕ → Type 0) → Type 0
+Filled {A} count list IsRight =
+    (k : ℕ) (it : A) → k Nat.< count → get_elem? list k ≡ some it → IsRight it k
+
+abbrev pub IsFace : Turns → (k : ℕ) → Type 0
+IsFace it k = (lane : ℕ) → IsTurn it lane (454 Nat.* k)
+
+abbrev pub IsTable : List Turns → Type 0
+IsTable turns = Filled 289 turns IsFace
+
+-- ---- A pixel's dice
+
+abbrev pub shift : (noise : List Throw) (pixel i : ℕ) → ℕ
+shift noise pixel i = get_or (get_or noise (pixel Nat.% length noise) []) i 0
+
+-- The faces are a die's, moved on by what every lane holds.
+pub record Shifts (turns : List Turns) (i : ℕ) (Holds : (lane halves : ℕ) → Type 0) (faces : ℕ → ℕ)
+    : Type 0 where
+  pub by : ℕ
+  pub few : i Nat.< 16
+  pub small : by Nat.< 65536
+  pub is_table : IsTable turns
+  pub holds : (lane : ℕ) → Holds lane (2 Nat.* by Nat.+ 1)
+  pub wraps : (n : ℕ) → faces n ≡ (thrown n i Nat.+ by) Nat.% 65536
+
+abbrev pub IsDie : Die → (faces : ℕ → ℕ) → Type 0
+IsDie it = Shifts it.turns.now it.i λ lane. Counts (it.shift lane)
+
+abbrev pub IsSphere : Sphere → (a b : ℕ → ℕ) → Type 0
+IsSphere it a b = IsDie it.depth a × Shifts it.turns.now it.i (IsTurn it.shift) b
+
+abbrev pub Shows : Floats → (faces : ℕ → ℕ) (throw : ℕ) → Type 0
+Shows it faces throw = (lane : ℕ) → lane Nat.< 8 → Near 𝟙 𝟘 (it lane) (die (faces throw))
+
+abbrev pub Points : Vectors → (a b : ℕ → ℕ) (throw : ℕ) → Type 0
+Points it a b throw =
+    (lane : ℕ)
+    → lane Nat.< 8
+    → AllNear 𝟙 (ε / 6) (triple it lane) (on_sphere (die (a throw)) (die (b throw)))

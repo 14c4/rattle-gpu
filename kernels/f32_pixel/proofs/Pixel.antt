@@ -1,0 +1,186 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Changed for rattle-gpu, from upstream's `fast` (Passes.antt and Mean.antt): one path after another.
+
+-- Each bounce takes a path through all stages, and a pixel adds up its paths.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Pixel ⦃this_target : ThisTarget⦄ where
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.lemmas.specs.Lists use length-downward
+from Rattle.lemmas.specs.Outcomes.Merely use ◌>>=◌
+from Rattle.optics.specs.Picture use pixel
+use Rattle.single.crate.needs
+from Rattle.single.crate.proofs.Flights use flown, looked
+from Rattle.single.crate.proofs.Light.Stages use last_bounce
+from Rattle.single.crate.proofs.Sums use IsSum-all, IsSum-none, IsSum-one, IsSum-plus, term
+from Rattle.single.specs.Dice use IsDie, IsSphere
+from Rattle.single.specs.Net use faces, throw
+from Rattle.single.specs.Paths use AreDone, AreLeaving, AreStriking, HaveLanded, HaveLooked, sunny
+from Rattle.single.specs.Pixels use Basks, Flies, Gives, IsLive, holding, nth
+from Rattle.single.specs.Refines use started, triple
+from Rattle.single.types use pixel-Tracer as Tracer, paths-Paths as Paths
+from RattleLanguage.Target use address_space
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use refl, subst, ◌≡◌
+
+done : (it : Tracer) (n : ℕ) (paths : Paths) → AreDone (nth it n) paths → Gives it n paths.light
+unfolding AreDone
+done it n paths all = all 0 omega
+
+-- What the first items of a short list are.
+three : {A : Type 0} {P : A → ℕ → Type 0} {a b c : A}
+    → P a 0
+    → P b 1
+    → P c 2
+    → (k : ℕ) (it : A) → get_elem? [ a, b, c ] k ≡ some it
+    → P it k
+three {P} h _ _ zero _ found = subst (λ x. P x 0) cc h
+three {P} _ h _ (suc zero) _ found = subst (λ x. P x 1) cc h
+three {P} _ _ h (suc (suc zero)) _ found = subst (λ x. P x 2) cc h
+three _ _ _ (suc (suc (suc _))) _ found = absurd cc
+
+four : {A : Type 0} {P : A → ℕ → Type 0} {a b c d : A}
+    → P a 0
+    → P b 1
+    → P c 2
+    → P d 3
+    → (k : ℕ) (it : A) → get_elem? [ a, b, c, d ] k ≡ some it
+    → P it k
+four {P} h _ _ _ zero _ found = subst (λ x. P x 0) cc h
+four {P} _ h _ _ (suc zero) _ found = subst (λ x. P x 1) cc h
+four {P} _ _ h _ (suc (suc zero)) _ found = subst (λ x. P x 2) cc h
+four {P} _ _ _ h (suc (suc (suc zero))) _ found = subst (λ x. P x 3) cc h
+four _ _ _ _ (suc (suc (suc (suc _)))) _ found = absurd cc
+
+pub pixel-impl-Tracer-a-new-returns {𝓁} : needs.pixel-impl-Tracer-a-new-returns-goal {𝓁}
+pixel-impl-Tracer-a-new-returns known =
+    let noise = known.as_slice-noise.ensures.value in
+    (record {
+        inside = known.requires.0;
+        solids = known.requires.1;
+        surfaces = known.requires.2;
+        none = known.requires.3;
+        view = known.new.ensures.value;
+        rolls = record {
+          tosses =
+              four {P = λ it k. IsDie it (faces known.args.scene.now.noise known.args.at (4 Nat.+ 3 Nat.* k Nat.+ 2))}
+                (rw noise at known.die.ensures.value) (rw noise at known.die-2.ensures.value)
+                (rw noise at known.die-3.ensures.value) (rw noise at known.die-4.ensures.value);
+          scatters =
+              three {P = λ it k.
+                  IsSphere it (faces known.args.scene.now.noise known.args.at (4 Nat.+ 3 Nat.* k))
+                    (faces known.args.scene.now.noise known.args.at (4 Nat.+ 3 Nat.* k Nat.+ 1))}
+                (rw noise at known.sphere.ensures.value) (rw noise at known.sphere-2.ensures.value)
+                (rw noise at known.sphere-3.ensures.value);
+        };
+        sky = known.color.ensures.value;
+        sun = known.color-2.ensures.value;
+      }, refl, refl)
+
+pub pixel-impl-Tracer-a-path-loop-bounce-init {𝓁} :
+    needs.pixel-impl-Tracer-a-path-loop-bounce-init-goal {𝓁}
+pixel-impl-Tracer-a-path-loop-bounce-init known =
+    let it = nth known.args.self.now known.args.throw in
+    let (flying, sunward) = known.start.ensures.value it refl known.requires.0.view in
+    (omega, (sunward, flying))
+
+mod _ {b : ℕ} where
+  early : b Nat.< 4 → ltb b 4 ≡ true
+  early h = grind
+
+pub pixel-impl-Tracer-a-path-returns-then-not-escape {𝓁} :
+    needs.pixel-impl-Tracer-a-path-returns-then-not-escape-goal {𝓁}
+pixel-impl-Tracer-a-path-returns-then-not-escape known =
+    let b = known.loop-bounce.bounce in
+    let it = nth known.args.self.now known.args.throw in
+    let ready = known.requires.0 in
+    let live = rw (early {b = b} omega) at known.loop-bounce.invariant.1 in
+    let now = holding known.loop-bounce.paths known.loop-bounce.rays known.loop-bounce.sun in
+    let flight =
+      flown b it now {rays = known.borrow-cast.new} live
+        (known.cast.ensures.value it.scene.things ready.solids) in
+    done known.args.self.now known.args.throw known.borrow-escape.new
+      (rw known.if-not-escape.is at (known.escape.ensures.value it b omega flight.1 ready.sky))
+
+pub pixel-impl-Tracer-a-path-loop-bounce-preserved {𝓁} :
+    needs.pixel-impl-Tracer-a-path-loop-bounce-preserved-goal {𝓁}
+pixel-impl-Tracer-a-path-loop-bounce-preserved known =
+    let b = known.loop-bounce.bounce in
+    let it = nth known.args.self.now known.args.throw in
+    let ready = known.requires.0 in
+    let next : (b Nat.+ 1) Nat.% address_space known.target ≡ b Nat.+ 1 = grind_qf in
+    let live = rw (early {b = b} omega) at known.loop-bounce.invariant.1 in
+    let now = holding known.loop-bounce.paths known.loop-bounce.rays known.loop-bounce.sun in
+    let flight = flown b it now {rays = known.borrow-cast.new} live
+        (known.cast.ensures.value it.scene.things ready.solids) in
+    let striking : AreStriking it b known.borrow-escape.new known.borrow-cast.new =
+      rw known.if-not-escape.is at (known.escape.ensures.value it b omega flight.1 ready.sky) in
+    let landed : HaveLanded it b known.borrow-strike-2.new known.borrow-strike.new =
+      known.strike.ensures.value it b omega striking
+        (known.roll.ensures.value _ (ready.rolls.tosses _ _ known.element-self-gloss.is))
+        λ i _. rw known.one.ensures.value
+          (known.at-surfaces.ensures.value it.scene.things ready.surfaces i) in
+    let asked = holding known.borrow-strike-2.new known.borrow-strike.new known.borrow-start-4.new in
+    let basks : Basks b it (holding asked.paths asked.rays known.borrow-cast-2.new) =
+      looked b it asked {sun = known.borrow-cast-2.new}
+        ((rw known.start-2.ensures.value live.0, landed),
+          rw (known.start-2.ensures.value, known.sunny-wanted.ensures.value))
+        (known.cast-2.ensures.value it.scene.things ready.solids) in
+    let leaving : AreLeaving it b known.borrow-bask.new known.borrow-strike.new =
+      known.bask.ensures.value it b _ omega landed ready.sun basks.1 in
+    rw next (omega,
+      elim known.if-bounce-lt4.branch [
+        | inl way ↦
+            rw (early {b = b Nat.+ 1} omega, way.rays-is)
+              (basks.0.0,
+                way.scatter.ensures.value it b leaving
+                  (way.roll-then-bounce-lt4.ensures.value _ _
+                    (ready.rolls.scatters _ _ way.element-self-scatter.is)))
+        | inr way ↦
+            let last : b ≡ 3 = omega in
+            rw last
+              (last_bounce
+                (subst (λ n. AreLeaving it n known.borrow-bask.new known.borrow-strike.new) last
+                  leaving))
+      ])
+
+pub pixel-impl-Tracer-a-path-returns {𝓁} : needs.pixel-impl-Tracer-a-path-returns-goal {𝓁}
+pixel-impl-Tracer-a-path-returns known =
+    let all : known.loop-bounce.bounce ≡ 4 = omega in
+    done known.args.self.now known.args.throw known.loop-bounce.paths
+      (rw all at known.loop-bounce.invariant.1)
+
+-- ---- All of them
+
+pub pixel-impl-Tracer-a-pixel-loop-throw-init {𝓁} :
+    needs.pixel-impl-Tracer-a-pixel-loop-throw-init-goal {𝓁}
+pixel-impl-Tracer-a-pixel-loop-throw-init known =
+    let it = known.args.self.now in
+    (omega, rw known.all-total.ensures.value (IsSum-none (term it.scene.now it.at) 0 0))
+
+pub pixel-impl-Tracer-a-pixel-loop-throw-preserved {𝓁} :
+    needs.pixel-impl-Tracer-a-pixel-loop-throw-preserved-goal {𝓁}
+pixel-impl-Tracer-a-pixel-loop-throw-preserved known =
+    let it = known.args.self.now in
+    let n = known.loop-throw.throw in
+    let next : (n Nat.+ 1) Nat.% 2 Nat.^ 32 ≡ n Nat.+ 1 = omega in
+    let path = IsSum-one (term it.scene.now it.at) n _ known.path.ensures.value in
+    rw next (omega,
+      rw known.add-total.ensures.value (IsSum-plus path known.loop-throw.invariant.1 omega))
+
+pub pixel-impl-Tracer-a-pixel-returns {𝓁} : needs.pixel-impl-Tracer-a-pixel-returns-goal {𝓁}
+unfolding pixel
+pixel-impl-Tracer-a-pixel-returns known = do
+  let all : known.loop-throw.throw ≡ 289 = omega
+  (total, summed, near) ← IsSum-all 289 289 (rw all at known.loop-throw.invariant.1)
+  let red = known.develop.ensures.value total.x near.0
+  let green = known.develop-2.ensures.value total.y near.1
+  let blue = known.develop-3.ensures.value total.z near.2
+  ∣ (total, summed, rw (length-downward throw 289) (_, red, (_, green, (_, blue, refl)))) ∣₁

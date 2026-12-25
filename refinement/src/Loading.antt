@@ -19,8 +19,8 @@ from RattleLanguage.Value use
     Byte, Provenance, Value, Values, byte, from_bits, next_value, no_values, uninit
 from RattleMemory.Memory use Memory
 from RattlePtx.Abi use
-    Scalar, a_bool, a_float, a_maybe_nan, a_pointer, an_integer, bits, bits_in, bytes_in, fields_of,
-    item_of, scalar_of
+    Scalar, a_bool, a_float, a_float_f32, a_maybe_nan, a_maybe_nan_f32, a_pointer, an_integer, bits,
+    bits_in, bytes_in, fields_of, item_of, scalar_of
 use RattlePtx.Checker
 from RattlePtx.Checker use Expression, Home, Sized, Tree, Trees, loaded, next_tree, no_trees, single
 use RattlePtx.Code
@@ -69,6 +69,8 @@ extended_is_small a_bool m _ _ = mod-eq_of_lt (Integers.register_is_small u8 (fr
 extended_is_small a_pointer m _ _ = mod-eq_of_lt (Integers.register_is_small u64 (from_bits u64 m))
 extended_is_small a_float _ _ small = mod-eq_of_lt small
 extended_is_small a_maybe_nan _ _ small = mod-eq_of_lt small
+extended_is_small a_float_f32 _ _ small = mod-eq_of_lt small
+extended_is_small a_maybe_nan_f32 _ _ small = mod-eq_of_lt small
 
 mod _ (types : TypeId → Option TypeDefinition) (memory : Memory) (globals : Globals)
     (code : Function) (bytes : ℕ → ℕ) (window : Window)

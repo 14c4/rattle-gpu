@@ -17,8 +17,8 @@ from RattleFunction.Processor use
 use RattleIeee.Arithmetic as Ieee
 from RattleIeee.Bits use of_bits, to_bits
 use RattleIeee.Compare
-from RattleIeee.Convert use of_int, to_signed
-from RattleIeee.Float use Float, binary64, is_nan
+from RattleIeee.Convert use of_int, rounded, to_signed
+from RattleIeee.Float use Float, Format, binary32, binary64, is_nan
 from RattleIntegers.Integer use
     eqb_ℤ, floor_div, leb_ℤ, ltb_ℤ, modulo, ℤ, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleLanguage.Bytes use Range, end_of, in_range, range
@@ -37,16 +37,17 @@ from RattlePtx.Syntax use
     Arithmetic, Comparison, FloatComparison, FloatOperation, Function, Incoming, Instruction, Item,
     Kind, Logical, Operation, Outgoing, Spot, Width, add, add_f64, add_u128, address_of_frame,
     address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary,
-    binary_constant, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if, bra_unless, call,
-    check_local, compare, compare_f64, convert, declare_answer, declare_argument, div, div_f64,
-    end_call, eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer,
-    integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64,
-    local_to_generic, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64,
-    mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, number_of, parameter,
-    pred, read_block, read_block_size, read_thread, real, register_for, register_of, rem, result_of,
-    ret, retval, saturate_f64, saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64,
-    setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole,
-    width_of, word
+    binary_constant, binary_f32, binary_f64, bits_and, bits_or, bits_xor, block, bra, bra_if,
+    bra_unless, call, check_local, compare, compare_f32, compare_f64, convert, declare_answer,
+    declare_argument, div, div_f64, end_call, eq_f64, f32, f32_to_f64, f64, f64_to_f32, field,
+    fma_f32, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f32, integer_to_f64,
+    is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, le_f64, local_to_generic,
+    logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b32_f32, mov_b64_f64,
+    mov_constant, mov_f32_b32, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64,
+    number_of, parameter, pred, read_block, read_block_size, read_thread, real, real_f32,
+    register_for, register_of, rem, result_of, ret, retval, saturate_f32, saturate_f64,
+    saturated_to, second_of, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f32,
+    sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, width_of, word
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
@@ -84,6 +85,7 @@ pub record Window : Type 0 where
   pub r : ℕ → ℕ
   pub rd : ℕ → ℕ
   pub fd : ℕ → ℕ  -- a float's bits
+  pub f : ℕ → ℕ  -- those of one of 32
   pub parameters : ℕ → Cells
   pub frame : Range  -- where its `.local` variable is, in the `.local` space, and how large
   pub passing : Passing
@@ -104,6 +106,7 @@ get b16 from window = window.rs from % 2 ^ 16
 get b32 from window = window.r from % 2 ^ 32
 get b64 from window = window.rd from % 2 ^ 64
 get f64 from window = window.fd from % 2 ^ 64
+get f32 from window = window.f from % 2 ^ 32
 
 abbrev pub put : Width → (to value : ℕ) → Window → Window
 put pred to value window = record window { p = set window.p to (value % 2 ^ 1) }
@@ -111,6 +114,7 @@ put b16 to value window = record window { rs = set window.rs to (value % 2 ^ 16)
 put b32 to value window = record window { r = set window.r to (value % 2 ^ 32) }
 put b64 to value window = record window { rd = set window.rd to (value % 2 ^ 64) }
 put f64 to value window = record window { fd = set window.fd to (value % 2 ^ 64) }
+put f32 to value window = record window { f = set window.f to (value % 2 ^ 32) }
 
 -- Where the driver has put the file's `.global` variables. They stay there. An address in the `.global` space may be another
 -- number than the generic address of the same place, which `ld` takes, and nothing is assumed of how the two go together. And which thread
@@ -159,6 +163,7 @@ with_number size address number bytes at =
 abbrev pub extended : Item → (number : ℕ) → ℕ
 extended (integer type) n = modulo (from_bits type n) (2 ^ bits (register_for (integer type)))
 extended real n = n
+extended real_f32 n = n
 
 -- An instruction takes a register's bits for the integer that they are in its type, in two's complement (`from_bits`). The
 -- register keeps the low bits of the exact result (`to_bits`).
@@ -202,6 +207,7 @@ apply (shr type) a b =
     Value.to_bits type (floor_div (from_bits type a) (2 ^ min b (Value.width type)))
 apply (compare o type) a b = cond (holds_for o (from_bits type a) (from_bits type b)) 1 0
 apply (compare_f64 o) a b = cond (holds_for_floats o (of_bits binary64 a) (of_bits binary64 b)) 1 0
+apply (compare_f32 o) a b = cond (holds_for_floats o (of_bits binary32 a) (of_bits binary32 b)) 1 0
 
 -- The bits that an operation of floats leaves. Of a number, IEEE 754 fixes each. A NaN may be any, which `nan` picks.
 abbrev pub float_bits : (nan : ℕ) → Float → ℕ
@@ -239,6 +245,43 @@ saturated any type n =
     let x = of_bits binary64 n in
     cond (is_nan x) any
       (modulo (clamp type (to_signed (Value.width type) x)) (2 ^ bits (saturated_to type)))
+
+-- ### `.f32`
+
+-- As above, for a format of IEEE 754. The rules for `.f32` take these with `binary32`.
+abbrev pub float_bits_in : Format → (nan : ℕ) → Float → ℕ
+float_bits_in format nan x = cond (is_nan x) (some_nan format nan) (to_bits format x)
+
+abbrev pub calculate_in : Format → FloatOperation → (left right : Float) → Float
+calculate_in format add_f64 = Ieee.add format
+calculate_in format sub_f64 = Ieee.sub format
+calculate_in format mul_f64 = Ieee.mul format
+calculate_in format div_f64 = Ieee.div format
+
+abbrev pub apply_in : Format → (nan : ℕ) → FloatOperation → (left right : ℕ) → ℕ
+apply_in format nan o a b =
+    float_bits_in format nan (calculate_in format o (of_bits format a) (of_bits format b))
+
+abbrev pub sqrt_bits_in : Format → (nan from : ℕ) → ℕ
+sqrt_bits_in format nan a = float_bits_in format nan (Ieee.sqrt format (of_bits format a))
+
+abbrev pub fma_bits_in : Format → (nan left right addend : ℕ) → ℕ
+fma_bits_in format nan a b c =
+    float_bits_in format nan
+      (Ieee.mul_add format (of_bits format a) (of_bits format b) (of_bits format c))
+
+abbrev pub float_of_in : Format → IntTy → (number : ℕ) → ℕ
+float_of_in format type n = to_bits format (of_int format (from_bits type n))
+
+abbrev pub saturated_in : Format → (any : ℕ) → IntTy → (number : ℕ) → ℕ
+saturated_in format any type n =
+    let x = of_bits format n in
+    cond (is_nan x) any
+      (modulo (clamp type (to_signed (Value.width type) x)) (2 ^ bits (saturated_to type)))
+
+-- A float of one format as the nearest of another. Every `.f32` is a `.f64` too.
+abbrev pub reformatted : (to from : Format) (nan number : ℕ) → ℕ
+reformatted to from nan n = float_bits_in to nan (rounded to (of_bits from n))
 
 -- PTX leaves a division of integers by zero open, and doesn't mention a quotient that is too large, as of the least integer by -1.
 -- It leaves the sign of a negative number's remainder to the machine, so nothing is assumed of a signed `rem` here: none can be run.
@@ -339,17 +382,17 @@ jumped none cpu = cpu
 
 mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   abbrev pub effect : Instruction → Cpu Registers → Cpu Registers
-  -- ld.param.u8 to .u64, .s8 to .s64, .b32, .b64, .f64
+  -- ld.param.u8 to .u64, .s8 to .s64, .b32, .b64, .f64, .f32
   effect (ld_param item to from spot) cpu =
       into (register_for item) to
         (extended item (number_in (cells_in from cpu.registers.now (offset_of spot)))) cpu
-  -- ld.u8 to .u64, .s8 to .s64, .f64: a load from a generic address
+  -- ld.u8 to .u64, .s8 to .s64, .f64, .f32: a load from a generic address
   effect (ld item to address offset) cpu =
       into (register_for item) to
         (extended item
           (number_at (bytes_in item) cpu.bytes (address_in address offset cpu.registers.now)))
         cpu
-  -- st.u8 to .u64, .s8 to .s64, .f64: a store to a generic address
+  -- st.u8 to .u64, .s8 to .s64, .f64, .f32: a store to a generic address
   effect (st item from address offset) cpu = record cpu {
     bytes =
         with_number (bytes_in item) (address_in address offset cpu.registers.now)
@@ -364,11 +407,11 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   effect (convert to_type from_type to from) cpu =
       into (register_of to_type) to
         (converted to_type from_type (get (register_of from_type) from cpu.registers.now)) cpu
-  -- mov.b32, mov.b64, mov.f64: a move keeps every bit, of a NaN too
+  -- mov.b32, mov.b64, mov.f64, mov.f32: a move keeps every bit, of a NaN too
   effect (mov w to from) cpu = into w to (get w from cpu.registers.now) cpu
   effect (mov_constant w to n) cpu = into w to (number_of n) cpu
   -- add, sub, mul.lo, div, rem of .u32, .s32, .u64, .s64; and, or, xor, shl of .b32, .b64; shr of .u32, .s32, .u64, .s64;
-  -- setp.eq, .ne, .lt, .le, .gt, .ge of the same four, and setp.eq, .neu, .lt, .le, .gt, .ge, .nan of .f64
+  -- setp.eq, .ne, .lt, .le, .gt, .ge of the same four, and setp.eq, .neu, .lt, .le, .gt, .ge, .nan of .f64 and .f32
   effect (binary o to left right) cpu =
       into (result_of o) to
         (apply o (get (width_of o) left cpu.registers.now)
@@ -399,6 +442,37 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
   -- cvt.rzi.sat.u8.f64 to .u64.f64, and .s8.f64 to .s64.f64
   effect (saturate_f64 type to from) cpu =
       into (saturated_to type) to (saturated unknown.nan type (get f64 from cpu.registers.now)) cpu
+  -- add.rn.f32, sub.rn.f32, mul.rn.f32, div.rn.f32
+  effect (binary_f32 o to left right) cpu =
+      into f32 to
+        (apply_in binary32 unknown.nan o (get f32 left cpu.registers.now)
+          (get f32 right cpu.registers.now))
+        cpu
+  -- sqrt.rn.f32
+  effect (sqrt_f32 to from) cpu =
+      into f32 to (sqrt_bits_in binary32 unknown.nan (get f32 from cpu.registers.now)) cpu
+  -- fma.rn.f32
+  effect (fma_f32 to left right addend) cpu =
+      into f32 to
+        (fma_bits_in binary32 unknown.nan (get f32 left cpu.registers.now)
+          (get f32 right cpu.registers.now) (get f32 addend cpu.registers.now))
+        cpu
+  -- mov.b32, between a float and its bits
+  effect (mov_b32_f32 to from) cpu = into b32 to (get f32 from cpu.registers.now) cpu
+  effect (mov_f32_b32 to from) cpu = into f32 to (get b32 from cpu.registers.now) cpu
+  -- cvt.rn.f32.u32, .s32, .u64, .s64
+  effect (integer_to_f32 type to from) cpu =
+      into f32 to (float_of_in binary32 type (get (register_of type) from cpu.registers.now)) cpu
+  -- cvt.rzi.sat.u8.f32 to .u64.f32, and .s8.f32 to .s64.f32
+  effect (saturate_f32 type to from) cpu =
+      into (saturated_to type) to
+        (saturated_in binary32 unknown.nan type (get f32 from cpu.registers.now)) cpu
+  -- cvt.f64.f32
+  effect (f32_to_f64 to from) cpu =
+      into f64 to (reformatted binary64 binary32 unknown.nan (get f32 from cpu.registers.now)) cpu
+  -- cvt.rn.f32.f64
+  effect (f64_to_f32 to from) cpu =
+      into f32 to (reformatted binary32 binary64 unknown.nan (get f64 from cpu.registers.now)) cpu
   -- mov.u64 of a variable's name: its address in its own space
   effect (address_of_global to name) cpu = into b64 to (globals.address name) cpu
   -- cvta.global.u64
@@ -451,7 +525,7 @@ mod _ (globals : Globals) (file : File) (unknown : Unknown) where
         (cond (eqb (get pred test cpu.registers.now) 1) (get b64 one cpu.registers.now)
           (get b64 other cpu.registers.now))
         cpu
-  -- st.param.u8 to .u64, .b32, .b64, .f64: keeps as many low bits as the item has
+  -- st.param.u8 to .u64, .b32, .b64, .f64, .f32: keeps as many low bits as the item has
   effect (st_param item from to spot) cpu = record cpu {
     registers.now.passing =
         passes_on item (offset_of spot)
@@ -507,6 +581,7 @@ eqb_Width b16 b16 = true
 eqb_Width b32 b32 = true
 eqb_Width b64 b64 = true
 eqb_Width f64 f64 = true
+eqb_Width f32 f32 = true
 eqb_Width _ _ = false
 
 abbrev pub is_number : Width → Bool
@@ -519,6 +594,7 @@ has_register f b16 n = ltb n f.rs_count
 has_register f b32 n = ltb n f.r_count
 has_register f b64 n = ltb n f.rd_count
 has_register f f64 n = ltb n f.fd_count
+has_register f f32 n = ltb n f.f_count
 
 -- It names only registers that the function declares, and each type is one that the instruction has. Only a comparison writes a predicate,
 -- and only `selp` reads one.
@@ -569,6 +645,24 @@ is_declared f (saturate_f64 type to from) =
     is_number (saturated_to type)
     && has_register f (saturated_to type) to
     && has_register f f64 from
+is_declared f (binary_f32 _ to left right) =
+    has_register f f32 to && has_register f f32 left && has_register f f32 right
+is_declared f (sqrt_f32 to from) = has_register f f32 to && has_register f f32 from
+is_declared f (fma_f32 to left right addend) =
+    has_register f f32 to
+    && has_register f f32 left
+    && has_register f f32 right
+    && has_register f f32 addend
+is_declared f (mov_b32_f32 to from) = has_register f b32 to && has_register f f32 from
+is_declared f (mov_f32_b32 to from) = has_register f f32 to && has_register f b32 from
+is_declared f (integer_to_f32 type to from) =
+    is_number (register_of type) && has_register f f32 to && has_register f (register_of type) from
+is_declared f (saturate_f32 type to from) =
+    is_number (saturated_to type)
+    && has_register f (saturated_to type) to
+    && has_register f f32 from
+is_declared f (f32_to_f64 to from) = has_register f f64 to && has_register f f32 from
+is_declared f (f64_to_f32 to from) = has_register f f32 to && has_register f f64 from
 is_declared f (address_of_global to _) = has_register f b64 to
 is_declared f (global_to_generic to from) = has_register f b64 to && has_register f b64 from
 is_declared f (mad_lo_u64 to left factor addend) =
@@ -620,6 +714,7 @@ is_declared _ _ = true
 abbrev pub same_item : Item → Item → Bool
 same_item (integer one) (integer other) = eqb_IntTy one other
 same_item real real = true
+same_item real_f32 real_f32 = true
 same_item _ _ = false
 
 -- A part of a `.param` variable: all of a number, or a number in an array, at a multiple of its size.

@@ -18,7 +18,7 @@ from RattlePtx.Machine use
     passes_nothing, same_item, same_name, times_label
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Operation, Spot, Width, arithmetic, b16, b32, b64, binary,
-    binary_constant, binary_f64, block, bra, bra_if, bra_unless, call, check_local, div, f64, fma_f64, integer, ld,
+    binary_constant, binary_f32, binary_f64, block, f32, f32_to_f64, f64_to_f32, fma_f32, real_f32, saturate_f32, sqrt_f32, bra, bra_if, bra_unless, call, check_local, div, f64, fma_f64, integer, ld,
     ld_param, number_of, pred, real, rem, ret, saturate_f64, second_of, sqrt_f64, st,
     st_param, trap, width_of, word
 from native.Bool use eqb, leb, ltb
@@ -113,6 +113,7 @@ same_width b16 b16 _ = refl
 same_width b32 b32 _ = refl
 same_width b64 b64 _ = refl
 same_width f64 f64 _ = refl
+same_width f32 f32 _ = refl
 same_width _ _ never = absurd (false≢true never)
 
 alike : (a : Width) → eqb_Width a a ≡ true
@@ -121,16 +122,18 @@ alike b16 = refl
 alike b32 = refl
 alike b64 = refl
 alike f64 = refl
+alike f32 = refl
 
 same_item_is : (a b : Item) → same_item a b ≡ true → a ≡ b
 same_item_is (integer one) (integer other) holds = ap integer (eq_of_eqb_IntTy one other holds)
 same_item_is real real _ = refl
-same_item_is (integer _) real never = absurd (false≢true never)
-same_item_is real (integer _) never = absurd (false≢true never)
+same_item_is real_f32 real_f32 _ = refl
+same_item_is _ _ never = absurd (false≢true never)
 
 item_alike : (a : Item) → same_item a a ≡ true
 item_alike (integer type) = eqb_IntTy_refl type
 item_alike real = refl
+item_alike real_f32 = refl
 
 kind_if : (found : Option Kind) (kind : Kind) → is_kind found kind ≡ true → found ≡ some kind
 kind_if (some (word one)) (word other) holds =
@@ -485,6 +488,7 @@ shown file window = window.own ∷ window.pc ∷ elim (get_elem? file window.own
       first f.r_count window.r
       ++ first f.rd_count window.rd
       ++ first f.fd_count window.fd
+      ++ first f.f_count window.f
       ++ first f.p_count window.p
       ++ first f.rs_count window.rs
   | none ↦ []
@@ -503,6 +507,7 @@ fresh = record {
   r = unwritten;
   rd = unwritten;
   fd = unwritten;
+  f = unwritten;
   parameters = λ _. nothing;
   frame = range 0 0;
   passing = passes_nothing;
@@ -562,6 +567,12 @@ is_calculation (binary_f64 _ _ _ _) = true
 is_calculation (sqrt_f64 _ _) = true
 is_calculation (fma_f64 _ _ _ _) = true
 is_calculation (saturate_f64 _ _ _) = true
+is_calculation (binary_f32 _ _ _ _) = true
+is_calculation (sqrt_f32 _ _) = true
+is_calculation (fma_f32 _ _ _ _) = true
+is_calculation (saturate_f32 _ _ _) = true
+is_calculation (f32_to_f64 _ _) = true
+is_calculation (f64_to_f32 _ _) = true
 is_calculation _ = false
 
 abbrev pub is_call : Instruction → Bool

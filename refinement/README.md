@@ -5,7 +5,7 @@ and a file that proves the kernel's function and every function that it calls. `
 function that the kernel leads to. Nobody writes anything by hand for a kernel, and rattle-ptx doesn't have to be trusted
 for a proof: AnTT checks it.
 
-There are proofs for the 45 small kernels in [`kernels/`](../kernels/README.md), and for all 88 functions of the pixel kernel,
+There are proofs for the 45 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
 which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLAIMS.md](../docs/CLAIMS.md) (C20 to C33)
 has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
 
@@ -52,6 +52,8 @@ checker doesn't see why the code is right, not that it is wrong.
 calls. The call inside finds room, with the frame of `line` above its caller's. Both sides give 164.
 
 ## Floats and NaN
+
+All of this is for `f64` and `f32` alike: `Machine.antt` has the rules for `.f32` beside those for `.f64`, by the same definitions of IEEE 754 with another format, and the checker and the proofs are for either format.
 
 MIR has two types of `f64`. A `float` has 64 bits. A `maybe_nan` is a number, or one NaN that has no bits. Arithmetic gives a `maybe_nan`, and
 where it becomes a `float` again, MIR may choose any NaN's bits.
@@ -119,11 +121,13 @@ rattle-ptx keeps an enum in the function's frame, at a place that is its own for
 - **A load of a whole one,** from anywhere that MIR lets it, and **a move** from one local to another are copies, too, for a value of any type that is kept in the frame: enums, arrays, and structs with too many numbers for registers. What MIR stores after a load may say less than what it loaded, such as which memory a pointer belongs to.
   Upstream's `copies_lose` says that nothing else changes, so the copy stands for the same value (`src/Kept.antt`). `src/Copies.antt` shows that a number that is still to be read is never overwritten. The checker takes no move of a local to itself, since the proof needs the two places apart.
 - **An array that a call gives** goes from the `.param` variable to the local's place in the frame, one element after another. MIR has the value already, so it doesn't move (`numbers_land_so` in `src/Sound.antt`). The checker wants each element with the type that `Abi.antt` has for it. rattle-ptx copies all arrays as
-  integers, so one of `f64` is refused, on both sides of the call.
+  integers, so one of floats is refused, on both sides of the call.
 - **A question for its variant** loads the tag, compares it with each variant's number, and chooses by `selp.b32`. The checker knows the whole of it as one expression.
 - **A `switch`** is `setp.eq.b32` and `@%p bra` for each key, and then a `bra` to the last arm. MIR often has `unreachable` there, and the code a `trap`. The checker takes `unreachable` only with that.
 
-Not covered: an enum of which more than two variants have a number, one in a struct that crosses a call, one that is taken out of another local in the frame and kept there, and one that is made with a `maybe_nan` from a register.
+Not covered: an enum of which more than two variants have a number, one in a struct that crosses a call and one that is taken out of another local in the frame and kept there.
+
+**A NaN without bits** may go from a register into the frame. MIR writes a value whichever bits it chooses for its NaNs (upstream's `stored_with`), so the proof picks those that the code stored (`any_choice` in `src/Storing.antt`).
 
 ## Tables
 
@@ -141,13 +145,13 @@ MIR has a static for a table of constants, and finds its address with `static_po
 
 ## What it covers
 
-Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `u128`, `bool`, `f64` of either type, pointers or structs of those, and a body of assignments, calls, `if`s, blocks, loops and
+Functions whose parameters and result are integers of 8 to 64 bits, signed or not, `u128`, `bool`, `f64` and `f32` of either type, pointers or structs of those, and a body of assignments, calls, `if`s, blocks, loops and
 `return`s: calls of functions by name, generic ones too, moves, loads of any of these scalars through a pointer or of a struct's field or an array's element, the addresses of those, constant tables, and
 
 - on integers `+`, `-`, `*`, wrapping or not, `/`, `%` of unsigned ones, `&`, `|`, `^`, shifts by less than the width, all six comparisons, and casts from any of them to any other;
-- on `f64` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
-- from an integer to the nearest `f64`, and from an `f64` to an integer by the `as` that stops at the ends of the range;
-- on `bool` `|`;
+- on `f64` and on `f32` `+`, `-`, `*`, `/`, `sqrt`, `mul_add`, negation, `abs`, all six comparisons, `is_nan`, and the way to its bits and back;
+- from an integer to the nearest float, from a float to an integer by the `as` that stops at the ends of the range, and from `f32` to `f64` and back;
+- on `bool` `|`, `&` and `!`;
 - memory for a struct or a number in the function's frame, its address, and stores there of what is in registers;
 - loads of whole structs, from anywhere that MIR lets them;
 - functions with no result, and calls of them;
@@ -160,7 +164,7 @@ Functions whose parameters and result are integers of 8 to 64 bits, signed or no
 A local may be a struct that rattle-ptx keeps in registers, with structs in it too. The code can make one, copy it and
 take its fields. `usize` counts as `u64`. rattle-ptx refuses to write a proof for a function with any other instruction.
 
-Not covered: a panic, `&`, `^`, `!` and comparisons on `bool`, the store of a constant or of a `u128`, `f32`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, some enums (see above), an array as a parameter in the frame, one of floats that crosses a call, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
+Not covered: a panic, `^` and comparisons on `bool`, the store of a constant or of a `u128`, the rest of the arithmetic on `u128` and `i128`, `%` on signed integers, some enums (see above), an array as a parameter in the frame, one of floats that crosses a call, integers' negation, `!`, `abs`, rotations, bit counts, wrapping shifts and sums that stop at
 the range's end, casts of a float that must be in range, a parameter or result with no size, and a call by way of a trait.
 
 **One more operation** takes one line in each of about ten places, all by its neighbors' pattern: `Syntax`, `Text`, `Machine`,
@@ -169,21 +173,22 @@ the range's end, casts of a float that must be in range, a parameter or result w
 
 ## What is trusted
 
-Read these six files, about 2,200 lines:
+Read these six files, about 2,400 lines:
 
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
 | `src/Text.antt` | How they, and tables, are written in a file, and what a name is |
 | `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits, and a `u128` is two `u64`, the low half first. An enum is the bytes that it has in memory. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
-| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
+| `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` and `.rn.f32` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program and of the tables' addresses (`Contains`) |
 | `src/Thread.antt` | The same for the `.entry`: what one thread of a launch does, and what the driver has to see to. Only the `entry_theorem` rests on it |
 
 For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on NVIDIA's site. It assumes that:
 
 - integer operations are those of two's complement, and a small integer loaded into a 32-bit register is extended by its sign;
-- `cvt.rn.f64` of an integer rounds to the nearest, ties to even;
+- `cvt.rn.f64` and `cvt.rn.f32` of an integer round to the nearest, ties to even, and so does `cvt.rn.f32.f64`. `cvt.f64.f32` loses nothing;
+- `.f32` instructions keep subnormals, as the ISA says of sm_20 and later without `.ftz`. The ISA leaves open which NaN they give, and so does the model;
 - `cvt.rzi.sat` drops the fraction and stops at the ends of the range. What it gives for a NaN is left open, so no proof rests on it;
 - a constant in an instruction stands for its number, in decimal as in base 16;
 - `mul.hi.u64` gives the high 64 bits of the product of two unsigned numbers, `mad.lo.u64` the low 64 bits of a product and sum, `sub.u32` takes a constant as its first operand too, `selp.b64` gives its first register if the predicate holds, and else its second, and `selp.b32` does the same with 0 or 1 in place of the first;

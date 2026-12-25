@@ -56,8 +56,8 @@ from RattlePtx.Statement use
 use RattlePtx.Storing
 from RattlePtx.Syntax use
     Function, Instruction, Item, Kind, Width, answer, argument, b16, b32, b64, begin_call, binary,
-    block, bra_if, call, compare, convert, declare_answer, declare_argument, end_call, f64, field,
-    integer, is_ge, label, ld_param, mad_lo_u32, mad_lo_u64, parameter, pred, read_block,
+    block, bra_if, call, compare, convert, declare_answer, declare_argument, end_call, f32, f64,
+    field, integer, is_ge, label, ld_param, mad_lo_u32, mad_lo_u64, parameter, pred, read_block,
     read_block_size, read_thread, real, register_for, ret, st, st_param, whole, word
 use RattlePtx.Text
 from RattlePtx.Thread use
@@ -166,6 +166,7 @@ entry_of name callee result = record {
   r_count = 7;
   rd_count = 6;
   fd_count = floats_of result;
+  f_count = 0;
   body = before_moves callee (size_of result) (kind_of result) (moves_of result);
 }
 
@@ -296,6 +297,7 @@ some_window = record {
   r = λ _. 0;
   rd = λ _. 0;
   fd = λ _. 0;
+  f = λ _. 0;
   parameters = λ _. nothing;
   frame = range 0 0;
   passing = passes_nothing;
@@ -827,7 +829,8 @@ mod _ (memory : Memory) (cells : Cells) (value : Value) where
       stores_some =
           by_test (nan_bits binary64 n)
             (λ a_nan. (number_bytes x86_64.endianness 8 (some_nan binary64 n) no_provenance,
-              rw (is_float, a_nan, a_pattern (some_nan binary64 n) (Floats.nan_is_small n)) refl))
+              rw (is_float, a_nan, a_pattern (some_nan binary64 n) (Floats.nan_is_small binary64 n))
+                refl))
             λ no_nan. (number_bytes x86_64.endianness 8 n no_provenance,
               rw (is_float, no_nan, no_nan, a_pattern n small) refl)
 
@@ -1121,6 +1124,7 @@ number_is_small b16 = refl
 number_is_small b32 = refl
 number_is_small b64 = refl
 number_is_small f64 = refl
+number_is_small f32 = refl
 
 pub numbers_suit : (setting : Setting) (type : Concrete) (width : Width)
     → width_of_result type ≡ some width
@@ -2114,8 +2118,8 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
           (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
       (right : tables_are_right ptx_file type_bytes tables ≡ true)
       (contents : (program : Program) (placement : Placement program.declarations.target)
-          → map (contents_in program placement type_bytes) tables
-            ≡ map (λ table. some (table.align, table.bytes)) tables) where
+        → map (contents_in program placement type_bytes) tables
+          ≡ map (λ table. some (table.align, table.bytes)) tables) where
     by_parts : (found : Option (List Part))
         → parts_of function_bytes claims ≡ found
         → (elim found [
@@ -2158,7 +2162,8 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
             ≡ map (λ table. some (table.align, table.bytes)) tables)
       → RunsKernel ptx_file function_bytes type_bytes
   runs_kernel others others_too has_text has_text_too accepted fitting right contents =
-      by_parts others others_too has_text has_text_too right contents (parts_of function_bytes claims) refl accepted fitting
+      by_parts others others_too has_text has_text_too right contents
+        (parts_of function_bytes claims) refl accepted fitting
 
   -- `RunsKernel` says that there are such functions, and an entry for one of them. This says which: those of the claims, and the one that the entry calls.
   pub record IsNamed {ptx_file : String} (it : RunsKernel ptx_file function_bytes type_bytes)
@@ -2170,34 +2175,37 @@ mod _ (function_bytes type_bytes : List (ℕ × List ℕ)) (tables : List Table)
         find_function callee (file_of it.has_functions.parts) ≡ some it.has_entry.is_kernel.0
 
   -- And that so is the proof above
-  pub is_named : {ptx_file : String} (others others_too : List String)
+  pub is_named :
+      {ptx_file : String} (others others_too : List String)
       (has_text : ptx_file ≡ written others (texts_as function_bytes tables claims))
       (has_text_too : ptx_file ≡ written others_too
           (texts_as function_bytes tables claims ++ [ Text.entry (entry_of name callee result) ]))
       (accepted : accepts_claims function_bytes type_bytes tables claims ≡ true)
-      (fitting : fits_entry ≡ true)
-      (right : tables_are_right ptx_file type_bytes tables ≡ true)
+      (fitting : fits_entry ≡ true) (right : tables_are_right ptx_file type_bytes tables ≡ true)
       (contents : (program : Program) (placement : Placement program.declarations.target)
-          → map (contents_in program placement type_bytes) tables
-            ≡ map (λ table. some (table.align, table.bytes)) tables)
-      → IsNamed (runs_kernel others others_too has_text has_text_too accepted fitting right contents)
+        → map (contents_in program placement type_bytes) tables
+          ≡ map (λ table. some (table.align, table.bytes)) tables)
+      → IsNamed
+          (runs_kernel others others_too has_text has_text_too accepted fitting right contents)
   unfolding runs_kernel by_parts threads_of
   is_named {ptx_file} others others_too has_text has_text_too accepted fitting right contents =
       named (parts_of function_bytes claims) refl accepted fitting
     where
-      named : (found : Option (List Part))
-          → (is_found : parts_of function_bytes claims ≡ found)
-          → (passes : (elim found [
+      named :
+          (found : Option (List Part)) (is_found : parts_of function_bytes claims ≡ found)
+          (passes : (elim found [
             | some parts ↦ accept_all its_types tables parts parts (places_of function_bytes claims)
             | none ↦ false
           ])
             ≡ true)
-          → (fits : (elim found [
+          (fits : (elim found [
             | some parts ↦ accepts_entry its_types tables parts callee result
             | none ↦ false
           ])
             ≡ true)
-          → IsNamed (by_parts others others_too has_text has_text_too right contents found is_found passes fits)
+          → IsNamed (
+              by_parts others others_too has_text has_text_too right contents found is_found passes
+                fits)
       named none _ never _ = absurd (false≢true never)
       named (some parts) are_parts passes fits = record {
         are_tables = refl;

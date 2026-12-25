@@ -68,6 +68,20 @@ CLAIMS.md.
 - [E84](#e84-render_gpu-on-a-gpu-again-with-the-launchers-size-check-m6). `render_gpu` on a GPU again, with the launcher's size check (M6)
 - [E133](#e133-the-seventeenth-run-on-a-gpu-all-107-tests-pass-with-bulk-copies-and-linked-tables-m9). The seventeenth run on a GPU: all 107 tests pass, with bulk copies and linked tables (M9)
 
+**An `f32` kernel, for M7: a speed test, and the first proofs**
+
+- [E100](#e100-an-unproven-f32-kernel-for-a-speed-test-m7). An unproven `f32` kernel for a speed test (M7)
+- [E101](#e101-two-reported-faults-of-nvidias-compiler). Two reported faults of NVIDIA's compiler
+- [E102](#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7). The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
+- [E103](#e103-upstreams-proofs-about-shapes-hold-for-one-lane-m7). Upstream's proofs about shapes hold for one lane (M7)
+- [E104](#e104-an-f32-pixel-kernel-with-a-proof-of-its-contract-m7). An `f32` pixel kernel with a proof of its contract (M7)
+- [E105](#e105-the-proved-f32-kernel-on-a-gpu-24-times-as-fast-m7). The proved `f32` kernel on a GPU: 24 times as fast (M7)
+- [E106](#e106-ptxas-inlines-nothing-and-upstreams-optimizer-does-m7). ptxas inlines nothing, and upstream's optimizer does (M7)
+- [E107](#e107-the-optimized-f32-kernel-on-a-gpu-324-times-as-fast-m7). The optimized `f32` kernel on a GPU: 324 times as fast (M7)
+- [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
+- [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
+- [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
+
 **Proofs from MIR to PTX**
 
 - [E20](#e20-a-toy-function-proved-from-mir-to-ptx). A toy function proved from MIR to PTX
@@ -3134,6 +3148,324 @@ Where rattle-ptx says only "this intrinsic" or "this rvalue", the function's MIR
 - The two types with no layout are futures that hold themselves. Upstream expects both to abort.
 
 Rerun: as E90, which prints these tables. `out/upstream/refusals.txt` then has every refusal, in rattle-ptx's words.
+
+## E100. An unproven `f32` kernel for a speed test (M7)
+
+`experiments/f32_speed` has a pixel kernel with the formulas of upstream's `fast`, for one ray in place of eight, and no contract and no proof. It is built twice from
+one source, with `f32` and with `f64`, to be timed beside `golden/pixel.ptx`. Its README says what differs. **It hasn't run on a GPU yet, so there is no time here.**
+
+| Check | Result |
+|---|---|
+| rattle-ptx | nothing refused: 104 functions with `f32`, 80 with `f64` |
+| ptxas 12.9, for sm_75 and sm_89 | accepts both without warnings. No loop with a call changes a uniform register (`tools/uniform.py`) |
+| The simulator, pixels 0, 2285 and 2395 of `stairs` at 64×48 | the CPU's bytes, for both |
+| `run.sh` on the fake driver | passes with the right pictures, and fails with one wrong byte |
+
+**The pictures,** all from the CPU at 320×240: of `f32` and `f64`, more than 99.9% of the bytes are the same, and the largest difference is 3. Of `f32` and `golden/`, 92.5% are the same, and the largest is 16.
+
+**What the simulator counts,** for pixel 2285 (pixel 0 has the same shares, to 0.1%):
+
+| Kernel | PTX instructions | `f64` arithmetic, with roots |
+|---|---|---|
+| `golden/pixel.ptx` | 38.1 million | 4.0% |
+| new, `f64` | 32.0 million | 3.2% |
+| new, `f32` | 32.0 million | 85 instructions, for five sines |
+
+So most of what runs isn't arithmetic, and nothing here says how much faster `f32` is.
+
+Rerun: `experiments/f32_speed/build.sh`, and on a machine with an NVIDIA GPU `experiments/f32_speed/run.sh`
+
+## E101. Two reported faults of NVIDIA's compiler
+
+The Rattle Foundation's tests (github.com/rattle-foundation/rattle at `f71a64f2b`, `rattle/tests/ptx/README.md`) report three pieces of code that an RTX 5070 Ti with driver 621.47 gets wrong, and right without the
+driver's optimizer, and say that ptxas 13.5 does the same. That is the driver version of E28. Two of the three are small, and are tried here with ptxas 12.9.86, for sm_89, by reading the machine code:
+
+| Code | As a whole kernel by hand | As rattle-ptx writes it |
+|---|---|---|
+| `x.abs() >= -1.0`, false for a NaN | **wrong with `abs.f32`**: the kernel stores 1 and never loads `x`. Right with `and.b32` in place of `abs.f32`, and with `-O0` | right: the comparison is there |
+| `(x \| 1) * (x \| 1) & 1`, always 1 | right: it stores 1 | right |
+
+- **rattle-ptx never writes `abs.f32`,** since MIR says what `abs` does to a NaN's sign (DESIGN.md, 4.4). That avoids this fault too, which nobody knew then.
+- The same comparison is missing for sm_75, sm_86 and sm_90.
+- **Not known:** what the driver on the RTX 4080 SUPER does. `experiments/f32_speed/run.sh` asks it, with the optimizer and without. The third fault needs that project's random kernels, and wasn't tried.
+- It is a fault in what C25 and C26 assume, for an instruction that no proof here has.
+
+Rerun: `ptxas -arch=sm_89 -o out/bare.cubin experiments/f32_speed/faults/bare_nan_compare.ptx && nvdisasm -c out/bare.cubin`, which has no `FSETP`; with `-O0` it has one.
+
+## E102. The speed test on a GPU: the unproven `f32` kernel is 62 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `fede7fc`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T04:12Z
+commit  fede7fc
+kernel  Linux 6.18.33.2-microsoft-standard-WSL2
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+Faults of the compiler in the driver  optimizer   without it
+  nan_compare                         right       right
+  odd_square                          right       right
+  bare_nan_compare                    WRONG       right
+  bare_nan_compare_bits               right       right
+  bare_odd_square                     WRONG       right
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64           2.523      2.410      2.555   1.00
+  new_f64           0.229      0.227      0.230   11.02
+  new_f32           0.081      0.080      0.084   31.15
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64          16.011     15.370     16.114   1.00
+  new_f64           1.299      1.273      1.336   12.33
+  new_f32           0.259      0.254      0.264   61.82
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **At 320×240, `f32` alone gives 5.0 times** (`new_f64` to `new_f32`), and the new formulas and the loop 12.3 times (`old_f64` to `new_f64`). At 64×48 it is 2.8 and 11.0 times.
+- **The simulator didn't foretell the second.** It counts 16% fewer instructions for `new_f64` than for `golden/pixel.ptx` (E100). Which of the changes matters, no recursion, less work for each hit, shorter shadow rays or
+  the table of sines, hasn't been measured.
+- Each median is of three runs, each from another start, and the most is at most 6% above the least. That is enough for these factors.
+- **`new_f64` and `new_f32` have no proof.** Both also have the wider tolerance of 3e-5. So this compares a proved kernel with two unproven ones, and says nothing of another ray tracer.
+- **The driver has both faults of E101.** `abs.f32` compared with -1 is true for all 8 NaNs. The last bit of an odd number's square is 0 for all 16 numbers, which ptxas 12.9 gets right. Both are right without the optimizer, so ptxas 12.9 doesn't
+  stand for the driver.
+- **rattle-ptx's own form of both was right.** For `abs` that is because it clears the sign bit. For the square it writes the same three instructions as the wrong kernel, but with a function around the product, and nothing says that this always helps.
+  The model of `refinement/` has these three instructions, so a proof wouldn't notice (CLAIMS.md, C26).
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E103. Upstream's proofs about shapes hold for one lane (M7)
+
+Upstream's `fast` computes with eight `f32`s at a time, which rattle-ptx refuses. Its contracts speak of one lane, for every lane. So a crate `lanes` with one value in place of eight, and upstream's own contracts,
+might leave the proofs as they are. `experiments/one_lane/check.py` makes that crate and cuts `fast` down to rays and shapes, all from upstream's text:
+
+| Crate | What changed | Rattle's theorem and typing steps |
+|---|---|---|
+| `lanes` | `MaybeNan<f32>`, `bool` and `usize` in place of vectors. 14 functions that tell lanes apart are gone. No contract that is left has changed, and no proof is written by hand | pass |
+| `fast` | 22 files as upstream has them, and 8 cut, of which none has a new lemma. The code: where a ray is aimed, meets a ball or a block, and lands on it, with a box around each shape, and a thing's surface | pass |
+
+So about 2,000 lines of proof hold for one lane. They check in seconds.
+
+**Broken on purpose,** in eight ways, one at a time: a sign in the test of a ball or a block, a smallest chord of 0, boxes that are too large, directions that can be 0, a rounded gloss, `<=` in place of `<`, and a `mul_add` that rounds twice.
+Each is refused at the theorem.
+
+**On a GPU:** a kernel that aims a ray at a ball or a block, meets it and lands on it with this code gives PTX with 60 functions, nothing refused and no `f64`, and ptxas 12.9 accepts it. That was tried once by hand. It hasn't run anywhere.
+
+**Not covered:**
+
+- The dice, the camera, a whole path, the mean of a pixel, and the search for the nearest thing. In `fast` these proofs speak of packets, of 256 throws or of the tree. `plain` has some of them for `f64` and 289 throws.
+- A verdict. There is no program yet, so Rattle checked two libraries and not all that is below them.
+- `experiments/f32_speed`. Its formulas are near these, but it isn't this code.
+- Anything of PTX. `refinement/` has no `f32`.
+
+Rerun: `experiments/one_lane/check.py --broken` (a little over a minute on 4 cores)
+
+## E104. An `f32` pixel kernel with a proof of its contract (M7)
+
+`kernels/f32_pixel` has a kernel `fn(&World, u32) -> Color` in `f32`. Its contract is that of `plain_gpu::pixel_kernel` with a slack of 3/100,000 in place of 1/1,000,000,000, and the same 289 throws. It
+says `∥ result ∈ … ∥₁` where the other says `result ∈ …`, as upstream's `fast` does.
+
+| Check | Result |
+|---|---|
+| Rattle, a program that calls the kernel | a verdict with no axioms |
+| rattle-ptx, on that verdict's MIR | 166 functions, nothing refused, no recursion |
+| ptxas 12.9, for sm_75 and sm_89 | no warnings, and 1,776 bytes of stack for a thread. No loop with a call changes a uniform register |
+| The simulator, pixels 0, 2285 and 2395 of `stairs` at 64×48 | the CPU's bytes |
+| The CPU's picture against `new_f32` of E100 | the same bytes at 64×48, and 2 of 230,400 differ, by 1, at 320×240 |
+
+**Broken on purpose,** in six ways, one at a time, all in the code that is new here: the first thing is never tried, the sun has the sky's color, one path is missing, the tone curve is that of 256 paths, a bounce takes another's die, and the
+table of sines is a little off. Each is refused at the theorem. E103 has eight more for the shapes.
+
+**What carried over.** Upstream's `fast` proves one lane of a packet at a time, so its proofs of a path hold as they are but for the number of a throw. The sum had room for 289 in a row in place of 256 in eight lanes. New are the search
+for the nearest thing without a tree, the table of dice for `plain`'s pattern, and the loop over bounces.
+
+**It runs more instructions than the speed test's kernel:** 98.7 million steps of the simulator for pixel 2285, where `new_f32` takes 37.9 million and `golden/pixel.ptx` 43.0 million. (E100 leaves out labels and declarations, so its counts are lower.) It has a
+struct for each float, and a ray with more than eight numbers is in memory. What that costs on a GPU isn't known.
+
+**Not covered:** a GPU, the launch, and that the PTX does what the MIR says.
+
+Rerun: `kernels/f32_pixel/check.py --broken`, then `kernels/f32_pixel/make_gpu_files.py`, and on a machine with an NVIDIA GPU `experiments/f32_speed/run.sh`
+
+## E105. The proved `f32` kernel on a GPU: 24 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `3349319`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T04:48Z
+commit  3349319
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64           2.468      2.375      2.569   1.00
+  new_f64           0.232      0.224      0.245   10.64
+  new_f32           0.080      0.079      0.084   30.85
+  proved_f32        0.259      0.254      0.267   9.53
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64          17.056     16.285     17.848   1.00
+  new_f64           1.312      1.284      1.339   13.00
+  new_f32           0.259      0.246      0.278   65.85
+  proved_f32        0.705      0.701      0.711   24.19
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **The proved `f32` kernel (E104) renders 320×240 in 0.705 s,** where `golden/pixel.ptx` takes 17.1 s. Both have a proof of their contract by Rattle. The slack is 3e-5 in place of 1e-9, and only the `f64` one has a proof
+  from MIR to PTX.
+- **It takes 2.7 times as long as `new_f32`,** whose picture is the same but for 2 bytes. The simulator has 2.6 times as many steps. For pixel 0, 64% of the instructions move arguments and results of calls, most of them of functions that do one operation on one
+  float, and 1.5% are arithmetic. The accesses to memory are 1.9 times as many. Which of these costs the time isn't measured.
+- The faults of the driver are as in E102.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E106. ptxas inlines nothing, and upstream's optimizer does (M7)
+
+**ptxas 12.9 keeps every function that rattle-ptx writes.** The machine code of E104's PTX for sm_89 has all 166 of them, and that of `new_f32` all 104. So each sum of two floats that is a method is a call on the GPU. The PTX ISA has no
+directive that asks for inlining, and ptxas refuses `.FORCE_INLINE`, which it has for code of its own.
+
+**Upstream's MIR optimizer inlines.** `tools/mir_optimize` runs it over a verdict's MIR and writes the same kind of file, which rattle-ptx compiles as before. Upstream proves of the optimizer that if the program is safe then so is the
+new one, which does only what the old one may do (`optimizing_composes`, `compiler/backend/passes/optimize/README.md`). That was read, and its proof wasn't checked here. The result is the same from run to run.
+
+**The boxes are made once.** `World` has a box for each thing, where the kernel of E104 made it again for each ray. The kernel's contract is the same but for the type `World<l>`, and the program has a verdict with no axioms. A seventh broken version, which takes a ball for a block, is refused too.
+
+| Kernel, pixel 2285 of `stairs` at 64×48 | Functions in the PTX | Steps in the simulator |
+|---|---|---|
+| `golden/pixel.ptx` | 88 | 43.0 million |
+| the same, optimized | 5 | 18.5 million |
+| `f32`, as in E104 | 166 | 98.7 million |
+| `f32`, with the boxes | 168 | 62.7 million |
+| `f32`, with the boxes, optimized | 5 | 10.4 million |
+
+All give the CPU's bytes there, for this pixel and one or two more. ptxas accepts them for sm_75 and sm_89 without warnings, and no loop with a call changes a uniform register.
+
+**What it does to the claims:**
+
+- `golden/pixel.ptx` and all proofs of `refinement/` are as they were. The optimizer is a step of its own, and off unless one runs it.
+- An optimized kernel's MIR isn't what the verdict covers. That it does the same rests on upstream's theorem about the optimizer, and on this build of it, as trusted as rattle-ptx. `refinement/` could still prove that the PTX does what the optimized MIR says.
+
+**Not known yet:** how fast any of it is on a GPU.
+
+Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/make_gpu_files.py`. On a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E107. The optimized `f32` kernel on a GPU: 324 times as fast (M7)
+
+`experiments/f32_speed/run.sh` at commit `280a9d9`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+date    2026-12-25T05:10Z
+commit  280a9d9
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64          2.6800     2.4770     2.7210   1.00
+  optimized_f64    1.4460     1.3690     1.4560   1.85
+  new_f64          0.2280     0.2270     0.2300   11.75
+  new_f32          0.0800     0.0800     0.0810   33.50
+  proved_f32       0.1480     0.1470     0.1520   18.11
+  optimized_f32    0.0160     0.0160     0.0170   167.50
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64         15.8830    14.9850    15.9350   1.00
+  optimized_f64    5.7700     5.7500     6.1540   2.75
+  new_f64          1.2650     1.2640     1.2960   12.56
+  new_f32          0.2610     0.2550     0.2760   60.85
+  proved_f32       0.3480     0.3470     0.3930   45.64
+  optimized_f32    0.0490     0.0480     0.0550   324.14
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **`optimized_f32` renders 320×240 with 289 paths for each pixel in 0.049 s.** It is what upstream's optimizer and rattle-ptx make of the MIR that a verdict covers. Its contract has 3e-5 of slack where `golden/pixel.ptx` has 1e-9.
+- **At 320×240, the optimizer gives 7.1 times** (`proved_f32` to `optimized_f32`), and 2.75 times for the `f64` kernel. The boxes that are made once give about 2.0 times, from 0.705 s in E105, which was another run.
+- The optimized `f32` kernel is 5.3 times as fast as `new_f32`, which wasn't optimized.
+- `launcher/gpu_run` prints milliseconds, so the 64×48 time of `optimized_f32` is good to about 6%.
+- The faults of the driver are as in E102. The scene has 27 things and no BVH, and there is no other ray tracer here to compare with.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E108. `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
+
+**`refinement/` has `f32`.** The project's owner agreed to this change of four trusted files. `Syntax`, `Text`, `Machine` and `Abi` have the `.f32` forms of what they had for `.f64`: registers, constants, loads, stores, calls, `add`, `sub`, `mul`,
+`div`, `sqrt`, `fma`, comparisons, moves to and from the bits, conversions from and to integers, and between the two sizes. No rule for `.f64` has another text. The new ones follow the PTX ISA 9.5 as read on NVIDIA's site: `.rn` is IEEE 754's rounding, subnormals are kept without `.ftz`,
+and which NaN comes out is unspecified, so the model leaves it open. The checker and its proof hold for either format. AnTT accepts all 1,881 declarations, with no axioms.
+
+The checker takes three more things, and none of them touches a trusted file: `&` and `!` on `bool`, and a NaN without bits that goes from a register into the frame.
+
+**The optimized `f32` kernel's PTX has a proof.** `kernels/f32_pixel/prove_ptx.py` checks the theorem from nothing and then what rattle-ptx writes:
+
+```
+  proved, with no axioms: 5 functions, 5892 instructions, and the entry
+  74 of 74 wrong versions refused
+```
+
+The wrong versions have one thing changed in one instruction of each kind on floats in the code: another operation, a wrong operand, or a wrong constant or offset. Of the kernel that isn't optimized, 153 of the 159 functions have a proof.
+
+**What it rests on:** the MIR is what upstream's optimizer made of the verdict's (E106). That step has upstream's theorem, which was read and not checked here, and an unproved build. The model's rules are an assumption about ptxas, the driver and the GPU, as for `.f64`. Nothing is proved of the launch.
+
+**The kernel changed for it.** `World` has the surface of each thing too, made once, with a proof. Before, the kernel copied a whole `Thing` at each hit, by an address that the checker doesn't follow. The contract is the same, the verdict has no axioms, eight broken versions are refused, and
+the pictures of `stairs` at 64×48 and 320×240 have the bytes that they had. In the simulator, pixel 2285 takes 10.0 million steps, 3% fewer than in E106.
+
+**The model and the simulator agree** on 700 random functions with all 295 kinds of instructions, 59,526 steps in all (`tests/refinement/model.py`), and with seven other seeds on 4,900 more. All broken models are found, 18 of them about `.f32`, such as a sum rounded twice, a fused product rounded before its sum, and
+an integer that becomes an `f64` on its way to `f32`. `tests/gpu_model/programs.tar.gz` has 539 such programs for a GPU, which record 30,886 results. ptxas 12.9 accepts them.
+
+**Not known yet:** whether a GPU agrees with the rules for `.f32`, and how fast the changed kernel is.
+
+Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/prove_ptx.py`, `tests/refinement/model.py out/model`. On a machine with an NVIDIA GPU: `tests/gpu_model/run.sh` and `experiments/f32_speed/run.sh`
+
+## E109. A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
+
+Both at commit `2f93145`, on the machine of E28, an RTX 4080 SUPER with driver 621.47. The project's owner ran them.
+
+**`tests/gpu_model/run.sh`:** the 539 random programs of E108, with every `.f32` instruction that the model has.
+
+```
+date      2026-12-25T06:06Z
+programs  1b69ee65081d6b8a
+the control fails, as it has to
+539 programs PASS, 0 FAIL, 69357 results, 232 s
+ALL 539 PASS
+```
+
+**`experiments/f32_speed/run.sh`:** `optimized_f32` is the PTX that has a proof (C36).
+
+```
+date    2026-12-25T06:11Z
+
+stairs 64x48     median s      least       most   times as fast as old_f64
+  old_f64          2.3960     2.3420     2.5680   1.00
+  optimized_f64    1.3870     1.2970     1.4620   1.73
+  new_f64          0.2340     0.2140     0.2350   10.24
+  new_f32          0.0820     0.0750     0.0890   29.22
+  proved_f32       0.1410     0.1400     0.1480   16.99
+  optimized_f32    0.0150     0.0140     0.0150   159.73
+
+stairs 320x240   median s      least       most   times as fast as old_f64
+  old_f64         15.7100    14.9250    16.8390   1.00
+  optimized_f64    5.9640     5.7300     6.6920   2.63
+  new_f64          1.3000     1.2700     1.3160   12.08
+  new_f32          0.2370     0.2330     0.2590   66.29
+  proved_f32       0.3060     0.3050     0.3220   51.34
+  optimized_f32    0.0400     0.0400     0.0440   392.75
+
+Every picture is the CPU's, byte for byte.
+```
+
+- **At 320×240, `optimized_f32` takes 0.040 s, where E107's took 0.049 s.** The kernel now makes each thing's surface once. These are two runs, and `gpu_run` prints milliseconds.
+- The faults of the driver's compiler are as in E102: two sequences of instructions go wrong that rattle-ptx didn't write here. The 539 programs don't show them, since each instruction in them starts from values that the compiler can't know.
+
+Rerun, on a machine with an NVIDIA GPU: `tests/gpu_model/run.sh`, `experiments/f32_speed/run.sh`
+
+## E110. The launch's proof with `f32` in the model (M6, M7)
+
+M6's proofs rest on the four files that E108 changed, so all of them were made again.
+
+- **One trusted file changed,** with the project's owner's consent. `launch/thread/Statement.antt` has the PTX of `double` as a term, which now also says that it declares no `%f` (`f_count = 0;`). The claim is the same.
+- `Following`, `Resting` and `Touching` have a clause for each new instruction, and the two examples a value for the new registers. None of these is trusted. `launch/thread/check.py` accepts the whole and refuses its 67 wrong versions.
+- With the library proved from source again, `launch/ray_tracer/unfinished/link.sh` had `antt-core` check the final theorems. It accepts them all with the axioms that they had: excluded middle for `Final.launch_pixels`, and none for the others.
+
+All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
+
+Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

@@ -7,9 +7,9 @@ from std.Bool use Bool
 from std.List use List
 from std.Option use Option
 
--- A register has one bit, 16, 32 or 64, or a float's 64 bits. `pred` is PTX's name for the first kind.
+-- A register has one bit, 16, 32 or 64, or a float's 64 or 32 bits. `pred` is PTX's name for the first kind.
 pub data Width : Type 0 where
-  pred b16 b32 b64 f64 : Width
+  pred b16 b32 b64 f64 f32 : Width
 
 -- PTX's integer types are written as MIR's: `.u32` is `u32`, and `.s32` is `i32`. MIR has two of 128 bits too, which PTX
 -- doesn't, and for those these functions give `pred`, which no instruction takes for a number.
@@ -24,7 +24,7 @@ register_of u64 = b64
 register_of i64 = b64
 register_of _ = pred
 
--- The register that a conversion from `.f64` to this type has. One of 8 bits has a 16-bit register.
+-- The register that a conversion from `.f64` or `.f32` to this type has. One of 8 bits has a 16-bit register.
 abbrev pub saturated_to : IntTy → Width
 saturated_to u8 = b16
 saturated_to i8 = b16
@@ -34,6 +34,7 @@ saturated_to type = register_of type
 pub data Item : Type 0 where
   integer : IntTy → Item
   real : Item  -- `.f64`
+  real_f32 : Item  -- `.f32`
 
 -- The register for it. One of 8 or 16 bits has a 32-bit register.
 abbrev pub register_for : Item → Width
@@ -43,6 +44,7 @@ register_for (integer u16) = b32
 register_for (integer i16) = b32
 register_for (integer type) = register_of type
 register_for real = f64
+register_for real_f32 = f32
 
 pub data Arithmetic : Type 0 where
   add sub mul_lo div rem : Arithmetic
@@ -53,7 +55,7 @@ pub data Logical : Type 0 where
 pub data Comparison : Type 0 where
   is_eq is_ne is_lt is_le is_gt is_ge : Comparison
 
--- `neu_f64` holds for a NaN, `nan_f64` if either operand is one, and the others don't hold for one.
+-- Of two `.f64`, or of two `.f32`. `neu_f64` holds for a NaN, `nan_f64` if either operand is one, and the others don't hold for one.
 pub data FloatComparison : Type 0 where
   eq_f64 neu_f64 lt_f64 le_f64 gt_f64 ge_f64 nan_f64 : FloatComparison
 
@@ -66,6 +68,7 @@ pub data Operation : Type 0 where
   shr : IntTy → Operation
   compare : Comparison → IntTy → Operation  -- this and the next write a predicate
   compare_f64 : FloatComparison → Operation
+  compare_f32 : FloatComparison → Operation
 
 -- The width of its first source.
 abbrev pub width_of : Operation → Width
@@ -76,6 +79,7 @@ width_of (shl width) = width
 width_of (shr type) = register_of type
 width_of (compare _ type) = register_of type
 width_of (compare_f64 _) = f64
+width_of (compare_f32 _) = f32
 
 -- And of its second. A shift's amount always has 32 bits.
 abbrev pub second_of : Operation → Width
@@ -87,9 +91,10 @@ second_of o = width_of o
 abbrev pub result_of : Operation → Width
 result_of (compare _ _) = pred
 result_of (compare_f64 _) = pred
+result_of (compare_f32 _) = pred
 result_of o = width_of o
 
--- One of two floats. IEEE 754 defines what each gives, rounded once, to nearest and ties to even.
+-- One of two `.f64`, or of two `.f32`. IEEE 754 defines what each gives, rounded once, to nearest and ties to even.
 pub data FloatOperation : Type 0 where
   add_f64 sub_f64 mul_f64 div_f64 : FloatOperation
 
@@ -122,8 +127,8 @@ pub data Spot : Type 0 where
   whole : Spot
   field : (offset : ℕ) → Spot
 
--- A register is given by its width and its number: `%r3` has 32 bits, `%rs3` 16, `%rd3` 64 and `%fd3` a float's 64, and they are
--- four registers. The destination comes first, as in PTX, but for `st_param`.
+-- A register is given by its width and its number: `%r3` has 32 bits, `%rs3` 16, `%rd3` 64, `%fd3` a float's 64 and `%f3` a float's 32, and they are
+-- five registers. The destination comes first, as in PTX, but for `st_param`.
 pub data Instruction : Type 0 where
   ld_param : Item → (to : ℕ) → Incoming → Spot → Instruction
   ld : Item → (to address offset : ℕ) → Instruction  -- from the memory at `%rd` and a constant
@@ -142,6 +147,16 @@ pub data Instruction : Type 0 where
   mov_f64_b64 : (to from : ℕ) → Instruction  -- `%fd` from `%rd`
   integer_to_f64 : IntTy → (to from : ℕ) → Instruction  -- rounded to nearest, ties to even
   saturate_f64 : IntTy → (to from : ℕ) → Instruction  -- to an integer: toward zero, and no further than the type goes
+  -- The same of `.f32`, with `%f` for `%fd`, and `%r` for `%rd` where the bits go
+  binary_f32 : FloatOperation → (to left right : ℕ) → Instruction
+  sqrt_f32 : (to from : ℕ) → Instruction
+  fma_f32 : (to left right addend : ℕ) → Instruction
+  mov_b32_f32 : (to from : ℕ) → Instruction  -- `%r` from `%f`
+  mov_f32_b32 : (to from : ℕ) → Instruction  -- `%f` from `%r`
+  integer_to_f32 : IntTy → (to from : ℕ) → Instruction
+  saturate_f32 : IntTy → (to from : ℕ) → Instruction
+  f32_to_f64 : (to from : ℕ) → Instruction  -- `%fd` from `%f`, which loses nothing
+  f64_to_f32 : (to from : ℕ) → Instruction  -- `%f` from `%fd`, rounded to nearest, ties to even
   address_of_global : (to : ℕ) (name : String) → Instruction  -- where a `.global` variable is, into `%rd`
   global_to_generic : (to from : ℕ) → Instruction  -- such an address as one that `ld` takes
   mad_lo_u64 : (to left factor addend : ℕ) → Instruction  -- `%rd` times a constant, plus `%rd`
@@ -182,4 +197,5 @@ pub record Function : Type 0 where
   pub r_count : ℕ  -- how many `%r`
   pub rd_count : ℕ  -- how many `%rd`
   pub fd_count : ℕ  -- how many `%fd`
+  pub f_count : ℕ  -- how many `%f`
   pub body : List Instruction

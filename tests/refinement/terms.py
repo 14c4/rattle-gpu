@@ -3,9 +3,9 @@ Text.antt, which has the last word."""
 import re
 
 # Each instruction's term with `#` for its numbers, how it is written, and what the numbers are, in the term's order: a
-# register that it writes (B for one bit, S for 16, R for 32, D for 64 or W for a float's 64), one that it reads (b, s, r, d or w), one that
-# holds an address (a) with a constant offset (o), a table's name (t), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw), a parameter that is a
-# number (pr, pd, pw) or a struct (q) with an offset in it (fr, fd, fw), an argument (n), an array's alignment and size (k), or a label (l).
+# register that it writes (B for one bit, S for 16, R for 32, D for 64, W for a float's 64 or V for a float's 32), one that it reads (b, s, r, d, w or v), one that
+# holds an address (a) with a constant offset (o), a table's name (t), a constant (c5 for a shift's amount, c32, c64 or a float's bits, cw and cv), a parameter that is a
+# number (pr, pd, pw, pv) or a struct (q) with an offset in it (fr, fd, fw, fv), an argument (n), an array's alignment and size (k), or a label (l).
 INSTRUCTIONS = {}
 
 # MIR's name of each integer type, and PTX's.
@@ -13,12 +13,12 @@ TYPES = {f"{mir}{bits}": f"{ptx}{bits}" for mir, ptx in (("u", "u"), ("i", "s"))
 
 
 def bits_of(item):
-    return int(item[1:]) if item in TYPES else 64
+    return int(item[1:]) if item in TYPES else 32 if item == "real_f32" else 64
 
 
 def register(item):
     """The register for an item that is loaded or stored: its letter, and its prefix in PTX."""
-    return ("w", "%fd") if item == "real" else ("d", "%rd") if bits_of(item) == 64 else ("r", "%r")
+    return ("w", "%fd") if item == "real" else ("v", "%f") if item == "real_f32" else ("d", "%rd") if bits_of(item) == 64 else ("r", "%r")
 
 
 def exact(item):
@@ -27,15 +27,15 @@ def exact(item):
 
 
 def term_of(item):
-    return "real" if item == "real" else f"(integer {item})"
+    return item if item in ("real", "real_f32") else f"(integer {item})"
 
 
 def add(term, text, kinds=""):
     INSTRUCTIONS[term] = (text, kinds)
 
 
-ITEMS = {**TYPES, "real": "f64"}
-WHOLE = {"u32": "b32", "u64": "b64", "real": "f64"}
+ITEMS = {**TYPES, "real": "f64", "real_f32": "f32"}
+WHOLE = {"u32": "b32", "u64": "b64", "real": "f64", "real_f32": "f32"}
 for _item, _suffix in ITEMS.items():
     (_kind, _register), _term = register(_item), term_of(_item)
     if _item in WHOLE:
@@ -73,6 +73,7 @@ for _name, (_kind, _register, _digits, _constant) in BITS.items():
     add(f"selp_0 {_name} # # #", f"selp.{_name} {_register}{{0}}, 0, {_register}{{1}}, %p{{2}};", f"{_kind.upper()} {_kind} b")
 for _text in ("eq", "neu", "lt", "le", "gt", "ge", "nan"):
     add(f"binary (compare_f64 {_text}_f64) # # #", f"setp.{_text}.f64 %p{{0}}, %fd{{1}}, %fd{{2}};", "B w w")
+    add(f"binary (compare_f32 {_text}_f64) # # #", f"setp.{_text}.f32 %p{{0}}, %f{{1}}, %f{{2}};", "B v v")
 for _text in ("eq", "ne", "lt", "le", "gt", "ge"):
     add(f"binary_constant (compare is_{_text} u32) # # (decimal #)", f"setp.{_text}.u32 %p{{0}}, %r{{1}}, {{2}};", "B r c32")
 add("binary_constant (arithmetic add u64) # # (decimal #)", "add.u64 %rd{0}, %rd{1}, {2};", "D d c64")
@@ -84,7 +85,9 @@ for _to in TYPES:
             add(f"convert {_to} {_from} # #", f"cvt.{TYPES[_to]}.{TYPES[_from]} {_register}{{0}}, {_source}{{1}};", f"{_kind.upper()} {_other}")
     _kind, _register = exact(_to) if bits_of(_to) > 8 else ("s", "%rs")
     add(f"saturate_f64 {_to} # #", f"cvt.rzi.sat.{TYPES[_to]}.f64 {_register}{{0}}, %fd{{1}};", f"{_kind.upper()} w")
+    add(f"saturate_f32 {_to} # #", f"cvt.rzi.sat.{TYPES[_to]}.f32 {_register}{{0}}, %f{{1}};", f"{_kind.upper()} v")
     if bits_of(_to) >= 32:
+        add(f"integer_to_f32 {_to} # #", f"cvt.rn.f32.{TYPES[_to]} %f{{0}}, {_register}{{1}};", f"V {_kind}")
         add(f"integer_to_f64 {_to} # #", f"cvt.rn.f64.{TYPES[_to]} %fd{{0}}, {_register}{{1}};", f"W {_kind}")
 
 INSTRUCTIONS.update({
@@ -102,6 +105,18 @@ INSTRUCTIONS.update({
     "binary_f64 div_f64 # # #": ("div.rn.f64 %fd{0}, %fd{1}, %fd{2};", "W w w"),
     "sqrt_f64 # #": ("sqrt.rn.f64 %fd{0}, %fd{1};", "W w"),
     "fma_f64 # # # #": ("fma.rn.f64 %fd{0}, %fd{1}, %fd{2}, %fd{3};", "W w w w"),
+    "mov f32 # #": ("mov.f32 %f{0}, %f{1};", "V v"),
+    "mov_constant f32 # (digits #)": ("mov.f32 %f{0}, 0f{1:08x};", "V cv"),
+    "binary_f32 add_f64 # # #": ("add.rn.f32 %f{0}, %f{1}, %f{2};", "V v v"),
+    "binary_f32 sub_f64 # # #": ("sub.rn.f32 %f{0}, %f{1}, %f{2};", "V v v"),
+    "binary_f32 mul_f64 # # #": ("mul.rn.f32 %f{0}, %f{1}, %f{2};", "V v v"),
+    "binary_f32 div_f64 # # #": ("div.rn.f32 %f{0}, %f{1}, %f{2};", "V v v"),
+    "sqrt_f32 # #": ("sqrt.rn.f32 %f{0}, %f{1};", "V v"),
+    "fma_f32 # # # #": ("fma.rn.f32 %f{0}, %f{1}, %f{2}, %f{3};", "V v v v"),
+    "mov_b32_f32 # #": ("mov.b32 %r{0}, %f{1};", "R v"),
+    "mov_f32_b32 # #": ("mov.b32 %f{0}, %r{1};", "V r"),
+    "f32_to_f64 # #": ("cvt.f64.f32 %fd{0}, %f{1};", "W v"),
+    "f64_to_f32 # #": ("cvt.rn.f32.f64 %f{0}, %fd{1};", "V w"),
     "mov_b64_f64 # #": ("mov.b64 %rd{0}, %fd{1};", "D w"),
     "mov_f64_b64 # #": ("mov.b64 %fd{0}, %rd{1};", "W d"),
     "address_of_global # #": ("mov.u64 %rd{0}, {1};", "D t"),
@@ -118,6 +133,7 @@ INSTRUCTIONS.update({
     "add_u128 # # # # # #": ("add.cc.u64 %rd{0}, %rd{2}, %rd{3};\n    addc.u64 %rd{1}, %rd{4}, %rd{5};", "D D d d d d"),
     "sub_from_u32 # # #": ("sub.u32 %r{0}, {1}, %r{2};", "R c32 r"),
     "binary_constant (arithmetic sub u32) # # (decimal #)": ("sub.u32 %r{0}, %r{1}, {2};", "R r c32"),
+    "binary_constant (logical bits_xor b32) # # (decimal #)": ("xor.b32 %r{0}, %r{1}, {2};", "R r c32"),
     "binary_constant (logical bits_and b32) # # (decimal #)": ("and.b32 %r{0}, %r{1}, {2};", "R r c32"),
     "selp_b64 # # # #": ("selp.b64 %rd{0}, %rd{1}, %rd{2}, %p{3};", "D d d b"),
     "binary_constant (compare is_eq u32) # # (digits #)": ("setp.eq.u32 %p{0}, %r{1}, 0x{2:08x};", "B r c32"),
@@ -130,10 +146,12 @@ INSTRUCTIONS.update({
     "declare_argument # (word b32)": (".param .b32 a{0};", "n"),
     "declare_argument # (word b64)": (".param .b64 a{0};", "n"),
     "declare_argument # (word f64)": (".param .f64 a{0};", "n"),
+    "declare_argument # (word f32)": (".param .f32 a{0};", "n"),
     "declare_argument # (block # #)": (".param .align {1} .b8 a{0}[{2}];", "n k k"),
     "declare_answer (word b32)": (".param .b32 r;", ""),
     "declare_answer (word b64)": (".param .b64 r;", ""),
     "declare_answer (word f64)": (".param .f64 r;", ""),
+    "declare_answer (word f32)": (".param .f32 r;", ""),
     "declare_answer (block # #)": (".param .align {0} .b8 r[{1}];", "k k"),
     "ret": ("ret;", ""),
     "trap": ("trap;", ""),
@@ -200,10 +218,10 @@ def size_of(kind):
     return int(words[1][1:]) // 8 if words[0] == "word" else int(words[2])
 
 
-def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms, frame=0):
+def function_text(name, result, parameters, p_count, rs_count, r_count, rd_count, fd_count, terms, frame=0, f_count=0):
     """As rattle-ptx writes a function. `result` is None if it has none."""
     given = ", ".join(declared(kind, f"p{i}") for i, kind in enumerate(parameters))
-    counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
+    counts = (("b32 %r", r_count), ("b64 %rd", rd_count), ("f32 %f", f_count), ("f64 %fd", fd_count), ("pred %p", p_count), ("b16 %rs", rs_count))
     registers = "".join(f"    .reg .{kind}<{count}>;\n" for kind, count in counts if count)
     body = "".join(("" if term.startswith("label ") else "    ") + f"{written_as(term)}\n" for term in terms)
     given_back = f"({declared(result, 'retval')}) " if result else ""

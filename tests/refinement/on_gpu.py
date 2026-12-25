@@ -5,7 +5,7 @@ and then puts the model's value there, from a list in the .dump file. So every i
 to others, and ptxas can't know any value in advance. After each store, it records the eight bytes around. After each call, it records the frame of
 the caller. Where the model stops, so does the program, just before.
 
-A record is one result of gpu_run's: the place (function * 10000 + instruction), the bits, and a float for the instructions that may give any NaN,
+A record is one result of gpu_run's: the place (function * 10000 + instruction), the bits, and an f64 and an f32 for the instructions that may give any NaN,
 which gpu_run takes for equal. A number that the model leaves open (from a NaN) is recorded as 0.
 
 The model's addresses are not the GPU's. The list says for each address which part of the memory it leads to, and the program computes the GPU's address
@@ -22,12 +22,13 @@ import ptxsim
 from terms import INSTRUCTIONS, bits_of, function_text, split, term_of, written_as
 
 FULL = (1 << 64) - 1
-SCALARS = "u64*2,f64"
+SCALARS = "u64*2,f64,f32,u32"  # the last one is always 0
+RECORD = 32  # bytes
 RESULT = 990000  # the place of the first function's result
 # What __bases holds: the GPU's address of the memory, of each table, of each open call's frame and of the entry's own frame, then what the tables'
 # and the frames' addresses are in their own spaces, and 0.
 MEMORY, TABLE, FRAME, PROBE, TABLE_THERE, FRAME_THERE, NOWHERE = 0, 1, 4, 7, 8, 11, 14
-LAX = ("binary_f64", "sqrt_f64", "fma_f64")
+LAX = ("binary_f64", "sqrt_f64", "fma_f64", "binary_f32", "sqrt_f32", "fma_f32", "f32_to_f64", "f64_to_f32")
 PRODUCERS = ("address_of_global", "address_of_frame", "local_to_generic", "global_to_generic")
 TRANSLATED = ("ld", "st", "local_to_generic", "global_to_generic", "check_local")
 
@@ -55,12 +56,12 @@ def refused(sample):
 
 
 class Writer:
-    """Writes PTX with seven 64-bit registers and a predicate that the program itself doesn't have."""
+    """Writes PTX with seven 64-bit registers, one of 32 bits and a predicate that the program itself doesn't have."""
 
-    def __init__(self, first, predicate):
+    def __init__(self, first, predicate, narrow):
         self.lines = []
         self.stream, self.out, self.want, self.value, self.mask, self.address, self.base = (f"%rd{first + i}" for i in range(7))
-        self.last = f"%p{predicate}"
+        self.last, self.narrow = f"%p{predicate}", f"%r{narrow}"
 
     def put(self, *lines):
         self.lines += [line if line.startswith("$") else f"    {line}" for line in lines]
@@ -80,16 +81,21 @@ class Writer:
         """Records self.value, or a float, and leaves the model's value in self.want."""
         self.put(f"ld.u64 {self.want}, [{self.stream}];", f"ld.u64 {self.mask}, [{self.stream}+8];")
         if float_register is None:
-            self.put(f"and.b64 {self.value}, {self.value}, {self.mask};", f"st.u64 [{self.out}+8], {self.value};", f"mov.b64 {self.value}, 0;", f"st.u64 [{self.out}+16], {self.value};")
+            self.put(f"and.b64 {self.value}, {self.value}, {self.mask};", f"st.u64 [{self.out}+8], {self.value};", f"mov.b64 {self.value}, 0;",
+                     *(f"st.u64 [{self.out}+{at}], {self.value};" for at in (16, 24)))
         else:
-            self.put(f"st.f64 [{self.out}+16], {float_register};", f"mov.b64 {self.value}, 0;", f"st.u64 [{self.out}+8], {self.value};")
+            size, at, other = ("f64", 16, 24) if float_register.startswith("%fd") else ("f32", 24, 16)
+            self.put(f"mov.b64 {self.value}, 0;", *(f"st.u64 [{self.out}+{zero}], {self.value};" for zero in (8, other, *([24] if at == 24 else []))),
+                     f"st.{size} [{self.out}+{at}], {float_register};")
         self.put(f"mov.b64 {self.value}, {place};", f"st.u64 [{self.out}], {self.value};", f"ld.u64 {self.mask}, [{self.stream}+16];",
-                 f"add.u64 {self.stream}, {self.stream}, 24;", f"add.u64 {self.out}, {self.out}, 24;", f"setp.ne.u64 {self.last}, {self.mask}, 0;", f"@{self.last} exit;")
+                 f"add.u64 {self.stream}, {self.stream}, 24;", f"add.u64 {self.out}, {self.out}, {RECORD};", f"setp.ne.u64 {self.last}, {self.mask}, 0;", f"@{self.last} exit;")
 
 
-TO_64 = {"b": "selp.b64 {to}, 1, 0, %p{n};", "s": "cvt.u64.u16 {to}, %rs{n};", "r": "cvt.u64.u32 {to}, %r{n};", "d": "mov.b64 {to}, %rd{n};", "w": "mov.b64 {to}, %fd{n};"}
-FROM_64 = {"b": "setp.ne.u64 %p{n}, {of}, 0;", "s": "cvt.u16.u64 %rs{n}, {of};", "r": "cvt.u32.u64 %r{n}, {of};", "d": "mov.b64 %rd{n}, {of};", "w": "mov.b64 %fd{n}, {of};"}
-PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd"}
+TO_64 = {"b": "selp.b64 {to}, 1, 0, %p{n};", "s": "cvt.u64.u16 {to}, %rs{n};", "r": "cvt.u64.u32 {to}, %r{n};", "d": "mov.b64 {to}, %rd{n};", "w": "mov.b64 {to}, %fd{n};",
+         "v": "mov.b32 {narrow}, %f{n};\n    cvt.u64.u32 {to}, {narrow};"}
+FROM_64 = {"b": "setp.ne.u64 %p{n}, {of}, 0;", "s": "cvt.u16.u64 %rs{n}, {of};", "r": "cvt.u32.u64 %r{n}, {of};", "d": "mov.b64 %rd{n}, {of};", "w": "mov.b64 %fd{n}, {of};",
+           "v": "cvt.u32.u64 {narrow}, {of};\n    mov.b32 %f{n}, {narrow};"}
+PREFIX = {"b": "%p", "s": "%rs", "r": "%r", "d": "%rd", "w": "%fd", "v": "%f"}
 
 
 def taken_apart(term):
@@ -98,13 +104,13 @@ def taken_apart(term):
     if key.startswith("call "):
         return "call", key, values, []
     kinds = INSTRUCTIONS[key][1].split()
-    return key.split()[0], key, values, [(kind.lower(), value) for kind, value in zip(kinds, values) if kind in ("B", "S", "R", "D", "W")]
+    return key.split()[0], key, values, [(kind.lower(), value) for kind, value in zip(kinds, values) if kind in ("B", "S", "R", "D", "W", "V")]
 
 
 def function_on_gpu(function, index, change):
     """The function's text, with all that records and replaces. `change` may break an instruction, for a test."""
     count = function.count
-    w = Writer(count["d"], count["b"])
+    w = Writer(count["d"], count["b"], count["r"])
     w.cursor("ld")
     words = function.frame // 8
     if words:
@@ -131,14 +137,14 @@ def function_on_gpu(function, index, change):
         w.put(*lines)
         for kind, n in targets:
             if first in LAX:
-                w.record(place, f"%fd{n}")
+                w.record(place, f"{PREFIX[kind]}{n}")
             else:
-                w.put(TO_64[kind].format(to=w.value, n=n))
+                w.put(TO_64[kind].format(to=w.value, n=n, narrow=w.narrow))
                 if first in PRODUCERS:
                     w.listed_address()
                     w.put(f"add.u64 {w.value}, {w.value}, {w.address};", f"sub.u64 {w.value}, {w.value}, {w.base};")
                 w.record(place)
-            w.put(FROM_64[kind].format(of=w.want, n=n))
+            w.put(FROM_64[kind].format(of=w.want, n=n, narrow=w.narrow))
         w.put(*after)
         if first == "st":
             w.put(f"add.u64 {w.address}, {w.address}, {values[2]};", f"and.b64 {w.address}, {w.address}, 0xfffffffffffffff8;", f"ld.volatile.u64 {w.value}, [{w.address}];")
@@ -150,7 +156,7 @@ def function_on_gpu(function, index, change):
             for i in range(words):
                 w.put(f"ld.volatile.u64 {w.value}, [{w.address}+{8 * i}];")
                 w.record(place)
-    empty = function_text(function.name, function.result, function.kinds, count["b"] + 1, count["s"], count["r"], count["d"] + 7, count["w"], [], function.frame)
+    empty = function_text(function.name, function.result, function.kinds, count["b"] + 1, count["s"], count["r"] + 1, count["d"] + 7, count["w"], [], function.frame, count["v"])
     return empty[:-2] + "\n".join(w.lines) + "\n}\n"
 
 
@@ -179,9 +185,10 @@ class OnGpu:
                 self.record("result", RESULT, value)
         self.count = max(len(self.expected), self.index + 1)
 
-    def record(self, key, place, value, mask=FULL, lax=False):
+    def record(self, key, place, value, mask=FULL, lax=None):
+        """`lax` is the letter of a register whose NaN may be another."""
         self.stream += [value, mask, 0]
-        self.expected.append((place, 0, value) if lax else (place, value & mask, 0))
+        self.expected.append({"w": (place, 0, value, 0), "v": (place, 0, 0, value)}[lax] if lax else (place, value & mask, 0, 0))
         if mask:
             self.keys.append(key)
 
@@ -228,7 +235,7 @@ class OnGpu:
             mask, moved = FULL, None
             given = regs[f"%rd{values[1]}"] if first in TRANSLATED else None
             if first in ("ld", "st"):
-                item = re.search(r"real|[ui]\d+", key)[0]
+                item = re.search(r"real_f32|real|[ui]\d+", key)[0]
                 size, address = bits_of(item) // 8, given + values[2] & FULL
                 part, offset = self.part(address, frames)
                 self.stream += [8 * part, offset - values[2] - given & FULL]
@@ -256,14 +263,14 @@ class OnGpu:
                 moved = TABLE_THERE + ["s_first_0", "s_second_1", "s_third_2"].index(values[1][:]), 0
             elif first == "address_of_frame":
                 moved = FRAME_THERE + depth, 0
-            elif first == "saturate_f64":
-                x = ptxsim.f64(regs[f"%fd{values[1]}"])
+            elif first in ("saturate_f64", "saturate_f32"):
+                x = ptxsim.f64(regs[f"%fd{values[1]}"]) if first == "saturate_f64" else ptxsim.f32(regs[f"%f{values[1]}"])
                 mask = 0 if x != x else FULL
             for kind, n in targets:
                 value = int(now[f"{PREFIX[kind]}{n}"])
                 if moved:
                     self.stream += [8 * moved[0], value - moved[1] & FULL]
-                self.record(key, place, value, mask, first in LAX)
+                self.record(key, place, value, mask, kind if first in LAX else None)
 
     def enter(self, frames, depth):
         """The start of a call: its frame gets what the model has there."""
@@ -283,12 +290,12 @@ class OnGpu:
     def entry(self, size):
         first = self.sample.functions[0]
         numbers = [(i, item, value) for i, parts in enumerate(self.sample.arguments) for _, item, value in parts]
-        w = Writer(10, 1)
+        w = Writer(10, 1, 8)
         w.put("ld.param.b64 %rd1, [p0];", "ld.param.b64 %rd2, [p1];", "ld.param.b32 %r1, [p2];", "mov.u32 %r2, %ctaid.x;", "mov.u32 %r3, %ntid.x;", "mov.u32 %r4, %tid.x;",
               "mad.lo.u32 %r5, %r2, %r3, %r4;",
               # The threads fill the results that this program has no records for.
               f"setp.lt.u32 %p0, %r5, {len(self.expected)};", "@%p0 bra $L0;", "setp.ge.u32 %p0, %r5, %r1;", "@%p0 bra $L2;",
-              "cvt.u64.u32 %rd3, %r5;", "mad.lo.u64 %rd4, %rd3, 24, %rd2;", "mov.b64 %rd5, 0;", *(f"st.u64 [%rd4+{at}], %rd5;" for at in (0, 8, 16)),
+              "cvt.u64.u32 %rd3, %r5;", f"mad.lo.u64 %rd4, %rd3, {RECORD}, %rd2;", "mov.b64 %rd5, 0;", *(f"st.u64 [%rd4+{at}], %rd5;" for at in range(0, RECORD, 8)),
               "$L0:", f"setp.ne.u32 %p0, %r5, {self.index};", "@%p0 bra $L2;",
               "mov.u64 %rd9, __bases;", "mov.b64 %rd5, 0;", f"st.global.u64 [%rd9+{8 * NOWHERE}], %rd5;")
         for i, name in enumerate(("s_first_0", "s_second_1", "s_third_2")):
@@ -306,27 +313,27 @@ class OnGpu:
             w.put(written_as(f"declare_argument {i} ({kind})"))
             for item, spot in first.parts(kind):
                 letter = register_of(item)
-                w.put(f"ld.f64 %fd0, [%rd1+{at}];" if letter == "w" else f"ld.u64 %rd8, [%rd1+{at}];", *(["cvt.u32.u64 %r8, %rd8;"] if letter == "r" else []),
-                      written_as(f"st_param {term_of(item)} {dict(w=0, d=8, r=8)[letter]} (argument {i}) {spot}"))
+                w.put({"w": f"ld.f64 %fd0, [%rd1+{at}];", "v": f"ld.f32 %f0, [%rd1+{at}];"}[letter] if letter in "wv" else f"ld.u64 %rd8, [%rd1+{at}];", *(["cvt.u32.u64 %r8, %rd8;"] if letter == "r" else []),
+                      written_as(f"st_param {term_of(item)} {dict(w=0, v=0, d=8, r=8)[letter]} (argument {i}) {spot}"))
                 at += 8
         if first.result:
             w.put(written_as(f"declare_answer ({first.result})"))
         w.put(written_as(f'call "{first.name}" {len(first.kinds)} {str(bool(first.result)).lower()}'))
         w.cursor("ld")
         for item, spot in first.parts(first.result):
-            item = item if item == "real" else "u" + item[1:]
+            item = item if item.startswith("real") else "u" + item[1:]
             letter = register_of(item)
-            n = dict(w=0, d=8, r=8)[letter]
-            w.put(written_as(f"ld_param {term_of(item)} {n} answer {spot}"), TO_64[letter].format(to=w.value, n=n))
+            n = dict(w=0, v=0, d=8, r=8)[letter]
+            w.put(written_as(f"ld_param {term_of(item)} {n} answer {spot}"), TO_64[letter].format(to=w.value, n=n, narrow=w.narrow))
             w.record(RESULT)
         w.put("}", "$L2:", "ret;")
-        registers = "    .local .align 16 .b8 __frame[16];\n    .reg .b32 %r<9>;\n    .reg .b64 %rd<17>;\n    .reg .f64 %fd<1>;\n    .reg .pred %p<2>;\n"
+        registers = "    .local .align 16 .b8 __frame[16];\n    .reg .b32 %r<9>;\n    .reg .b64 %rd<17>;\n    .reg .f64 %fd<1>;\n    .reg .f32 %f<1>;\n    .reg .pred %p<2>;\n"
         return f".visible .entry {self.name}(.param .b64 p0, .param .b64 p1, .param .b32 p2)\n{{\n{registers}" + "\n".join(w.lines) + "\n}\n"
 
     def dump(self):
         words = [value for parts in self.sample.arguments for _, _, value in parts] + self.stream
         context = self.sample.memory + bytes(8 * len(self.scratch)) + b"".join(word.to_bytes(8, "little") for word in words)
-        results = b"".join(value.to_bytes(8, "little") for record in self.expected for value in record) + bytes(24 * (self.count - len(self.expected)))
+        results = b"".join(value.to_bytes(8, "little") for record in self.expected for value in record) + bytes(RECORD * (self.count - len(self.expected)))
         return f"kernel {self.name} {self.count} {SCALARS}\ncontext 10000 {len(context)}\n{context.hex()}\nresults {results.hex()}\n"
 
     def simulated(self, text, dump, only=False, **broken):
@@ -346,7 +353,7 @@ class OnGpu:
         # As gpu_run does, all of it twice, over other bytes.
         for index in [self.index] if only else [*range(blocks * self.block_size), None, *range(blocks * self.block_size)]:
             if index is None or index == self.index and only:
-                machine.memory.write(out, b"\xa5" * 24 * self.count)
+                machine.memory.write(out, b"\xa5" * RECORD * self.count)
             if index is None:
                 continue
 
@@ -360,7 +367,7 @@ class OnGpu:
                 ended = str(trap)
             if index == self.index and self.stream_ends_early() != (ended is not True):
                 return f"the program ended otherwise: {ended}"
-        size = 24 * (len(self.expected) if only else self.count)
+        size = RECORD * (len(self.expected) if only else self.count)
         return ptxsim.differences(SCALARS, dump.results[:size], machine.memory.read(out, size))
 
     def stream_ends_early(self):
@@ -368,7 +375,7 @@ class OnGpu:
 
 
 def register_of(item):
-    return "w" if item == "real" else "d" if bits_of(item) == 64 else "r"
+    return "w" if item == "real" else "v" if item == "real_f32" else "d" if bits_of(item) == 64 else "r"
 
 
 # Ways for a GPU to be wrong beyond a flipped bit, as one instruction in place of another.
@@ -386,7 +393,7 @@ def flipped(name):
         lines = text.split("\n")
         after = [lines.pop()] if key.startswith("check_local") else []
         to = f"{PREFIX[kind]}{n}"
-        wrong = {"b": f"selp.b64 %rd99, 0, 1, {to};\nsetp.ne.u64 {to}, %rd99, 0;", "w": f"mov.f64 {to}, 0d4008000000000001;", "d": f"xor.b64 {to}, {to}, 1;"}
+        wrong = {"b": f"selp.b64 %rd99, 0, 1, {to};\nsetp.ne.u64 {to}, %rd99, 0;", "w": f"mov.f64 {to}, 0d4008000000000001;", "v": f"mov.f32 {to}, 0f40400001;", "d": f"xor.b64 {to}, {to}, 1;"}
         return "\n".join([*lines, wrong.get(kind, f"xor.b32 {to}, {to}, 1;"), *after])
     return change
 
@@ -394,7 +401,7 @@ def flipped(name):
 def problems(programs):
     """Runs each program in the simulator, as a launch, and then broken ones, which have to be found."""
     found = [f"{program.name}: {result}" for program in programs if (result := program.simulated(program.text(), program.dump())) != []]
-    writing = [key for key, (_, kinds) in INSTRUCTIONS.items() if re.search("[BSRDW]", kinds)]
+    writing = [key for key, (_, kinds) in INSTRUCTIONS.items() if re.search("[BSRDWV]", kinds)]
 
     def is_found(change, some):
         return any(program.simulated(program.text(change), program.dump(), True) != [] for program in some)

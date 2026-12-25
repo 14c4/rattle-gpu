@@ -1,0 +1,29 @@
+-- What `World` has of each thing beside its box: its surface.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+from Rattle.optics.specs.Space use color
+from Rattle.optics.types use Color, Thing
+from Rattle.single.specs.Surfaces use Depicts, Surface, surface
+from Rattle.single.specs.Refines use ◌≋◌
+from Rattle.single.types use surfaces-Surfaces as Surfaces
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The first `count` of them are made.
+pub record AreDepictedTo (count : ℕ) (things : List Thing) (surfaces : List Surfaces) : Type 0 where
+  pub same : length surfaces ≡ count
+  pub each :
+      (n : ℕ) (thing : Thing) (it : Surfaces)
+      → get_elem? things n ≡ some thing
+      → get_elem? surfaces n ≡ some it
+      → (i : ℕ) → Depicts (surface it i) thing
+
+-- Even a number past the last thing has some color, so an idle path's weight stays in range.
+abbrev pub HasColor : Surface → Type 0
+HasColor it = (c : Color) × it.color ≋ color c
+
+abbrev pub AreDepicted : List Thing → List Surfaces → Type 0
+AreDepicted things = AreDepictedTo (length things) things

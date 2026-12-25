@@ -1,0 +1,26 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Changed for rattle-gpu: 289 paths in a row in place of 256 in eight lanes.
+
+//! From the light of a pixel's paths to a byte.
+
+#![dialect(Rust)]
+
+use lanes::Floats;
+
+ghost { from Rattle.single.specs.Means use Develops };
+
+/// The tone curve's 1/32, for the light of 289 paths.
+const MIDTONE: f32 = 289.0 / 32.0;
+
+/// Rounding to the nearest byte takes half of the spec's slack, and leaves the rest for the floats.
+pub fn develop<level l>(total: Floats) -> u8
+where
+    l >= 1,
+    logic l
+    ensures { Develops (total 0) result }
+{
+    let tone = total / (total + Floats::all(MIDTONE));
+    let level = Floats::all(255.0) * tone + Floats::all(0.5);
+    level.get(0) as u8
+}

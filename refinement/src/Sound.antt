@@ -31,7 +31,6 @@ from RattleFunction.Proofs.Moves use
 from RattleFunction.Simulation use Reaches, State, arrives, assumes, by_memory, by_step, faults
 from RattleFunctionTests.Goes use reads_number
 from RattleFunctionTests.Rules use loaded_encodes, may_load, may_store
-from RattleIeee.Float use binary64
 from RattleInstances.Program use enter
 from RattleInstances.Thread use calls as goes_in, chooses as picks, returns as goes_back
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
@@ -66,14 +65,15 @@ from RattleMemory.Memory use
     perform_memory, pointer_into, stack, store_bytes
 from RattleMemory.Result use Result, done, impossible, undefined
 from RattlePtx.Abi use
-    AreRepresented, Cells, LieInPieces, Represents, Scalar, a_bool, a_float, a_maybe_nan, a_pointer,
-    an_integer, bits, bits_in, bytes_in, crosses_in_bytes, declarations_in, item_of,
-    parameter_types, piece_of
+    AreRepresented, Cells, LieInPieces, Represents, Scalar, a_bool, a_float, a_float_f32,
+    a_maybe_nan, a_maybe_nan_f32, a_pointer, an_integer, bits, bits_in, bytes_in, crosses_in_bytes,
+    declarations_in, item_of, parameter_types, piece_of
 use RattlePtx.Checker
 from RattlePtx.Checker use
     Around, Expression, Home, Left, Places, Plan, Register, Sized, Step, Tree, Trees, certainty,
     chooses, compare_parts, find_part, finds, gives, goal_of, leads, loads, plan_of, points,
-    received_as, refused, result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown
+    received_as, refused, result_steps, runs, sends, single, targets_of, tree_of, types_of, unknown,
+    with_bits
 use RattlePtx.Code
 from RattlePtx.Code use both, identity, not_refused, same_is
 use RattlePtx.Copies
@@ -104,8 +104,8 @@ use RattlePtx.Storing
 from RattlePtx.Storing use item_fits, number_below
 from RattlePtx.Syntax use
     Function, Incoming, Instruction, Item, Kind, Width, add, answer, arithmetic, b16, b32, b64,
-    block as bytes_of, compare, f64, field, integer, is_eq, is_ne, parameter, pred, register_for,
-    retval, word
+    block as bytes_of, compare, f32, f64, field, integer, is_eq, is_ne, parameter, pred,
+    register_for, retval, word
 from RattlePtx.Types use concretes, instantiates, layouts_so, shapes_so, traverses
 use RattlePtx.Variants
 from RattleTrees.Node use choose, fault, fin, op, ret, ω, ◌⊕◌
@@ -1068,6 +1068,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         by_frame false (single (a_bool, _)) _ _ = tt
         by_frame false (single (a_float, _)) _ _ = tt
         by_frame false (single (a_maybe_nan, _)) _ _ = tt
+        by_frame false (single (a_float_f32, _)) _ _ = tt
+        by_frame false (single (a_maybe_nan_f32, _)) _ _ = tt
         by_frame false unknown _ _ = tt
         by_frame false (Checker.kept _) _ _ = tt
         by_frame false (Checker.halves _ _) _ _ = tt
@@ -1787,11 +1789,11 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                     is_place is_made)
                   large)
                 world touched steps instructions window)
-    assigns on to value more locals (chooses it) targets rest world touched steps instructions
+    assigns on to value more locals (chooses f it) targets rest world touched steps instructions
           window holds plain (inl same) _ _ _ _ _ =
         is_undefined (whole on to value more locals) (simp (plain, same, fault-bind) refl) world
           touched steps instructions window
-    assigns on to value more locals (chooses it) targets rest world touched steps instructions
+    assigns on to value more locals (chooses f it) targets rest world touched steps instructions
           window holds plain (inr (how, plain_it)) _ are_targets reaching stands again =
         elim how [
           | inl same ↦
@@ -1824,20 +1826,21 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         goes_on : (steps_now : ℕ)
             → Goes (
                 at
-                  (then_writes on to more locals (float binary64 n))
+                  (then_writes on to more locals (float f n))
                   world touched steps_now instructions window)
         goes_on steps_now =
-            code_so on to more locals (float binary64 n) (single (a_float, it)) targets
+            code_so on to more locals (float f n) (single (with_bits f, it)) targets
               (runs_on (inside on) more) rest world touched steps_now instructions window
               are_targets reaching holds stands
               (Meaning.shows (Public world.memory) globals code world.bytes window (certainty it)
-                a_float (float binary64 n) n
-                (Code.plain_is_exact globals code world.bytes window it plain_it) refl)
+                (with_bits f) (float f n) n
+                (Code.plain_is_exact globals code world.bytes window it plain_it)
+                (Meaning.is_float (Public world.memory) f n))
               (Code.plain_is_allowed globals code world.bytes window
                 (is_readable setting world.memory touched) it plain_it)
               λ later after count passes holds_later is_there.
-                again (update locals to (float binary64 n)) after world touched steps_now count
-                  later passes holds_later is_there
+                again (update locals to (float f n)) after world touched steps_now count later
+                  passes holds_later is_there
 
     -- MIR loads all of a struct, and the code each of its numbers.
     loads_whole :
@@ -2078,6 +2081,8 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         by_home false (single (a_bool, _)) never = absurd (none-ne-some frame never)
         by_home false (single (a_float, _)) never = absurd (none-ne-some frame never)
         by_home false (single (a_maybe_nan, _)) never = absurd (none-ne-some frame never)
+        by_home false (single (a_float_f32, _)) never = absurd (none-ne-some frame never)
+        by_home false (single (a_maybe_nan_f32, _)) never = absurd (none-ne-some frame never)
         by_home false unknown never = absurd (none-ne-some frame never)
         by_home false (Checker.kept _) never = absurd (none-ne-some frame never)
         by_home false (Checker.halves _ _) never = absurd (none-ne-some frame never)
@@ -3043,6 +3048,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     get_next b32 _ _ = refl
     get_next b64 _ _ = refl
     get_next f64 _ _ = refl
+    get_next f32 _ _ = refl
 
     -- A call: the code passes the arguments and enters the callee, as MIR does.
     calls_function :
@@ -4208,13 +4214,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         let (positive, tests_2) = both (ltb 0 layout.size) _ tests_1 in
         let (aligned, tests_3) = both (eqb (offset % layout.align) 0) _ tests_2 in
         let (divides, tests_4) = both (eqb (16 % layout.align) 0) _ tests_3 in
-        let (apart, tests_5) = both (Checker.all_apart leaves) _ tests_4 in
-        let (no_tags, tight) =
-          both (Checker.have_no_tags types fields trees) (Checker.have_no_loose_nans trees)
-            tests_5 in
+        let (apart, no_tags) = both (Checker.all_apart leaves) _ tests_4 in
         by_run own is_own type instance is_type layout is_layout shape is_shape fields are_fields
           frame is_frame leaves are_leaves tag is_tag (grind only positive) (grind only aligned)
-          (grind only divides) apart no_tags tight same_making
+          (grind only divides) apart no_tags same_making
       where
         value : Value
         value = aggregate actual variant values
@@ -4243,7 +4246,6 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             → 16 % layout.align ≡ 0
             → Checker.all_apart leaves ≡ true
             → Checker.have_no_tags types fields trees ≡ true
-            → Checker.have_no_loose_nans trees ≡ true
             → record {
               frame = frame;
               puts = Checker.puts_at (Checker.held b64 frame) offset leaves;
@@ -4254,7 +4256,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             → Goes (at tree world touched steps count window)
         by_run own is_mine type instance is_type layout is_layout shape is_shape fields are_fields
               frame is_frame leaves are_leaves tag is_tag positive aligned divides apart no_tags
-              tight same_making =
+              same_making =
             by_test (has_type context value own) by_value λ wrong.
               is_undefined tree (simp (pure-bind, is_mine, wrong, fault-bind) refl) world touched
                 steps count window
@@ -4433,22 +4435,21 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             by_value :
                 has_type context value own ≡ true → Goes (at tree world touched steps count window)
             by_value fits =
-                let (new, is_new) = is_some_there (layout.encode 0 value) (
+                let (at_0, is_at_0) = is_some_there (layout.encode 0 value) (
                   rw (is_type,
                       layouts_so types given contains.has_types contains.has_depth type layout
                         is_layout)
                     at fits) in
+                -- MIR's choice for a NaN is what the code stores.
+                let chosen = number_at layout.size stored place in
+                let (new, is_new) =
+                  Storing.any_choice (declaring types) type layout value at_0 0 chosen is_layout
+                    is_at_0 in
                 let (plain, is_tagged, fields_there) =
                   Storing.variant_encodes types world.memory globals code world.bytes window type
-                    layout variant fields trees actual values leaves address offset place 0 new made
-                    world.well_formed.has_bytes are_leaves apart no_tags stand total is_there
-                    (grind_qf only (is_low, positive))
-                    (λ a_nan. absurd (false≢true (
-                        sym (
-                          Meaning.have_no_loose (Public world.memory) globals code world.bytes
-                            window trees values tight stand)
-                        ∙ a_nan)))
-                    is_new in
+                    layout variant fields trees actual values leaves address offset place chosen new
+                    made world.well_formed.has_bytes are_leaves apart no_tags stand total is_there
+                    (grind_qf only (is_low, positive)) (λ _. refl) is_new in
                 let same_size : layout.size ≡ shape.size =
                   made.same_size ∙ ap (λ (it : Shape). it.size) same_shape in
                 let (all_there, same_outside, may_tag) =
@@ -4540,7 +4541,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                                     is_type = is_mine;
                                     is_layout = has_layout;
                                     own_bytes = new;
-                                    nans = 0;
+                                    nans = chosen;
                                     is_value = is_new;
                                     has_them = λ i _. all_there i;
                                   })
@@ -5525,12 +5526,14 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
               let (own, are_leaves, tested) =
                 bind_found (Checker.leaves_of types (bytes_of align size) type at_field tree) _
                   is_read in
-              let (tests, same_leaves) = only_if_found _ own tested in
-              let (no_tags, tight) =
-                both (Checker.has_no_tags types type tree) (Checker.has_no_loose_nans tree) tests in
-              (nans, some_bytes, is_encoded,
+              let (no_tags, same_leaves) = only_if_found _ own tested in
+              let chosen = number_at size final place / 256 ^ at_field in
+              let (own_bytes, is_own_encoded) =
+                Storing.any_choice (declaring types) type layout value some_bytes nans chosen
+                  (Joined.laid_out_so types type layout is_layout) is_encoded in
+              (chosen, own_bytes, is_own_encoded,
                 Storing.type_encodes types world.memory globals code world.bytes window align size
-                  place final has_bytes type at_field tree value own depth layout nans some_bytes
+                  place final has_bytes type at_field tree value own depth layout chosen own_bytes
                   omega is_layout are_leaves no_tags
                   (subst⁻¹
                     (λ it.
@@ -5540,12 +5543,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                   stands
                   (Meaning.are_whole (Public world.memory) globals code world.bytes window tree
                     total)
-                  (λ a_nan. absurd (false≢true (
-                      sym (
-                        Meaning.has_no_loose (Public world.memory) globals code world.bytes window
-                          tree value tight stands)
-                      ∙ a_nan)))
-                  is_encoded)
+                  (λ _. refl) is_own_encoded)
           | inr (local, is_local, is_from) ↦
               let it =
                 from_frame world locals window to local (bytes_of align size) type at_field leaves
@@ -6127,6 +6125,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         moved b32 _ = refl
         moved b64 _ = refl
         moved f64 _ = refl
+        moved f32 _ = refl
 
     -- ### `switch`
 
@@ -9071,6 +9070,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
     get_given b32 _ _ _ = refl
     get_given b64 _ _ _ = refl
     get_given f64 _ _ _ = refl
+    get_given f32 _ _ _ = refl
 
     -- The answer goes to its local, and the body goes on.
     no_end : (place : ℕ) (locals : Locals) → Goes_from [] (finish (normally locals)) place locals
@@ -9273,15 +9273,13 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
         let (is_aligned_offset, tests_3) = both (eqb (offset % layout.align) 0) _ tests_2 in
         let (divides, tests_4) = both (eqb (16 % layout.align) 0) _ tests_3 in
         let (apart, tests_5) = both (Checker.all_apart leaves) _ tests_4 in
-        let (steady, tests_6) = both (Checker.all_steady places leaves) _ tests_5 in
-        let (no_tags, tight) =
-          both (Checker.has_no_tags types type found) (Checker.has_no_loose_nans found) tests_6 in
+        let (steady, no_tags) = both (Checker.all_steady places leaves) _ tests_5 in
         by_parts layout is_layout frame is_frame found is_found leaves are_leaves
           (ap (λ any. bind any (concrete (Checker.context types environment))) (sym is_mine)
             ∙ is_its
             ∙ ap some ((same_type_iff its type).0 same_types))
           (grind only is_positive) (grind only is_aligned_offset) (grind only divides) apart steady
-          no_tags tight
+          no_tags
           (subst⁻¹ (λ all_puts. Checker.copies_over bad code places all_puts next rest ≡ goal)
             are_puts copying)
       where
@@ -9300,23 +9298,29 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
             → Checker.all_apart leaves ≡ true
             → Checker.all_steady places leaves ≡ true
             → Checker.has_no_tags types type found ≡ true
-            → Checker.has_no_loose_nans found ≡ true
             → Checker.copies_over bad code places
                 (Checker.puts_at (Checker.held b64 frame) offset leaves)
                 next rest
               ≡ goal
             → Goes (at tree world touched steps count window)
         by_parts layout is_layout frame is_frame found is_found leaves are_leaves is_type positive
-              aligned divides apart steady no_tags tight running =
+              aligned divides apart steady no_tags running =
             let spot = own_bottom + offset in
             let address = Checker.held b64 frame in
             let has_layout : type_layout (Checker.context types environment) own ≡ some layout =
               rw is_type is_layout in
-            let (new, is_new) = is_some_there (layout.encode 0 value) (
+            let (at_0, is_at_0) = is_some_there (layout.encode 0 value) (
               rw (is_type,
                   layouts_so types given contains.has_types contains.has_depth type layout
                     is_layout)
                 at fits) in
+            let stored =
+              Code.filled_from globals code world.bytes window
+                (Checker.puts_at address offset leaves) world.bytes in
+            let chosen = number_at layout.size stored spot in
+            let (new, is_new) =
+              Storing.any_choice (declaring types) type layout value at_0 0 chosen is_layout
+                is_at_0 in
             let fits_it = kept_fits to offset own layout is_home is_mine has_layout positive in
             let low = low_there world (offset + (layout.size - 1)) (omega (fits_it, positive)) in
             let small : spot + layout.size < 2 ^ 64 = grind_qf only (low, positive) in
@@ -9385,7 +9389,7 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                     is_type = is_mine;
                     is_layout = has_layout;
                     own_bytes = new;
-                    nans = 0;
+                    nans = chosen;
                     is_value = is_new;
                     has_them = λ i less.
                         let same_spot : spot + i - spot ≡ i = omega in
@@ -9396,15 +9400,10 @@ mod _ (types : TypeId → Option TypeDefinition) (tables : List Table) (parts : 
                                 (Checker.puts_at address offset leaves) world.bytes (spot + i)))
                           same_spot
                           (Storing.encodes_so types world.memory globals code world.bytes window
-                            type layout found value leaves address offset spot 0 new
+                            type layout found value leaves address offset spot chosen new
                             world.well_formed.has_bytes is_layout are_leaves apart no_tags
                             stands_value whole_too is_there small
-                            (λ a_nan. absurd (false≢true (
-                                sym (
-                                  Meaning.has_no_loose (Public world.memory) globals code
-                                    world.bytes window found value tight stands_value)
-                                ∙ a_nan)))
-                            is_new (spot + i) (grind_qf only less));
+                            (λ _. refl) is_new (spot + i) (grind_qf only less));
                   })
                   outside
     numbers_land_so _ _ _ _ _ _ _ _ _ _ _ _ (word _) _ _ puts _ _ _ _ _ never _ _ _ _ _ _ =

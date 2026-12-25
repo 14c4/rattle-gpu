@@ -235,7 +235,7 @@ impl<'p> Compiler<'p> {
     /// Where a local is, for a proof.
     pub fn place_of(&mut self, slot: Slot) -> Place {
         match slot.kind {
-            Kind::B32 | Kind::B64 | Kind::F64 => match self.scalar_name(slot.ty) {
+            Kind::B32 | Kind::B64 | Kind::F64 | Kind::F32 => match self.scalar_name(slot.ty) {
                 Some(name) => Place::Single(name, slot.reg),
                 None => Place::Unknown,
             },
@@ -260,6 +260,8 @@ impl<'p> Compiler<'p> {
             Ty::RawPointer | Ty::NonNull => Some("a_pointer"),
             Ty::Float(Format::Binary64) => Some("a_float"),
             Ty::MaybeNan(Format::Binary64) => Some("a_maybe_nan"),
+            Ty::Float(Format::Binary32) => Some("a_float_f32"),
+            Ty::MaybeNan(Format::Binary32) => Some("a_maybe_nan_f32"),
             Ty::Usize => Some("an_integer u64"),
             Ty::Isize => Some("an_integer i64"),
             Ty::Int(int) => match int {
