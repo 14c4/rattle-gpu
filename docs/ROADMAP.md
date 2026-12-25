@@ -29,12 +29,12 @@ not a sequence.
 | M1. First light on the GPU | done (E16, E18) |
 | M2. Compile from proven MIR | done (E19) |
 | M3. Smaller frames | done (E25 to E28) |
-| M4. A test suite beyond one kernel | done (E90, E91): in the simulator, 74 of 296 upstream programs pass and none is wrong. The 222 that are refused are listed, and M9 is about them |
+| M4. A test suite beyond one kernel | done (E90, E91): 74 of 296 upstream programs passed in the simulator and none was wrong. The 222 that were refused are listed, and M9 is about them |
 | M5. The proven GPU ray tracer | done (E70 to E72) |
 | M6. Level 1 | done (E67 to E69, E73 to E79, E82 and E83) |
 | M7. Fast | open |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
-| M9. More of upstream's programs | open |
+| M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
 
 ### What comes next
 
@@ -121,6 +121,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 ### M9. More of upstream's programs
 - Implement what most of the 222 refused programs of E91 need: bulk copies, statics that point to statics, the heap, and
   printing. All four together free 71 programs, and the first two alone 8, by the causes in `tests/upstream/results.tsv`. Then 128-bit division.
+- Done: bulk copies, with fills and comparisons (E130), and statics that point to statics (E131). Their test kernels passed on a GPU (E133). They freed those 8 programs, so 82 of 296 pass
+  in the simulator and none is wrong (E132). The heap, printing and 128-bit division are left. So is a proof from MIR to PTX of functions that use either.
 - Measure again with `tests/upstream/run.py`, and run the programs that pass on a GPU. So far they ran in the simulator only.
 - **Done when** rattle-ptx compiles all five, the new pass rate is in EVIDENCE.md with no wrong result, and the passing programs
   gave the CPU's answer on a GPU.

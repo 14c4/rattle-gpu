@@ -283,6 +283,8 @@ def main():
         f"{failing}.dump": f"kernel {failing} 8 u32\ncontext 10000 4\n05000000\npanics\n",
         "write_cell.ptx": open(f"{out}/write_cell.writes.ptx").read(),
         "write_cell.dump": WRITES.format("write_cell") + "panics\n",
+        "write_copied.ptx": open(f"{out}/write_copied.writes.ptx").read(),
+        "write_copied.dump": WRITES.format("write_copied") + "panics\n",
     }
     kernel_files = {f"{name}.{kind}": open(f"{out}/{name}.{kind}").read() for name in cpu for kind in ("ptx", "dump")}
     update = update and not bad

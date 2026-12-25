@@ -168,8 +168,13 @@ Every argument and the result travel through `.param` variables, and an aggregat
   them. A loop's counter there goes wrong if threads come back from a call at different times (E27). So in a loop with a call,
   `keep_per_thread()` adds a zero to each integer that the loop assigns, made from the thread's number in a way that ptxas doesn't see
   through. `tools/uniform.py` checks the machine code.
+- **Bulk copies, fills and comparisons** (`bulk.rs`) are loops over bytes, whatever the alignment. A copy that may overlap starts from
+  the last byte if the target comes after the source. A copy or a fill of at least one byte checks its target as a store does. With no
+  bytes, nothing is checked. The count of bytes left gets the zero of `keep_per_thread()` in every such loop, in a loop with a call or not.
 - **Statics:** initialized `.global .b8` arrays, and only those that no thread can write;
-  `StaticPointer` is `mov` plus `cvta.global`.
+  `StaticPointer` is `mov` plus `cvta.global`. A static with pointers to others is a `.u8` array, with each byte of a pointer as
+  `0xFF00(generic(name)+offset)`, whose mask says which byte of the generic address it is. PTX wants a name declared before that, so the statics
+  that it leads to come first, and one that leads back to itself is refused.
 - **`Abort` and `Unreachable`** become `trap;`. MIR defines an abort, and the launch then fails on the host.
 
 ### 4.5 Adding an MIR construct
