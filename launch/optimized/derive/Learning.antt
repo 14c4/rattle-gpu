@@ -291,13 +291,13 @@ mod _ (known later : Known) (same : (y : Local) → changed_at later y ≡ chang
   fact_so _ = refl
 
 -- One more fact, which holds from now on, and mentions no local
-pub told : Known → Local → (ty : Ty) (bits : ℕ) → Known
+abbrev pub told : Known → Local → (ty : Ty) (bits : ℕ) → Known
 told known x ty bits = record known {
   table = put known.table x (some (record { changed = changed_at known x; facts = (known.now, equals (constant ty bits)) ∷ facts_of known x }));
 }
 
 pub told_holds : (known : Known) (facts : Facts) → Holds known facts → (x : Local) (ty : Ty) (bits : ℕ) → Holds (told known x ty bits) ((x, equals (constant ty bits)) ∷ facts)
-unfolding told
+
 told_holds known facts it x ty bits = record {
   on_the_list = λ y time fact there counts.
       listed y time fact (eqb x y) refl (subst (IsIn {A = ℕ × Fact} (time, fact)) (facts_so y) there) (sym (fact_so known (told known x ty bits) changed_so time fact) ∙ counts);

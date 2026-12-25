@@ -222,8 +222,9 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
     is_simpler (address_of (deref a _)) (operand b) = is_replaced a b
     is_simpler _ _ = false
 
+    -- Those with a place are up to `is_simpler`.
     abbrev pub is_simplified : Rvalue → Rvalue → Bool
-    is_simplified e f = rvalues_match is_replaced is_equal (is_same compare_places) e f || is_simpler e f
+    is_simplified e f = rvalues_match is_replaced is_equal (λ _ _. false) e f || is_simpler e f
 
     -- The constant that a test is known to be
     abbrev pub known_bits : Operand → Option ℕ
