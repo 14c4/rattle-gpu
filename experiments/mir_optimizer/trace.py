@@ -115,22 +115,38 @@ def report(trace, kernel, shows):
             print(f"== after `fold_loads`: {folded[id][1]}")
 
 
-def main():
-    options = [word for word in sys.argv[1:] if word.startswith("--")]
-    words = [word for word in sys.argv[1:] if not word.startswith("--")]
-    if len(words) != 3 or set(options) - {"--show", "--alone"}:
-        sys.exit(__doc__)
-    given, out = os.path.abspath(words[0]), os.path.abspath(words[1])
+def build_traced(out):
+    """OUT_DIR/traced: the tool, with the hooks here."""
     shutil.rmtree(f"{out}/source", ignore_errors=True)
     os.makedirs(f"{out}/source")
     source = f"{build.source}/compiler/backend/passes/optimize/src"
     shutil.copytree(source, f"{out}/source/optimize", copy_function=shutil.copyfile)
     names = "".join(f'Pass::{name} => "{name.split("(")[0].lower()}", ' for name in PASSES)
     edited(f"{out}/source/optimize/worker.rt", [
-        ("        self.body = body;\n", '        self.body = body;\n        hooks::shown("specialize", &self.body);\n'),
-        ("        match pass {\n            Pass::Separate => self.separate(),", f"        hooks::pass(match pass {{ {names}}});\n        match pass {{\n            Pass::Separate => self.separate(),"),
+        ("        self.body = body;\n", '        self.body = body;\n        hooks::shown("specialize", &self.body);\n        hooks::locals(self.draft.locals.len());\n'),
+        ("        match pass {\n            Pass::Separate => self.separate(),", f"        hooks::pass(match pass {{ {names}}});\n        let said = match pass {{\n            Pass::Separate => self.separate(),"),
+        ("        advisor.has_news()\n    }\n", "        hooks::locals(self.draft.locals.len());\n        advisor.has_news()\n    }\n"),
+        ("            Pass::Devirtualize => self.devirtualize(),\n        }\n    }\n",
+         "            Pass::Devirtualize => self.devirtualize(),\n        };\n        hooks::locals(self.draft.locals.len());\n        said\n    }\n"),
+        ("        let wanted = self.spares();\n",
+         "        let wanted = self.spares();\n        hooks::header(&self.draft.terms.write_all(), self.draft.locals.as_slice(), self.draft.parameter_count, self.draft.result);\n"),
         ("        self.body = direct;\n", '        self.body = direct;\n        hooks::shown("devirtualize", &self.body);\n'),
     ])
+
+    with open(f"{out}/source/optimize/terms/output.rt", "a") as file:
+        file.write("""
+impl<'a> Terms<'a> {
+    /// All of the table's terms, under the numbers that they have in it.
+    pub fn write_all(&self) -> TermBuf {
+        let mut written = TermBuf::new();
+        for term in 0..self.count() {
+            let node = self.node(term);
+            write_head(node.head, node.arguments.as_slice(), &mut written);
+        }
+        written
+    }
+}
+""")
 
     os.makedirs(f"{out}/source/hooks")
     shutil.copyfile(f"{here}/hooks/lib.rs", f"{out}/source/hooks/lib.rs")
@@ -197,7 +213,7 @@ fn show_all(what: &str, crates: &[Unit]) {
         if name == "hooks":
             continue
         if name == "mir_optimizer":
-            crates.append(f"hooks={out}/source/hooks/lib.rs,core,std,base,mir")
+            crates.append(f"hooks={out}/source/hooks/lib.rs,core,std,base,mir,encoding")
             crate = f"{name}={out}/source/optimize/lib.rt," + rest.split(",", 1)[1]
         elif "hooks" in rest.split(",")[1:]:
             sys.exit(f"{name} uses hooks too")
@@ -205,6 +221,15 @@ fn show_all(what: &str, crates: &[Unit]) {
     subprocess.run([f"{build.home}/bin/rattle", "build", "--unproved", "--crate-name", "mir_optimize", "--output", f"{out}/traced", "--library-crates",
                     ",".join(build.library), "--threads", str(os.cpu_count()), *(f"{name}={build.home}/lib/{name}.rti" for name in build.library), *crates,
                     f"mir_optimize={out}/source/main/main.rs,core,std,hooks,{build.USES}"], check=True)
+
+
+def main():
+    options = [word for word in sys.argv[1:] if word.startswith("--")]
+    words = [word for word in sys.argv[1:] if not word.startswith("--")]
+    if len(words) != 3 or set(options) - {"--show", "--alone"}:
+        sys.exit(__doc__)
+    given, out = os.path.abspath(words[0]), os.path.abspath(words[1])
+    build_traced(out)
     with open(f"{out}/trace.txt", "w") as file:
         subprocess.run([f"{out}/traced", given, f"{out}/out.mir"], check=True, stdout=file)
     os.replace(f"{out}/out.mir.applied", f"{out}/applied.mir")
