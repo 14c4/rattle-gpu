@@ -6,6 +6,7 @@ How fast is `kernels/bvh_pixel`, which has a proof of its contract and of its PT
 
 ```bash
 experiments/cuda_baseline/run.py quick      # does every kernel give the right picture here?
+experiments/cuda_baseline/run.py scale      # how the time grows with the picture
 experiments/cuda_baseline/run.py final      # the benchmark
 ```
 
@@ -19,16 +20,16 @@ They need Linux or WSL2, Python 3, gcc and g++, and NVIDIA's driver, R580 or lat
 | `tree_4` | the kernel that it came from, without a proof of its contract (`experiments/bvh_speed`) |
 | `cuda_same` | the same algorithm in CUDA C++ (`same.h`): the same memory, the same run-time checks and the same float operations in the same order. Its pictures have the same bytes |
 | `cuda_unchecked` | `cuda_same` without the run-time checks: the limit of steps, the lookups that may fail, and the loop for a ray that gave up |
-| `cuda_best_strict` | the design that `run.py tune` chose (`best.h`), with IEEE flags |
-| `cuda_best` | the same design with the fastest flags whose pictures pass. **This is the baseline** |
-| `cuda_cubql` | the best design that goes down the tree with NVIDIA's [cuBQL](https://github.com/NVIDIA/cuBQL), so that one row has a traversal that isn't from here |
+| `cuda_best_strict` | the fastest design of `best.h`, by hand on four boxes to a node, with IEEE flags |
+| `cuda_best` | the same design with nvcc's fast flags, the fastest whose pictures pass. **This is the baseline** |
+| `cuda_cubql` | the best design that goes down the tree with NVIDIA's [cuBQL](https://github.com/NVIDIA/cuBQL), so that one row has a traversal that isn't from here: two boxes to a node, up to four things in a leaf, and fast flags |
 
 `best.h` takes the same scene, camera, noise, 289 throws, four bounces, boxes with their skin, and rules for where a ray starts and lands. All else is free. The tree has the same splits, by the same builder (`convert.cpp` checks that to the byte), so that no kernel has a better tree.
 
-`run.py tune` chooses the last three. The first time (E122) it chose the walk by hand on four boxes to a node, with 8 by 4 pixels to a warp and fast flags, over eleven others. The best with cuBQL was `cubql2_tiled`, 8% slower than `cuda_same`.
+**How the last three were chosen.** The first tune (E122) chose the walk by hand on four boxes to a node, with 8 by 4 pixels to a warp and fast flags, over eleven others. The best with cuBQL was `cubql2_tiled`, 8% slower than `cuda_same`.
 
 **That wasn't a fair use of cuBQL,** for four reasons that were ours: a block was tested as a leaf's box and again as a thing, a thing was found through a table of numbers, shadow rays took the query for the nearest thing where cuBQL has one that stops at the first, and a node was three loads where the walk by hand loads 16 bytes at a time.
-So `tune` now has these designs with cuBQL, on two boxes to a node and on four. cuBQL's headers are unchanged, and all is in what it lets a caller give: the node, the test of a node and what to do at a leaf.
+So the second tune (E123) had these designs with cuBQL, on two boxes to a node and on four. cuBQL's headers are unchanged, and all is in what it lets a caller give: the node, the test of a node and what to do at a leaf.
 
 | Tree | What it changes |
 |---|---|
@@ -36,7 +37,8 @@ So `tune` now has these designs with cuBQL, on two boxes to a node and on four. 
 | `cubql2lean1`, `2`, `4`, `cubql4lean1`, `4` | things lie in the order of the leaves, with up to 1, 2 or 4 to a leaf. On two boxes also cuBQL's query for shadows, and nodes in two loads of 16 bytes |
 | `cubql2early`, `cubql4early` | the same, but the test of a leaf's box is the test of its thing, as in the walk by hand |
 
-All have the splits of our builder. cuBQL's own builders, which run on the GPU, aren't tried.
+`cubql2lean4` was the fastest of them, and the walk by hand was faster. More than four things in a leaf weren't timed. Counted on the CPU, four needs the fewest tests of a box or a thing for a ray, in both scenes.
+All have the splits of our builder. cuBQL's own builders, which run on the GPU, aren't tried. `build.py candidates` and then `run.py tune` do it again, and change nothing.
 
 **The ratios between the kernels in the first table are diagnostic.** They describe these six programs. `tree_proved` / `cuda_same` holds rattle-ptx, upstream's optimizer, NVIDIA's front end and the shape that Rattle and the checker of the PTX's proof ask of the source, all at once. No ratio here is the price of a proof or of a compiler.
 
@@ -47,6 +49,7 @@ All have the splits of our builder. cuBQL's own builders, which run on the GPU, 
 - **All PTX goes through the driver's compiler,** with the same options and its cache off.
 - **A round starts each kernel once, in a new process and in another order.** It runs once to warm up, and then four times. A round's median is one measurement. The report has the median over ten rounds, and an interval of 95% by drawing rounds again. A ratio is taken within each round.
 - **Every launch's picture is checked,** timed or not. An exact kernel has to give the bytes of the CPU's picture by the proved kernel's own source, whose SHA-256 is in `gpu/pictures.json`. `cuda_best` has to be within `limits.json`.
+- **A benchmark that is too noisy says so.** If the interval of `tree_proved` / `cuda_best` reaches more than 5% to one side, it's inconclusive. Then the whole benchmark runs again, and both reports are kept.
 - **`final` refuses to run** if a file here isn't as it was committed, or if `config.json` isn't frozen.
 
 `run.py scale` measures four sizes. How much of the GPU a launch keeps busy isn't known from the number of its threads, so the report has the time for a pixel at each size, and says no more than that.

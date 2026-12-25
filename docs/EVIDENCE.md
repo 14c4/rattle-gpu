@@ -93,6 +93,7 @@ CLAIMS.md.
 - [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
 - [E121](#e121-a-cuda-baseline-built-and-not-yet-run-on-a-gpu-m7). A CUDA baseline, built and not yet run on a GPU (M7)
 - [E122](#e122-the-baseline-runs-on-a-gpu-and-a-first-tune-of-its-design-m7). The baseline runs on a GPU, and a first tune of its design (M7)
+- [E123](#e123-cubql-used-fairly-and-the-baseline-frozen-m7). cuBQL used fairly, and the baseline frozen (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3855,6 +3856,31 @@ Seven more designs with cuBQL leave these out, with its headers unchanged ([READ
 The first three walks have the PTX that was timed here, byte for byte. The path that starts at once and the rows of 32 pixels are gone, since both lost everywhere they were tried.
 
 Rerun: at `ee4ab12`, on a machine with an NVIDIA GPU, `experiments/cuda_baseline/run.py quick` and `run.py tune`. For the new designs: `experiments/cuda_baseline/check_cpu.py`, and `run.py tune` at this commit
+
+## E123. cuBQL used fairly, and the baseline frozen (M7)
+
+`experiments/cuda_baseline/run.py tune` at commit `44f7e7f`, on the machine of E28. The project's owner ran it. **As in E122, these times served to choose a design.** Every picture passed, from every launch.
+
+The time at 1280×720 as a share of `cuda_same`'s, by CUDA events:
+
+| | Rounds | `stairs` | `town` | Geometric mean |
+|---|---|---|---|---|
+| cuBQL, two boxes, as in E122 | 3 | 1.165 | 1.002 | 1.080 |
+| `cubql2lean1`, without the four handicaps | 10 | 1.102 | 0.876 | 0.982 |
+| `cubql2lean2` | 10 | 1.092 | 0.886 | 0.983 |
+| `cubql2lean4`, up to four things in a leaf | 10 | 1.043 | 0.870 | 0.953 |
+| the same with fast flags | 10 | 1.006 | 0.850 | **0.925** |
+| **by hand, four boxes, fast flags** | 10 | 0.786 | 0.750 | **0.767** |
+
+- **The four handicaps cost cuBQL about 9%,** from 1.080 to 0.982, though the two weren't in one contest. On four boxes to a node it stayed slower than on two.
+- **So `cuda_cubql` is `cubql2lean4` with fast flags, and `cuda_best` the walk by hand.** The last two rows are from one contest. Its intervals on `stairs` are 0.744 to 0.825 and 0.993 to 1.040, and on `town` 0.719 to 0.762 and 0.825 to 0.888.
+- **That contest was noisier than those of E122.** There the intervals of 10 rounds were within 1%. If the benchmark is as noisy, it says that it's inconclusive.
+- **Four things in a leaf was the most that was tried.** Would more be faster? That wasn't timed. On the CPU, `stairs` at 64×48 takes 13.0, 12.5, 12.2, 13.7 and 14.1 tests of a box or a thing for each ray with up to 1, 2, 4, 6 and 8 in a leaf, and `town` 31.7, 31.0, 30.8, 31.6 and 32.1.
+  So four has the fewest in both. The count was made with a changed copy of `best.h`, which isn't in the repository.
+
+**Frozen in `config.json` before the benchmark:** seven kernels, 1280×720 and 320×240, 10 rounds of 4 launches after one to warm up, and `limits.json` as in E121. The PTX of the three chosen kernels is byte for byte what was timed here. `run.py final` runs only on files as they were committed.
+
+Rerun: `experiments/cuda_baseline/build.py candidates`, and on a machine with an NVIDIA GPU `experiments/cuda_baseline/run.py tune`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

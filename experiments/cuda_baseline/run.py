@@ -2,12 +2,12 @@
 """Times the proved BVH renderer against CUDA on this machine's NVIDIA GPU. README.md says what is compared, and why.
 
 usage: run.py quick                 is everything here, and does every kernel give the right picture?
-       run.py tune                  chooses the designs of cuda_best and cuda_cubql. Its times are for that alone
        run.py scale                 how the time grows with the picture
        run.py final                 the benchmark, as config.json has it. It refuses if anything here isn't as it was committed
+       run.py tune                  how the designs of cuda_best and cuda_cubql were chosen. It needs build.py candidates, and changes nothing
 
 Needs Linux or WSL2, Python 3, gcc and g++, and NVIDIA's driver. No CUDA toolkit and no Rattle. Close whatever else uses the GPU.
-It prints a report and writes it to out/cuda_baseline/STEP.txt, with every single measurement in STEP.jsonl beside it.
+It prints a report and writes it to out/cuda_baseline/STEP-TIME.txt, with every single measurement in STEP-TIME.jsonl beside it.
 """
 import hashlib
 import json
@@ -29,7 +29,7 @@ import check_cpu  # noqa: E402
 import pictures  # noqa: E402
 
 out = os.environ.get("CUDA_BASELINE_OUT", f"{root}/out/cuda_baseline")
-work = f"{out}/run"
+work, candidates = f"{out}/run", f"{out}/candidates"
 SCENES = ["stairs", "town"]
 
 
@@ -47,14 +47,16 @@ class Kernel:
     def __init__(self, name, said=None):
         said = said or CONFIG["kernels"][name]
         self.name, self.entry, self.tree, self.exact = name, said["entry"], said.get("tree"), said["exact"]
-        self.ptx = f"{root}/{said['ptx']}"
+        self.ptx = os.path.join(root, said["ptx"])
 
 
 class Report:
     def __init__(self, step):
         os.makedirs(work, exist_ok=True)
-        self.text, self.raw = open(f"{out}/{step}.txt", "w"), open(f"{out}/{step}.jsonl", "w")
-        self.path = f"{out}/{step}.txt"
+        # No run writes over another's.
+        name = f"{out}/{step}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+        self.path = f"{name}.txt"
+        self.text, self.raw = open(self.path, "w"), open(f"{name}.jsonl", "w")
 
     def say(self, text=""):
         print(text, flush=True)
@@ -317,7 +319,7 @@ def quick():
 
 def candidate(tree, flags):
     """A design of cuda_best: a tree, and the walk for it."""
-    return Kernel(f"{tree}.{flags}", {"ptx": f"experiments/cuda_baseline/gpu/tune/{check_cpu.WALKS[tree]}.{flags}.ptx", "entry": "cuda_best", "tree": tree, "exact": False})
+    return Kernel(f"{tree}.{flags}", {"ptx": f"{candidates}/{check_cpu.WALKS[tree]}.{flags}.ptx", "entry": "cuda_best", "tree": tree, "exact": False})
 
 
 def tune():
@@ -326,6 +328,8 @@ def tune():
     said, size = CONFIG["tune"], CONFIG["headline"]
     exact, by_hand = Kernel("cuda_same"), candidate(*said["by_hand"])
     everything = [by_hand, *(candidate(tree, flags) for tree in said["cubql"] for flags in said["flags"])]
+    if not all(os.path.exists(it.ptx) for it in everything):
+        sys.exit("the candidates' PTX isn't there. `build.py candidates` makes it")
     prepare(everything, [size])
     report = Report("tune")
     about(report, [exact, *everything], "choosing cuda_best and cuda_cubql, and no benchmark")
@@ -408,8 +412,8 @@ def final():
         for scene in SCENES:
             table(report, runs, names, scene, size, chain[-1])
             whole = ratio(runs, (chain[0], scene, size), (chain[-1], scene, size))
-            if whole and whole[2] - whole[1] > 2 * CONFIG["widest"] * whole[0]:
-                report.say(f"  INCONCLUSIVE: the interval is wider than {CONFIG['widest']:.0%} to each side")
+            if whole and max(whole[2] - whole[0], whole[0] - whole[1]) > CONFIG["widest"] * whole[0]:
+                report.say(f"  INCONCLUSIVE: the interval of {chain[0]} / {chain[-1]} reaches more than {CONFIG['widest']:.0%} to one side. Run it all again, and keep both reports")
     report.say("\nThe parts of the ratio, each measured round by round. They describe these six programs, and don't isolate a compiler or the price of a proof")
     for size in sizes:
         for scene in SCENES:

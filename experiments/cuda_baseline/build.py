@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds what run.py needs and this folder keeps in gpu/, so that a GPU run needs no Rattle and no CUDA toolkit.
 
-usage: build.py ptx [--version 13.5.79]     the CUDA kernels' PTX, by a pinned nvcc that it gets from NVIDIA's packages on PyPI (about 100 MB)
+usage: build.py ptx                         the CUDA kernels' PTX, by a pinned nvcc that it gets from NVIDIA's packages on PyPI (about 100 MB)
+       build.py candidates                  the PTX that `run.py tune` chooses from, into out/cuda_baseline/candidates
        build.py reference [SIZE...]         the scenes at each size, and the SHA-256 of the CPU's pictures by the proved kernel's own source
 
 `reference` needs scripts/setup.sh's compiler, and takes about ten minutes on 4 cores for all sizes. Neither needs a GPU.
@@ -35,7 +36,9 @@ FAST = ["-use_fast_math"]
 FLAGS = {"strict": STRICT, "default": DEFAULT, "fast": FAST}
 
 
-KERNELS = {"cuda_same": [*STRICT, "-DKERNEL_cuda_same"], "cuda_unchecked": [*STRICT, "-DKERNEL_cuda_unchecked"]}
+KERNELS = {"cuda_same": [*STRICT, "-DKERNEL_cuda_same"], "cuda_unchecked": [*STRICT, "-DKERNEL_cuda_unchecked"],
+           # What `run.py tune` chose (docs/EVIDENCE.md, E122 and E123).
+           "cuda_best_strict": [*STRICT, "-DTRAVERSAL=WIDE4"], "cuda_best": [*FAST, "-DTRAVERSAL=WIDE4"], "cuda_cubql": [*FAST, "-DTRAVERSAL=CUBQL2_LEAN"]}
 # What `run.py tune` chooses from: best.h's walks, each with every set of flags. Two designs can have one walk, and different trees.
 WALKS = ["wide4", "cubql2", "cubql2_lean", "cubql2_early", "cubql4", "cubql4_lean", "cubql4_early"]
 # nvcc in parts, as NVIDIA packs it, by their SHA-256. 13.0 writes PTX 9.0, which driver R580 and later take, and 13.5 PTX 9.5, for R620 and later.
@@ -150,14 +153,13 @@ def reference(sizes):
 
 if __name__ == "__main__":
     step, rest = (sys.argv[1:] or [""])[0], sys.argv[2:]
-    if step == "ptx" and rest[:1] in ([], ["--version"]):
-        chosen = rest[1] if rest else PINNED
-        toolkit(chosen)
+    if step in ("ptx", "candidates") and not rest:
+        toolkit(PINNED)
+        jobs = [(words, f"{gpu}/{name}.ptx") for name, words in KERNELS.items()]
+        if step == "candidates":
+            jobs = [([*FLAGS[flags], f"-DTRAVERSAL={walk.upper()}"], f"{root}/out/cuda_baseline/candidates/{walk}.{flags}.ptx") for walk in WALKS for flags in FLAGS]
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            folder = gpu if chosen == PINNED else f"{gpu}/nvcc-{chosen}"
-            jobs = [(words, f"{folder}/{name}.ptx") for name, words in KERNELS.items()]
-            jobs += [([*FLAGS[flags], f"-DTRAVERSAL={walk.upper()}"], f"{folder}/tune/{walk}.{flags}.ptx") for walk in WALKS for flags in FLAGS]
-            list(pool.map(lambda it: compile_ptx(it[0], chosen, it[1]), jobs))
+            list(pool.map(lambda it: compile_ptx(it[0], PINNED, it[1]), jobs))
     elif step == "reference":
         reference(rest or SIZES)
     else:

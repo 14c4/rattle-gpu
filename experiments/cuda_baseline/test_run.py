@@ -54,9 +54,11 @@ for name, seconds in SECONDS.items():
     picture(name, near if name == "cuda_best" else want)
     with open(f"{place}/results/{name}.seconds", "w") as file:
         file.write(str(seconds))
-kernels = {name: said for name, said in run.CONFIG["kernels"].items() if not name.startswith("cuda_best")}
-tuned = {"ptx": "experiments/cuda_baseline/gpu/tune/wide4.fast.ptx", "entry": "cuda_best", "tree": "wide4", "exact": False}
-run.CONFIG.update(frozen=True, headline=SIZE, continuity=SIZE, rounds=4, kernels={**kernels, "cuda_cubql": tuned, "cuda_best_strict": tuned, "cuda_best": tuned})
+os.makedirs(run.candidates)
+for tree in ("wide4", "cubql2", "cubql2_early"):
+    for flags in ("strict", "default", "fast"):
+        shutil.copyfile(f"{here}/gpu/cuda_best.ptx", f"{run.candidates}/{tree}.{flags}.ptx")
+run.CONFIG.update(frozen=True, headline=SIZE, continuity=SIZE, rounds=4)
 run.CONFIG["tune"].update(cubql=["cubql2", "cubql2early"], rounds=2, rounds_again=3)
 run.CONFIG["scale"].update(sizes=[SIZE])
 run.LIMITS = {"differ": 0.02, "mae": 0.03, "rmse": 0.2, "max": 32, "mean": 0.02}
@@ -79,7 +81,7 @@ code, said = step(run.final)
 check("the benchmark passes", code is False, said)
 check("it finds the ratio that was put there", "tree_proved / cuda_best              3.000   (3.000 to 3.000)" in said, said)
 check("and its parts", all(it in said for it in ("tree_proved / cuda_same              1.500", "cuda_same / cuda_unchecked           1.333")), said)
-with open(f"{place}/final.jsonl") as file:
+with open(next(f"{place}/{name}" for name in os.listdir(place) if name.startswith("final-") and name.endswith(".jsonl"))) as file:
     kept = [json.loads(line) for line in file]
 check("it keeps each process", sum(it["kind"] == "process" for it in kept) == 2 * 4 * 7 and all(len(it["said"]["gpu"]) == 4 for it in kept if it["kind"] == "process"))
 clean["status"] = " M bench.c"
