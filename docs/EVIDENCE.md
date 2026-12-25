@@ -91,6 +91,7 @@ CLAIMS.md.
 - [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
 - [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
 - [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
+- [E121](#e121-a-cuda-baseline-built-and-not-yet-run-on-a-gpu-m7). A CUDA baseline, built and not yet run on a GPU (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3794,6 +3795,34 @@ The proofs of `tree_2`, `tree_4` and its three variants (E113, E115) hold under 
 `scripts/check.sh --full` is GREEN on the merged tree, in 63 minutes on 4 cores.
 
 Rerun: `scripts/check.sh --full`, or `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. For the others `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
+
+## E121. A CUDA baseline, built and not yet run on a GPU (M7)
+
+`experiments/cuda_baseline` has what M7 still needs: the proved kernel with a tree beside kernels in CUDA C++. [Its README](../experiments/cuda_baseline/README.md) says what is compared, how it's timed and what it can't show. **None of the CUDA kernels is proved, and nothing here says how fast any of them is.**
+
+On the CPU, with the same C++ that nvcc compiles:
+
+| Check | Result |
+|---|---|
+| `cuda_same`, the proved kernel's algorithm by hand, and `cuda_unchecked`, without its run-time checks | the proved kernel's bytes, for `stairs` and `town` at 64×48 and 320×240 |
+| `cuda_same` against new pictures by the proved kernel's own source, at 320×180, 640×360, 1280×720 and 1920×1080 | the same SHA-256, in both scenes |
+| `tree_4` at 1280×720, by its own source | the same SHA-256 as the proved kernel, in both scenes |
+| The three trees of `cuda_best`, ray by ray against a loop over every thing, 42,206 rays and 17,498 shadow rays for each | each meets something at the same time to the bit, and no shadow ray is wrong. 13 to 76 in a scene meet another thing at that same time |
+| A tree with a link gone, or a box cut | found, in both scenes |
+| The rays that `cuda_best` sends for a picture | as many as the proved kernel, to 0.0001% |
+| `cuda_best`'s pictures at 320×240 | up to 0.013% of the bytes differ for `stairs`, and up to 0.55% for `town`, by up to 3 and 13 |
+
+**The limits for `cuda_best`'s pictures** come from 20 pictures that have to pass and 30 that mustn't, before any run on a GPU. A signed mean alone would let a wrong renderer through: one whose paths take each other's dice has a mean of 0.00004 and a mean absolute error of 0.76, of 255.
+Two things that share a face account for most of what differs in `town`. Which of them shows depends on the order in which a tree tries them, and upstream's spec allows either.
+
+**What went wrong on the way.** Two of the renderers that have to fail didn't, since a thing that they left without a shadow had none that anyone sees. The control now leaves out two things, one for each scene. A picture can't tell about such a thing, and the rays do.
+
+- **The compiler.** nvcc 13.0.88 writes PTX 9.0. NVIDIA's table gives that to driver R580 and later, and the machine of E28 has 621.47. That this driver takes these files is not tested yet. `run.py` asks it first. ptxas 12.9.86 of `scripts/setup.sh` stays as it is.
+- **cuBQL** is at `02890f880bf2dadbcd91c4950ff4da1998a79c52`, Apache 2.0: two headers, unchanged, with its license. `NOTICE` names it.
+- `test_run.py` runs the launcher and the statistics on a stand-in for the driver. It finds the ratios that were put there, and refuses a wrong picture, launches that disagree, a kernel that fails, PTX that the driver won't take, files that changed and a benchmark that isn't frozen.
+- Nothing in `refinement/`, `launch/`, `golden/`, `kernels/`, `launcher/` or `scripts/` changed.
+
+Rerun: `experiments/cuda_baseline/check_cpu.py` and `test_run.py`, half a minute each. `build.py reference` after `scripts/setup.sh`, about 20 minutes. `check_cpu.py calibrate`, about 5 minutes. On a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py quick`, then `run.py tune`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

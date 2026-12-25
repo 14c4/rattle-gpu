@@ -1,0 +1,81 @@
+{
+ "frozen": false,
+ "headline": "1280x720",
+ "continuity": "320x240",
+ "warm_up": 1,
+ "launches": 4,
+ "rounds": 10,
+ "block": 128,
+ "stack": 16384,
+ "seed": 7,
+ "kernels": {
+  "tree_proved": {
+   "ptx": "kernels/bvh_pixel/gpu/tree_proved.ptx",
+   "entry": "tree_proved",
+   "exact": true
+  },
+  "tree_4": {
+   "ptx": "experiments/bvh_speed/gpu/tree_4.ptx",
+   "entry": "tree_4",
+   "exact": true
+  },
+  "cuda_same": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_same.ptx",
+   "entry": "cuda_same",
+   "exact": true
+  },
+  "cuda_unchecked": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_unchecked.ptx",
+   "entry": "cuda_unchecked",
+   "exact": true
+  }
+ },
+ "ends": 3,
+ "widest": 0.05,
+ "chain": [
+  "tree_proved",
+  "cuda_same",
+  "cuda_unchecked",
+  "cuda_best_strict",
+  "cuda_best"
+ ],
+ "tune": {
+  "designs": [
+   "cubql2",
+   "cubql2_tiled",
+   "cubql2_regenerate",
+   "cubql2_regenerate_tiled",
+   "cubql4",
+   "cubql4_tiled",
+   "cubql4_regenerate",
+   "cubql4_regenerate_tiled",
+   "wide4",
+   "wide4_tiled",
+   "wide4_regenerate",
+   "wide4_regenerate_tiled"
+  ],
+  "flags": [
+   "strict",
+   "default",
+   "fast"
+  ],
+  "rounds": 3,
+  "rounds_again": 10,
+  "launches": 3,
+  "close": 0.05
+ },
+ "scale": {
+  "kernels": [
+   "tree_proved",
+   "cuda_same"
+  ],
+  "sizes": [
+   "320x180",
+   "640x360",
+   "1280x720",
+   "1920x1080"
+  ],
+  "rounds": 3,
+  "launches": 3
+ }
+}
