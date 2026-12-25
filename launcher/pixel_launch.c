@@ -23,6 +23,7 @@
 /* sha256sum golden/pixel.ptx */
 #define PIXEL_PTX_SHA256 "d231d37778ee9b63860a9f6e1d26a96326f9ab6b7b5000e09a052438dfabaa38"
 #define REFUSED 0xffffffffu
+#define LARGEST ((size_t)1 << 31) /* a scene has fewer things than this, and fewer throws of noise */
 #define BLOCK 128u         /* threads in a block, as in `threads` of gpu/specs/Lib.antt */
 #define GPU_STACK 16384u   /* bytes for each thread, as in gpu_run.c */
 #define CPU_STACK (16u << 20) /* Rattle promises foreign code only 100 KiB, so the driver gets a thread with this much */
@@ -302,6 +303,8 @@ uint32_t launch_pixels(const struct raw_thing *things, size_t things_length, con
     uint64_t count = (uint64_t)view->width * view->height;
     if (out_length != count || (count + BLOCK - 1) / BLOCK * BLOCK >> 32) return refuse("the picture has a wrong size", "");
     if (count == 0) return 0; /* CUDA refuses a launch of no threads */
+    /* The proof about a launch is for scenes of this size (launch/ray_tracer/thread/Promises.antt). */
+    if (things_length >= LARGEST || noise_length >= LARGEST) return refuse("the scene has too many things or throws of noise", "");
 
     struct call call = {things, things_length, noise, noise_length, view, out, (uint32_t)count, REFUSED, NULL};
     uint32_t error = read_ptx(&call.ptx);

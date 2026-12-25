@@ -25,7 +25,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run as refinement
 
-FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Joined", "Pictures", "Painted", "Promises", "Example", "PictureExample"]
+FILES = ["Program", "Reaches", "Linked", "Colors", "Stores", "Answers", "Joined", "Pictures", "Painted", "Promises", "Promised", "Example", "PictureExample"]
 # What `Bits` takes from each file of one_call/proofs, in an order in which each uses only earlier ones.
 BITS = [("Numbers", "PointBits ColorBits ShapeBits ThingBits SceneBits all_of point_constant color_constant shape_constant thing_constant things_constant dice_constant "
                     "noise_constant"),

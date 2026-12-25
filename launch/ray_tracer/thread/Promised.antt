@@ -1,0 +1,44 @@
+-- What `launch_pixels` has given when it gives 0: as many colors as the picture has pixels, each of which the contract allows. It is `Pictures`' claim about the launch, read
+-- off the copy. `join.py` takes it from here to `specs.Launched` of gpu/.
+
+mod Promised where
+from PixelThread.Bits use ColorBits
+from PixelThread.Linked use SceneStatics
+from PixelThread.Pictures use PictureIsRight
+from PixelThread.Promises use MayGiveZero
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from RattleGuarantees.Crates use CrateCode
+from native.List use get_elem?, length, length-map
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, none-ne-some, some
+from std.Path use ap, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- What is found in a list is in its range.
+found_below : {A : Type 0} (all : List A) (at : ℕ) (one : A) → get_elem? all at ≡ some one → at < length all
+found_below [] _ one never = absurd (none-ne-some one never)
+found_below (_ ∷ _) zero _ _ = omega
+found_below (_ ∷ rest) (suc at) one found = omega (found_below rest at one found)
+
+found_mapped : {A B : Type 0} (f : A → B) (all : List A) (at : ℕ) (one : A) → get_elem? all at ≡ some one → get_elem? (map f all) at ≡ some (f one)
+found_mapped _ [] _ one never = absurd (none-ne-some one never)
+found_mapped f (_ ∷ _) zero _ found = ap (λ it. elim it [ some a ↦ some (f a) | none ↦ none ]) found
+found_mapped f (_ ∷ rest) (suc at) one found = found_mapped f rest at one found
+
+-- `out` may have the colors in a type of its own, such as `RawColor` of gpu/.
+pub kept {ℓ} : (below : List CrateCode) (s : SceneStatics) (things noise pixels : ℕ) (Allowed : (index : ℕ) → ColorBits → Type ℓ)
+    {Color : Type 0} (bits : Color → ColorBits) (out : List Color)
+    → ((things < 2 ^ 31) → (noise < 2 ^ 31) → PictureIsRight below s pixels Allowed)
+    → MayGiveZero below s things noise pixels (map bits out)
+    → (length out ≡ pixels) × ((at : ℕ) (color : Color) → get_elem? out at ≡ some color → Allowed at (bits color))
+kept below s things noise pixels Allowed bits out right gave =
+    let long : length out ≡ pixels = sym (length-map out bits) ∙ gave.is_long in
+    (long, λ at color found.
+        let there : at < pixels = subst (λ n. at < n) long (found_below out at color found) in
+        elim gave.did [
+          | inl none_there ↦ absurd (omega (there, none_there))
+          | inr run ↦
+            let all = right run.few_things run.few_noise run.placement run.statics run.grid run.it run.first (omega run.for_all) run.is_launched in
+            subst⁻¹ (Allowed at) (run.is_copied at (bits color) (found_mapped bits out at color found))
+              ((all.0 run.last run.runs run.have_ended).0 at (omega (there, run.for_all)))
+        ])

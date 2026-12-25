@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the join of E69 with a thread of `pixel_kernel` as core text for `antt-core`, to go after what `trim.py` writes (E78).
 
-usage: join.py [--wrong pixel|ask|order|picture] >> trimmed.core.antt
+usage: join.py [--wrong pixel|ask|order|picture|eye] >> trimmed.core.antt
 
 `Joined` of launch/ray_tracer/thread has the theorem for the linker's program with any crates below it. This gives it the real ones:
   - Final.checks: the trimmed crates have the kernel's functions and types as rattle-ptx was given them, and `ask`. All their functions pass the test of their text, and
@@ -13,12 +13,14 @@ usage: join.py [--wrong pixel|ask|order|picture] >> trimmed.core.antt
   - Final.pictures: **that claim, for every scene that fits.** A launch leaves the picture, and no thread traps or touches what another writes
   - Final.example_picture: the same for the launch below, with nothing of the driver's part assumed
   - Final.example_launch: a launch of 128 threads for the four pixels of the example's scene, on the linked program, meets what that claim assumes
-  - Final.LaunchPixels: **what the axiom in gpu/src/lib.rt says of `launch_pixels`,** if it gives 0 only when `Promises` allows it. The claim. **It has no proof yet**
+  - Final.LaunchPixels: **what the axiom in gpu/src/lib.rt says of `launch_pixels`,** if it gives 0 only when `Promises` allows it. The claim
+  - Final.launch_pixels: **that claim, proved**
   - Final.example_given: what `launch_pixels` gets for the example's scene stands for that scene, and the launch below is about its bits
   - Final.example_thread: the same for the thread of `Example.antt` in launch/ray_tracer/thread, with nothing of the driver's part assumed
 
 With --wrong, one of these has to be refused: the claim is about another pixel (Final.runs), the crate of `ask` isn't there (Final.is_ask), two of the scene's statics are
-exchanged (Final.scene_statics), or the claim about a launch allows it more results than the picture has pixels (Final.pictures).
+exchanged (Final.scene_statics), the claim about a launch allows it more results than the picture has pixels
+(Final.pictures), or the promise is about a scene whose eye and corner are exchanged (Final.launch_pixels).
 """
 import sys
 wrong = sys.argv[2] if "--wrong" in sys.argv else ""
@@ -154,7 +156,7 @@ raw_view = f"(record {{eye = {raw_point(0, 0, 24576)}; corner = {raw_point(-8192
 print(f"""
 "Final.LaunchPixels" : Type 0
 
-"Final.LaunchPixels" = (things : {THINGS}) → (noise : {NOISE}) → (view : {VIEW}) → (out : {OUT}) → (fits : {GIVEN}NumbersFit" {{1}} {T} {SCENE_OF}) → (few_things : {few(length('"Rattle-gpu-types.RawThing"', "things"))}) → (few_noise : {few(length(f'("std.List.Defs.List" {{0}} {NAT})', "noise"))}) → (gave_zero : {J}Promises.MayGiveZero" "Final.code" {BITS(SCENE_OF)} ("Prim.Native.Nat.◌*◌" view.width view.height) {colors}) → {G}Launched" {SCENE_OF} out
+"Final.LaunchPixels" = (things : {THINGS}) → (noise : {NOISE}) → (view : {VIEW}) → (out : {OUT}) → (fits : {GIVEN}NumbersFit" {{1}} {T} {SCENE_OF}) → (gave_zero : {J}Promises.MayGiveZero" "Final.code" {BITS(SCENE_OF)} {length('"Rattle-gpu-types.RawThing"', "things")} {length(f'("std.List.Defs.List" {{0}} {NAT})', "noise")} ("Prim.Native.Nat.◌*◌" view.width view.height) {colors}) → {G}Launched" {SCENE_OF} out
 
 "Final.raw_things" : {THINGS}
 
@@ -175,4 +177,26 @@ print(f"""
 "Final.example_given_launch" : "LaunchThread.Launching.IsALaunch" {J}Linked.pixel" ({J}Joined.question" "Final.code" {BITS(f'({G}scene_of" "Final.raw_things" "Final.raw_noise" "Final.raw_view")')}) {THIS}
 
 "Final.example_given_launch" = "Final.example_launch"
+""")
+# The proof. `Final.pictures` speaks of the scene that Rattle reads from the bits, which is the given one.
+RAW, OPTICS = '"Rattle-gpu-types.RawColor"', '"Rattle-optics-types.Scene"'
+bits_of_scene = f'({GIVEN}scene_bits" {{1}} {T} scene)'
+to_bits = f'(λ c. record {{red = c.red; green = c.green; blue = c.blue}})'
+may = lambda of: f"""(λ index color. "Prim.∥◌∥₁" {{1}} ("Rattle-optics-specs.May.◌∈◌" {{0, 1}} "Rattle-optics-types.Color" {theirs("color")} ("Rattle-optics-specs.Picture.pixel" "Rattle-plain_gpu-specs.Refines.ε" {of} ("Rattle-plain_gpu-specs.Lines.lines").throws index)))"""
+few_of = lambda n: few(n)
+raw_count = length('"Rattle-gpu-types.RawThing"', "things")
+noise_count = length(f'("std.List.Defs.List" {{0}} {NAT})', "noise")
+swapped = "(record {eye = view.corner; corner = view.eye; right = view.right; down = view.down; sun_center = view.sun_center; sun_radius = view.sun_radius; width = view.width; height = view.height; sun_color = view.sun_color; sky = view.sky})"
+print(f"""
+"Final.draws" : (scene : {OPTICS}) → (of : {OPTICS}) → Type 1
+
+"Final.draws" = λ scene of. {J}Pictures.PictureIsRight" {{1}} "Final.code" {BITS("scene")} ("Prim.Native.Nat.◌*◌" of.width of.height) {may("of")}
+
+"Final.draws_it" : (scene : {OPTICS}) → (fits : {GIVEN}NumbersFit" {{1}} {T} scene) → (few_things : {few(length(f'({P}Numbers.ThingBits" {{1}} {T})', f"{bits_of_scene}.things"))}) → (few_noise : {few(length(f'("std.List.Defs.List" {{0}} {NAT})', "scene.noise"))}) → "Final.draws" scene scene
+
+"Final.draws_it" = λ scene fits few_things few_noise. "std.Path.subst" {{0, 1}} {OPTICS} ("Final.draws" scene) {scene_of(bits_of_scene, "(" + chr(92) + "nat 0)", black)} scene ({GIVEN}reads_the_scene" {{1}} {T} scene fits (\\nat 0) {black}) ("Final.pictures" {bits_of_scene} few_things few_noise fits.noise.0 ({GIVEN}bits_fit" {{1}} {T} scene fits))
+
+"Final.launch_pixels" : "Final.LaunchPixels"
+
+"Final.launch_pixels" = λ things noise view out fits gave_zero. let kept : {{0 : "std.Path.◌≡◌" {{0}} {NAT} ({length(RAW, "out")}) ("Prim.Native.Nat.◌*◌" view.width view.height); 1 : (at : {NAT}) → (c : {RAW}) → "std.Path.◌≡◌" {{0}} ("std.Option.Option" {{0}} {RAW}) ("native.List.get_elem?" {{0}} {RAW} out at) ("std.Option.some" c) → {may(SCENE_OF)[len("(λ index color. "):-1].replace("color.", "c.").replace(" index)", " at)")}}} = {J}Promised.kept" {{1}} "Final.code" {BITS(SCENE_OF)} {raw_count} {noise_count} ("Prim.Native.Nat.◌*◌" view.width view.height) {may(SCENE_OF)} {RAW} {to_bits} out (λ few_things few_noise. "Final.draws_it" {SCENE_OF} fits ({GIVEN}as_many" {{1}} {T} "Rattle-gpu-types.RawThing" {G}thing_of" things few_things) few_noise) gave_zero in "Rattle-gpu-crate-proofs.is_launched" {T} {SCENE_OF.replace("view)", swapped + ")") if wrong == "eye" else SCENE_OF} out kept.0 kept.1
 """)
