@@ -77,6 +77,9 @@ CLAIMS.md.
 - [E108](#e108-f32-in-the-model-of-ptx-and-the-optimized-kernels-ptx-proved-m7). `f32` in the model of PTX, and the optimized kernel's PTX proved (M7)
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
+- [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
+- [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
+- [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 
 **Proofs from MIR to PTX**
 
@@ -3462,3 +3465,97 @@ M6's proofs rest on the four files that E108 changed, so all of them were made a
 All of this is about the `f64` kernels. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/thread/check.py out/refinement OUT_DIR`, and `launch/ray_tracer/unfinished/README.md`
+
+## E150. A proof held of files without the proved code (M11a)
+
+At commit `85860c7`. `RunsKernel`, what was proved of a kernel's file, said that the file has the text of the proved tables, functions and entry **with any other text around them**. So it was also true of files in which the proved code is in a comment, or has other code beside it.
+
+**The test.** Files made from a kernel's own `.ptx` file, each given to AnTT with the proof that rattle-ptx wrote for the right one, and to ptxas 12.9 for sm_75. All eleven were tried on `double` and on `entered`, which has a table, and the first two on the pixel kernel.
+
+| What is wrong with the file | AnTT, before | ptxas |
+|---|---|---|
+| a proved function in a `/* */` comment, and one in its place that adds 1 to what it gives | accepted | accepted |
+| the entry in such a comment, and one after it that takes `%ntid.x` for `%tid.x` | accepted | accepted |
+| the entry in a comment, and no other | accepted | accepted |
+| all of the file in a comment, and only a header after it | accepted | accepted |
+| a function that no proof covers | accepted | accepted |
+| a second entry | accepted | accepted |
+| a table that no proof covers | accepted | accepted |
+| a table after the end | accepted | accepted |
+| a function's first line in a `//` comment, for lack of a line's end | accepted | refused: a syntax error |
+| another header, `.target sm_75, debug` | accepted | refused: no debug information |
+| a prototype of no function | accepted | refused: no such function |
+
+**What was shown, and what wasn't.** AnTT accepted a theorem about a file whose code isn't the proved code, and ptxas compiled that file. For the pixel kernel ptxas took both files for sm_75 and sm_89. **None of these files was run on a GPU,** so nothing is said here of what a launch of one does.
+
+**What stood in the way:**
+
+- `launcher/pixel_launch.c` refused both changed files of the pixel kernel by their SHA-256, on a fake driver. No other kernel has such a launcher, and nothing compared that hash with the file in the proof.
+- `scripts/check.sh` compares what rattle-ptx writes with `golden/`. So the files in `golden/` weren't such files, and rattle-ptx writes none. That was tested, and not part of a theorem.
+- **`tests/refinement/run.py` refused five of the eleven, by accident.** A proof is given the places where the file is cut, and this script took all from the first `.visible .entry` to the end of the file for the entry. With text after the entry the cut was wrong, and then no theorem holds of any file. Cut at the end of
+  the entry's own text, all five were accepted, which is what the table has.
+
+Rerun: `before_m11a` in what `tests/refinement/wrong_files.py` adds to each proof. AnTT checks there, for each such file, that the old statement about the text holds of it. The table itself was made by hand at that commit.
+
+## E151. A kernel's proof covers its complete `.ptx` file (M11a)
+
+**The change.** `RunsThreads` now says what the file is from its first character to its last: the header, the tables, a prototype of each function, the functions and the entry, with only empty lines and `//` comments between them ([refinement/README.md](../refinement/README.md#the-whole-file)).
+
+- **Two trusted files changed,** with the project's owner's consent. `Text.antt` has four definitions more: `header`, `prototype`, `is_in_comment` and `are_comments`. In `Thread.antt`, `has_code` of `RunsThreads` lists all of the file's texts, and `has_no_more` is new.
+  `Refines` is as it was, since 34 of the 80 proofs in `run.py` are of single functions of the pixel kernel, which have others around them.
+- `Entry.antt` proves the new claim for every kernel, and rattle-ptx writes one `refl` more. `Proved.antt` only makes two of its lemmas public, and the other files of `refinement/` are as they were.
+- **No `.ptx` file changed.** `golden/pixel.ptx` and the 45 of `golden/proved` are the same, byte for byte.
+
+**What came out.** AnTT accepts it with no axioms for the pixel kernel, the 45 small kernels and the optimized `f32` kernel.
+
+**The eleven files of E150 are refused for each of these 47 kernels,** and so are two more, with a comment that ends with a `\` and with a `/*` in one. ptxas accepts those two. The 13 are in `tests/refinement/wrong_files.py`.
+
+**Each is refused by the theorem, and not by how the test cuts the file.** That needed two changes in `run.py`, which now cuts at the end of the entry's own text, and at the header and the prototypes. In the run in which AnTT refuses `entry_theorem`, it accepts all of this about the same file:
+
+- the functions' theorem, and the statement from before, so the file would have passed;
+- for twelve of the files, that with the cut which `entry_theorem` got, the file is exactly the texts and what is between them, and which of the pieces between aren't comments. They are the expected ones and no others, and AnTT's error is at that condition;
+- for the one with another header, that the right header isn't in the file at all.
+
+Apart from AnTT, a scan in Python finds no cut of any of these files with only comments between the texts, and exactly one of the right file, the one that the test uses.
+
+**The test finds a weaker theorem.** These were tried by hand on `double`:
+
+| Changed | Files that are no longer as expected |
+|---|---|
+| a comment may have any character | the two added ones. None of the eleven, which is why they were added |
+| a comment needs no line's end | the function's first line in a comment |
+| anything is a comment | all but the one with another header |
+| `run.py` cuts to the end of the file, as before | the five that E150 names |
+
+**One existing test expected such a file to pass.** `a longer name beside it` in `run.py` adds `.global .u32 NAME_, xNAME;` to a file with a table `NAME`, to show that a longer name isn't taken for the table's own. That is also a table that no proof covers. So for a whole kernel only `entry_theorem` has to be refused now, for what
+is between the texts, and the functions' theorem still has to be accepted. For proofs of single functions the test is as it was. With the old expectation `scripts/check.sh --full` was red, for this test alone.
+
+**The hash.** `gpu/ptx_hash.py` asks AnTT for the text that the pixel kernel's proof is about, and compares its SHA-256 with that of `golden/pixel.ptx` and with the one in `launcher/pixel_launch.c`. All are `d231d377…`. With one byte changed, at six places in the proof's file, four in the golden file and three in the launcher's number, it
+fails each time. `scripts/check.sh` and `link.sh` run it. **This is a tested check in a trusted launcher, and not a proof.** `launcher/pixel_launch.c` hasn't changed.
+
+**What is still assumed:**
+
+- that ptxas and the driver take empty lines and comments for white space, as the PTX ISA 9.5 says (4.2), and that a prototype adds nothing to its function. ptxas refuses a prototype with another parameter type, and two functions with one name. Both were tried;
+- that the launcher does what it says, the comparison of the hash among it. The optimized `f32` kernel has no such launcher yet;
+- all that C34 and C24 name: the model of PTX, the driver's part, the stack, and `run.py`, which copies the file into AnTT.
+
+**None of the wrong files was run on a GPU,** and nothing here was. The right files are those that ran there before (E109 and earlier).
+
+**`scripts/check.sh --full` is GREEN,** in 45 minutes on 4 cores: all 80 proofs of `run.py`, the 88 functions of the pixel kernel, the nine simulated pixels, and the optimized `f32` kernel, whose proof also refuses 74 of 74 versions with a wrong instruction. In that run ptxas answered for the 13 files of each of the 47 kernels as E150's table and the lines above say. After it `accepted.py` finds no file changed since
+`antt-core` accepted the launch's proof (E152).
+
+Rerun: `scripts/check.sh --full`
+
+## E152. The launch's proof on top of it (M11a)
+
+M6's proof of a launch rests on `Text.antt` and `Thread.antt`, so all of it was made again. No trusted file in `launch/` changed. `launch/thread/Example.antt`, which isn't trusted, says of `double`'s file that it is its texts, and now names the header and the prototype too.
+
+On 4 cores with 16 GB of memory: the library, proved from source with one job, took 11 minutes, `antt-core` a minute and a half, and `link.sh` 3 minutes.
+
+**`antt-core` accepts the final theorems, with the axioms that they had in E110:** excluded middle (`Prim.Axiom.lem`) for `Final.launch_pixels`, and none for `statics`, `alone`, `example`, `checks`, `threads`, `example_thread`, `pictures`, `example_picture`, `example_given` and `example_given_launch`. `link.sh` fails if one has another.
+
+The `.ptx` file of the proof that `antt-core` took has the hash of E151. `launch/thread/check.py` and `launch/ray_tracer/thread/check.py` refuse their 67 and 26 wrong versions. The wrong versions of the link itself, in `launch/ray_tracer/unfinished/README.md`, weren't tried again.
+
+It is about the `f64` kernel. Nothing is proved of a launch of the `f32` kernel.
+
+Rerun: `launch/ray_tracer/unfinished/README.md`

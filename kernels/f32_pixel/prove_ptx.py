@@ -5,7 +5,8 @@ usage: prove_ptx.py [WORK_DIR]        (after check.py, whose folder WORK_DIR is;
 
 As tests/refinement/run.py for the other kernels: AnTT checks refinement/ from nothing, and then the file that rattle-ptx writes, which has to need no axioms.
 Then the checker has to refuse the code with one thing wrong, for each kind of instruction on floats in it: another operation, a wrong operand or a wrong
-constant or offset.
+constant or offset. And with something else in the .ptx file than what is proved, as a function in a comment or one that no proof covers, it has no `entry_theorem`
+(tests/refinement/wrong_files.py).
 The MIR is what tools/mir_optimize made of the verdict's. That the two do the same is upstream's theorem about its optimizer, and isn't proved here.
 Needs scripts/setup.sh's environment, build/rattle-ptx (or RATTLE_PTX).
 """
@@ -75,6 +76,11 @@ def main():
         sys.exit(f"the proof: WRONG\n{report[:4000]}")
     print(f"  proved, with no axioms: {len(proof.functions)} functions, {sum(len(function.terms) for function in proof.functions)} instructions, and the entry", flush=True)
 
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        count, problems = run.check_whole(proof, f"{out}/file", f"{out}/cache", pool)
+    print(f"  all of the file is proved text, its header, prototypes and comments. {count} files with something else in them: "
+          + ("each refused for that reason" if not problems else "\n".join(["WRONG", *problems])), flush=True)
+
     broken = list(wrong_versions(proof.functions, random.Random(6)))
 
     def is_refused(number):
@@ -91,7 +97,7 @@ def main():
         answers = list(pool.map(is_refused, range(len(broken))))
     taken = [what for (what, _, _), refused in zip(broken, answers) if not refused]
     print(f"  {len(broken) - len(taken)} of {len(broken)} wrong versions refused" + "".join(f"\n  NOT refused: {what}" for what in taken))
-    sys.exit(1 if taken else 0)
+    sys.exit(1 if taken or problems else 0)
 
 
 if __name__ == "__main__":

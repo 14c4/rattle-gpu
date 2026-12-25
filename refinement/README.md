@@ -12,14 +12,14 @@ has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
 - To see what is claimed: [What a proof says](#what-a-proof-says), and [What it doesn't say](#what-it-doesnt-say)
 - To check it for yourself: [What is trusted](#what-is-trusted), which is six files
 - How it works: [the checker](#how-it-works), [floats and NaN](#floats-and-nan), [branches](#branches), [128-bit integers](#128-bit-integers),
-  [frames and stores](#frames-and-stores), [enums and `switch`](#enums-and-switch), [tables](#tables), [the entry](#the-entry), [recursion](#recursion)
+  [frames and stores](#frames-and-stores), [enums and `switch`](#enums-and-switch), [tables](#tables), [the entry](#the-entry), [the whole file](#the-whole-file), [recursion](#recursion)
 - To extend it: [What it covers](#what-it-covers), and [Working on it](#working-on-it), which says what each file proves
 
 ## What a proof says
 
 Each `theorem` has the type `Refines ptx_file function_bytes type_bytes` (`src/Statement.antt`), for a set of functions that call only each other:
 
-1. The `.ptx` file has, character for character, the text of a list of tables and PTX functions, with other text around them.
+1. The `.ptx` file has, character for character, the text of a list of tables and PTX functions, with other text around them. For a kernel nothing else is in it: see [the whole file](#the-whole-file).
    Each table has the bytes, the size and the alignment of a static of MIR.
 2. Each one's MIR is what upstream's own definition of the format makes of its bytes in the verdict's file.
 3. In every program that has this MIR, declares these types and has its statics where the PTX has the tables, a call of any of them goes **as the MIR allows, from its
@@ -178,11 +178,11 @@ Read these six files, about 2,400 lines:
 | File | What it says |
 |---|---|
 | `src/Syntax.antt` | The PTX instructions |
-| `src/Text.antt` | How they, and tables, are written in a file, and what a name is |
+| `src/Text.antt` | How they, and tables, are written in a file, and what a name is. What else a kernel's file may have: its three-line header, a prototype of each function, empty lines and `//` comments |
 | `src/Abi.antt` | How a value crosses a call: which numbers are where in a `.param` variable, by the type of each scalar. A small integer is sign- or zero-extended to 32 bits, and a `u128` is two `u64`, the low half first. An enum is the bytes that it has in memory. Between proved functions this isn't trusted, since the proof shows both sides of each call. For the first call it is an assumption about the `.entry` |
 | `src/Machine.antt` | **What they do,** calls and returns among them. This is an assumption about ptxas, the driver and the GPU. No theorem covers it. `tests/refinement/model.py` compares it with `tools/ptxsim.py` on random functions that call each other. For floats: that `.rn.f64` and `.rn.f32` instructions follow IEEE 754 with subnormals, up to which NaN they give, and that moves, loads and stores keep every bit. For integers, conversions and tables, see below |
 | `src/Statement.antt` | What the theorem means, and what it asks of the program and of the tables' addresses (`Contains`) |
-| `src/Thread.antt` | The same for the `.entry`: what one thread of a launch does, and what the driver has to see to. Only the `entry_theorem` rests on it |
+| `src/Thread.antt` | The same for the `.entry`: what one thread of a launch does, and what the driver has to see to. And that nothing else is in a kernel's file (`RunsThreads`). Only the `entry_theorem` rests on it |
 
 For integers and conversions, `Machine.antt` follows the PTX ISA 9.5, as read on NVIDIA's site. It assumes that:
 
@@ -223,8 +223,10 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 
 ## What it doesn't say
 
-- Nothing of the text around the tables and functions. A comment that starts before a proved function and ends after it would leave the theorem true, and the function out of the file.
-  rattle-ptx writes no such comments, and nothing checks that.
+- For functions without an `.entry`, as `Refines` alone has them, nothing of the text around them. A comment could take a proved function out of the file, and `Refines` would still hold. A kernel's `entry_theorem` rules that out, see
+  [the whole file](#the-whole-file).
+- That ptxas and the driver take comments and empty lines for white space, and a prototype for no more than its function says. That is assumed of them.
+- That the launcher loads the file of the proof. For the pixel kernel `gpu/ptx_hash.py` compares their SHA-256, which is a test and no proof. The optimized `f32` kernel has no launcher of its own yet.
 - Nothing of what comes after a check for the stack that fails. The code traps there.
 - Nothing of whether the stack is large enough (see "Recursion"). A call whose frame finds no room ends what the theorem says, and that the launch sets a large enough stack is
   assumed.
@@ -263,6 +265,23 @@ for a result of the kernel's own type. That each index has one thread, and that 
 `src/EntryExample.antt` has a thread that meets all of this, so the theorem isn't true for lack of threads: thread 5 of block 2, in blocks of 8, in a launch of 30 results. It computes index 21, and AnTT, running the PTX, finds 164 in its element
 and the elements beside it as they were. In a launch of 21 results the same thread ends after 10 instructions.
 It also has structs that the test takes, one of them with padding, and wrong entries that it refuses.
+
+## The whole file
+
+`RunsThreads` in `src/Thread.antt`, a part of each kernel's `entry_theorem`, says what a kernel's `.ptx` file is, from its first character to its last. In this order:
+
+1. the header, `.version 8.5`, `.target sm_75` and `.address_size 64`;
+2. the tables;
+3. a prototype of each function, which is the function's own first line with a `;`;
+4. the functions, and then the `.entry`.
+
+**Before, between and after these stand only empty lines and `//` comments** (`are_comments` in `src/Text.antt`). A comment has only letters, digits, spaces and `_ $ , - . / :` in it, and ends with its line. So no `/*` can begin anywhere, no line goes on in the next, and no
+character ends the file early.
+
+So another function, table, entry or prototype, another header, a proved function in a comment, or anything after the end leaves the file without a theorem. `tests/refinement/wrong_files.py` has 13 such files, which are tried on every kernel. **For each of them AnTT also checks why:** that the
+statement from before (docs/EVIDENCE.md, E150) holds of the file, that the file is cut at the right places, and which of the pieces between aren't comments. So no file is refused only for how the test cuts it.
+
+`Refines` says less, since it is also for single functions of a larger file, such as `dot` in the pixel kernel's.
 
 ## Recursion
 

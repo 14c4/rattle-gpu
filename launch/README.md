@@ -164,6 +164,7 @@ The risky parts come first. At each **stop**, report before going on.
 4. **Join them,** for `double` and then for the ray tracer. The numbers that `launch_pixels` gets stand for the scene in memory (`scene_of` against `SceneBits`), and the conclusion is `specs.Launched` itself.
 5. **The axiom's text.** Done (E83). `rattle-ptx --launch` writes `gpu/specs/Launch.antt`: what the axiom promises of each color is the kernel's own `ensures`, by the name that Rattle's `contracts` step gives it. MIR has no contracts, so rattle-ptx couldn't copy the clause, and a name can't go stale.
    - `gpu/launch.py`, which `scripts/check.sh` runs, fails if that file differs, if `gpu`'s proofs don't pass against the kernel's contract, or if a file that the proof rests on has changed since `antt-core` accepted `Final.launch_pixels`.
+   - `gpu/ptx_hash.py` compares the SHA-256 of the `.ptx` file that this proof is about with `golden/pixel.ptx` and the one that the launcher asks for (E151). `link.sh` runs it too. It is a test, and no proof says what the launcher does.
    - `ray_tracer/unfinished/link.sh` has `antt-core` check it again and records it. That takes three minutes, once the library is proved from source.
    - For Rattle it stays an axiom, since a verdict can't see into C code. By hand are the import's C signature, `scene_of`, and what a launch asks of its caller.
 

@@ -7,6 +7,7 @@ AnTT itself decodes the MIR, compares the PTX's text and runs the checker. Then:
   - the theorem of refinement/ has to check, with no axioms and no holes
   - each kernel's file has to check, just as rattle-ptx wrote it
   - with its .ptx file or its MIR changed, it has to fail
+  - so it has to with something else in the .ptx file than what is proved, as a function in a comment or one that no proof covers (wrong_files.py)
   - with two registers exchanged that hold no local of MIR, the checker still has to accept it
   - the checker has to refuse the PTX with one instruction changed, for every such change that changes what the function
     gives in tools/ptxsim.py, and MIR with one byte changed, but for bytes that mean nothing here
@@ -33,6 +34,7 @@ root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [here, f"{root}/tools"]
 import ptxsim
 from terms import INSTRUCTIONS, Name, function_text, joined, split, written_as
+from wrong_files import between, only_cut, pieces, refused_at, with_reasons, wrong_files
 
 upstream = os.path.abspath(os.environ.get("RATTLE_SRC", os.path.expanduser("~/rattle-gpu-env/rattle/rattle")))
 extensions = ["nat", "char", "string"]
@@ -125,19 +127,10 @@ def entry_in(ptx):
     return ptx[ptx.index(".visible .entry "):]
 
 
-def write_files(folder, ptx, texts, functions, types):
-    """The files, as a module. The texts of the tables and functions cut the PTX in pieces."""
+def write_files(folder, ptx, texts, functions, types, entry=None):
+    """The files, as a module. The texts of the tables and functions cut the PTX in pieces, and so does that of the entry. For a changed file that has to be the right one's."""
     def bytes_of(items):
         return "[ " + ", ".join(f"({id}, [ {', '.join(map(str, data))} ])" for id, data in items) + " ]" if items else "[]"
-
-    def between(texts):
-        others, end = [], 0
-        for text in texts:
-            # A changed file doesn't have the text that the proof has, and then it doesn't matter where it is cut.
-            at = max(ptx.find(text, end), end)
-            others.append(ptx[end:at])
-            end = min(at + len(text), len(ptx))
-        return others + [ptx[end:]]
 
     os.makedirs(f"{folder}/src")
     with open(f"{folder}/src/Lib.antt", "w") as file:
@@ -152,11 +145,11 @@ ptx = {literal(ptx)}
 
 -- What is before, between and after the tables and functions in it.
 abbrev pub others : List String
-others = [ {', '.join(map(literal, between(texts)))} ]
+others = [ {', '.join(map(literal, between(ptx, texts)))} ]
 
--- And what is around those and the entry.
+-- And what is around all that a kernel's file has: its header, the tables, a prototype of each function, the functions and the entry.
 abbrev pub others_too : List String
-others_too = [ {', '.join(map(literal, between(texts + [entry_in(ptx)])))} ]
+others_too = [ {', '.join(map(literal, between(ptx, pieces(texts, entry or entry_in(ptx)))))} ]
 
 -- MIR's functions, by their ids.
 abbrev pub functions : List (ℕ × List ℕ)
@@ -387,6 +380,7 @@ class Proof:
             assert mir.max_type_depth >= int(re.search(r"^depth = (\d+)$", file.read(), re.M)[1])
         with open(f"{proved}/{ptx}.ptx") as file:
             self.ptx = file.read()
+        self.entry = entry_in(self.ptx)
         with open(f"{proved}/{name}.antt") as file:
             self.text = file.read()
         self.functions = functions_in(self.text)
@@ -406,7 +400,7 @@ class Proof:
     def lay_out(self, folder, ptx=None, mir=None, types=None, text=None):
         """A project with this proof's files and the proof as rattle-ptx wrote it, or with some of these changed."""
         write_files(f"{folder}/files", ptx or self.ptx, [part.text() for part in tables_in(text or self.text) + functions_in(text or self.text)],
-                    mir or self.mir, types or self.types)
+                    mir or self.mir, types or self.types, self.entry)
         os.makedirs(f"{folder}/src")
         with open(f"{folder}/src/Lib.antt", "w") as file:
             file.write(text or self.text)
@@ -451,7 +445,7 @@ def refusal(proof):
 
 def changed_tables(proof):
     """Each table with something wrong: what, the .ptx file, the declarations and the proof, and which part has to refuse it, or None if it is
-    right all the same."""
+    right all the same. With "only the entry" the functions keep their theorem, and the kernel's whole file has none, since a table that no proof covers is in it."""
     for table in proof.tables:
         middle = len(table.bytes) // 2
         wrong = table.bytes[:middle] + [(table.bytes[middle] + 1) % 256] + table.bytes[middle + 1:]
@@ -488,7 +482,7 @@ def changed_tables(proof):
         # The text for such a name is another one, so it may be that.
         yield "a name that isn't one", renamed("%rd1"), "the text or the names and statics"
         yield "another name everywhere", renamed("another$name_0"), None
-        yield "a longer name beside it", (elsewhere.replace("HERE", f".global .u32 {table.name}_, x{table.name};\n"), None, None), None
+        yield "a longer name beside it", (elsewhere.replace("HERE", f".global .u32 {table.name}_, x{table.name};\n"), None, None), "only the entry" if "entry_theorem" in proof.text else None
     if len(proof.tables) > 1:
         one, other = proof.tables[:2]
 
@@ -1220,6 +1214,37 @@ def changed_entries(ptx):
         yield "that stores one twice", ptx.replace(entry, entry.replace(moves[-1], re.sub(r"\[r\+\d+\]", "[r]", moves[-1])))
 
 
+def check_whole(proof, folder, cache, pool=None):
+    """Whether files with something else in them than what is proved have no `entry_theorem`, each for the reason that wrong_files.py names, and by the theorem and not by how it is
+    cut here. Gives how many there are, and what is wrong. `pool` checks them side by side."""
+    texts = [part.text() for part in proof.tables + proof.functions]
+    parts = pieces(texts, proof.entry)
+    files = [("the right one", proof.ptx, set(), True)] + wrong_files(proof.ptx, texts, proof.entry)
+    assert len(files) == 14 and len({ptx for _, ptx, _, _ in files}) == 14
+
+    def problem(number):
+        what, ptx, wrong, is_ptx = files[number]
+        text = with_reasons(proof.text, ptx, texts, proof.entry, wrong, literal)
+        place = proof.lay_out(f"{folder}_{number}", ptx, text=text)
+        code, report = antt(f"{place}/src", cache)
+        if number == 0:
+            fine = accepted(code, report, "Proof") and only_cut(ptx, parts) == between(ptx, parts)
+        else:
+            # All else is accepted in the same run: the functions' theorem, the statement from before M11a, and the reason. Without the right header neither the text nor what is between
+            # is right, and AnTT names one of the two.
+            fine = (code == 1 and loses_only_entry(report) and refused_at(text, report) in (("the text", "the comments") if wrong is None else ("the comments",))
+                    and only_cut(ptx, parts) is None)
+        with open(f"{place}/file.ptx", "w") as file:
+            file.write(ptx)
+        made = subprocess.run(["ptxas", "-arch=sm_75", f"{place}/file.ptx", "-o", f"{place}/file.cubin"], capture_output=True, text=True)
+        if fine and (made.returncode == 0) == is_ptx:
+            shutil.rmtree(place)
+            return None
+        return f"{what}: refused at {refused_at(text, report)}, ptxas gives {made.returncode}\n{report[:3000]}\n{(made.stdout + made.stderr)[:500]}"
+
+    return len(files) - 1, [found for found in (pool.map if pool else map)(problem, range(len(files))) if found]
+
+
 def template(proof):
     """How the proof names its entry: a term for its instructions, which only the names and the result's type choose."""
     return "entry_of " + re.search(r"^    runs_kernel \w[\w.]* [\w.]+ tables claims (.*) Given\.others Given\.others_too$", proof.text, re.M)[1]
@@ -1275,6 +1300,9 @@ def check(proof, out, cache, broken=None):
             code, report = antt(f"{proof.lay_out(f'{out}/{proof.name}_entry_{number}', other)}/src", cache)
             if code != 1 or not loses_only_entry(report):
                 say(f"an entry {what}: refused, and only that", False, report)
+        count, problems = check_whole(proof, f"{out}/{proof.name}_file", cache)
+        say(f"all of its .ptx file is proved text, its header, prototypes and comments, and {count} files with something else in them have no theorem, each for that reason",
+            not problems, "\n".join(problems))
         say(f"no theorem for {len(wrong)} other entries, as {', '.join(what for what, _ in wrong)}", len(wrong) == (8 if gives_struct else 6))
 
     # A changed file with the proof as it is: a digit of the last function's text, or the last byte of its MIR.
@@ -1297,16 +1325,19 @@ def check(proof, out, cache, broken=None):
             place = proof.lay_out(f"{place}_code", ptx, None, types, refusal(text or proof.text))
             said_no, answer = antt(f"{place}/src", cache)
             right = code == 1 and accepted(said_no, answer, "Proof")
+        elif part == "only the entry":
+            right = code == 1 and loses_only_entry(report) and refused_at(text or proof.text, report) == "the comments"
         else:
             if part and failed_part(text or proof.text, report) == "the code":
                 text = by_itself(text or proof.text)
                 code, report = antt(f"{proof.lay_out(f'{place}_by_itself', ptx, None, types, text)}/src", cache)
             right = accepted(code, report, "Proof") if part is None else code == 1 and (failed_part(text or proof.text, report) or "nothing") in part
-        refused, taken = refused + (part is not None), taken + (part is None)
+        keeps = part in (None, "only the entry")
+        refused, taken = refused + (not keeps), taken + keeps
         if not right:
             say(f"a table with {what}: refused by {part}" if part else f"a table with {what}: accepted", False, report[:1500])
     if refused:
-        say(f"{refused} files and proofs with a table changed have no theorem, and {taken} with other names do", refused > 15 and taken > 1)
+        say(f"{refused} files and proofs with a table changed have no theorem, and {taken} with other names do, but for the entry's where that adds a table", refused > 15 and taken > 1)
 
     if proof.first is None:
         return said, bad

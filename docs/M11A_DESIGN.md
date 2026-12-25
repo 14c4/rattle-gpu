@@ -1,6 +1,8 @@
 # M11a: tie the proof to the complete PTX file (design)
 
-Stage 1 of M11a. **Nothing here is implemented in the repository.** It needs the project owner's OK, since two trusted files change.
+The design of M11a, as the project's owner approved it. It is implemented, and what came of it is in [EVIDENCE.md](EVIDENCE.md), E150 to E152, which count where the two differ. "Today" below is before that.
+
+One thing was added: two more wrong files, a comment that ends with a `\` and one with a `/*` in it. Without them no test failed when the theorem allowed any character in a comment.
 
 The proposal was tried in a copy of the repository, outside of it. "Measured" below means there, on this machine: 4 cores, 16 GB of memory.
 

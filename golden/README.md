@@ -22,6 +22,8 @@ These aren't compared by `check.sh`, and were made once:
 | `stairs_320x240_cpu.ppm`, `.png` | The CPU's picture. The filter's input, and the picture in the README, at twice the size | the same scene |
 | `mir/` | The pixel kernel's MIR as text, and what it uses (docs/EVIDENCE.md, E1) | `tools/mirdump` and `tools/analysis` |
 
+The first line of each `.ptx` file says that proofs don't cover the whole file. For a kernel with a proof that is out of date (docs/CLAIMS.md, C34), and it stays until the PTX changes for another reason.
+
 A `.dump` has a kernel's memory and the CPU's result for each index. `class Dump` in `tools/ptxsim.py` describes the format.
 
 The folders `proved/`, `kernels/`, `panics/` and `filter/` may hold nothing else: their tests fail on a file that they
