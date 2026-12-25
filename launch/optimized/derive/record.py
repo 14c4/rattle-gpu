@@ -6,6 +6,7 @@
 IN.mir is what the optimizer gets (cut.py). The versions come from experiments/mir_optimizer/trace.py, which builds the tool again with hooks that print them, and compares its
 output with that of the unchanged build/mir-optimize. Nothing here has to be trusted: what is wrong here, AnTT refuses.
 """
+import collections
 import os
 import re
 import subprocess
@@ -37,6 +38,11 @@ def assigned_in(text):
 
 def types_in(text):
     return [whole for whole, _ in re.findall(TYPE, text)]
+
+
+def calls_in(text):
+    """The functions that it calls, once for each call. A call with generic arguments isn't one of a function that the optimizer has done."""
+    return re.findall(r"^\s*Call\(\d+, Function\(ItemId \{ hash: (\d+) \}, \[\]\)", text, re.M)
 
 
 def pairs(olds, news):
@@ -109,18 +115,17 @@ class Story:
         self.inlined = {}
 
     def inline(self, done):
-        """The functions that it inlines, of those that are done, with what each of their terms is here."""
+        """The functions that it inlines, of those that are done, with what each of their terms is here. A call that is still there afterwards wasn't inlined."""
         for before, version in zip(self.versions, self.versions[1:]):
             if version.name == "inline":
-                for id in re.findall(r"^\s*Call\(\d+, Function\(ItemId \{ hash: (\d+) \}, \[\]\)", before.text, re.M):
-                    self.offer(id, done)
-
-    def offer(self, id, done):
-        if id in self.inlined or id not in done:
-            return
-        self.inlined[id] = same_terms(done[id].last_terms, self.terms)
-        for inner in re.findall(r"^\s*Call\(\d+, Function\(ItemId \{ hash: (\d+) \}, \[\]\)", done[id].finished, re.M):
-            self.offer(inner, done)
+                kept, left = collections.Counter(calls_in(version.text)), calls_in(before.text)
+                while left:
+                    id = left.pop()
+                    if kept[id]:
+                        kept[id] -= 1
+                    elif id in done:
+                        self.inlined[id] = same_terms(done[id].last_terms, self.terms)
+                        left += calls_in(done[id].finished)
 
     def body_of(self, text):
         return "\n".join(line for line in text.split("\n") if not re.match(r"  (parameters|result|variables) ", line))
