@@ -21,12 +21,24 @@ They need Linux or WSL2, Python 3, gcc and g++, and NVIDIA's driver, R580 or lat
 | `cuda_unchecked` | `cuda_same` without the run-time checks: the limit of steps, the lookups that may fail, and the loop for a ray that gave up |
 | `cuda_best_strict` | the design that `run.py tune` chose (`best.h`), with IEEE flags |
 | `cuda_best` | the same design with the fastest flags whose pictures pass. **This is the baseline** |
+| `cuda_cubql` | the best design that goes down the tree with NVIDIA's [cuBQL](https://github.com/NVIDIA/cuBQL), so that one row has a traversal that isn't from here |
 
 `best.h` takes the same scene, camera, noise, 289 throws, four bounces, boxes with their skin, and rules for where a ray starts and lands. All else is free. The tree has the same splits, by the same builder (`convert.cpp` checks that to the byte), so that no kernel has a better tree.
 
-`run.py tune` chooses among twelve designs: NVIDIA's [cuBQL](https://github.com/NVIDIA/cuBQL) on two or four boxes to a node, or a walk by hand on four. In each, a thread starts its next path at once or waits for its warp, and a warp takes 32 pixels in a row or 8 by 4. Then it chooses the flags.
+`run.py tune` chooses the last three. The first time (E122) it chose the walk by hand on four boxes to a node, with 8 by 4 pixels to a warp and fast flags, over eleven others. The best with cuBQL was `cubql2_tiled`, 8% slower than `cuda_same`.
 
-**The ratios between neighbors in this table are diagnostic.** They describe these six programs. `tree_proved` / `cuda_same` holds rattle-ptx, upstream's optimizer, NVIDIA's front end and the shape that Rattle and the checker of the PTX's proof ask of the source, all at once. No ratio here is the price of a proof or of a compiler.
+**That wasn't a fair use of cuBQL,** for four reasons that were ours: a block was tested as a leaf's box and again as a thing, a thing was found through a table of numbers, shadow rays took the query for the nearest thing where cuBQL has one that stops at the first, and a node was three loads where the walk by hand loads 16 bytes at a time.
+So `tune` now has these designs with cuBQL, on two boxes to a node and on four. cuBQL's headers are unchanged, and all is in what it lets a caller give: the node, the test of a node and what to do at a leaf.
+
+| Tree | What it changes |
+|---|---|
+| `cubql2`, `cubql4` | nothing: as in the first tune |
+| `cubql2lean1`, `2`, `4`, `cubql4lean1`, `4` | things lie in the order of the leaves, with up to 1, 2 or 4 to a leaf. On two boxes also cuBQL's query for shadows, and nodes in two loads of 16 bytes |
+| `cubql2early`, `cubql4early` | the same, but the test of a leaf's box is the test of its thing, as in the walk by hand |
+
+All have the splits of our builder. cuBQL's own builders, which run on the GPU, aren't tried.
+
+**The ratios between the kernels in the first table are diagnostic.** They describe these six programs. `tree_proved` / `cuda_same` holds rattle-ptx, upstream's optimizer, NVIDIA's front end and the shape that Rattle and the checker of the PTX's proof ask of the source, all at once. No ratio here is the price of a proof or of a compiler.
 
 ## How it is timed
 
@@ -46,7 +58,7 @@ They need Linux or WSL2, Python 3, gcc and g++, and NVIDIA's driver, R580 or lat
 
 | At 320×240, both scenes, the worst channel | Bytes that differ | Mean absolute error | Root mean square | Largest | Mean with its sign |
 |---|---|---|---|---|---|
-| The farthest of 20 that have to pass: three trees, fused operations or not, and 4 units in the last place of error in each division and root | 1.24% | 0.0167 | 0.194 | 13 | 0.0061 |
+| The farthest of 20 that have to pass: the first three trees, fused operations or not, and 4 units in the last place of error in each division and root | 1.24% | 0.0167 | 0.194 | 13 | 0.0061 |
 | **The limit** | **4%** | **0.045** | **0.25** | **26** | **0.02** |
 | The nearest of 30 that mustn't: 15 renderers with one thing wrong | 14.5% | 0.145 | 0.380 | 2 | 0.0024 |
 
@@ -62,7 +74,7 @@ Passing all this is a test. It doesn't prove that `cuda_best` meets the contract
 | File | What |
 |---|---|
 | `world.h`, `same.h`, `best.h`, `kernels.cu` | the kernels, which compile for a GPU and for a CPU |
-| `cubql/` | two headers of cuBQL at `02890f880bf2dadbcd91c4950ff4da1998a79c52`, unchanged, and its license, Apache 2.0 |
+| `cubql/` | three headers of cuBQL at `02890f880bf2dadbcd91c4950ff4da1998a79c52`, unchanged, and its license, Apache 2.0 |
 | `bench.c`, `dump.h` | the launcher: one kernel, one scene, one process |
 | `convert.cpp` | the scene and tree as `cuda_best` reads them |
 | `run.py`, `config.json`, `limits.json`, `pictures.py` | the steps, what is frozen, and how pictures are compared |

@@ -1,6 +1,6 @@
 // Runs a kernel of this folder on the CPU: the same source as on a GPU, for each pixel. No GPU, driver or CUDA toolkit.
 //
-//   host KERNEL SCENE.dump OUT.rgb        KERNEL is cuda_same, cuda_unchecked, or one of cuda_best's: cubql2, cubql4 or wide4, with _regenerate or not
+//   host KERNEL SCENE.dump OUT.rgb        KERNEL is cuda_same, cuda_unchecked, or one of best.h's Traversals, such as wide4 or cubql2_lean
 //   host tiles                          checks the order in which cuda_best's threads take the pixels
 //
 // Reads the dump as bench.c does, writes three bytes for each pixel, and prints how many rays it sent.
@@ -41,10 +41,13 @@ static Kernel find(const std::string &name_) {
     if (name_ == "cuda_same") return [](const void *world, uint32_t at) { return same::pixel<true>(*(const World *)world, at); };
     if (name_ == "cuda_unchecked") return [](const void *world, uint32_t at) { return same::pixel<false>(*(const World *)world, at); };
 #define BEST(name, traversal)                                                                                                                        \
-    if (name_ == name) return [](const void *in, uint32_t at) { return best::pixel<best::traversal, false>(*(const best::Input *)in, at); };         \
-    if (name_ == name "_regenerate") return [](const void *in, uint32_t at) { return best::pixel<best::traversal, true>(*(const best::Input *)in, at); };
+    if (name_ == name) return [](const void *in, uint32_t at) { return best::pixel<best::traversal>(*(const best::Input *)in, at); };
     BEST("cubql2", CUBQL2)
+    BEST("cubql2_lean", CUBQL2_LEAN)
+    BEST("cubql2_early", CUBQL2_EARLY)
     BEST("cubql4", CUBQL4)
+    BEST("cubql4_lean", CUBQL4_LEAN)
+    BEST("cubql4_early", CUBQL4_EARLY)
     BEST("wide4", WIDE4)
     fprintf(stderr, "host: no kernel %s\n", name_.c_str());
     exit(2);

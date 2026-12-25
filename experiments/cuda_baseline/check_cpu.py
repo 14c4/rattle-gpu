@@ -27,7 +27,11 @@ import pictures  # noqa: E402
 work = f"{root}/out/cuda_baseline/cpu"
 FLAGS = ["-std=c++17", "-O3", "-mfma", "-fno-math-errno", "-Wall", "-Wextra", "-Wno-unknown-pragmas", "-Wno-class-memaccess", "-pthread", "-I", "cubql"]
 STRICT = ["-ffp-contract=off"]
-TREES = ["cubql2", "cubql4", "wide4"]
+# Which walk each tree is for.
+WALKS = {"wide4": "wide4", "cubql2": "cubql2", "cubql2lean1": "cubql2_lean", "cubql2lean2": "cubql2_lean", "cubql2lean4": "cubql2_lean", "cubql2early": "cubql2_early",
+         "cubql4": "cubql4", "cubql4lean1": "cubql4_lean", "cubql4lean4": "cubql4_lean", "cubql4early": "cubql4_early"}
+TREES = list(WALKS)
+CALIBRATED = ["cubql2", "cubql4", "wide4"]
 SCENES = ["stairs", "town"]
 SENT = {}
 
@@ -128,17 +132,17 @@ def check():
                 if not right:
                     bad.append(f"{kernel} {scene} {size}")
             for tree in TREES:
-                said = pictures.compare(render(host, tree if size == "64x48" else f"{tree}_regenerate", f"{work}/{scene}.{size}.{tree}.dump"), want)
+                said = pictures.compare(render(host, WALKS[tree], f"{work}/{scene}.{size}.{tree}.dump"), want)
                 # A picture of 64x48 is too small for limits on a share of its bytes, so it's only shown.
                 over = pictures.faults(said, limits) if size != "64x48" else []
-                rays_more = SENT[tree if size == "64x48" else f"{tree}_regenerate"] / SENT["cuda_same"] - 1
+                rays_more = SENT[WALKS[tree]] / SENT["cuda_same"] - 1
                 if abs(rays_more) > 0.001:
                     over.append(f"{rays_more:.3%} more rays")
                 print(f"{scene} {size} {tree}: {pictures.line(said['all'])}  rays {rays_more:+.4%}{'  WRONG: ' + ', '.join(over) if over else ''}", flush=True)
                 bad += over
         for tree in TREES:
-            done = run([rays, tree, f"{work}/{scene}.64x48.{tree}.dump", f"{work}/{scene}.64x48.dump", "7"], may_fail=True)
-            print(f"{scene} {tree}: {done.stdout.strip()}", flush=True)
+            done = run([rays, WALKS[tree], f"{work}/{scene}.64x48.{tree}.dump", f"{work}/{scene}.64x48.dump", "7"], may_fail=True)
+            print(f"{scene} {tree}: {(done.stdout + done.stderr).strip()}", flush=True)
             if done.returncode:
                 bad.append(f"rays {scene} {tree}")
         for way in ("a link is gone", "a box is cut"):
@@ -212,7 +216,7 @@ def calibrate():
     with concurrent.futures.ThreadPoolExecutor() as pool:
         rough = changed("rough", [("namespace best {", "#include <string.h>\n" + ROUGH_TEXT + "\nnamespace best {")], ["-ffp-contract=fast", ROUGH])
         wrong = dict(zip(WRONG, pool.map(lambda it: changed(it[0], it[1], STRICT), enumerate(WRONG.values()))))
-    right = [(f"{tree}, {how}", program, tree) for how, program in (("strict", host), ("fused", fused), ("fused, and 4 units off", rough)) for tree in TREES]
+    right = [(f"{tree}, {how}", program, tree) for how, program in (("strict", host), ("fused", fused), ("fused, and 4 units off", rough)) for tree in CALIBRATED]
     rows = {"right": {}, "wrong": {}}
     for scene in SCENES:
         want = kept_picture(scene, size)

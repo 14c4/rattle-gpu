@@ -1,6 +1,6 @@
 // Compares how a tree of `cuda_best` answers with trying every thing, on the CPU, ray by ray, for the rays that a picture's own paths send.
 //
-//   rays cubql2|cubql4|wide4 CONVERTED.dump SCENE.dump STEP        takes every STEP-th pixel, and each 17th of its paths
+//   rays TRAVERSAL CONVERTED.dump SCENE.dump STEP        takes every STEP-th pixel, and each 17th of its paths. host.cpp has the names
 //
 // Both use the same test of a ray and a thing, so the time at which a ray meets something has to be the same to the bit. Which thing it is may
 // differ if it meets two at that time. Exits 1 if a time differs, or whether a shadow ray meets anything.
@@ -80,7 +80,7 @@ template <Traversal traversal> static void follow(const Input &in, const std::ve
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5 || atoi(argv[4]) < 1) return fprintf(stderr, "usage: rays cubql2|cubql4|wide4 CONVERTED.dump SCENE.dump STEP\n"), 2;
+    if (argc != 5 || atoi(argv[4]) < 1) return fprintf(stderr, "usage: rays TRAVERSAL CONVERTED.dump SCENE.dump STEP\n"), 2;
     std::string kind = argv[1];
     Dump dump = copied(argv[2]), scene = read_dump(argv[3]);
     const Input &in = *(const Input *)dump.regions[0].copy;
@@ -92,7 +92,15 @@ int main(int argc, char **argv) {
                 memcpy(&it, scene.regions[i].bytes + k * sizeof(Solid), sizeof it);
                 prims.push_back({{it.bounds.low.x, it.bounds.low.y, it.bounds.low.z, it.is_ball ? 1.0f : 0.0f}, {it.bounds.high.x, it.bounds.high.y, it.bounds.high.z, 0.0f}});
             }
-    auto one = kind == "cubql2" ? follow<CUBQL2> : kind == "cubql4" ? follow<CUBQL4> : follow<WIDE4>;
+    auto one = kind == "cubql2"         ? follow<CUBQL2>
+               : kind == "cubql2_lean"  ? follow<CUBQL2_LEAN>
+               : kind == "cubql2_early" ? follow<CUBQL2_EARLY>
+               : kind == "cubql4"       ? follow<CUBQL4>
+               : kind == "cubql4_lean"  ? follow<CUBQL4_LEAN>
+               : kind == "cubql4_early" ? follow<CUBQL4_EARLY>
+               : kind == "wide4"        ? follow<WIDE4>
+                                        : nullptr;
+    if (!one) return fprintf(stderr, "rays: no traversal %s\n", kind.c_str()), 2;
     Counts counts;
     std::atomic<uint32_t> next{0};
     uint32_t count = in.width * in.height, step = atoi(argv[4]);

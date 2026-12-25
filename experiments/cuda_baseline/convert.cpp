@@ -1,7 +1,9 @@
 // Turns the scene that Rattle's kernels read into what `cuda_best` reads.
 //
-//   convert SCENE.dump cubql2|cubql4|wide4 OUT.dump
+//   convert SCENE.dump TREE OUT.dump
 //
+// TREE is wide4, cubql2 or cubql4. For cuBQL's there are also those that best.h calls LEAN, such as cubql2lean4 with up to 4 things in a leaf, and
+// EARLY, cubql2early and cubql4early.
 // The tree is the same: this builds it as kernels/bvh_pixel/builder.rs does, two to a node by the surface area heuristic and then four, and stops
 // unless the four-wide one has the bytes of the scene's own. cuBQL's binary tree is the one before that last step.
 #include "best.h"
@@ -22,6 +24,7 @@ using namespace best;
 struct Part {
     Box bounds;
     uint32_t leaf;
+    size_t count; // of its things
     std::vector<std::unique_ptr<Part>> parts;
 };
 
@@ -46,6 +49,7 @@ static int64_t middle(const Solid &it, int axis) {
 static std::unique_ptr<Part> split(const Solid *solids, const std::vector<uint32_t> &items) {
     auto part = std::make_unique<Part>();
     part->bounds = EMPTY;
+    part->count = items.size();
     for (uint32_t i : items) part->bounds = join(part->bounds, solids[i].bounds);
     if (items.size() == 1) {
         part->leaf = 4 * items[0] + (solids[items[0]].is_ball ? BALL : BLOCK);
@@ -103,21 +107,66 @@ static uint32_t place(std::vector<Node> &nodes, const Part &part) {
     return start;
 }
 
-// Both children of a node lie side by side, as cuBQL wants them. A leaf has one thing.
-static void place_binary(std::vector<Binary> &nodes, std::vector<uint32_t> &ids, size_t at, const Part &part) {
+// How cuBQL's trees name what is in a leaf.
+struct Leaves {
+    size_t most;                // things in one
+    bool early;                 // its offset is twice the thing's number, plus 1 for a ball, in place of a place in `ids`
+    std::vector<uint32_t> ids;  // the things, in the order of the leaves
+
+    bool is_leaf(const Part &part) const { return part.count <= most; }
+    void gather(const Part &part) {
+        if (part.parts.empty()) ids.push_back(part.leaf / 4);
+        for (auto &it : part.parts) gather(*it);
+    }
+    uint64_t add(const Part &part) {
+        if (early) return part.leaf / 4 * 2 + (part.leaf % 4 == BALL);
+        uint64_t start = ids.size();
+        gather(part);
+        return start;
+    }
+};
+
+// Both children of a node lie side by side, as cuBQL wants them.
+static void place_binary(std::vector<Binary> &nodes, Leaves &leaves, size_t at, const Part &part) {
     nodes[at].bounds = part.bounds;
-    if (part.parts.empty()) {
-        nodes[at].admin.offset = ids.size();
-        nodes[at].admin.count = 1;
-        ids.push_back(part.leaf / 4);
+    if (leaves.is_leaf(part)) {
+        nodes[at].admin.offset = leaves.add(part);
+        nodes[at].admin.count = part.count;
         return;
     }
     size_t children = nodes.size();
     nodes[at].admin.offset = children;
     nodes[at].admin.count = 0;
     nodes.resize(children + 2, Binary{});
-    place_binary(nodes, ids, children, *part.parts[0]);
-    place_binary(nodes, ids, children + 1, *part.parts[1]);
+    place_binary(nodes, leaves, children, *part.parts[0]);
+    place_binary(nodes, leaves, children + 1, *part.parts[1]);
+}
+
+// Four to a node, by the rule of `place`.
+static uint32_t place_four(std::vector<Four> &nodes, Leaves &leaves, const Part &part) {
+    uint32_t start = nodes.size();
+    nodes.push_back(Four{});
+    std::vector<const Part *> row = {part.parts[0].get(), part.parts[1].get()};
+    while (row.size() < 4) {
+        size_t largest = row.size();
+        float area = -1.0f;
+        for (size_t k = 0; k < row.size(); k++)
+            if (!leaves.is_leaf(*row[k]) && area < half_area(row[k]->bounds)) largest = k, area = half_area(row[k]->bounds);
+        if (largest == row.size()) break;
+        const Part *opened = row[largest];
+        row.erase(row.begin() + largest);
+        for (auto &it : opened->parts) row.push_back(it.get());
+    }
+    for (size_t lane = 0; lane < row.size(); lane++) {
+        bool leaf = leaves.is_leaf(*row[lane]);
+        uint64_t offset = leaf ? leaves.add(*row[lane]) : place_four(nodes, leaves, *row[lane]);
+        Four::Child &child = nodes[start].children[lane];
+        child.bounds = row[lane]->bounds;
+        child.valid = 1;
+        child.offset = offset;
+        child.count = leaf ? row[lane]->count : 0;
+    }
+    return start;
 }
 
 // The most entries that a ray can leave on the stack at once.
@@ -161,7 +210,7 @@ template <class T> static void add(const char *name, const T *items, size_t coun
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return fprintf(stderr, "usage: convert SCENE.dump cubql2|cubql4|wide4 OUT.dump\n"), 2;
+    if (argc != 4) return fprintf(stderr, "usage: convert SCENE.dump TREE OUT.dump\n"), 2;
     std::string kind = argv[2];
     Dump dump = read_dump(argv[1]);
     const World &world = *(const World *)dump.regions[0].bytes;
@@ -174,7 +223,8 @@ int main(int argc, char **argv) {
     std::vector<uint32_t> items;
     for (uint32_t i = 0; i < solid_count; i++)
         if (solids[i].has_points) items.push_back(i);
-    if (items.empty() || surface_count != solid_count) return fprintf(stderr, "convert: an empty scene\n"), 1;
+    // cuBQL doesn't test a root that is a leaf.
+    if (items.size() < 5 || surface_count != solid_count) return fprintf(stderr, "convert: too few things\n"), 1;
     auto root = split(solids, items);
     std::vector<Node> nodes;
     place(nodes, *root);
@@ -201,46 +251,48 @@ int main(int argc, char **argv) {
     std::vector<Wide> wide;
     std::vector<Four> four;
     std::vector<Binary> binary;
-    std::vector<uint32_t> ids;
     std::vector<Prim> prims;
-    for (const Node &node : nodes) {
-        Wide it;
-        Four other = {};
-        for (int lane = 0; lane < 4; lane++) {
-            const Branch &branch = node.branches[lane];
-            (&it.low_x.x)[lane] = branch.bounds.low.x, (&it.low_y.x)[lane] = branch.bounds.low.y, (&it.low_z.x)[lane] = branch.bounds.low.z;
-            (&it.high_x.x)[lane] = branch.bounds.high.x, (&it.high_y.x)[lane] = branch.bounds.high.y, (&it.high_z.x)[lane] = branch.bounds.high.z;
-            (&it.link.x)[lane] = branch.link;
-            uint32_t to = branch.link % 4;
-            other.children[lane].bounds = branch.bounds;
-            other.children[lane].valid = to != NOTHING;
-            other.children[lane].offset = to == NOTHING ? 0 : branch.link / 4; // of a leaf, a place in `ids`, which are in order here
-            other.children[lane].count = to == BLOCK || to == BALL;
-        }
-        wide.push_back(it);
-        four.push_back(other);
-    }
+    const bool lean = kind.size() == 11 && kind.substr(6, 4) == "lean" && kind[10] >= '1' && kind[10] <= '4', early = kind.substr(std::min<size_t>(6, kind.size())) == "early";
+    const std::string family = kind.substr(0, 6);
+    Leaves leaves = {lean ? (size_t)(kind[10] - '0') : 1, early, {}};
     if (kind == "wide4") {
+        for (const Node &node : nodes) {
+            Wide it;
+            for (int lane = 0; lane < 4; lane++) {
+                const Branch &branch = node.branches[lane];
+                (&it.low_x.x)[lane] = branch.bounds.low.x, (&it.low_y.x)[lane] = branch.bounds.low.y, (&it.low_z.x)[lane] = branch.bounds.low.z;
+                (&it.high_x.x)[lane] = branch.bounds.high.x, (&it.high_y.x)[lane] = branch.bounds.high.y, (&it.high_z.x)[lane] = branch.bounds.high.z;
+                (&it.link.x)[lane] = branch.link;
+            }
+            wide.push_back(it);
+        }
         add("wide", wide.data(), wide.size(), head.wide, head);
-    } else if (kind == "cubql4") {
-        for (uint32_t i = 0; i < solid_count; i++) ids.push_back(i);
-        add("four", four.data(), four.size(), head.four, head);
-    } else if (kind == "cubql2") {
-        // A pair starts at an even place, so that it fills a line of 64 bytes.
-        binary.resize(2, Binary{});
-        place_binary(binary, ids, 0, *root);
-        add("binary", binary.data(), binary.size(), head.binary, head);
+    } else if ((family == "cubql2" || family == "cubql4") && (kind.size() == 6 || lean || early)) {
+        if (family == "cubql4") {
+            place_four(four, leaves, *root);
+            add("four", four.data(), four.size(), head.four, head);
+        } else {
+            // A pair starts at an even place, so that it fills a line of 64 bytes.
+            binary.resize(2, Binary{});
+            place_binary(binary, leaves, 0, *root);
+            add("binary", binary.data(), binary.size(), head.binary, head);
+        }
     } else {
         return fprintf(stderr, "convert: what is %s?\n", argv[2]), 2;
     }
-    if (kind != "wide4") {
-        for (uint32_t i = 0; i < solid_count; i++) {
-            const Box &box = solids[i].bounds;
-            prims.push_back({{box.low.x, box.low.y, box.low.z, solids[i].is_ball ? 1.0f : 0.0f}, {box.high.x, box.high.y, box.high.z, 0.0f}});
-        }
-        add("prim_ids", ids.data(), ids.size(), head.prim_ids, head);
-        add("prims", prims.data(), prims.size(), head.prims, head);
+    auto add_prim = [&](uint32_t i) {
+        const Box &box = solids[i].bounds;
+        float number;
+        memcpy(&number, &i, 4);
+        prims.push_back({{box.low.x, box.low.y, box.low.z, solids[i].is_ball ? 1.0f : 0.0f}, {box.high.x, box.high.y, box.high.z, number}});
+    };
+    if (kind.size() == 6) {
+        for (uint32_t i = 0; i < solid_count; i++) add_prim(i);
+        add("prim_ids", leaves.ids.data(), leaves.ids.size(), head.prim_ids, head);
     }
+    if (lean)
+        for (uint32_t i : leaves.ids) add_prim(i);
+    if (!prims.empty()) add("prims", prims.data(), prims.size(), head.prims, head);
     std::vector<Paint> paints;
     for (uint32_t i = 0; i < surface_count; i++) {
         const Surface &it = surfaces[i];

@@ -55,9 +55,9 @@ for name, seconds in SECONDS.items():
     with open(f"{place}/results/{name}.seconds", "w") as file:
         file.write(str(seconds))
 kernels = {name: said for name, said in run.CONFIG["kernels"].items() if not name.startswith("cuda_best")}
-tuned = {"ptx": "experiments/cuda_baseline/gpu/tune/wide4.default.ptx", "entry": "cuda_best", "tree": "wide4", "exact": False}
-run.CONFIG.update(frozen=True, headline=SIZE, continuity=SIZE, rounds=4, kernels={**kernels, "cuda_best_strict": tuned, "cuda_best": tuned})
-run.CONFIG["tune"].update(designs=["wide4", "cubql2"], rounds=2, rounds_again=3)
+tuned = {"ptx": "experiments/cuda_baseline/gpu/tune/wide4.fast.ptx", "entry": "cuda_best", "tree": "wide4", "exact": False}
+run.CONFIG.update(frozen=True, headline=SIZE, continuity=SIZE, rounds=4, kernels={**kernels, "cuda_cubql": tuned, "cuda_best_strict": tuned, "cuda_best": tuned})
+run.CONFIG["tune"].update(cubql=["cubql2", "cubql2early"], rounds=2, rounds_again=3)
 run.CONFIG["scale"].update(sizes=[SIZE])
 run.LIMITS = {"differ": 0.02, "mae": 0.03, "rmse": 0.2, "max": 32, "mean": 0.02}
 clean = {"status": ""}
@@ -81,7 +81,7 @@ check("it finds the ratio that was put there", "tree_proved / cuda_best         
 check("and its parts", all(it in said for it in ("tree_proved / cuda_same              1.500", "cuda_same / cuda_unchecked           1.333")), said)
 with open(f"{place}/final.jsonl") as file:
     kept = [json.loads(line) for line in file]
-check("it keeps each process", sum(it["kind"] == "process" for it in kept) == 2 * 4 * 6 and all(len(it["said"]["gpu"]) == 4 for it in kept if it["kind"] == "process"))
+check("it keeps each process", sum(it["kind"] == "process" for it in kept) == 2 * 4 * 7 and all(len(it["said"]["gpu"]) == 4 for it in kept if it["kind"] == "process"))
 clean["status"] = " M bench.c"
 code, said = step(run.final)
 check("it refuses files that changed", "isn't as it was committed" in str(code), said)
@@ -90,7 +90,7 @@ run.CONFIG["frozen"] = False
 check("it refuses a benchmark that isn't frozen", "isn't frozen" in str(step(run.final)[0]))
 run.CONFIG["frozen"] = True
 code, said = step(run.tune)
-check("tune chooses one", code is False and "CHOSEN: " in said, said)
+check("tune chooses two", code is False and "CHOSEN: cuda_cubql is cubql2" in said, said)
 run.LIMITS, kept_limits = {**run.LIMITS, "differ": 0}, run.LIMITS
 code, said = step(run.tune)
 check("tune chooses none whose picture is wrong", "no candidate gave a right picture" in str(code), said)

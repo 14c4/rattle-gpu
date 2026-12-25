@@ -8,12 +8,16 @@
 // four bounces, the same boxes with their skin and the same rules for where a ray starts and lands. All else is free: how the scene lies in memory,
 // how a ray goes down the tree, in which order the threads take pixels and paths, and how the compiler rounds.
 //
-// What run.py's `tune` chooses from:
-//   traversal    CUBQL2, NVIDIA's cuBQL on two boxes to a node, CUBQL4, cuBQL on four, or WIDE4, by hand on four
-//   regenerate   a thread whose path has ended starts its next one at once, in place of waiting for the others of its warp
-//   tiled        the 32 threads of a warp take 8 by 4 pixels, in place of 32 in a row
+// The 32 threads of a warp take 8 by 4 pixels. How a ray goes down the tree is what run.py's `tune` chooses:
+//   WIDE4          by hand, on four boxes to a node
+//   CUBQL2         NVIDIA's cuBQL on two boxes to a node, with its query for the nearest thing, for shadows too. A leaf leads to a thing by its number
+//   CUBQL2_LEAN    the same, but a node is two loads of 16 bytes, the things lie in the leaves' order, and a shadow ray takes cuBQL's query for any thing
+//   CUBQL2_EARLY   as CUBQL2_LEAN, but the test of a leaf's box is the test of its thing, so that no thing is loaded and tested after it
+//   CUBQL4, CUBQL4_LEAN, CUBQL4_EARLY   the same on four boxes to a node. There cuBQL has one query for both
 #pragma once
 #include "world.h"
+#include <string.h>
+#include "cuBQL/traversal/fixedAnyShapeQuery_device.h"
 #include "cuBQL/traversal/shrinkingRayQuery_device.h"
 #include "cuBQL/traversal/wideShrinkingRayQuery_device.h"
 
@@ -36,6 +40,7 @@ HD U4 load(const U4 *at) {
     uint4 it = __ldg((const uint4 *)at);
     return U4{it.x, it.y, it.z, it.w};
 }
+HD uint32_t bits(float x) { return __float_as_uint(x); }
 HD float inverse_root(float x) { return rsqrtf(x); }
 HD float lesser(float a, float b) { return fminf(a, b); }
 HD float greater(float a, float b) { return fmaxf(a, b); }
@@ -43,6 +48,11 @@ HD void turn(float part, float *sin, float *cos) { sincospif(2.0f * part, sin, c
 #else
 HD F4 load(const F4 *at) { return *at; }
 HD U4 load(const U4 *at) { return *at; }
+HD uint32_t bits(float x) {
+    uint32_t y;
+    memcpy(&y, &x, 4);
+    return y;
+}
 #ifndef ROUGH
 #define ROUGH(x) (x) // check_cpu.py puts errors of a few units in the last place here
 #endif
@@ -69,6 +79,20 @@ struct alignas(16) Binary {
     Box bounds;
     Admin admin;
 };
+// The same bytes, loaded as two times 16.
+struct alignas(16) Loaded {
+    using Admin = Binary::Admin;
+    Box bounds;
+    Admin admin;
+
+    HD Loaded(const Loaded &at) {
+        F4 a = load((const F4 *)&at), b = load((const F4 *)&at + 1);
+        bounds = Box{{a.x, a.y, a.z}, {a.w, b.x, b.y}};
+        uint64_t both = (uint64_t)bits(b.w) << 32 | bits(b.z);
+        admin.offset = both & 0xffffffffffffull;
+        admin.count = both >> 48;
+    }
+};
 struct alignas(16) Four {
     struct alignas(16) Child {
         Box bounds;
@@ -76,7 +100,8 @@ struct alignas(16) Four {
     } children[4];
 };
 static_assert(sizeof(Wide) == 112 && sizeof(Binary) == 32 && sizeof(Four) == 128, "a layout isn't what it should be");
-// A thing's box, and in `low.w` whether it's a ball.
+// A thing's box, in `low.w` whether it's a ball, and in `high.w` the bits of its number. They lie by number, or for a LEAN tree in the order of the
+// leaves. An EARLY tree has none: a leaf's offset is twice the thing's number, plus 1 for a ball.
 struct Prim {
     F4 low, high;
 };
@@ -102,7 +127,7 @@ struct Input {
 // convert.cpp refuses a tree with which a ray could need more.
 constexpr int STACK = 48;
 
-enum Traversal { CUBQL2, CUBQL4, WIDE4 };
+enum Traversal { CUBQL2, CUBQL2_LEAN, CUBQL2_EARLY, CUBQL4, CUBQL4_LEAN, CUBQL4_EARLY, WIDE4 };
 
 struct Ray {
     V3 from, toward, inverse, moved; // moved is -from * inverse
@@ -186,6 +211,78 @@ template <bool any> HD bool walk_cubql4(const Input &in, Ray &ray) {
     return found;
 }
 
+// The things of a leaf, which lie side by side.
+template <bool any> HD bool meet_leaf(const Input &in, uint64_t first, uint32_t count, Ray &ray) {
+    bool found = false;
+    for (uint64_t i = first; i < first + count; i++) {
+        F4 low = load(&in.prims[i].low), high = load(&in.prims[i].high);
+        V3 a = V3{low.x, low.y, low.z}, b = V3{high.x, high.y, high.z};
+        float t;
+        if (!(low.w != 0.0f ? meet_ball(a, b, ray, ray.t, t) : meet_box(a, b, ray, ray.t, t))) continue;
+        found = true;
+        if (any) return true;
+        ray.t = t;
+        ray.thing = bits(high.w);
+    }
+    return found;
+}
+
+// For an EARLY tree: a node's box, or a leaf's thing. Meeting a thing shortens the ray.
+template <bool any> HD bool meet_either(const Box &box, uint64_t offset, bool is_leaf, Ray &ray, float &t) {
+    if (!(is_leaf && offset % 2 == 1 ? meet_ball(box.low, box.high, ray, ray.t, t) : meet_box(box.low, box.high, ray, ray.t, t))) return false;
+    if (is_leaf && !any) {
+        ray.t = t;
+        ray.thing = (uint32_t)(offset / 2);
+    }
+    return true;
+}
+
+template <bool any, bool early> HD bool walk_cubql2_lean(const Input &in, Ray &ray) {
+    const Loaded *nodes = (const Loaded *)in.binary;
+    // cuBQL adds a leaf's offset to a pointer. Nothing is there, and only the difference counts.
+    const uint32_t *ids = in.prim_ids;
+    bool found = false;
+    if (any) {
+        auto node = [&](const Loaded &it) {
+            float t;
+            return early ? meet_either<true>(it.bounds, it.admin.offset, it.admin.count != 0, ray, t) : meet_box(it.bounds.low, it.bounds.high, ray, ray.t, t);
+        };
+        auto leaf = [&](const uint32_t *at, uint32_t count) {
+            found = early || meet_leaf<true>(in, at - ids, count, ray);
+            return found ? CUBQL_TERMINATE_TRAVERSAL : CUBQL_CONTINUE_TRAVERSAL;
+        };
+        cuBQL::fixedAnyShapeQuery::device::forEachLeaf(leaf, nodes, ids, node);
+        return found;
+    }
+    auto node = [&](const Loaded &it, float &t) {
+        return early ? meet_either<false>(it.bounds, it.admin.offset, it.admin.count != 0, ray, t) : meet_box(it.bounds.low, it.bounds.high, ray, ray.t, t);
+    };
+    auto leaf = [&](const uint32_t *at, uint32_t count) {
+        if (!early) meet_leaf<false>(in, at - ids, count, ray);
+        return ray.t;
+    };
+    cuBQL::shrinkingRayQuery::device::forEachLeaf(leaf, nodes, ids, node, ray.t);
+    return ray.t < FAR_AWAY;
+}
+
+template <bool any, bool early> HD bool walk_cubql4_lean(const Input &in, Ray &ray) {
+    const uint32_t *ids = in.prim_ids;
+    bool found = false;
+    auto node = [&](const Four::Child &it, float &t) {
+        if (!early) return meet_box(it.bounds.low, it.bounds.high, ray, ray.t, t);
+        if (!meet_either<any>(it.bounds, it.offset, it.count != 0, ray, t)) return false;
+        if (it.count == 0) return true;
+        t = 0.0f; // a shadow ray that has met a thing goes there next, and ends
+        return any;
+    };
+    auto leaf = [&](const uint32_t *at, uint32_t count) {
+        found = early || meet_leaf<any>(in, at - ids, count, ray);
+        return any && found ? CUBQL_TERMINATE_TRAVERSAL : CUBQL_CONTINUE_TRAVERSAL;
+    };
+    cuBQL::shrinkingRayQuery::wideDevice::forEachLeaf<Four, 4, float>(leaf, in.four, ids, node);
+    return any ? found : ray.t < FAR_AWAY;
+}
+
 template <bool any> HD bool walk_wide4(const Input &in, Ray &ray) {
     struct Entry {
         uint32_t node;
@@ -238,7 +335,11 @@ template <bool any> HD bool walk_wide4(const Input &in, Ray &ray) {
 
 template <Traversal traversal, bool any> HD bool walk(const Input &in, Ray &ray) {
     COUNT_RAY();
-    return traversal == CUBQL2 ? walk_cubql2<any>(in, ray) : traversal == CUBQL4 ? walk_cubql4<any>(in, ray) : walk_wide4<any>(in, ray);
+    if constexpr (traversal == CUBQL2) return walk_cubql2<any>(in, ray);
+    else if constexpr (traversal == CUBQL2_LEAN || traversal == CUBQL2_EARLY) return walk_cubql2_lean<any, traversal == CUBQL2_EARLY>(in, ray);
+    else if constexpr (traversal == CUBQL4) return walk_cubql4<any>(in, ray);
+    else if constexpr (traversal == CUBQL4_LEAN || traversal == CUBQL4_EARLY) return walk_cubql4_lean<any, traversal == CUBQL4_EARLY>(in, ray);
+    else return walk_wide4<any>(in, ray);
 }
 
 // ---- Dice
@@ -306,7 +407,7 @@ struct Path {
     Ray ray, sun;
 };
 
-template <Traversal traversal, bool regenerate> HD Rgb pixel(const Input &in, uint32_t at) {
+template <Traversal traversal> HD Rgb pixel(const Input &in, uint32_t at) {
     const uint16_t *noise = in.noise[at % in.noise_length];
     float x = (float)(at % in.width), y = (float)(at / in.width);
     float across = part(noise, 0), along = part(noise, 1);
@@ -349,26 +450,10 @@ template <Traversal traversal, bool regenerate> HD Rgb pixel(const Input &in, ui
     };
 
     Path path;
-    if (regenerate) {
-        uint32_t face = 0;
-        int bounce = 0;
-        begin(0, path);
-        for (;;) {
-            if (step(face, bounce, path)) {
-                bounce++;
-                continue;
-            }
-            total = total + path.light;
-            if (++face == THROWS) break;
-            bounce = 0;
-            begin(face, path);
-        }
-    } else {
-        for (uint32_t face = 0; face < THROWS; face++) {
-            begin(face, path);
-            for (int bounce = 0; step(face, bounce, path); bounce++) {}
-            total = total + path.light;
-        }
+    for (uint32_t face = 0; face < THROWS; face++) {
+        begin(face, path);
+        for (int bounce = 0; step(face, bounce, path); bounce++) {}
+        total = total + path.light;
     }
     return Rgb{develop(total.x), develop(total.y), develop(total.z)};
 }

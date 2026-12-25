@@ -35,14 +35,9 @@ FAST = ["-use_fast_math"]
 FLAGS = {"strict": STRICT, "default": DEFAULT, "fast": FAST}
 
 
-def design(traversal, regenerate, tiled):
-    return [f"-DTRAVERSAL={traversal.upper()}", f"-DREGENERATE={int(regenerate)}", f"-DTILED={int(tiled)}"]
-
-
 KERNELS = {"cuda_same": [*STRICT, "-DKERNEL_cuda_same"], "cuda_unchecked": [*STRICT, "-DKERNEL_cuda_unchecked"]}
-# What `run.py tune` chooses from: first the design, with nvcc's own flags, and then the flags of the best one.
-DESIGNS = {f"{traversal}{'_regenerate' if regenerate else ''}{'_tiled' if tiled else ''}": design(traversal, regenerate, tiled)
-           for traversal in ("cubql2", "cubql4", "wide4") for regenerate in (False, True) for tiled in (False, True)}
+# What `run.py tune` chooses from: best.h's walks, each with every set of flags. Two designs can have one walk, and different trees.
+WALKS = ["wide4", "cubql2", "cubql2_lean", "cubql2_early", "cubql4", "cubql4_lean", "cubql4_early"]
 # nvcc in parts, as NVIDIA packs it, by their SHA-256. 13.0 writes PTX 9.0, which driver R580 and later take, and 13.5 PTX 9.5, for R620 and later.
 # scripts/setup.sh's ptxas 12.9.86 is another package, and stays what it is.
 TOOLKITS = {
@@ -161,7 +156,7 @@ if __name__ == "__main__":
         with concurrent.futures.ThreadPoolExecutor() as pool:
             folder = gpu if chosen == PINNED else f"{gpu}/nvcc-{chosen}"
             jobs = [(words, f"{folder}/{name}.ptx") for name, words in KERNELS.items()]
-            jobs += [([*FLAGS[flags], *words], f"{folder}/tune/{name}.{flags}.ptx") for name, words in DESIGNS.items() for flags in FLAGS]
+            jobs += [([*FLAGS[flags], f"-DTRAVERSAL={walk.upper()}"], f"{folder}/tune/{walk}.{flags}.ptx") for walk in WALKS for flags in FLAGS]
             list(pool.map(lambda it: compile_ptx(it[0], chosen, it[1]), jobs))
     elif step == "reference":
         reference(rest or SIZES)

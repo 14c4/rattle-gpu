@@ -92,6 +92,7 @@ CLAIMS.md.
 - [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
 - [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
 - [E121](#e121-a-cuda-baseline-built-and-not-yet-run-on-a-gpu-m7). A CUDA baseline, built and not yet run on a GPU (M7)
+- [E122](#e122-the-baseline-runs-on-a-gpu-and-a-first-tune-of-its-design-m7). The baseline runs on a GPU, and a first tune of its design (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3823,6 +3824,37 @@ Two things that share a face account for most of what differs in `town`. Which o
 - Nothing in `refinement/`, `launch/`, `golden/`, `kernels/`, `launcher/` or `scripts/` changed.
 
 Rerun: `experiments/cuda_baseline/check_cpu.py` and `test_run.py`, half a minute each. `build.py reference` after `scripts/setup.sh`, about 20 minutes. `check_cpu.py calibrate`, about 5 minutes. On a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py quick`, then `run.py tune`
+
+## E122. The baseline runs on a GPU, and a first tune of its design (M7)
+
+`experiments/cuda_baseline/run.py quick` and `run.py tune` at commit `ee4ab12`, on the machine of E28. The project's owner ran them. **These times served to choose a design, and aren't the benchmark.** The report begins:
+
+```
+date       2026-12-25T21:28Z
+gpu        NVIDIA GeForce RTX 4080 SUPER, 80 multiprocessors, compute capability 8.9
+driver     621.47, for CUDA 13.5. A limit on a kernel's time: yes
+```
+
+- **The driver takes all of nvcc 13.0.88's PTX,** and every picture passed, from every launch. `tree_proved`, `tree_4`, `cuda_same` and `cuda_unchecked` gave the CPU's bytes at 320×240 and 1280×720, in both scenes.
+- **Twelve designs at 1280×720, by CUDA events.** Medians of 3 rounds in ms, all with 8 by 4 pixels to a warp and nvcc's own flags. The eight that aren't here lost to one that is, with the same tree:
+
+| | `stairs` | `town` | Geometric mean, as a share of `cuda_same` |
+|---|---|---|---|
+| `cuda_same` | 109.5 | 397.0 | 1 |
+| by hand, four boxes to a node | 83.8 | 292.2 | 0.750 |
+| the same, and a path starts as soon as another has ended | 90.3 | 392.7 | 0.902 |
+| cuBQL, two boxes | 127.5 | 398.3 | 1.082 |
+| cuBQL, four boxes | 131.4 | 419.1 | 1.126 |
+
+- **Flags of the first,** in 10 rounds: fast 0.746, nvcc's own 0.751, strict 0.769. Fast is faster on `stairs` and slower on `town`, so the choice between it and nvcc's own is a close one. It fell by the rule that was there before the run, the lowest geometric mean.
+- **`quick` has one round and no interval.** In it `tree_proved` took 315 ms for `stairs` and 1,050 ms for `town` at 1280×720, 2.9 and 2.6 times as long as `cuda_same`. What the benchmark says of this comes later.
+
+**cuBQL wasn't used fairly.** That it lost to `cuda_same` was looked into. Four handicaps were ours and not the library's: a block was tested twice, a thing was looked up by its number, shadow rays took the query for the nearest thing in place of cuBQL's `fixedAnyShapeQuery`, and a node took three loads.
+Seven more designs with cuBQL leave these out, with its headers unchanged ([README](../experiments/cuda_baseline/README.md)). On the CPU all of them meet what a loop over every thing meets, at the same time to the bit, for the rays of E121, and their pictures are within the limits. How fast they are isn't known yet.
+
+The first three walks have the PTX that was timed here, byte for byte. The path that starts at once and the rows of 32 pixels are gone, since both lost everywhere they were tried.
+
+Rerun: at `ee4ab12`, on a machine with an NVIDIA GPU, `experiments/cuda_baseline/run.py quick` and `run.py tune`. For the new designs: `experiments/cuda_baseline/check_cpu.py`, and `run.py tune` at this commit
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

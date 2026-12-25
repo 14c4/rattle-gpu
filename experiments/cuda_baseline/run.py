@@ -2,7 +2,7 @@
 """Times the proved BVH renderer against CUDA on this machine's NVIDIA GPU. README.md says what is compared, and why.
 
 usage: run.py quick                 is everything here, and does every kernel give the right picture?
-       run.py tune                  chooses cuda_best's design. Its times are for that alone
+       run.py tune                  chooses the designs of cuda_best and cuda_cubql. Its times are for that alone
        run.py scale                 how the time grows with the picture
        run.py final                 the benchmark, as config.json has it. It refuses if anything here isn't as it was committed
 
@@ -124,7 +124,7 @@ def about(report, kernels, step):
     report.say(f"gpu        {device['device']}, {device['multiprocessors']} multiprocessors, compute capability {device['capability']}")
     report.say(f"driver     {said['driver_version']}, for CUDA {device['cuda']}. A limit on a kernel's time: {'yes' if device['time_limit'] else 'no'}")
     report.say("nvidia-smi " + ", ".join(f"{name} {value}" for name, value in said.items() if name not in ("name", "driver_version")))
-    report.say("PTX        " + "\n           ".join(f"{it.name:20} {sha256(it.ptx)[:16]}  {'' if device['loads'][it.ptx] else 'THE DRIVER REFUSES IT'}" for it in kernels))
+    report.say("PTX        " + "\n           ".join(f"{it.name:24} {sha256(it.ptx)[:16]}  {'' if device['loads'][it.ptx] else 'THE DRIVER REFUSES IT'}" for it in kernels))
     report.keep(kind="about", device=device, smi=said, commit=git("rev-parse", "HEAD"), changed=changed, processor=processor, kernel=platform.release(),
                 ptx={it.name: sha256(it.ptx) for it in kernels}, config=CONFIG)
     refused = [it.name for it in kernels if not device["loads"][it.ptx]]
@@ -246,26 +246,26 @@ def ms(value):
 
 def table(report, runs, names, scene, size, first):
     report.say(f"\n{scene} {size}, the kernel's time by CUDA events, in ms: the median of {len(runs[first, scene, size])} rounds")
-    report.say(f"  {'':18} {'median':>10} {'95% interval':>23} {'least':>10} {'most':>10}   / {first} (95%)")
+    report.say(f"  {'':24} {'median':>10} {'95% interval':>23} {'least':>10} {'most':>10}   / {first} (95%)")
     for name in names:
         values = [it for it in per_round(runs[name, scene, size]) if it is not None]
         if not values:
-            report.say(f"  {name:18} no right picture")
+            report.say(f"  {name:24} no right picture")
             continue
         low, high = interval(values)
         against = ratio(runs, (name, scene, size), (first, scene, size))
-        report.say(f"  {name:18} {ms(statistics.median(values)):>10} {ms(low):>11} {ms(high):>11} {ms(min(values)):>10} {ms(max(values)):>10}"
+        report.say(f"  {name:24} {ms(statistics.median(values)):>10} {ms(low):>11} {ms(high):>11} {ms(min(values)):>10} {ms(max(values)):>10}"
                    + (f"   {against[0]:.3f} ({against[1]:.3f} to {against[2]:.3f})" if against else ""))
 
 
 def others(report, runs, names, scene, size):
     report.say(f"\n{scene} {size}, other times, in ms: medians")
-    report.say(f"  {'':18} {'host':>10} {'compile':>10} {'upload':>10} {'download':>10} {'cold':>10} {'warm':>10}   an empty kernel, by events and by host")
+    report.say(f"  {'':24} {'host':>10} {'compile':>10} {'upload':>10} {'download':>10} {'cold':>10} {'warm':>10}   an empty kernel, by events and by host")
     for name in names:
         kept = [it for it in runs[name, scene, size] if it]
         if kept:
             said = {what: statistics.median(per_round(kept, what)) for what in ("host", "compile", "upload", "download", "cold", "warm", "empty_gpu", "empty_host")}
-            report.say(f"  {name:18} " + " ".join(f"{ms(said[what]):>10}" for what in ("host", "compile", "upload", "download", "cold", "warm"))
+            report.say(f"  {name:24} " + " ".join(f"{ms(said[what]):>10}" for what in ("host", "compile", "upload", "download", "cold", "warm"))
                        + f"   {ms(said['empty_gpu'])}  {ms(said['empty_host'])}")
 
 
@@ -315,19 +315,20 @@ def quick():
     return finish(report, judge)
 
 
-def candidate(design, flags):
-    return Kernel(f"{design}.{flags}", {"ptx": f"experiments/cuda_baseline/gpu/tune/{design}.{flags}.ptx", "entry": "cuda_best", "tree": design.split("_")[0], "exact": False})
+def candidate(tree, flags):
+    """A design of cuda_best: a tree, and the walk for it."""
+    return Kernel(f"{tree}.{flags}", {"ptx": f"experiments/cuda_baseline/gpu/tune/{check_cpu.WALKS[tree]}.{flags}.ptx", "entry": "cuda_best", "tree": tree, "exact": False})
 
 
 def tune():
-    """First the design, with nvcc's own flags, then the flags. What's within CLOSE of the best is measured again, more often."""
+    """First cuBQL's best design, with nvcc's own flags, then its flags, then that against the walk by hand, whose flags the first tune chose (E122).
+    What's within `close` of the best is measured again, more often."""
     said, size = CONFIG["tune"], CONFIG["headline"]
-    exact = Kernel("cuda_same")
-    designs = [candidate(design, "default") for design in said["designs"]]
-    everything = [candidate(design, flags) for design in said["designs"] for flags in said["flags"]]
+    exact, by_hand = Kernel("cuda_same"), candidate(*said["by_hand"])
+    everything = [by_hand, *(candidate(tree, flags) for tree in said["cubql"] for flags in said["flags"])]
     prepare(everything, [size])
     report = Report("tune")
-    about(report, [exact, *everything], "choosing cuda_best, and no benchmark")
+    about(report, [exact, *everything], "choosing cuda_best and cuda_cubql, and no benchmark")
     judge = Judge(report)
 
     def contest(kernels, count, what):
@@ -343,7 +344,7 @@ def tune():
             sys.exit("no candidate gave a right picture")
         report.say("\nscore: the geometric mean over the scenes of the time as a share of cuda_same's")
         for it, score in sorted(scores.items(), key=lambda pair: pair[1]):
-            report.say(f"  {it.name:36} {score:.4f}")
+            report.say(f"  {it.name:24} {score:.4f}")
         return scores
 
     def best_of(kernels, what):
@@ -351,12 +352,14 @@ def tune():
         near = [it for it, score in scores.items() if score <= min(scores.values()) * (1 + said["close"])]
         if len(near) > 1:
             scores = contest(near, said["rounds_again"], f"{what}, again for those within {said['close']:.0%} of the best")
-        return min(scores, key=scores.get).name
+        return min(scores, key=scores.get)
 
-    design = best_of(designs, "designs").split(".")[0]
-    flags = best_of([candidate(design, flags) for flags in said["flags"]], f"flags of {design}").split(".")[1]
-    report.say(f"\nCHOSEN: {design}, with nvcc's {flags} flags")
-    report.keep(kind="chosen", design=design, flags=flags)
+    tree = best_of([candidate(tree, "default") for tree in said["cubql"]], "designs with cuBQL").tree
+    cubql = best_of([candidate(tree, flags) for flags in said["flags"]], f"flags of {tree}")
+    scores = contest([by_hand, cubql], said["rounds_again"], "cuBQL and the walk by hand")
+    best = min(scores, key=scores.get)
+    report.say(f"\nCHOSEN: cuda_cubql is {cubql.name}, and cuda_best is {best.name}")
+    report.keep(kind="chosen", cubql=cubql.name, best=best.name)
     shown_pictures(report, judge, [exact, *everything])
     return finish(report, judge, {it.name for it in everything})
 
@@ -371,9 +374,9 @@ def scale():
     runs = rounds(report, judge, kernels, SCENES, said["sizes"], said["rounds"], said["launches"])
     for scene in SCENES:
         report.say(f"\n{scene}: ms, and ns for a pixel. If the GPU did as much at once for one size as for the next, the second would stay as it is")
-        report.say("  " + " " * 18 + "".join(f"{size:>24}" for size in said["sizes"]))
+        report.say("  " + " " * 24 + "".join(f"{size:>24}" for size in said["sizes"]))
         for kernel in kernels:
-            line = f"  {kernel.name:18}"
+            line = f"  {kernel.name:24}"
             for size in said["sizes"]:
                 values = [it for it in per_round(runs[kernel.name, scene, size]) if it is not None]
                 width, height = map(int, size.split("x"))
@@ -392,7 +395,7 @@ def final():
     if git("status", "--porcelain", "--", "experiments/cuda_baseline", "kernels/bvh_pixel/gpu", "experiments/bvh_speed/gpu", "golden") != "":
         sys.exit("something here isn't as it was committed, so this wouldn't be the frozen benchmark. See git status")
     chain = CONFIG["chain"]
-    if not CONFIG.get("frozen") or any(name not in CONFIG["kernels"] for name in chain):
+    if not CONFIG.get("frozen") or any(name not in CONFIG["kernels"] for name in [*chain, "cuda_cubql", "tree_4"]):
         sys.exit("config.json isn't frozen yet: it has no cuda_best, which `run.py tune` is for")
     kernels = [Kernel(name) for name in CONFIG["kernels"]]
     names, sizes = [it.name for it in kernels], [CONFIG["headline"], CONFIG["continuity"]]
@@ -411,7 +414,7 @@ def final():
     for size in sizes:
         for scene in SCENES:
             report.say(f"  {scene} {size}")
-            for one, other in [(chain[0], "tree_4"), *zip(chain, chain[1:]), (chain[0], "cuda_best_strict"), (chain[0], chain[-1])]:
+            for one, other in [(chain[0], "tree_4"), *zip(chain, chain[1:]), (chain[0], "cuda_best_strict"), (chain[0], "cuda_cubql"), ("cuda_cubql", chain[-1]), (chain[0], chain[-1])]:
                 found = ratio(runs, (one, scene, size), (other, scene, size))
                 if found:
                     report.say(f"    {one + ' / ' + other:36} {found[0]:.3f}   ({found[1]:.3f} to {found[2]:.3f})")
