@@ -30,8 +30,8 @@ pub tree-push-returns {𝓁} : needs.tree-push-returns-goal {𝓁}
 tree-push-returns known new same tree r shape left =
     let old = known.args.stack.old in
     let n = known.args.way.depth in
-    let next = known.if-t-t.value-field-0 in
-    let later = known.if-t-t.value-field-1 in
+    let next = known.if-t-t.next in
+    let later = known.if-t-t.later in
     let fits : n Nat.< length old = grind_qf in
     let made : known.args.stack.new ≡ set old n later = grind_qf in
     let way : Way = record { next = next; is_deeper = true; depth = n Nat.+ 1 } in
@@ -45,13 +45,13 @@ tree-push-returns known new same tree r shape left =
             inl (j, it, omega small,
               made_at made (at_set_other old n j later (λ e. absurd (omega (e, small))) ∙ found), owes)
         | inr (_, owes) ↦ elim known.if-t-t.branch [
-          | inl way ↦ on_later (rw way.value-field-1-is owes)
-          | inr way ↦ on_next (rw way.value-field-0-is owes)
+          | inl way ↦ on_later (rw way.later-is owes)
+          | inr way ↦ on_next (rw way.next-is owes)
         ]
       ]
       | inr owes ↦ elim known.if-t-t.branch [
-        | inl way ↦ on_next (rw way.value-field-0-is owes)
-        | inr way ↦ on_later (rw way.value-field-1-is owes)
+        | inl way ↦ on_next (rw way.next-is owes)
+        | inr way ↦ on_later (rw way.later-is owes)
       ]
     ] in
     subst (λ w. OnWay tree w known.args.stack.new r shape) (some-injective _ _ same) all

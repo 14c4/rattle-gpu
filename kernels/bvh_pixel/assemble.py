@@ -79,7 +79,7 @@ def assemble(out):
            ("place of eight, and tests every thing in place of a tree.", "place of eight. Its tree has four boxes to a node, and anything may propose it."),
            ("mod rays;\n", "mod rays;\nmod sealed;\nmod search;\n"), ("mod surfaces;\n", "mod surfaces;\nmod tree;\n"),
            ("mod cast;", "pub mod cast;"), ("mod boxes;", "pub mod boxes;"),
-           ("use crate::surfaces::Surfaces;\n", "use crate::surfaces::Surfaces;\nuse crate::tree::Tree;\n\npub use crate::sealed::{Place, Proposal};\npub use crate::tree::Branch;\n"),
+           ("use crate::surfaces::Surfaces;\n", "use crate::surfaces::Surfaces;\n\npub use crate::sealed::{Place, Proposal};\npub use crate::tree::{BALL, BLOCK, Branch, NODE, NOTHING, Tree, WIDTH};\n"),
            ("ghost { from Rattle.single.specs.Surfaces use surface };\n", "ghost { from Rattle.single.specs.Surfaces use surface };\nghost { from Rattle.single.specs.Trees use IsTree };\n"),
            ("    pub none: Surfaces,\n", "    pub none: Surfaces,\n    pub tree: Tree,\n"), ("    ghost depicts:", "    ghost leads: { IsTree scene.things tree },\n    ghost depicts:"),
            ("pub fn new(scene: Scene) -> World<l>", "pub fn new(scene: Scene, propose: Proposal) -> World<l>"),

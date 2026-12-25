@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 root = os.path.dirname(os.path.dirname(here))
 os.environ.setdefault("THREADS", "4")
-sys.path[:0] = [here, f"{root}/experiments/one_lane"]
+sys.path.insert(0, f"{root}/experiments/one_lane")
 import check as one_lane  # noqa: E402
 import importlib.util  # noqa: E402
 

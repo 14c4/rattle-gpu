@@ -136,10 +136,15 @@ where
     if !way.is_deeper {
         return Some(Way { next: it, is_deeper: true, depth: way.depth });
     }
-    let (next, later) = if it.t < way.next.t { (it, way.next) } else { (way.next, it) };
+    let (mut next, mut later) = (way.next, it);
+    if later.t < next.t {
+        (next, later) = (later, next);
+    }
     let Some(place) = stack.get_mut(way.depth) else {
         return None;
     };
+    // Between the place and the store, so that the optimizer keeps the place's address. The checker of the PTX's proof wants it in a register.
+    let more = Way { next, is_deeper: true, depth: way.depth + 1 };
     *place = later;
-    Some(Way { next, is_deeper: true, depth: way.depth + 1 })
+    Some(more)
 }

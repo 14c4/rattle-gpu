@@ -1,0 +1,30 @@
+//! A program whose verdict covers the pixel kernel. Its scene is one ball under a sky, 2 pixels wide. The kernel's
+//! contract holds for every scene and whatever tree is proposed, so which these are doesn't matter. This proposes none.
+
+use optics::{Camera, Color, Point, Scene, Shape, Sun, Thing};
+
+fn main() -> u8 {
+    let gray = Color { red: 128, green: 128, blue: 128 };
+    let black = Color { red: 0, green: 0, blue: 0 };
+    let ball = Shape::Ball { center: Point { x: 0, y: 0, z: 0 }, radius: 8192 };
+    let mut things = Vec::new();
+    things.push(Thing { shape: ball, color: gray, gloss: 0, glow: black });
+    let scene = Scene {
+        things,
+        sun: Sun { center: Point { x: 0, y: 16384, z: 16384 }, radius: 512, color: gray },
+        sky: gray,
+        camera: Camera {
+            eye: Point { x: 0, y: 0, z: 24576 },
+            corner: Point { x: -8192, y: 8192, z: -16384 },
+            right: Point { x: 16384, y: 0, z: 0 },
+            down: Point { x: 0, y: -16384, z: 0 },
+        },
+        width: 2,
+        height: 2,
+        noise: Vec::new(),
+    };
+    let propose = single::Proposal { nodes: Vec::new(), parents: Vec::new(), places: Vec::new() };
+    let world = single::World::new(scene, propose);
+    let _ = single::pixel_kernel(&world, 3);
+    0
+}
