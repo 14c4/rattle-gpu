@@ -1,0 +1,337 @@
+-- What the test of propagation knows, held against the list of facts that upstream's rules have.
+--
+-- The rules carry a plain list, from which each assignment takes all facts that mention the local. The test has a table with times instead. `Holds` says that whatever still
+-- counts in the table is on the list, and here is that this stays so.
+
+mod Learning where
+from Derive.Forms use are_same
+from Derive.Propagator use Entry, Known, changed_at, facts_of, forgetting_all, learnt, nothing_known, operand_stands, place_stands, stands
+from Derive.Tables use get, get_put, put
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleLanguage.Syntax use Local, Operand, Place, Ty, constant, copy, deref, element_of, field_of, further, unaligned
+from RattleMirOptimizer.Propagate use
+    Assigned, Fact, Facts, Implies, Knows, equals, has_count, has_field, has_lanes, has_numbers, has_variant, ignores, is_address, is_further, is_scaled, operand_ignores,
+    place_ignores, points_to
+from RattlePtx.Code use both
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, leb, leb-eq-true_iff
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## The list
+
+abbrev pub IsFact : Facts → Local → Fact → Type 0
+IsFact facts x fact = IsIn (x, fact) facts
+
+pub known_so : (facts : Facts) (x : Local) (fact : Fact) → IsFact facts x fact → Knows facts x fact
+known_so [] _ _ nowhere = absurd nowhere
+known_so (_ ∷ _) x fact (inl same) = record { position = 0; found = ap some (sym same) }
+known_so (_ ∷ rest) x fact (inr later) = let it = known_so rest x fact later in record { position = suc it.position; found = it.found }
+
+pub is_known : (facts : Facts) (x : Local) (fact : Fact) → Knows facts x fact → IsFact facts x fact
+is_known facts x fact it = at facts it.position it.found
+  where
+    at : (facts : Facts) (position : ℕ) → get_elem? facts position ≡ some (x, fact) → IsFact facts x fact
+    at [] _ bad = absurd (none-ne-some _ bad)
+    at (first ∷ _) zero same = inl (sym (some-injective first (x, fact) same))
+    at (_ ∷ rest) (suc position) same = inr (at rest position same)
+
+abbrev pub may_stay : Local → Local × Fact → Bool
+may_stay x (y, fact) = not (eqb y x) && ignores x fact
+
+abbrev pub without : Local → Facts → Facts
+without _ [] = []
+without x (first ∷ rest) = cond (may_stay x first) (first ∷ without x rest) (without x rest)
+
+abbrev pub about : Local → List Fact → Facts → Facts
+about _ [] others = others
+about x (fact ∷ rest) others = cond (ignores x fact) ((x, fact) ∷ about x rest others) (about x rest others)
+
+-- The list after `x` is assigned, of which only this is known
+abbrev pub after : Local → List Fact → Facts → Facts
+after x facts before = about x facts (without x before)
+
+pub not_the_same : (y x : Local) → not (eqb y x) ≡ true → y ≢ x
+not_the_same y x differ same = by_test (eqb y x) differ ((eqb-eq-true_iff y x).1 same)
+  where
+    by_test : (b : Bool) → not b ≡ true → b ≡ true → ⊥
+    by_test true bad _ = false≢true bad
+    by_test false _ bad = false≢true bad
+
+pub differs : (y x : Local) → y ≢ x → not (eqb y x) ≡ true
+differs y x differ = by_test (eqb y x) refl
+  where
+    by_test : (b : Bool) → eqb y x ≡ b → not b ≡ true
+    by_test true same = absurd (differ ((eqb-eq-true_iff y x).0 same))
+    by_test false _ = refl
+
+pub in_without : (x : Local) (facts : Facts) (y : Local) (fact : Fact) → IsFact (without x facts) y fact → IsFact facts y fact × (y ≢ x) × (ignores x fact ≡ true)
+in_without _ [] _ _ nowhere = absurd nowhere
+in_without x (first ∷ rest) y fact there = by_test (in_without x rest y fact) (may_stay x first) refl there
+  where
+    by_test : (IsFact (without x rest) y fact → IsFact rest y fact × (y ≢ x) × (ignores x fact ≡ true))
+        → (b : Bool) → may_stay x first ≡ b → IsFact (cond b (first ∷ without x rest) (without x rest)) y fact
+        → IsFact (first ∷ rest) y fact × (y ≢ x) × (ignores x fact ≡ true)
+    by_test _ true stays (inl same) =
+        let (differ, ignored) = both (not (eqb y x)) _ (subst (λ it. may_stay x it ≡ true) (sym same) stays) in (inl same, not_the_same y x differ, ignored)
+    by_test again true _ (inr later) = let (there, differ, ignored) = again later in (inr there, differ, ignored)
+    by_test again false _ later = let (there, differ, ignored) = again later in (inr there, differ, ignored)
+
+pub stays_in : (x : Local) (facts : Facts) (y : Local) (fact : Fact) → IsFact facts y fact → y ≢ x → ignores x fact ≡ true → IsFact (without x facts) y fact
+stays_in _ [] _ _ nowhere _ _ = absurd nowhere
+stays_in x (first ∷ rest) y fact there differ ignored = by_test (λ later. stays_in x rest y fact later differ ignored) (may_stay x first) refl there
+  where
+    by_test : (IsFact rest y fact → IsFact (without x rest) y fact)
+        → (b : Bool) → may_stay x first ≡ b → IsFact (first ∷ rest) y fact → IsFact (cond b (first ∷ without x rest) (without x rest)) y fact
+    by_test _ true _ (inl same) = inl same
+    by_test again true _ (inr later) = inr (again later)
+    by_test _ false goes (inl same) =
+        absurd (false≢true (sym goes ∙ ap (may_stay x) (sym same) ∙ λ i. differs y x differ i && ignored i))
+    by_test again false _ (inr later) = again later
+
+in_about : (x : Local) (news : List Fact) (others : Facts) (y : Local) (fact : Fact)
+    → IsFact (about x news others) y fact → ((y ≡ x) × IsIn fact news × (ignores x fact ≡ true)) ⊎ IsFact others y fact
+in_about _ [] _ _ _ there = inr there
+in_about x (new ∷ rest) others y fact there = by_test (in_about x rest others y fact) (ignores x new) refl there
+  where
+    later : ((y ≡ x) × IsIn fact rest × (ignores x fact ≡ true)) ⊎ IsFact others y fact → ((y ≡ x) × IsIn fact (new ∷ rest) × (ignores x fact ≡ true)) ⊎ IsFact others y fact
+    later (inl (same, there, ignored)) = inl (same, inr there, ignored)
+    later (inr there) = inr there
+
+    by_test : (IsFact (about x rest others) y fact → ((y ≡ x) × IsIn fact rest × (ignores x fact ≡ true)) ⊎ IsFact others y fact)
+        → (b : Bool) → ignores x new ≡ b → IsFact (cond b ((x, new) ∷ about x rest others) (about x rest others)) y fact
+        → ((y ≡ x) × IsIn fact (new ∷ rest) × (ignores x fact ≡ true)) ⊎ IsFact others y fact
+    by_test _ true ignored (inl same) = inl (ap (λ (it : Local × Fact). it.0) same, inl (ap (λ (it : Local × Fact). it.1) same), ap (λ (it : Local × Fact). ignores x it.1) same ∙ ignored)
+    by_test again true _ (inr there) = later (again there)
+    by_test again false _ there = later (again there)
+
+new_in : (x : Local) (news : List Fact) (others : Facts) (fact : Fact) → IsIn fact news → ignores x fact ≡ true → IsFact (about x news others) x fact
+new_in _ [] _ _ nowhere _ = absurd nowhere
+new_in x (new ∷ rest) others fact there ignored = by_test (λ later. new_in x rest others fact later ignored) (ignores x new) refl there
+  where
+    by_test : (IsIn fact rest → IsFact (about x rest others) x fact)
+        → (b : Bool) → ignores x new ≡ b → IsIn fact (new ∷ rest) → IsFact (cond b ((x, new) ∷ about x rest others) (about x rest others)) x fact
+    by_test _ true _ (inl same) = inl (ap (λ fact. (x, fact)) same)
+    by_test again true _ (inr later) = inr (again later)
+    by_test _ false goes (inl same) = absurd (false≢true (sym goes ∙ ap (ignores x) (sym same) ∙ ignored))
+    by_test again false _ (inr later) = again later
+
+old_in : (x : Local) (news : List Fact) (others : Facts) (y : Local) (fact : Fact) → IsFact others y fact → IsFact (about x news others) y fact
+old_in _ [] _ _ _ there = there
+old_in x (new ∷ rest) others y fact there = by_test (old_in x rest others y fact there) (ignores x new)
+  where
+    by_test : IsFact (about x rest others) y fact → (b : Bool) → IsFact (cond b ((x, new) ∷ about x rest others) (about x rest others)) y fact
+    by_test later true = inr later
+    by_test later false = later
+
+-- Upstream's rule for an assignment
+pub assigned_so : (x : Local) (New : Fact → Type 0) (news : List Fact) (before : Facts) → ((fact : Fact) → IsIn fact news → New fact) → Assigned x New before (after x news before)
+assigned_so x New news before each = record {
+  each = λ y fact known.
+      elim (in_about x news (without x before) y fact (is_known _ y fact known)) [
+        | inl (same, there, ignored) ↦ (ignored, inr (same, each fact there))
+        | inr there ↦ let (old, differ, ignored) = in_without x before y fact there in (ignored, inl (differ, known_so before y fact old))
+      ];
+}
+
+two : {a b c d : Bool} → (a ≡ true) × (b ≡ true) → (c ≡ true) × (d ≡ true) → ((a && c) ≡ true) × ((b && d) ≡ true)
+two (a, b) (c, d) = (λ i. a i && c i, λ i. b i && d i)
+
+-- ## What stays when some locals change
+
+abbrev pub Survives : List Local → Local → Fact → Type 0
+Survives changed y fact = (x : Local) → IsIn x changed → (y ≢ x) × (ignores x fact ≡ true)
+
+-- The list still has each fact that none of these locals is in.
+abbrev pub Keeps : List Local → Facts → Facts → Type 0
+Keeps changed before later = (y : Local) (fact : Fact) → IsFact before y fact → Survives changed y fact → IsFact later y fact
+
+abbrev pub without_all : List Local → Facts → Facts
+without_all [] facts = facts
+without_all (x ∷ rest) facts = without_all rest (without x facts)
+
+pub in_without_all : (changed : List Local) (facts : Facts) (y : Local) (fact : Fact) → IsFact (without_all changed facts) y fact → IsFact facts y fact × Survives changed y fact
+in_without_all [] _ _ _ there = (there, λ _ nowhere. absurd nowhere)
+in_without_all (x ∷ rest) facts y fact there =
+    let (there, others) = in_without_all rest (without x facts) y fact there in
+    let (there, differ, ignored) = in_without x facts y fact there in
+    (there, λ z it. elim it [
+      | inl same ↦ ((λ is. differ (is ∙ same)), ap (λ z. ignores z fact) same ∙ ignored)
+      | inr later ↦ others z later
+    ])
+
+pub keeps_without_all : (changed : List Local) (facts : Facts) → Keeps changed facts (without_all changed facts)
+keeps_without_all [] _ _ _ there _ = there
+keeps_without_all (x ∷ rest) facts y fact there survives =
+    let (differ, ignored) = survives x (inl refl) in
+    keeps_without_all rest (without x facts) y fact (stays_in x facts y fact there differ ignored) λ z later. survives z (inr later)
+
+pub keeps_after : (x : Local) (news : List Fact) (facts : Facts) → Keeps [ x ] facts (after x news facts)
+keeps_after x news facts y fact there survives =
+    let (differ, ignored) = survives x (inl refl) in old_in x news _ y fact (stays_in x facts y fact there differ ignored)
+
+-- ## The table
+
+-- A fact counts if it was learnt no earlier than anything that it mentions last changed.
+pub record Holds (known : Known) (facts : Facts) : Type 0 where
+  pub on_the_list : (x : Local) (time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) (facts_of known x) → stands known time fact ≡ true → IsFact facts x fact
+  pub was_learnt : (x : Local) (time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) (facts_of known x) → time ≤ known.now
+  pub has_changed : (x : Local) → changed_at known x ≤ known.now
+
+pub nothing_holds : Holds nothing_known []
+nothing_holds = record { on_the_list = λ _ _ _ nowhere _. absurd nowhere; was_learnt = λ _ _ _ nowhere. absurd nowhere; has_changed = λ _. omega }
+
+changed_after : (known : Known) (x : Local) (news : List Fact) (y : Local) → changed_at (learnt known x news) y ≡ cond (eqb x y) (suc known.now) (changed_at known y)
+changed_after known x news y = (λ i. elim (get_put known.table x y (some (new_entry known x news)) i) [ some entry ↦ entry.changed | none ↦ 0 ]) ∙ by_test (eqb x y)
+  where
+    new_entry : Known → Local → List Fact → Entry
+    new_entry known _ news = record { changed = suc known.now; facts = map (λ fact. (known.now, fact)) news }
+
+    by_test : (b : Bool) → (elim (cond b (some (new_entry known x news)) (get known.table y)) [ some entry ↦ entry.changed | none ↦ 0 ]) ≡ cond b (suc known.now) (changed_at known y)
+    by_test true = refl
+    by_test false = refl
+
+facts_after : (known : Known) (x : Local) (news : List Fact) (y : Local)
+    → facts_of (learnt known x news) y ≡ cond (eqb x y) (map (λ fact. (known.now, fact)) news) (facts_of known y)
+facts_after known x news y = (λ i. elim (get_put known.table x y (some (new_entry known x news)) i) [ some entry ↦ entry.facts | none ↦ [] ]) ∙ by_test (eqb x y)
+  where
+    new_entry : Known → Local → List Fact → Entry
+    new_entry known _ news = record { changed = suc known.now; facts = map (λ fact. (known.now, fact)) news }
+
+    by_test : (b : Bool) → (elim (cond b (some (new_entry known x news)) (get known.table y)) [ some entry ↦ entry.facts | none ↦ [] ])
+        ≡ cond b (map (λ fact. (known.now, fact)) news) (facts_of known y)
+    by_test true = refl
+    by_test false = refl
+
+mod _ (known : Known) (x : Local) (news : List Fact) (time : ℕ) (before : time ≤ known.now) where
+  -- What still counts after the assignment did so before, and doesn't mention the local.
+  operand_stood : (a : Operand) → operand_stands (learnt known x news) time a ≡ true → (operand_stands known time a ≡ true) × (operand_ignores x a ≡ true)
+  operand_stood (constant _ _) _ = (refl, refl)
+  operand_stood (copy y) counts = by_test (eqb x y) refl (sym (λ i. leb (changed_after known x news y i) time) ∙ counts)
+    where
+      by_test : (b : Bool) → eqb x y ≡ b → leb (cond b (suc known.now) (changed_at known y)) time ≡ true → (leb (changed_at known y) time ≡ true) × (not (eqb y x) ≡ true)
+      by_test true _ bad = absurd (omega ((leb-eq-true_iff _ time).0 bad, before))
+      by_test false differ counts = (counts, differs y x λ same. false≢true (sym differ ∙ (eqb-eq-true_iff x y).1 (sym same)))
+
+  place_stood : (p : Place) → place_stands (learnt known x news) time p ≡ true → (place_stands known time p ≡ true) × (place_ignores x p ≡ true)
+  place_stood (deref a _) counts = operand_stood a counts
+  place_stood (field_of p _ _) counts = place_stood p counts
+  place_stood (element_of p a) counts = two (place_stood p (both (place_stands (learnt known x news) time p) _ counts).0) (operand_stood a (both (place_stands (learnt known x news) time p) _ counts).1)
+  place_stood (further p a) counts = two (place_stood p (both (place_stands (learnt known x news) time p) _ counts).0) (operand_stood a (both (place_stands (learnt known x news) time p) _ counts).1)
+  place_stood (unaligned p) counts = place_stood p counts
+
+  stood : (fact : Fact) → stands (learnt known x news) time fact ≡ true → (stands known time fact ≡ true) × (ignores x fact ≡ true)
+  stood (equals a) counts = operand_stood a counts
+  stood (points_to p) counts = place_stood p counts
+  stood (has_variant _) _ = (refl, refl)
+  stood (has_count _) _ = (refl, refl)
+  stood (has_field _ _ a) counts = operand_stood a counts
+  stood _ bad = absurd (false≢true bad)
+
+at_time : (now : ℕ) (news : List Fact) (time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) (map (λ fact. (now, fact)) news) → (time ≡ now) × IsIn fact news
+at_time _ [] _ _ nowhere = absurd nowhere
+at_time _ (_ ∷ _) _ _ (inl same) = (ap (λ (it : ℕ × Fact). it.0) same, inl (ap (λ (it : ℕ × Fact). it.1) same))
+at_time now (_ ∷ rest) time fact (inr later) = let (same, there) = at_time now rest time fact later in (same, inr there)
+
+mod _ (known : Known) (facts : Facts) (it : Holds known facts) where
+  pub learnt_holds : (x : Local) (news : List Fact) → Holds (learnt known x news) (after x news facts)
+  learnt_holds x news = record {
+    on_the_list = λ y time fact there counts.
+        let there = subst (IsIn {A = ℕ × Fact} (time, fact)) (facts_after known x news y) there in listed y time fact (eqb x y) refl there counts;
+    was_learnt = λ y time fact there. in_time y time fact (eqb x y) (subst (IsIn {A = ℕ × Fact} (time, fact)) (facts_after known x news y) there);
+    has_changed = λ y. changed y (eqb x y) (changed_after known x news y);
+  }
+    where
+      listed : (y : Local) (time : ℕ) (fact : Fact) (b : Bool) → eqb x y ≡ b
+          → IsIn {A = ℕ × Fact} (time, fact) (cond b (map (λ fact. (known.now, fact)) news) (facts_of known y))
+          → stands (learnt known x news) time fact ≡ true → IsFact (after x news facts) y fact
+      listed y time fact true same there counts =
+          let (is_now, new) = at_time known.now news time fact there in
+          let (_, ignored) = stood known x news time (omega only is_now) fact counts in
+          subst (λ y. IsFact (after x news facts) y fact) ((eqb-eq-true_iff x y).0 same) (new_in x news _ fact new ignored)
+      listed y time fact false differ there counts =
+          let (counted, ignored) = stood known x news time (it.was_learnt y time fact there) fact counts in
+          old_in x news _ y fact
+            (stays_in x facts y fact (it.on_the_list y time fact there counted) (λ same. false≢true (sym differ ∙ (eqb-eq-true_iff x y).1 (sym same))) ignored)
+
+      in_time : (y : Local) (time : ℕ) (fact : Fact) (b : Bool) → IsIn {A = ℕ × Fact} (time, fact) (cond b (map (λ fact. (known.now, fact)) news) (facts_of known y)) → time ≤ suc known.now
+      in_time y time fact true there = omega only (at_time known.now news time fact there).0
+      in_time y time fact false there = omega only (it.was_learnt y time fact there)
+
+      changed : (y : Local) (b : Bool) → changed_at (learnt known x news) y ≡ cond b (suc known.now) (changed_at known y) → changed_at (learnt known x news) y ≤ suc known.now
+      changed y true same = omega only same
+      changed y false same = omega only (same, it.has_changed y)
+
+pub all_forgotten : (changed : List Local) (known : Known) (facts : Facts) → Holds known facts → Holds (forgetting_all changed known) (without_all changed facts)
+all_forgotten [] _ _ it = it
+all_forgotten (x ∷ rest) known facts it = all_forgotten rest (learnt known x []) (without x facts) (learnt_holds known facts it x [])
+
+-- ## In an arm
+
+mod _ (known later : Known) (same : (y : Local) → changed_at later y ≡ changed_at known y) (time : ℕ) where
+  operand_so : (a : Operand) → operand_stands later time a ≡ operand_stands known time a
+  operand_so (copy y) = λ i. leb (same y i) time
+  operand_so (constant _ _) = refl
+
+  place_so : (p : Place) → place_stands later time p ≡ place_stands known time p
+  place_so (deref a _) = operand_so a
+  place_so (field_of p _ _) = place_so p
+  place_so (element_of p a) = λ i. place_so p i && operand_so a i
+  place_so (further p a) = λ i. place_so p i && operand_so a i
+  place_so (unaligned p) = place_so p
+
+  fact_so : (fact : Fact) → stands later time fact ≡ stands known time fact
+  fact_so (equals a) = operand_so a
+  fact_so (points_to p) = place_so p
+  fact_so (has_field _ _ a) = operand_so a
+  fact_so _ = refl
+
+-- One more fact, which holds from now on, and mentions no local
+pub told : Known → Local → (ty : Ty) (bits : ℕ) → Known
+told known x ty bits = record known {
+  table = put known.table x (some (record { changed = changed_at known x; facts = (known.now, equals (constant ty bits)) ∷ facts_of known x }));
+}
+
+pub told_holds : (known : Known) (facts : Facts) → Holds known facts → (x : Local) (ty : Ty) (bits : ℕ) → Holds (told known x ty bits) ((x, equals (constant ty bits)) ∷ facts)
+unfolding told
+told_holds known facts it x ty bits = record {
+  on_the_list = λ y time fact there counts.
+      listed y time fact (eqb x y) refl (subst (IsIn {A = ℕ × Fact} (time, fact)) (facts_so y) there) (sym (fact_so known (told known x ty bits) changed_so time fact) ∙ counts);
+  was_learnt = λ y time fact there. in_time y time fact (eqb x y) refl (subst (IsIn {A = ℕ × Fact} (time, fact)) (facts_so y) there);
+  has_changed = λ y. subst⁻¹ (λ at. at ≤ known.now) (changed_so y) (it.has_changed y);
+}
+  where
+    new_entry : Entry
+    new_entry = record { changed = changed_at known x; facts = (known.now, equals (constant ty bits)) ∷ facts_of known x }
+
+    changed_so : (y : Local) → changed_at (told known x ty bits) y ≡ changed_at known y
+    changed_so y = (λ i. elim (get_put known.table x y (some new_entry) i) [ some entry ↦ entry.changed | none ↦ 0 ]) ∙ by_test (eqb x y) refl
+      where
+        by_test : (b : Bool) → eqb x y ≡ b → (elim (cond b (some new_entry) (get known.table y)) [ some entry ↦ entry.changed | none ↦ 0 ]) ≡ changed_at known y
+        by_test true same = ap (changed_at known) ((eqb-eq-true_iff x y).0 same)
+        by_test false _ = refl
+
+    facts_so : (y : Local) → facts_of (told known x ty bits) y ≡ cond (eqb x y) ((known.now, equals (constant ty bits)) ∷ facts_of known x) (facts_of known y)
+    facts_so y = (λ i. elim (get_put known.table x y (some new_entry) i) [ some entry ↦ entry.facts | none ↦ [] ]) ∙ by_test (eqb x y)
+      where
+        by_test : (b : Bool) → (elim (cond b (some new_entry) (get known.table y)) [ some entry ↦ entry.facts | none ↦ [] ])
+            ≡ cond b ((known.now, equals (constant ty bits)) ∷ facts_of known x) (facts_of known y)
+        by_test true = refl
+        by_test false = refl
+
+    listed : (y : Local) (time : ℕ) (fact : Fact) (b : Bool) → eqb x y ≡ b
+        → IsIn {A = ℕ × Fact} (time, fact) (cond b ((known.now, equals (constant ty bits)) ∷ facts_of known x) (facts_of known y))
+        → stands known time fact ≡ true → IsFact ((x, equals (constant ty bits)) ∷ facts) y fact
+    listed y time fact true same (inl is_new) _ = inl λ i. (sym ((eqb-eq-true_iff x y).0 same) i, (is_new i).1)
+    listed y time fact true same (inr there) counts = inr (subst (λ y. IsFact facts y fact) ((eqb-eq-true_iff x y).0 same) (it.on_the_list x time fact there counts))
+    listed y time fact false _ there counts = inr (it.on_the_list y time fact there counts)
+
+    in_time : (y : Local) (time : ℕ) (fact : Fact) (b : Bool) → eqb x y ≡ b
+        → IsIn {A = ℕ × Fact} (time, fact) (cond b ((known.now, equals (constant ty bits)) ∷ facts_of known x) (facts_of known y)) → time ≤ known.now
+    in_time y time fact true _ (inl is_new) = omega only (ap (λ (it : ℕ × Fact). it.0) is_new)
+    in_time y time fact true _ (inr there) = it.was_learnt x time fact there
+    in_time y time fact false _ there = it.was_learnt y time fact there
