@@ -2,16 +2,16 @@
 
 use crate::cast::{Solid, cast};
 use crate::rays::{Rays, Wanted};
-use crate::tree::Tree;
+use crate::tree::{Stack, Tree};
 
-pub fn search(tree: &Tree, solids: &[Solid], rays: &mut Rays, wanted: Wanted) {
+#[inline(always)]
+pub fn search(tree: &Tree, solids: &[Solid], rays: &mut Rays, wanted: Wanted, stack: &mut Stack) {
     // Nothing is nearer than 0.
     if !rays.t.is_positive().any() {
         return;
     }
-    let start = *rays;
-    if !tree.walk(rays, wanted) {
-        *rays = start;
+    if !tree.walk(rays, wanted, stack) {
+        // It left the ray as it was.
         cast(solids, rays, wanted);
     }
 }

@@ -78,6 +78,7 @@ CLAIMS.md.
 - [E109](#e109-a-gpu-agrees-with-the-rules-for-f32-and-runs-the-proved-ptx-m7). A GPU agrees with the rules for `f32`, and runs the proved PTX (M7)
 - [E110](#e110-the-launchs-proof-with-f32-in-the-model-m6-m7). The launch's proof with `f32` in the model (M6, M7)
 - [E111](#e111-a-speed-test-for-a-tree-built-and-not-yet-run-on-a-gpu-m7). A speed test for a tree, built and not yet run on a GPU (M7)
+- [E112](#e112-a-gpu-runs-the-trees-much-faster-on-a-big-scene-slower-on-a-small-one-m7). A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3486,3 +3487,53 @@ On the CPU, 4 cores:
 Nothing here says how fast a tree is on a GPU.
 
 Rerun: `experiments/bvh_speed/build.py --quick`, and on a machine with an NVIDIA GPU `experiments/bvh_speed/run.sh`
+
+## E112. A GPU runs the trees: much faster on a big scene, slower on a small one (M7)
+
+`experiments/bvh_speed/run.sh` at commit `a8d8575`, on the machine of E28. The project's owner ran it. From the report:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+
+stairs 64x48     median s      least       most   times as fast as loop
+  loop            0.01511    0.01395    0.01645   1.00
+  tree_2          0.04270    0.04184    0.04511   0.35
+  tree_4          0.03712    0.03648    0.03884   0.41
+  tree_8          0.04314    0.04145    0.04471   0.35
+
+stairs 320x240   median s      least       most   times as fast as loop
+  loop            0.04338    0.04255    0.04542   1.00
+  tree_2          0.30932    0.29106    0.33594   0.14
+  tree_4          0.31461    0.29636    0.33918   0.14
+  tree_8          0.75822    0.71460    0.80233   0.06
+
+town   64x48     median s      least       most   times as fast as loop
+  loop            9.60231    9.38111    9.70023   1.00
+  tree_2          0.23246    0.22820    0.24539   41.31
+  tree_4          0.20388    0.19933    0.21048   47.10
+  tree_8          0.24946    0.23136    0.26293   38.49
+
+town   320x240   median s      least       most   times as fast as loop
+  loop           17.58845   17.51887   17.77012   1.00
+  tree_2          1.11255    1.02979    1.13273   15.81
+  tree_4          0.93234    0.86141    0.93751   18.86
+  tree_8          1.40259    1.30735    1.44164   12.54
+
+Every picture is the CPU's, byte for byte.
+```
+
+**The likely cause of the slow `stairs`:** each ray made its own stack. That wrote all 64 entries and copied them once more, before the ray looked at a box. In the simulator, for pixel 2285 of `stairs` at 64×48:
+
+| | Instructions | Loads and stores of the thread's own frame |
+|---|---|---|
+| `loop` | 9.7 million | 476,000 |
+| `tree_4` as it was timed | 8.5 million | 1,047,000 |
+| `tree_4` now | 7.6 million | 252,000 |
+| `tree_8` as it was timed, and now | 9.7 and 8.9 million | 1,258,000 and 456,000 |
+
+So the kernels changed after this run. A pixel makes one stack for all its rays, as upstream's `fast` does, a ray stays in registers, and the narrow trees go to the nearest box without a turn on the stack. **The changed kernels haven't run on a GPU**, so that this was the cause isn't shown yet.
+
+What E111 says of the first version was checked again for the changed one. The simulator gives the CPU's bytes for the same pixels. The time that a ray meets something is the loop's for all of 573,280 rays for each tree, and 116, 179 and 311 of them meet another thing at that time.
+Of the 230,400 bytes of `town` at 320×240, 13, 112 and 215 differ from the loop's, by up to 6. No ray of the sample needs more than 24 entries.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`

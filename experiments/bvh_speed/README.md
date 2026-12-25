@@ -20,14 +20,14 @@ All four have the source of the proved `f32` kernel (`kernels/f32_pixel`), and w
 
 If `tree_8` is about as fast as the others, it is the one to prove, since its proofs exist for eight lanes.
 
-A ray has a stack of 64 entries and no recursion. If that is too small, the ray tries every thing (`kernel/search.rs`).
+There is no recursion. A pixel makes one stack of 64 entries for all its rays: with one for each ray, as at first, the trees were slower than `loop` on `stairs` (E112). If that is too small, the ray tries every thing (`kernel/search.rs`).
 
 The scenes are upstream's `stairs`, with 27 things, and `town`, with 6,251, at 64×48 and 320×240, and 289 paths for each pixel. Each round starts each kernel once, in turn, and runs it four times.
 The first run also moves the scene to the GPU, so it doesn't count. Every run's picture has to be the CPU's, byte for byte, where the CPU ran the same source.
 
 ## The pictures
 
-The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes differ for `stairs`, and up to 344 for `town`, by at most 6 of 255. A ray that meets two things at the same time gets the one that was tried first, and that is all that differs in the rays that were compared (E111).
+The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes differ for `stairs`, and up to 215 for `town`, by at most 6 of 255. A ray that meets two things at the same time gets the one that was tried first, and that is all that differs in the rays that were compared (E111, E112).
 
 ## Building it again
 

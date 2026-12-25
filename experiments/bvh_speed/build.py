@@ -69,10 +69,12 @@ def make_kernel(width):
            ("pub fn new(scene: Scene) -> World<l>", "pub fn new(scene: Scene, build: fn(&[optics::Thing], &[Solid]) -> crate::tree::Tree) -> World<l>"),
            ("        World {\n", "        let tree = build(&scene.things, &solids);\n        World {\n            tree,\n"),
            ("        &world.solids,\n", "        &world.tree,\n        &world.solids,\n"))
-    change(f"{crate}/src/pixel.rt", ("use crate::cast::{Solid, cast};", "use crate::cast::Solid;\nuse crate::search::search;\nuse crate::tree::Tree;"),
+    change(f"{crate}/src/pixel.rt", ("use crate::cast::{Solid, cast};", "use crate::cast::Solid;\nuse crate::search::search;\nuse crate::tree::{Stack, Tree, stack};"),
            ("    pub solids: &'a [Solid],\n", "    pub tree: &'a Tree,\n    pub solids: &'a [Solid],\n"),
            ("        solids: &'a [Solid],\n", "        tree: &'a Tree,\n        solids: &'a [Solid],\n"),
-           ("            solids,\n", "            tree,\n            solids,\n"), ("cast(self.solids,", "search(self.tree, self.solids,"))
+           ("            solids,\n", "            tree,\n            solids,\n"), ("cast(self.solids,", "search(self.tree, self.solids,"), ("Wanted::First);", "Wanted::First, stack);"),
+           ("Wanted::Any);", "Wanted::Any, stack);"), ("fn path(&self, throw: u32)", "fn path(&self, throw: u32, stack: &mut Stack)"),
+           ("for throw in 0..THROWS {\n            total = self.path(throw)", "let mut stack = stack();\n        for throw in 0..THROWS {\n            total = self.path(throw, &mut stack)"))
 
 
 def make_fast():
