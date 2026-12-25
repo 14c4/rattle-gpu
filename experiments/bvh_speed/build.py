@@ -183,6 +183,9 @@ def memory(name, scene, size):
     for offset in map(int, pointers.split(" ")[2:]):
         world[offset:offset + 8] = moved[int.from_bytes(world[offset:offset + 8], "little")].to_bytes(8, "little")
     texts = {region: [f"{region} {places[region]:x} {length}", text] for (region, _, length), text in regions}
+    # The last 4 bytes of a tree's world are padding, with whatever was there. No kernel reads them.
+    if name != "loop":
+        world[-4:] = bytes(4)
     texts["world"][1] = world.hex()
     # The noise is 2 MB and golden's, so run.sh takes its bytes from there.
     with open(f"{root}/golden/stairs_64x48.dump") as file:

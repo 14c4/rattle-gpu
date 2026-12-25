@@ -40,6 +40,29 @@ pub fn shared_counter(_: &u32, _: u32) -> u32 {
     }
 }
 
+static LENT: &Shared = &COUNTER;
+
+// refused: a static that a thread can write is outside v0
+pub fn lent_counter(_: &u32, _: u32) -> u32 {
+    unsafe { *LENT.0.get() }
+}
+
+struct Ring {
+    number: u32,
+    next: &'static Ring,
+}
+static FIRST: Ring = Ring { number: 1, next: &SECOND };
+static SECOND: Ring = Ring { number: 2, next: &FIRST };
+
+// refused: a static that leads back to itself is outside v0
+pub fn ring(_: &u32, i: u32) -> u32 {
+    let mut at = &FIRST;
+    for _ in 0..i {
+        at = at.next;
+    }
+    at.number
+}
+
 // refused: the kernel isn't fn(&Context, u32) -> T
 pub fn small_index(c: &u32, i: u8) -> u32 {
     c.wrapping_add(i as u32)

@@ -51,6 +51,9 @@ pub struct Table<'t> {
 
 /// It as a term, by its text.
 fn table(table: &Table<'_>) -> Result<String, String> {
+    if table.text.contains("generic(") {
+        return no("a table that points to another", table.name);
+    }
     let parts = table.text.strip_prefix(".global .align ").and_then(|it| it.split_once(" .b8 ")).zip(table.text.split_once("= {"));
     let Some(((align, _), (_, bytes))) = parts else {
         return no("a table with no bytes", table.name);
@@ -314,6 +317,9 @@ fn claim(name: &str, part: &Part<'_>) -> Result<String, String> {
             let line = line.trim_end_matches(';');
             if let Some(variable) = line.strip_prefix(".param ") {
                 remember(variable, &mut numbers);
+            }
+            if line.contains("$Bulk") {
+                return no("a bulk copy, fill or comparison", line);
             }
             if line.starts_with("add.cc.u64 ") {
                 body.push(sum(line, lines.next().unwrap_or("").trim().trim_end_matches(';'))?);

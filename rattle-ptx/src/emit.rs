@@ -161,10 +161,19 @@ pub struct Compiler<'p> {
     bodies: Vec<String>,
     statics: HashMap<ItemId, String>,
     static_text: Vec<String>,
+    /// The statics being written, each pointed to by the one before it.
+    under_way: Vec<ItemId>,
     unsupported: Vec<String>,
     /// The registers of each function's locals, for a proof.
     places: Vec<Vec<proof::Place>>,
     pub f: Func,
+}
+
+/// A pointer in a static: where it is in the static's bytes, and the place in another static that it leads to.
+struct Pointer {
+    at: u64,
+    name: String,
+    offset: u64,
 }
 
 /// An item's id as upstream's proofs number it.
@@ -529,6 +538,7 @@ impl<'p> Compiler<'p> {
             bodies: Vec::new(),
             statics: HashMap::new(),
             static_text: Vec::new(),
+            under_way: Vec::new(),
             unsupported: Vec::new(),
             places: Vec::new(),
             f: Func::new(),
@@ -594,6 +604,10 @@ impl<'p> Compiler<'p> {
         for (id, name) in &self.statics {
             let is_named = |part: &proof::Part<'_>| part.text.lines().any(|line| line.trim_end_matches(';').ends_with(format!(", {}", name).as_str()));
             if parts.iter().any(|part| is_named(part)) {
+                // The theorem wants the name in no other `.global`.
+                if self.static_text.iter().any(|text| text.contains(format!("generic({})", name).as_str())) {
+                    return no("a table that another one points to");
+                }
                 for text in &self.static_text {
                     if text.contains(format!(" {}[", name).as_str()) {
                         tables.push(proof::Table { name: name.as_str(), id: number_of(*id), text: text.as_str() });
@@ -1151,7 +1165,7 @@ impl<'p> Compiler<'p> {
         self.f.lines.push(String::from(text));
     }
 
-    fn label(&mut self) -> u32 {
+    pub fn label(&mut self) -> u32 {
         self.f.labels += 1;
         self.f.labels
     }
@@ -1167,12 +1181,12 @@ impl<'p> Compiler<'p> {
         format!("{}{}", PREFIX[class_index(kind)], number)
     }
 
-    fn temp(&mut self, kind: Kind) -> String {
+    pub fn temp(&mut self, kind: Kind) -> String {
         let number = self.new_reg(kind);
         self.name_of(kind, number)
     }
 
-    fn pred(&mut self) -> String {
+    pub fn pred(&mut self) -> String {
         let number = self.f.counts[RPRED];
         self.f.counts[RPRED] += 1;
         format!("%p{}", number)
@@ -1668,7 +1682,7 @@ impl<'p> Compiler<'p> {
         self.f.frame_top = top;
         if self.f.calling_loops > 0 && done.is_ok() {
             match statement {
-                Statement::Assign(target, _) | Statement::Call(target, _, _) | Statement::ReadConstant(target, _, _, _) => {
+                Statement::Assign(target, _) | Statement::Call(target, _, _) | Statement::Bulk(target, _, _) | Statement::ReadConstant(target, _, _, _) => {
                     self.keep_per_thread(*target)
                 }
                 _ => {}
@@ -1706,11 +1720,7 @@ impl<'p> Compiler<'p> {
             if kind != Kind::B32 && kind != Kind::B64 {
                 continue;
             }
-            let zeros = match self.f.zeros {
-                Some(zeros) => zeros,
-                None => (self.new_reg(Kind::B32), self.new_reg(Kind::B64)),
-            };
-            self.f.zeros = Some(zeros);
+            let zeros = self.zeros();
             let name = self.name_of(kind, reg);
             if kind == Kind::B64 {
                 self.line(format!("add.u64 {}, {}, {};", name, name, self.name_of(kind, zeros.1)).as_str());
@@ -1720,16 +1730,33 @@ impl<'p> Compiler<'p> {
         }
     }
 
+    /// The registers with the zero of `keep_per_thread`, which the function sets first of all.
+    pub fn zeros(&mut self) -> (u32, u32) {
+        let zeros = match self.f.zeros {
+            Some(zeros) => zeros,
+            None => (self.new_reg(Kind::B32), self.new_reg(Kind::B64)),
+        };
+        self.f.zeros = Some(zeros);
+        zeros
+    }
+
+    /// Traps if a pointer about to be written, whose address is in `base`, isn't into the thread's own frames. Every
+    /// thread shares all other memory.
+    pub fn check_frame(&mut self, pointer: Operand, base: &str) {
+        if !points_to_frame(Some(pointer), &self.f.in_frame) {
+            let p = self.pred();
+            self.line(format!("isspacep.local {}, {};", p, base).as_str());
+            self.line(format!("@!{} trap;", p).as_str());
+        }
+    }
+
     fn statement(&mut self, statement: &Statement<'_>) -> Lower<()> {
         match statement {
             Statement::Assign(target, rvalue) => self.assign(*target, rvalue),
             Statement::Store(place, source) => {
                 let (base, offset, ty, unaligned) = self.place(place)?;
-                if self.info(ty)?.size > 0 && !points_to_frame(Some(place.pointer), &self.f.in_frame) {
-                    // Every thread shares all other memory.
-                    let p = self.pred();
-                    self.line(format!("isspacep.local {}, {};", p, base).as_str());
-                    self.line(format!("@!{} trap;", p).as_str());
+                if self.info(ty)?.size > 0 {
+                    self.check_frame(place.pointer, base.as_str());
                 }
                 if !unaligned {
                     return self.store_operand(*source, ty, base.as_str(), offset);
@@ -1830,7 +1857,7 @@ impl<'p> Compiler<'p> {
                 Ok(())
             }
             Statement::Vector(_, _) => no("vector operations are outside v0"),
-            Statement::Bulk(_, _, _) => no("bulk operations are outside v0"),
+            Statement::Bulk(target, op, operands) => self.bulk(*target, *op, operands),
             Statement::ReadConstant(target, GenericArg::Known(witness), trait_id, index) => {
                 let witness = self.lookup(*witness)?;
                 self.read_constant(*target, witness, *trait_id, *index)
@@ -3317,9 +3344,17 @@ impl<'p> Compiler<'p> {
         let info = self.info(ty)?;
         let mut bytes: Vec<u8> = Vec::new();
         bytes.resize(info.size as usize, 0);
-        self.write_constant(&mut bytes, 0, &found.initial, &env)?;
+        // A name has to be declared before another static points to it, so those that this one leads to come first.
+        if self.under_way.contains(&id) {
+            return no("a static that leads back to itself is outside v0");
+        }
+        let mut pointers: Vec<Pointer> = Vec::new();
+        self.under_way.push(id);
+        let written = self.write_constant(&mut bytes, &mut pointers, 0, &found.initial, &env);
+        self.under_way.pop();
+        written?;
         let name = format!("s_{}_{}", sanitize(self.program.item_name(id).as_str()), self.statics.len());
-        let mut text = format!(".global .align {} .b8 {}[{}]", if info.align == 0 { 1 } else { info.align }, name, if info.size == 0 { 1 } else { info.size });
+        let mut text = format!(".global .align {} .{} {}[{}]", if info.align == 0 { 1 } else { info.align }, if pointers.is_empty() { "b8" } else { "u8" }, name, if info.size == 0 { 1 } else { info.size });
         if info.size > 0 {
             text.push_str(" = {");
             let mut index = 0;
@@ -3330,7 +3365,14 @@ impl<'p> Compiler<'p> {
                 if index % 16 == 0 {
                     text.push_str("\n    ");
                 }
-                text.push_str(format!("{}", bytes[index]).as_str());
+                match pointers.iter().find(|pointer| pointer.at <= index as u64 && (index as u64) < pointer.at + 8) {
+                    // PTX takes a pointer in an array of bytes as one byte of the address at a time.
+                    Some(pointer) => {
+                        let mask = 0xffu64 << (8 * (index as u64 - pointer.at));
+                        text.push_str(format!("0x{:X}(generic({})+{})", mask, pointer.name, pointer.offset).as_str());
+                    }
+                    None => text.push_str(format!("{}", bytes[index]).as_str()),
+                }
                 index += 1;
             }
             text.push_str("}");
@@ -3341,7 +3383,7 @@ impl<'p> Compiler<'p> {
         Ok(name)
     }
 
-    fn write_constant(&mut self, bytes: &mut Vec<u8>, at: u64, constant: &Constant<'_>, env: &Environment) -> Lower<()> {
+    fn write_constant(&mut self, bytes: &mut Vec<u8>, pointers: &mut Vec<Pointer>, at: u64, constant: &Constant<'_>, env: &Environment) -> Lower<()> {
         match constant {
             Constant::Scalar(ty, bits) => {
                 let concrete = match env.resolve(*ty) {
@@ -3387,7 +3429,7 @@ impl<'p> Compiler<'p> {
                         let mut index: u64 = 0;
                         for field in fields.clone() {
                             let (offset, _) = self.field(concrete, *variant, index)?;
-                            self.write_constant(bytes, at + offset, &field, env)?;
+                            self.write_constant(bytes, pointers, at + offset, &field, env)?;
                             index += 1;
                         }
                     }
@@ -3418,12 +3460,16 @@ impl<'p> Compiler<'p> {
                 let value = repeated.get();
                 let mut index: u64 = 0;
                 while index < *count {
-                    self.write_constant(bytes, at + index * size, &value, env)?;
+                    self.write_constant(bytes, pointers, at + index * size, &value, env)?;
                     index += 1;
                 }
                 Ok(())
             }
-            Constant::Static(_, _) => no("a static that points to another static is outside v0"),
+            Constant::Static(id, offset) => {
+                let name = self.static_name(*id)?;
+                pointers.push(Pointer { at, name, offset: *offset });
+                Ok(())
+            }
             Constant::Function(_, _) => no("a static that holds a function is outside v0"),
             Constant::Table(_) => no("a static that holds a table is outside v0"),
         }
