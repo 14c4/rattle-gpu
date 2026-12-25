@@ -81,6 +81,7 @@ CLAIMS.md.
 **The optimized kernel, for M10**
 
 - [E140](#e140-from-the-verdicts-mir-to-the-optimized-mir-step-by-step-m10a). From the verdict's MIR to the optimized MIR, step by step (M10a)
+- [E141](#e141-from-upstreams-optimizer-theorem-to-a-launchs-proof-for-walk-m10). From upstream's optimizer theorem to a launch's proof, for `walk` (M10)
 
 **Proofs from MIR to PTX**
 
@@ -3615,3 +3616,33 @@ those same two. The other 62 need `IsSplit`, `IsPromotion` and `Rearranges`. How
 M10b has to run the optimizer on the program that its launch proof is about, and to compile that kernel.
 
 Rerun: `experiments/mir_optimizer/README.md`
+
+## E141. From upstream's optimizer theorem to a launch's proof, for `walk` (M10)
+
+The join that E140 recommends first. **Upstream's theorem is enough.** If the optimized program's functions are `AreDerived` from the old ones, then `IsProved`, which M6 asks of a program, holds of the optimized program too. AnTT accepts that with no axioms,
+for any kernel (`keeps_proof` in `launch/optimized/Join.antt`), and used for `walk` of `kernels/calls`.
+
+**`AreDerived` is a premise. Nothing here shows it of what `tools/mir_optimize` wrote,** so the gap of E140 is still open: its second part is now a theorem for `walk`, and its first part is as it was. No trusted file changed.
+
+**M6's `IsProved` isn't enough by itself.** The join takes three more things of the old program, and all hold for `walk`: that its result is a byte, that it has no system calls, and that the contract can hold in one way only. `launch/optimized/README.md` says why each is
+needed.
+
+| What | Result |
+|---|---|
+| Rattle's side: a program that calls `walk` with a context and an index and gives 1 if the result is the one asked about, in M6's form. From what the compiler proves of `walk`, `begin` and `step`, each run that gives 1 shows what the contract asks for, none does anything undefined, and each result is a byte | accepted in the step that proves `kernels/calls`, for every context, index and answer that fits |
+| The join, for any kernel and for `walk` | accepted, no axioms, from an empty cache |
+| An example with every premise met and nothing left open: the context 40 and the index 21, with `step` inlined in `begin`. The new program gives 1 for 35 and 0 for 36 | accepted. The inlined `begin` is written by hand, and isn't the optimizer's |
+| Two wrong versions of `begin`, one that passes 6 and not 5 and one that does something undefined | **proved** not to be `AreDerived`, by the join itself |
+| 20 changed versions, 6 for Rattle and 14 for AnTT: each premise of the join left out in turn, a wrong contract, other MIR than the compiler's, an inlined body with a wrong number or a wrong local, an axiom in place of the proof, and others | refused, each with an error about what was changed |
+
+`check.py` takes 25 s on 4 cores and ends with `ALL PASS`. In its first run three of the changed versions were refused for another reason than theirs, such as a name that wasn't in scope. Two were mended, and the third, which didn't test the join, was left out.
+
+**What it found for B and C:** the optimizer has to run on the kernel's functions without the `main` that asks. A launch's proof needs `AreDerived` for the programs of all answers, `main` has the answer as a constant, and what upstream promises of a run holds only in programs that have every
+function that the run read, as it was (`Suits`). The same goes for the static that holds the context. This was read in upstream's source, and not tried.
+
+**Still assumed:** `AreDerived`; that Rattle's three facts and the premises of the join, which are the same words in one file, are the same claim, since two tools check them in two steps; AnTT and Rattle; and that the optimized program has enough stack. Nothing here is about PTX, or a launch of
+`walk`.
+
+**For the `f32` kernel** the join stays as it is. It needs its own program that asks about a color, with Rattle's proof (C35 has none), the optimizer's run on that program, M6's checks of the new functions, and `AreDerived` for 803 steps by five relations, where this example has one step by one. The README has the list.
+
+Rerun, after `scripts/check.sh`: `python3.13 launch/optimized/check.py out/refinement out/launch_optimized`
