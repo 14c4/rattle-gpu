@@ -19,6 +19,7 @@ Each kernel renders upstream's `stairs`, 27 things, at 64×48 and at 320×240, w
 | `new_f64` | `f64` | `kernel/`: those of upstream's `fast`, for one ray in place of eight |
 | `new_f32` | `f32` | the same source as `new_f64` |
 | `proved_f32` | `f32` | `kernels/f32_pixel/gpu`: nearly those of `new_f32`, with a proof of the contract |
+| `optimized_f64`, `optimized_f32` | | `old_f64` and `proved_f32`, after upstream's MIR optimizer (`tools/mir_optimize`, E106) |
 
 - **`new_f64` against `new_f32` shows what `f32` gives.** They differ in `real.rs` and the digits of a table, which `build.sh` writes.
 - **`old_f64` against `new_f64` shows what the formulas give.** The new ones find the point and the normal only for the thing that a ray hits first, stop

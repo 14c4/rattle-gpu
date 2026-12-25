@@ -2,20 +2,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌≤◌
 from Rattle.optics.specs.Throws use Throw
+from Rattle.optics.types use Thing
 use Rattle.single.crate.given
 from Rattle.single.crate.proofs.Sums use IsSum, term
-from Rattle.single.specs.Casts use CastsAmong
+from Rattle.single.specs.Casts use AreSolids, AreSolidsTo, CastsAmong
 from Rattle.single.specs.Dice use Filled, IsFace
 from Rattle.single.specs.Pixels use Flies, holding, nth
 from Rattle.single.specs.Refines use triple
+from std.List use List
 
 abbrev pub dice-impl-Dice-new {𝓁} : given.dice-impl-Dice-new-given {𝓁, _}
 dice-impl-Dice-new = record { loop-face = λ now. Filled now.face now.turns IsFace; }
 
+abbrev pub cast-solids {𝓁} : given.cast-solids-given {𝓁, _}
+cast-solids = record { loop-number = λ now. AreSolidsTo now.number now.things.now now.solids; }
+
 abbrev pub cast-cast {𝓁} : given.cast-cast-given {𝓁, _}
 cast-cast = record {
   loop-number = λ now.
-      (i : ℕ) → CastsAmong now.things.now now.number now.wanted now.args.rays.old now.rays.old i;
+      (things : List Thing)
+      → AreSolids things now.solids.now
+      → (i : ℕ) → CastsAmong things now.number now.wanted now.args.rays.old now.rays.old i;
 }
 
 abbrev pub pixel-impl-Tracer-a-pixel {𝓁} : given.pixel-impl-Tracer-a-pixel-given {𝓁, _}

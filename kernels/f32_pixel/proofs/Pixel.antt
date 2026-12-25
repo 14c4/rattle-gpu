@@ -63,7 +63,8 @@ pub pixel-impl-Tracer-a-new-returns {𝓁} : needs.pixel-impl-Tracer-a-new-retur
 pixel-impl-Tracer-a-new-returns known =
     let noise = known.as_slice-noise.ensures.value in
     (record {
-        inside = known.requires;
+        inside = known.requires.0;
+        solids = known.requires.1;
         view = known.new.ensures.value;
         rolls = record {
           tosses =
@@ -102,7 +103,7 @@ pixel-impl-Tracer-a-path-returns-then-not-escape known =
     let now = holding known.loop-bounce.paths known.loop-bounce.rays known.loop-bounce.sun in
     let flight =
       flown b it now {rays = known.borrow-cast.new} live
-        (rw known.as_slice.ensures.value at known.cast.ensures.value) in
+        (known.cast.ensures.value it.scene.things ready.solids) in
     done known.args.self.now known.args.throw known.borrow-escape.new
       (rw known.if-not-escape.is at (known.escape.ensures.value it b omega flight.1 ready.sky))
 
@@ -116,7 +117,8 @@ pixel-impl-Tracer-a-path-loop-bounce-preserved known =
     let live = rw (early {b = b} omega) at known.loop-bounce.invariant.1 in
     let now = holding known.loop-bounce.paths known.loop-bounce.rays known.loop-bounce.sun in
     let all = known.as_slice.ensures.value in
-    let flight = flown b it now {rays = known.borrow-cast.new} live (rw all at known.cast.ensures.value) in
+    let flight = flown b it now {rays = known.borrow-cast.new} live
+        (known.cast.ensures.value it.scene.things ready.solids) in
     let striking : AreStriking it b known.borrow-escape.new known.borrow-cast.new =
       rw known.if-not-escape.is at (known.escape.ensures.value it b omega flight.1 ready.sky) in
     let landed : HaveLanded it b known.borrow-strike-2.new known.borrow-strike.new =
@@ -128,7 +130,7 @@ pixel-impl-Tracer-a-path-loop-bounce-preserved known =
       looked b it asked {sun = known.borrow-cast-2.new}
         ((rw known.start-2.ensures.value live.0, landed),
           rw (known.start-2.ensures.value, known.sunny-wanted.ensures.value))
-        (rw all at known.cast-2.ensures.value) in
+        (known.cast-2.ensures.value it.scene.things ready.solids) in
     let leaving : AreLeaving it b known.borrow-bask.new known.borrow-strike.new =
       known.bask.ensures.value it b _ omega landed ready.sun basks.1 in
     rw next (omega,

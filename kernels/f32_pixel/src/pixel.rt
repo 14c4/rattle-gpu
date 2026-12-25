@@ -1,7 +1,7 @@
 //! A pixel is the mean of its 289 paths, one after another.
 
 use crate::camera::View;
-use crate::cast::cast;
+use crate::cast::{Solid, cast};
 use crate::dice::{Dice, Die, Sphere};
 use crate::mean::develop;
 use crate::numbers::color;
@@ -12,6 +12,7 @@ use lanes::{Flags, Indices, Vectors};
 use optics::{Color, Scene};
 
 ghost { from Rattle.optics.specs.May use ◌∈◌ };
+ghost { from Rattle.single.specs.Casts use AreSolids };
 ghost { from Rattle.single.specs.Net use net };
 ghost { from Rattle.single.specs.Pixels use Gives, IsReady };
 ghost { from Rattle.single.specs.Refines use ε };
@@ -24,6 +25,7 @@ const BOUNCES: usize = 4;
 #[derive(Clone, Copy)]
 pub struct Tracer<'a> {
     pub scene: &'a Scene,
+    pub solids: &'a [Solid],
     pub at: u32,
     pub view: View<'a>,
     /// For each bounce, the die that picks a mirror or a matte bounce, and the two that scatter the light.
@@ -38,13 +40,16 @@ where
     l >= 1,
     logic l
 {
-    pub fn new(scene: &'a Scene, dice: &'a Dice, at: u32) -> Tracer<'a>
-        requires { at < scene.now.width * scene.now.height }
+    pub fn new(scene: &'a Scene, solids: &'a [Solid], dice: &'a Dice, at: u32) -> Tracer<'a>
+        requires {
+            at < scene.now.width * scene.now.height × AreSolids scene.now.things solids.now
+        }
         ensures { IsReady result × (result.scene.now ≡ scene.now) × (result.at ≡ at) }
     {
         let noise = scene.noise.as_slice();
         Tracer {
             scene,
+            solids,
             at,
             view: View::new(scene, dice, at),
             gloss: [
@@ -100,7 +105,7 @@ where
         let mut sun = rays;
         self.view.start(throw, &mut paths, &mut rays, &mut sun);
         for bounce in 0..BOUNCES {
-            cast(things, &mut rays, Wanted::First);
+            cast(self.solids, &mut rays, Wanted::First);
             if !paths.escape(&rays, self.sky) {
                 return paths.light;
             }
@@ -108,7 +113,7 @@ where
             paths.strike(&mut rays, surfaces, self.gloss[bounce].roll(throw));
             let wanted = paths.sunny(&sun);
             sun.start(rays.from, wanted);
-            cast(things, &mut sun, Wanted::Any);
+            cast(self.solids, &mut sun, Wanted::Any);
             paths.bask(&sun, self.sun);
             if bounce + 1 < BOUNCES {
                 paths.scatter(&mut rays, self.scatter[bounce].roll(throw));

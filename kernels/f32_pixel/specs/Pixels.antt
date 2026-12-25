@@ -8,6 +8,7 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.lanes.specs.Lanes use Vectors
 from Rattle.lemmas.specs.Picks use ◌allows◌
 from Rattle.optics.types use Scene
+from Rattle.single.specs.Casts use AreSolids
 from Rattle.single.specs.Dice use IsDie, IsSphere
 from Rattle.single.specs.Net use faces
 from Rattle.single.specs.Paths use
@@ -57,6 +58,7 @@ pub record AreRolls (noise : List (List ℕ)) (at : ℕ) (gloss : List Die) (sca
 
 pub record IsReady (it : Tracer) : Type 1 where
   pub inside : it.at < it.scene.now.width * it.scene.now.height
+  pub solids : AreSolids it.scene.now.things it.solids.now
   pub view : IsView it.scene.now it.at it.view
   pub rolls : AreRolls it.scene.now.noise it.at it.gloss it.scatter
   pub sky : IsColor it.sky it.scene.now.sky

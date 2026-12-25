@@ -11,25 +11,30 @@ from Rattle.lanes.specs.Lanes use nought
 from Rattle.lemmas.specs.Floats use real
 from Rattle.lemmas.specs.Linear use atom, follows, linear, ◌&◌, ◌≺◌
 from Rattle.lemmas.specs.Prelude use ≤_refl, ≤_trans
-from Rattle.optics.specs.Solids use Ray
-from Rattle.optics.specs.Space use whole, ℝ_field, 𝟘, ◌≤◌
+from Rattle.optics.specs.May use ◌∈◌
+from Rattle.optics.specs.Solids use Ray, grown
+from Rattle.optics.specs.Space use Vec, whole, ℝ_field, 𝟘, ◌≤◌
 from Rattle.optics.types use Ball, Block, Shape, Thing
 use Rattle.single.crate.needs
 from Rattle.single.crate.proofs.Light.Tests use sign
-from Rattle.single.specs.Casts use Any, CastsAmong, First, IsMeetingWith, IsStopped, Wanted
+from Rattle.single.specs.Casts use
+    Any, AreSolids, AreSolidsTo, CastsAmong, First, IsMeetingWith, IsSolid, IsStopped, Solid, Wanted
 from Rattle.single.specs.Refines use Course, IsTime, Rays, Tracks, course, far
-from Rattle.single.specs.Shapes use Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets
+from Rattle.single.specs.Shapes use
+    AllMeet, Box, Clears, Encloses, Fits, IsBallOf, IsBlockOf, Meeting, Meets
 from Rattle.single.specs.Walks use if_first, stopped
+use Rattle.single.types as Kinds
 from RattleFloats.Value use val
 from RattleIeee.Compare use lt
 from RattleIeee.Float use Float
-from native.List use get_elem?, length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from native.List use get_elem?, get_elem?-eq-none, length, lengths
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.List.Memᴰ use Memᴰ, head, tail
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.Option use some, some-injective
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 either : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
 either true = inl refl
@@ -155,22 +160,113 @@ only shape within is it = record {
   stops = λ r s tracks same met. rw same (it.stops r shape tracks is met);
 }
 
-pub cast-meet-returns {𝓁} : needs.cast-meet-returns-goal {𝓁}
-cast-meet-returns known i =
-    let shape = known.args.shape in
-    let (fits, encloses) = (rw known.in-Some.is at known.around-bounds.ensures.value) i in
+-- What a test of the box says of the shape.
+ball_meets : {shape : Shape} {it : Solid} {rays : Rays} {met : Meeting}
+    → it.kind ≡ Kinds.Ball
+    → IsSolid shape it
+    → AllMeet IsBallOf IsBallOf it.bounds rays met
+    → IsMeetingWith shape rays met
+unfolding IsSolid
+ball_meets {shape} is solid meets i =
+    let own = (rw is at solid) i in
+    (λ _. (_, own.0.0), λ time. only shape own.0 own.0 (meets i time))
+
+block_meets : {shape : Shape} {it : Solid} {rays : Rays} {met : Meeting}
+    → it.kind ≡ Kinds.Block
+    → IsSolid shape it
+    → AllMeet Encloses IsBlockOf it.bounds rays met
+    → IsMeetingWith shape rays met
+unfolding IsSolid
+block_meets {shape} is solid meets i =
+    let own = (rw is at solid) i in
+    (λ _. (_, own.0.0), λ time. only shape own.1 own.0 (meets i time))
+
+-- A shape with no points is in no ray's way.
+unmet : {things : List Thing} {wanted : Wanted} {old now : Rays} {n i : ℕ} (thing : Thing)
+    → get_elem? things n ≡ some thing
+    → ((p : Vec) → ¬ (p ∈ grown thing.shape 𝟘))
+    → CastsAmong things n wanted old now i
+    → CastsAmong things (suc n) wanted old now i
+unmet {n = n} thing found empty was = record {
+  same = was.same;
+  idle = was.idle;
+  finds = λ free r tracks.
+      let before = was.finds free r tracks in
+      record {
+        time = before.time;
+        cause = before.cause;
+        clears = λ late m other small there.
+            let cases : (m Nat.< n) ⊎ (m ≡ n) = omega in
+            elim cases [
+              | inl early ↦ before.clears late m other early there
+              | inr same ↦
+                  let is : other ≡ thing = grind_qf in
+                  λ s begun inside. absurd (empty _ (rw is at inside))
+            ];
+      };
+}
+
+-- ---- The boxes
+
+has : {A : Type 0} (list : List A) (n : ℕ)
+    → n Nat.< length list
+    → (a : A) × (get_elem? list n ≡ some a)
+has [] _ small = absurd grind_qf
+has (a ∷ _) zero _ = (a, refl)
+has (_ ∷ rest) (suc n) small = has rest n grind_qf
+
+pub cast-impl-Solid-of-returns-else-around {𝓁} :
+    needs.cast-impl-Solid-of-returns-else-around-goal {𝓁}
+unfolding IsSolid
+cast-impl-Solid-of-returns-else-around known = rw known.in-None.is at known.around-bounds.ensures.value
+
+pub cast-impl-Solid-of-returns {𝓁} : needs.cast-impl-Solid-of-returns-goal {𝓁}
+unfolding IsSolid
+cast-impl-Solid-of-returns known =
+    let around = rw known.in-Some.is at known.around-bounds.ensures.value in
     elim known.match-shape.branch [
       | inl way ↦
-          let is : IsBallOf _ shape = (fits, rw way.in-Ball.is) in
-          rw way.value-is
-            (λ _. (_, fits), λ time. only shape is is (way.meet_ball.ensures.value i time))
+          rw way.kind-is λ i. (((around i).0, rw way.in-Ball.is), (around i).1)
       | inr way ↦
-          let is : IsBlockOf _ shape = (fits, rw way.in-Block.is) in
-          rw way.value-is (λ _. (_, fits), λ time. only shape encloses is (way.meet.ensures.value i time))
+          rw way.kind-is λ i. (((around i).0, rw way.in-Block.is), (around i).1)
     ]
 
+pub cast-solids-loop-number-init {𝓁} : needs.cast-solids-loop-number-init-goal {𝓁}
+cast-solids-loop-number-init known =
+    rw known.new-solids.ensures.value
+      record { same = refl; each = λ n thing it small there. absurd grind_qf }
+
+pub cast-solids-loop-number-preserved {𝓁} : needs.cast-solids-loop-number-preserved-goal {𝓁}
+cast-solids-loop-number-preserved known =
+    let n = known.loop-number.number in
+    let before = known.loop-number.invariant in
+    let next : (n Nat.+ 1) Nat.% address_space known.target ≡ suc n = grind_qf in
+    rw (next, known.push.ensures.value) record {
+      same = grind (lengths, before.same);
+      each = λ m thing it there made.
+          let cases : (m Nat.< n) ⊎ ((m ≡ n) ⊎ (n Nat.< m)) = omega in
+          elim cases [
+            | inl early ↦ before.each m thing it there (rw (at_front _ _ m (omega before.same)) at made)
+            | inr (inl same) ↦
+                let is : thing ≡ known.element-things.value = grind_qf in
+                let place : m ≡ length known.loop-number.solids = grind_qf (before.same) in
+                let last = at_back known.loop-number.solids [ known.of.result ] m 0 omega in
+                let is_new : it ≡ known.of.result = some-injective _ _ (sym made ∙ last) in
+                rw (is, is_new) known.of.ensures.value
+            | inr (inr late) ↦ absurd (grind (lengths, before.same, get_elem?-eq-none))
+          ];
+    }
+
+pub cast-solids-returns {𝓁} : needs.cast-solids-returns-goal {𝓁}
+cast-solids-returns known =
+    let all : known.loop-number.number ≡ length known.args.things.now = grind_qf in
+    subst (λ n. AreSolidsTo n known.args.things.now known.loop-number.solids) all
+      known.loop-number.invariant
+
+-- ---- The loop
+
 pub cast-cast-loop-number-init {𝓁} : needs.cast-cast-loop-number-init-goal {𝓁}
-cast-cast-loop-number-init known i = record {
+cast-cast-loop-number-init known _ _ i = record {
   same = refl;
   idle = λ h. h;
   finds = λ free r tracks. record {
@@ -181,8 +277,8 @@ cast-cast-loop-number-init known i = record {
 }
 
 pub cast-cast-returns-then-not-any {𝓁} : needs.cast-cast-returns-then-not-any-goal {𝓁}
-cast-cast-returns-then-not-any known i =
-    let was = known.loop-number.invariant i in
+cast-cast-returns-then-not-any known things solids i =
+    let was = known.loop-number.invariant things solids i in
     let still =
       rw (known.if-not-any.is, known.is_positive.ensures.value) at known.any.ensures.value in
     rw known.end-rays record {
@@ -198,11 +294,32 @@ cast-cast-returns-then-not-any known i =
     }
 
 pub cast-cast-loop-number-preserved {𝓁} : needs.cast-cast-loop-number-preserved-goal {𝓁}
-cast-cast-loop-number-preserved known i =
-    let next :
-      (known.loop-number.number Nat.+ 1) Nat.% address_space known.target
-      ≡ suc known.loop-number.number = grind_qf in
-    rw (next, known.stop.ensures.value)
-      (one_more known.args.things.now known.args.wanted known.args.rays.old known.loop-number.rays
-        known.meet-meeting.result known.loop-number.number i known.element-things.value
-        known.element-things.is known.meet-meeting.ensures.value (known.loop-number.invariant i))
+cast-cast-loop-number-preserved known things solids i =
+    let n = known.loop-number.number in
+    let next : (n Nat.+ 1) Nat.% address_space known.target ≡ suc n = grind_qf in
+    let was = known.loop-number.invariant things solids i in
+    let small : n Nat.< length things = grind_qf (solids.same) in
+    let (thing, found) = has things n small in
+    let solid = solids.each n thing known.element-solids.value found known.element-solids.is in
+    rw next (
+      elim known.match-kind.branch [
+        | inl way ↦
+            rw (way.rays-is, way.stop.ensures.value)
+              (one_more things known.args.wanted known.args.rays.old known.loop-number.rays
+                way.meet_ball.result n i thing found
+                (ball_meets {rays = known.loop-number.rays} way.in-Ball.is solid way.meet_ball.ensures.value) was)
+        | inr (inl way) ↦
+            rw (way.rays-is, way.stop-in-Block.ensures.value)
+              (one_more things known.args.wanted known.args.rays.old known.loop-number.rays
+                way.meet.result n i thing found
+                (block_meets {rays = known.loop-number.rays} way.in-Block.is solid way.meet.ensures.value) was)
+        | inr (inr way) ↦
+            rw way.rays-is
+              (unmet thing found
+                (unfold IsSolid in rw way.in-Nothing.is at solid) was)
+      ])
+
+pub cast-cast-returns {𝓁} : needs.cast-cast-returns-goal {𝓁}
+cast-cast-returns known things solids i =
+    let all : known.loop-number.number ≡ length things = grind_qf (solids.same) in
+    rw (known.end-rays, ← all) (known.loop-number.invariant things solids i)

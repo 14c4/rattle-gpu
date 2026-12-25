@@ -34,7 +34,7 @@ full statement is the one that counts.
 | C17 | On the 13 kernels of `tests/kernels/panics.rs`, the simulated PTX traps for exactly the indices at which the CPU panics | shown. On a GPU, one kernel that panics makes its launch fail (E16) | E13, `scripts/check.sh` |
 | C18 | On an image filter in ordinary Rust (`kernels/filter`: `f32`, `exp`, closures, a `Vec` behind a pointer), the simulated PTX gives the CPU's bytes for all 3,072 pixels of a 64×48 picture | shown | E14; `scripts/check.sh` runs 64 of them |
 | C19 | A kernel that writes through its context traps, and leaves the context as it was: 6 kernels, by a `Cell`, a cast, `&mut`, an unaligned write, a call and a struct | shown in the simulator. On an RTX 4080 SUPER, `write_cell` makes its launch fail | E17, E18, `scripts/check.sh` |
-| C35 | **An `f32` pixel kernel gives a color that upstream's spec allows,** with a slack of 3/100,000 and the 289 throws of the `f64` kernel, for every scene and pixel, and it ends and doesn't panic | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. That PTX gives the CPU's bytes on an RTX 4080 SUPER, for `stairs` at 64×48 and 320×240 | E104, E105, `kernels/f32_pixel/check.py`, `experiments/f32_speed/run.sh` |
+| C35 | **An `f32` pixel kernel gives a color that upstream's spec allows,** with a slack of 3/100,000 and the 289 throws of the `f64` kernel, for every scene and pixel, and it ends and doesn't panic | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. On an RTX 4080 SUPER the PTX of E104 gave the CPU's bytes, for `stairs` at 64×48 and 320×240. Since then the kernel reads boxes that are made once (E106) | E104 to E106, `kernels/f32_pixel/check.py`, `experiments/f32_speed/run.sh` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -97,6 +97,7 @@ assumption about ptxas, the driver and the GPU.
 | T5 | HMM lets the kernel read a Rattle host's own `&Scene` | **assumed** | — |
 | T6 | ptxas 12.9 optimizes `abs.f32` of a number, compared with -1 by `setp.ge.f32`, to "true", which is wrong for a NaN. With the sign bit cleared by `and.b32`, as rattle-ptx writes `abs`, the comparison stays | shown by reading the machine code for sm_89. Driver 621.47 does the same on an RTX 4080 SUPER | E101, E102 |
 | T7 | Driver 621.47 optimizes `(x \| 1) * (x \| 1) & 1`, by `or.b32`, `mul.lo.u32` and `and.b32`, to 0, which is always wrong | shown on an RTX 4080 SUPER. Without the driver's optimizer it is right | E102 |
+| T8 | ptxas 12.9 inlines none of the functions that rattle-ptx writes, at its default level | shown for two kernels, by reading the machine code for sm_89 | E106 |
 
 ## Not claimed
 

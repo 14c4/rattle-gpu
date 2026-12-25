@@ -135,7 +135,7 @@ Most of that half hour goes into breaking the proofs on purpose, to see that AnT
 | [`launcher/`](launcher/gpu_run.c) | `gpu_run`, which runs one kernel on the GPU and compares every byte with the CPU's |
 | [`scripts/`](scripts) | `setup.sh`, `check.sh` and `gpu_test.sh` from above, and the build steps they share |
 | [`tests/`](tests/README.md) | What `check.sh` runs |
-| [`tools/`](tools) | The demo, the PTX simulator (`ptxsim.py`), and scripts that inspect PTX, machine code and MIR |
+| [`tools/`](tools) | The demo, the PTX simulator (`ptxsim.py`), upstream's MIR optimizer as a step before rattle-ptx (`mir_optimize`), and scripts that inspect PTX, machine code and MIR |
 | [`golden/`](golden/README.md) | Committed reference output: PTX, the CPU's results, and the list of proved functions |
 | [`experiments/`](experiments) | How a proved Rattle program can call the GPU, hand-written PTX, an unproven speed test of `f32`, and `fast`'s proofs for one lane. Not part of the compiler |
 

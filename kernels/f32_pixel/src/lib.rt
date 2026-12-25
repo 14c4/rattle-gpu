@@ -19,43 +19,57 @@ mod rays;
 mod spans;
 mod surfaces;
 
+use crate::cast::{Solid, solids};
 use crate::dice::Dice;
 use crate::pixel::Tracer;
 use optics::{Color, Scene};
 
 ghost { from Rattle.optics.specs.May use ◌∈◌ };
 ghost { use Rattle.optics.specs.Picture as spec };
+ghost { from Rattle.single.specs.Casts use AreSolids };
 ghost { from Rattle.single.specs.Net use net };
 ghost { from Rattle.single.specs.Refines use ε };
 
 /// The slack that this renderer takes, as upstream's `fast` does.
 const EPSILON: f32 = 3e-5;
 
-/// What a launch reads: a scene, and a table of sines that is the same for every scene.
+/// What a launch reads: a scene, the boxes of its things, and a table of sines that is the same for every scene.
 #[derive(Drop)]
-pub struct World {
+pub struct World<level l>
+where
+    l >= 1,
+    logic l
+{
     pub scene: Scene,
+    pub solids: Vec<Solid>,
     pub dice: Dice,
+    ghost fits: { AreSolids scene.things solids },
 }
 
-impl World {
-    pub fn new(scene: Scene) -> World
+impl<level l> World<l>
+where
+    l >= 1,
+    logic l
+{
+    pub fn new(scene: Scene) -> World<l>
         ensures { result.scene ≡ scene }
     {
+        let solids = solids(&scene.things);
         World {
             scene,
+            solids,
             dice: Dice::new(),
         }
     }
 }
 
 /// The GPU kernel. No allocation, IO or threads. The color is one that the spec allows for this pixel.
-pub fn pixel_kernel<level l>(world: &World, at: u32) -> Color
+pub fn pixel_kernel<level l>(world: &World<l>, at: u32) -> Color
 where
     l >= 1,
     logic l
     requires { at < world.now.scene.width * world.now.scene.height }
     ensures { ∥ result ∈ spec.pixel ε world.now.scene net.throws at ∥₁ }
 {
-    Tracer::new(&world.scene, &world.dice, at).pixel()
+    Tracer::new(&world.scene, &world.solids, &world.dice, at).pixel()
 }

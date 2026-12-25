@@ -72,6 +72,7 @@ CLAIMS.md.
 - [E103](#e103-upstreams-proofs-about-shapes-hold-for-one-lane-m7). Upstream's proofs about shapes hold for one lane (M7)
 - [E104](#e104-an-f32-pixel-kernel-with-a-proof-of-its-contract-m7). An `f32` pixel kernel with a proof of its contract (M7)
 - [E105](#e105-the-proved-f32-kernel-on-a-gpu-24-times-as-fast-m7). The proved `f32` kernel on a GPU: 24 times as fast (M7)
+- [E106](#e106-ptxas-inlines-nothing-and-upstreams-optimizer-does-m7). ptxas inlines nothing, and upstream's optimizer does (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3308,3 +3309,32 @@ Every picture is the CPU's, byte for byte.
 - The faults of the driver are as in E102.
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
+
+## E106. ptxas inlines nothing, and upstream's optimizer does (M7)
+
+**ptxas 12.9 keeps every function that rattle-ptx writes.** The machine code of E104's PTX for sm_89 has all 166 of them, and that of `new_f32` all 104. So each sum of two floats that is a method is a call on the GPU. The PTX ISA has no
+directive that asks for inlining, and ptxas refuses `.FORCE_INLINE`, which it has for code of its own.
+
+**Upstream's MIR optimizer inlines.** `tools/mir_optimize` runs it over a verdict's MIR and writes the same kind of file, which rattle-ptx compiles as before. Upstream proves of the optimizer that if the program is safe then so is the
+new one, which does only what the old one may do (`optimizing_composes`, `compiler/backend/passes/optimize/README.md`). That was read, and its proof wasn't checked here. The result is the same from run to run.
+
+**The boxes are made once.** `World` has a box for each thing, where the kernel of E104 made it again for each ray. The kernel's contract is the same but for the type `World<l>`, and the program has a verdict with no axioms. A seventh broken version, which takes a ball for a block, is refused too.
+
+| Kernel, pixel 2285 of `stairs` at 64×48 | Functions in the PTX | Steps in the simulator |
+|---|---|---|
+| `golden/pixel.ptx` | 88 | 43.0 million |
+| the same, optimized | 5 | 18.5 million |
+| `f32`, as in E104 | 166 | 98.7 million |
+| `f32`, with the boxes | 168 | 62.7 million |
+| `f32`, with the boxes, optimized | 5 | 10.4 million |
+
+All give the CPU's bytes there, for this pixel and one or two more. ptxas accepts them for sm_75 and sm_89 without warnings, and no loop with a call changes a uniform register.
+
+**What it does to the claims:**
+
+- `golden/pixel.ptx` and all proofs of `refinement/` are as they were. The optimizer is a step of its own, and off unless one runs it.
+- An optimized kernel's MIR isn't what the verdict covers. That it does the same rests on upstream's theorem about the optimizer, and on this build of it, as trusted as rattle-ptx. `refinement/` could still prove that the PTX does what the optimized MIR says.
+
+**Not known yet:** how fast any of it is on a GPU.
+
+Rerun: `tools/mir_optimize/build.py`, `kernels/f32_pixel/check.py --broken`, `kernels/f32_pixel/make_gpu_files.py`. On a machine with an NVIDIA GPU: `experiments/f32_speed/run.sh`
