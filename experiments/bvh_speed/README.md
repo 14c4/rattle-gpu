@@ -27,7 +27,7 @@ The first run also moves the scene to the GPU, so it doesn't count. Every run's 
 
 ## Variants of `tree_4`
 
-`run.sh` now times these, against `tree_4`. `NAMES="loop tree_2 tree_4 tree_8" experiments/bvh_speed/run.sh` times the four above.
+`run.sh` now times these, against `tree_4`. `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh` times `tree_4` against the version of it that has a proof, `kernels/bvh_pixel`. `NAMES="loop tree_2 tree_4 tree_8" experiments/bvh_speed/run.sh` times the four above.
 
 | Name | What it changes |
 |---|---|

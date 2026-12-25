@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# A speed test of kernels with a tree (BVH), on this machine's NVIDIA GPU. The tree_ kernels are UNPROVEN. `loop` is the
-# proved f32 kernel after upstream's optimizer (kernels/f32_pixel/gpu/optimized_f32.ptx).
+# A speed test of kernels with a tree (BVH), on this machine's NVIDIA GPU. `loop` is the proved f32 kernel after upstream's optimizer
+# (kernels/f32_pixel/gpu/optimized_f32.ptx), and `tree_proved` the proved one with a tree (kernels/bvh_pixel). The other tree_ kernels are UNPROVEN.
 #
 #   experiments/bvh_speed/run.sh          prints a report, and writes it to out/bvh_speed_gpu/report.txt
 #
 # Needs what scripts/gpu_test.sh needs: Linux or WSL2, a C compiler and NVIDIA's driver. README.md says what is compared.
 # NAMES says which kernels, and the first is what the others are compared with: by default tree_4 and its variants, and "loop tree_2 tree_4 tree_8"
-# gives E114's. SCENES (default "stairs town") says which scenes. ROUNDS (default 5) and RUNS (default 4) say how often: each round starts each kernel once, and runs it RUNS times.
+# gives E114's. NAMES="loop tree_4 tree_proved" times the proved kernel with a tree. SCENES (default "stairs town") says which scenes. ROUNDS (default 5) and RUNS (default 4) say how often: each round starts each kernel once, and runs it RUNS times.
 # Exits 1 if a picture isn't the CPU's.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,7 +25,7 @@ cc -O2 -o build/gpu_run launcher/gpu_run.c -ldl || exit 2
 
 say() { printf "$@" | tee -a "$report"; }
 : > "$report"
-say 'rattle-gpu, tree speed test: the tree_ kernels are UNPROVEN (see README.md)\n'
+say 'rattle-gpu, tree speed test: all tree_ kernels but tree_proved are UNPROVEN (see README.md)\n'
 say 'date    %s\n' "$(date -u +%Y-%m-%dT%H:%MZ)"
 say 'commit  %s\n' "$(git rev-parse --short HEAD 2> /dev/null || echo unknown)$(git diff --quiet HEAD 2> /dev/null || echo ', with changes')"
 say 'kernel  %s\n' "$(uname -sr)"
@@ -41,13 +41,16 @@ bad=0
 median() { sort -n "$1" | awk '{ t[NR] = $1 } END { if (NR) print NR % 2 ? t[(NR + 1) / 2] : (t[NR / 2] + t[NR / 2 + 1]) / 2 }'; }
 
 names=${NAMES:-tree_4 tree_4_stack32 tree_4_small tree_4_both}
+# tree_proved reads what tree_4 reads, and has the same pictures (kernels/bvh_pixel/make_gpu_files.py).
+files_of() { [ "$1" = tree_proved ] && echo tree_4 || echo "$1"; }
 first=${names%% *}
 for scene in ${SCENES:-stairs town}; do
   for size in 64x48 320x240; do
     for name in $names; do
       # The noise is golden's, and its 2 MB are only there.
-      { gzip -dc "$here/gpu/$name.$scene.$size.world.gz" "$here/gpu/$name.$scene.memory.gz"; sed -n 8p golden/stairs_64x48.dump
-        gzip -dc "$here/gpu/$name.$scene.$size.pixels.gz"; } > "$out/$name.dump" || exit 2
+      files=$here/gpu/$(files_of "$name").$scene
+      { gzip -dc "$files.$size.world.gz" "$files.memory.gz"; sed -n 8p golden/stairs_64x48.dump
+        gzip -dc "$files.$size.pixels.gz"; } > "$out/$name.dump" || exit 2
       : > "$out/$name.times"
     done
     for ((round = 1; round <= rounds; round++)); do
@@ -55,6 +58,7 @@ for scene in ${SCENES:-stairs town}; do
         ptx=experiments/bvh_speed/gpu/$name.ptx
         entry=$name
         [ $name != loop ] || { ptx=kernels/f32_pixel/gpu/optimized_f32.ptx; entry=pixel_f32; }
+        [ $name != tree_proved ] || ptx=kernels/bvh_pixel/gpu/tree_proved.ptx
         timeout 900 build/gpu_run "$ptx" "$entry" "$out/$name.dump" --runs "$runs" --out "$out/$name.$scene.$size.ppm" > "$log" 2>&1
         code=$?
         if grep -q "can't open libcuda" "$log"; then

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UNFINISHED, see NOTES.md. Puts the crates of the `f32` pixel kernel with a tree together: those of kernels/f32_pixel, and what this folder changes and adds.
+"""Puts the crates of the `f32` pixel kernel with a tree together: those of kernels/f32_pixel, and what this folder changes and adds.
 
 usage: assemble.py OUT_DIR
 

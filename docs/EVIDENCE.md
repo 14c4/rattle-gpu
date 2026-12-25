@@ -87,6 +87,8 @@ CLAIMS.md.
 - [E114](#e114-a-gpu-runs-the-changed-trees-31-times-as-fast-on-a-big-scene-and-no-slower-on-a-small-one-m7). A GPU runs the changed trees: 31 times as fast on a big scene, and no slower on a small one (M7)
 - [E115](#e115-two-changes-to-tree_4-built-and-not-yet-run-on-a-gpu-m7). Two changes to `tree_4`, built and not yet run on a GPU (M7)
 - [E116](#e116-a-gpu-times-the-two-changes-and-tree_4-stays-as-it-is-m7). A GPU times the two changes, and `tree_4` stays as it is (M7)
+- [E117](#e117-the-f32-kernel-with-a-tree-has-a-proof-of-its-contract-m7). The `f32` kernel with a tree has a proof of its contract (M7)
+- [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
 
 **Proofs from MIR to PTX**
 
@@ -3669,6 +3671,62 @@ The rule was set before the run: a change stays if `town` at 320×240 is at leas
 So `tree_4` is the kernel to prove, as E114 timed it. Small nodes may be worth another look for big scenes alone.
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/bvh_speed/run.sh`
+
+## E117. The `f32` kernel with a tree has a proof of its contract (M7)
+
+`kernels/bvh_pixel` is `tree_4` of `experiments/bvh_speed`, as frozen in E116, with what a proof needs. Its contract is that of `kernels/f32_pixel` (C35), with the same 289 throws and 3/100,000 of slack. `check.py` compares the text of the contract and of the specs
+that it speaks of with that kernel's.
+
+| Check | Result |
+|---|---|
+| Rattle, a program that calls the kernel | a verdict with no axioms |
+| rattle-ptx on that verdict's MIR, and on what upstream's optimizer makes of it | 179 and 6 functions, nothing refused |
+| ptxas 12.9 on both, for sm_75 and sm_89 | no warnings |
+| Eleven broken versions | each refused at the theorem |
+| Trees with one thing wrong, for `stairs` and `town` | 195 of 195 and 865 of 865 rejected by the proved check, on the CPU |
+| The trees of the unproved builder, 13 and 2,750 nodes | taken |
+
+**The builder isn't proved.** `World::new` takes a proposed tree from anywhere, and `Tree::sealed` checks it. The proof says that a tree that passes leads to every thing of the scene that has points, through boxes that enclose it, and to nothing else. A tree that fails gives one with no
+nodes. Then each ray tries every thing by the loop of E104, whose proof is as it was. So does a ray whose stack of 64 is full, or that has visited 2^20 nodes.
+
+**Broken on purpose,** one at a time: in the check, a thing's box isn't compared, a node's box needn't be around its own, the links to nodes aren't checked, a thing may have no link, a link may go back up. In the walk, a lane is left out, too much is taken for behind the ray's end, the farther box is
+forgotten, a ball is taken for a block, a ray that gives up says that it is done, and one that gave up doesn't try every thing. Some are refused because a fact that the proof names is gone, and not because AnTT found the claim false.
+
+- **No trusted statement changed,** and nothing in `refinement/`, rattle-ptx or upstream.
+- **The contract says nothing of speed.** It would hold if every tree were rejected. That these two are taken is a test.
+- The program for the verdict proposes no tree. The contract is for every `World`, so for every proposal.
+
+Rerun: `kernels/bvh_pixel/check.py --broken`, then `kernels/bvh_pixel/make_gpu_files.py`
+
+## E118. The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
+
+`kernels/bvh_pixel/prove_ptx.py` does for this kernel what E108 did for the one without a tree:
+
+```
+  proved, with no axioms: 6 functions, 7925 instructions, and the entry
+  74 of 74 wrong versions refused
+```
+
+**The checker refused the first two versions of `push`.** It takes a store only if the address is in a register. Upstream's optimizer folds an address with an index into a store that comes right after it, and it had not done so in `tree_4`. `push` now makes the new `Way` between the two. Neither the checker nor
+rattle-ptx changed.
+
+**It does what `tree_4` does:**
+
+- The nodes and the rest of the scene in memory, for `stairs` and `town`, are `tree_4`'s to the byte. So are the CPU's pictures, at 64×48 and 320×240. Those of `town` differ from the loop's in 4 bytes of 9,216 and 112 of 230,400, as `tree_4`'s did in E112, where a ray meets two things at the same time.
+- The simulator gives the CPU's bytes for pixels 1700 and 2285 of both scenes at 64×48. Loads and stores are as many as `tree_4`'s, and all instructions 3.6% to 4.3% more:
+
+| Pixel, at 64×48 | `tree_4` | `tree_proved` |
+|---|---|---|
+| `stairs` 1700 | 4,769,458 | 4,940,680 |
+| `stairs` 2285 | 6,831,286 | 7,122,984 |
+| `town` 1700 | 18,091,723 | 18,863,681 |
+| `town` 2285 | 12,464,053 | 13,001,376 |
+
+- `run.sh` passes for it on `tests/launcher/fake_cuda.c` for both scenes, and fails if one bit is wrong.
+
+**Not known yet:** whether a GPU gives these pictures, and how fast. **Not proved:** that the optimized MIR does what the verdict's MIR does (E106), nor the launch.
+
+Rerun: `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. On a machine with an NVIDIA GPU: `NAMES="loop tree_4 tree_proved" experiments/bvh_speed/run.sh`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

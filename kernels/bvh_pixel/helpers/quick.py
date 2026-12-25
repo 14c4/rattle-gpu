@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UNFINISHED work's quick check: puts the crates together and has Rattle check the contracts and proofs of `single`, in about 15 seconds.
+"""A quick check for work on the proof: puts the crates together and has Rattle check the contracts and proofs of `single`, in about 15 seconds.
 
 usage: quick.py [--all] [WIDTH]     prints what isn't proved, each line cut to WIDTH (default 600). The whole report is in out/bvh_pixel/quick.log
 
