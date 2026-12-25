@@ -27,7 +27,7 @@ The first run also moves the scene to the GPU, so it doesn't count. Every run's 
 
 ## The pictures
 
-For `stairs` at 64×48 all four pictures are the same. For `town` at that size, up to 16 of the 9,216 bytes differ from `loop`'s, by 1 of 255. A ray that meets two things at the same time gets the one that was tried first, which can explain this, but that wasn't checked.
+The trees' pictures are nearly `loop`'s. At 320×240, up to 3 of 230,400 bytes differ for `stairs`, and up to 344 for `town`, by at most 6 of 255. A ray that meets two things at the same time gets the one that was tried first, and that is all that differs in the rays that were compared (E111).
 
 ## Building it again
 

@@ -3476,10 +3476,12 @@ On the CPU, 4 cores:
 | Bytes that differ from the proved kernel's picture, of 9,216 | 0 for all three | `tree_2` 16, `tree_4` 12, `tree_8` 14, each by 1 of 255 |
 | Time for `town`, the loop and a tree | | 48.7 s and 0.5 s |
 
-- A ray that meets two things at the same time gets the one that was tried first, which can explain the differences. That wasn't checked.
+- At 320×240, of 230,400 bytes, `stairs` differs in 3, by up to 3, for `tree_2` alone. `town` differs in 344, 227 and 215, by up to 6.
+- **The differences are ties.** For 128 of the pixels of `town` at 64×48, each ray also went through the loop: 573,280 rays for each tree. The time that a ray meets something is the same to the bit for all of them, and for 491, 368 and 311 it is another thing at that same time.
+  This was a changed copy of the kernel, which isn't in the repository.
 - **The simulator gives the CPU's bytes** for pixels 1700 and 2285 of both scenes at 64×48, for all three.
 - **The stack:** each has 64 entries. At 32×24, with one pixel of 8, no ray needs more than 24. With 6 entries more than 5,000 rays of `town` run out in each tree and try every thing, and the picture stays the same. This is a sample, and no bound.
-- `run.sh` passes on `tests/launcher/fake_cuda.c` for `stairs`, and fails if one bit is wrong. `gpu_run` now prints microseconds, and takes 16 regions in place of 8.
+- `run.sh` passes on `tests/launcher/fake_cuda.c` for both scenes, and fails if one bit is wrong. `gpu_run` now prints microseconds, and takes 16 regions in place of 8.
 
 Nothing here says how fast a tree is on a GPU.
 
