@@ -6,7 +6,7 @@
 #   setup       scripts/setup.sh: the toolchain. 25 minutes, 2 GB of downloads
 #   check       scripts/check.sh --full: the PTX, the proofs from MIR to PTX, the simulator. An hour on 4 cores, 21 GB of disk
 #   cpu         tests/scene_dump/check.py: the CPU's results that others are compared with. A minute
-#   link        scripts/weekly.sh link: the library's proofs from source, and the launch's proof by antt-core. Half an hour, 25 GB of disk
+#   link        scripts/weekly.sh link: the library's proofs from source, and the launch's proof by antt-core. An hour, 25 GB of disk
 #   launch, renderers, trees, programs, optimizer        the other parts of scripts/weekly.sh, which says what each is
 #   all         all of these
 #
