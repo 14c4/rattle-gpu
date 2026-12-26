@@ -100,7 +100,9 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
 - [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
+- [E181](#e181-the-ptx-of-the-blurs-two-kernels-m12). The PTX of the blur's two kernels (M12)
 
 **A sum over several launches, for M13**
 
@@ -4751,6 +4753,28 @@ What is proved on the way, in `Rounds.antt` and `Sum.antt`:
 
 Rerun: as in E162
 
+## E170. The CPU's results, made again (M11b)
+
+The simulator and the GPU runs are compared with the CPU's pixels in `golden/stairs_*.dump`, and with its `sin_cos` in `tests/trig/cpu.txt`. Those files were made once, and no check made them again. `tests/scene_dump/check.py` does, in a container with a bare Ubuntu 24.04.5
+(`ubuntu-base`, by its signed SHA-256) that had only what `scripts/setup.sh` installs, at commit `11e717f`:
+
+| | |
+|---|---|
+| `tests/trig/cpu.txt` | the same bytes |
+| `golden/stairs_64x48.dump`, `golden/stairs_320x240.dump` | the same, but for the addresses: all 9,216 and 230,400 bytes of pixels, and the scene, its things and its noise |
+| `golden/stairs_320x240_cpu.ppm` | the same pixels |
+| The committed dump with one bit of a pixel, of the scene, of a thing or of the noise changed, with the scene leading elsewhere, or without a line | found, each for what was changed |
+| The committed dump with the scene at another address | no difference, as it should be |
+
+**A dump can't come out byte for byte.** It has the addresses at which the scene lay, and Linux picks others for each run.
+
+**What this doesn't show.**
+- Anything of another CPU: it was one Xeon, in the cloud. Nor of a GPU.
+- That these pixels are right. They are what upstream's program gives, built without its proofs by the unofficial compiler (E63).
+- `scripts/check.sh` doesn't run it. The text in `golden/mir/` is still as it was made for E1, and wasn't made again.
+
+Rerun: `python3.13 tests/scene_dump/check.py`, 49 seconds on that machine
+
 ## E180. The two kernels of a blur, and why it is rounded once (M12)
 
 `kernels/blur` has `rows`, for the first launch, and `columns`, for the second. [M12_DESIGN.md](M12_DESIGN.md) has the blur, what else was compared, and the program that they are for.
@@ -4796,3 +4820,32 @@ A refusal says that the proof fails there. For some of them AnTT also prints num
 - `scripts/check.sh` doesn't run `kernels/blur/check.py` yet.
 
 Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
+
+## E181. The PTX of the blur's two kernels (M12)
+
+**AnTT accepts the proofs that rattle-ptx writes of `rows` and of `columns`, with `near`, which both call, the `.entry` and the whole file, with no axioms.** The PTX is that of `golden/blur`, and the MIR that of E180's verdict. rattle-ptx, `refinement/` and `tests/refinement/run.py` are as they were. `kernels/blur/prove_ptx.py` runs the checks of `run.py` on these two, with its own code:
+
+| | `rows` | `columns` |
+|---|---|---|
+| The functions, the entry and the whole file | accepted, no axioms | accepted, no axioms |
+| One instruction changed, so that the simulator gives another result, or something wrong with a frame or a branch | 3,843 changes, none has a proof | 4,902 changes, none has a proof |
+| One byte of the statements' MIR changed | 1,983 changes refused by `run.py`, and 36 more leave the code right. Of the 705 below, all but those that leave it right are refused | 2,929 refused, and 35 leave the code right |
+| 13 files with something else in them | none has a proof, each for its own reason | the same |
+| Other entries | 6, none has a proof | 8, none has a proof |
+
+**`columns` gives a struct with one byte.** For a struct `run.py` counts on 8 wrong entries, and finds two of those only if it has several numbers. So the script adds two for this one: an entry that stores nothing, and one that stores a byte too far.
+
+**Bytes that `run.py` leaves out.** It takes four bytes that say how many come after them for the count of the function's statements, and in `rows` finds such by chance in the middle: 531, where there are 766. So the first 235 bytes of statements weren't tried. The script changes them too, in 705 ways. In every other function here, and in `columns`, it finds the right place.
+
+**Changed MIR that the checker accepts.** Most of it `Alike.antt` explains, such as a sum that may wrap for one that may not. It doesn't know two kinds, 14 changes in all, and each was read in both forms:
+
+| What changed | How often | Is it the same? |
+|---|---|---|
+| the element's type in `&pixels[at]` or in the load from it: the function's term 0 for `u8` | 10, in `rows` | yes. Term 0 is `u8` |
+| a 0 of type `usize` as `WideConstant`, which has room for 128 bits, for `Constant` | 4: the first call of `near` in each kernel, and the 0 that `near` gives, in both proofs | yes. Upstream's interpreter reads both by the same function, `scalar_value` |
+
+**Asked of somebody else, too.** `kernels/blur/changed_mir.py` runs these 14 in upstream's interpreter, which knows nothing of PTX, on every pixel of six pictures from 1 × 1 to 6 × 7. All give the 132 results of the right program and end as it does. Of 506 other changes 489 show there, so the test can tell.
+
+**What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here. `scripts/check.sh` doesn't run these two scripts yet.
+
+Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
