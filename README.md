@@ -141,7 +141,7 @@ NAMES="loop tree_4 tree_proved" \
 The benchmark also times the experimental `tree_4`. Regenerate the graphics from the [recorded data](docs/EVIDENCE.md)
 with `python3 docs/assets/build.py`.
 
-**Build and proof checks.** Use Ubuntu 24.04 on x86-64 with AVX2, 16 GB of RAM and 15 GB of free disk.
+**Build and proof checks.** Use Ubuntu 24.04 on x86-64 with AVX2, 16 GB of RAM and 30 GB of free disk.
 [Setup](scripts/setup.sh) downloads about 2 GB, uses sudo for packages when needed and installs an unofficial,
 SHA-256-pinned Rattle build. No GPU is required.
 

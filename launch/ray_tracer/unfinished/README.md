@@ -58,9 +58,17 @@ cd "$W/source/antt" && cargo build --release --locked --package antt-core
 It runs the checks of `launch/thread` and `launch/ray_tracer/thread`, builds the crates of this repository again, and has `antt-core` check the logic, the 3,970 modules that the term reaches, and the term. For each theorem that it lists it wants no axioms, but for `Final.launch_pixels`, which rests on excluded middle.
 It needs `out/refinement` and `out/proved`, which `scripts/check.sh` leaves. **If all of it is accepted, it records the files in `accepted.txt`,** and `scripts/check.sh` fails if one of them has changed since. Everything it makes is in `out/link`.
 
+## 4. The other kernel (two minutes)
+
+`link.sh` has AnTT's main kernel check all of this. `proved_kernel.sh` gives the same files to the one that AnTT's authors have proved sound, and wants the same statements and axioms (E172). It records nothing.
+
+```bash
+"$REPO/launch/ray_tracer/unfinished/proved_kernel.sh" "$W"
+```
+
 ## Wrong versions
 
-These were tried by hand, with the commands that `link.sh` has. `antt-core` has to refuse each:
+`antt-core` has to refuse each. `proved_kernel.sh "$W" --wrong` tries all of them with the proved kernel. With the main one they were tried by hand:
 
 | | Refused at |
 |---|---|

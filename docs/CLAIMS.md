@@ -75,8 +75,8 @@ assumption about ptxas, the driver and the GPU.
 
 ## The launch, as Rattle sees it
 
-Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel. AnTT also has a slower kernel whose rules its authors proved sound.
-**These rows don't rest on that one:** no run with it is recorded.
+Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel.
+AnTT's other kernel, whose rules its authors have proved sound, accepts the same theorems (R3).
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
@@ -106,6 +106,8 @@ For M11b, which isn't done. All of it was made by this project's own agents, and
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | R1 | The CPU's results that the simulator and the GPU runs are compared with come out again: the pixels and the scene of `stairs` at 64×48 and 320×240, but for the addresses in the file, and `sin_cos` at 8 angles | shown on one CPU, with the unofficial compiler of E63 | E170, `tests/scene_dump/check.py` |
+| R2 | In a container with a bare Ubuntu, `scripts/setup.sh` works, `scripts/check.sh --full` is GREEN, and `antt-core` accepts `Final.launch_pixels` with the library proved from source | shown once, at `11e717f`, with the unofficial compiler of E63, and not in one go | E171, `scripts/reproduce.sh` |
+| R3 | **AnTT's proved kernel accepts what P13 to P15 rest on:** the eleven theorems of `link.sh`, with the same statements and the same axioms, and it refuses the seven wrong versions. For P14, which has no axiom, its authors' theorem then gives a model. For P15 it doesn't, since that has one | shown | E172, `launch/ray_tracer/unfinished/proved_kernel.sh` |
 
 ## Facts about the target
 
