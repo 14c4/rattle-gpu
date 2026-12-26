@@ -4662,7 +4662,6 @@ Of 269 other changes, which the checker refuses, 266 show there: another result,
 - The interpreter's run is a test, for those inputs. The argument for each change is the table's.
 
 Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, `python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx`, a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`
-
 ## E161. Launches one after another, for any kernels (M13)
 
 M6 has a theorem about one launch, and it takes for granted that memory holds the kernel's input when the launch starts. For a second launch that reads what the first one wrote this has to be proved. `launch/chain` does that.
@@ -4721,7 +4720,6 @@ This is what `double` has in E68 and E76 for a context of four bytes, and the ra
 **Not shown:** a run of either kernel in AnTT. `Example.antt` has a slice that meets all that is asked of memory, and `launch/chain` has starts and whole runs, but of other kernels. `kernels/sums/check.py` runs these in the simulator.
 
 Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out/sums_launch`, a minute
-
 ## E180. The two kernels of a blur, and why it is rounded once (M12)
 
 `kernels/blur` has `rows`, for the first launch, and `columns`, for the second. [M12_DESIGN.md](M12_DESIGN.md) has the blur, what else was compared, and the program that they are for.
