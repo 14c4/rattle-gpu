@@ -1,0 +1,10 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], drop, take, ℕ, ◌*◌, ◌+◌, ◌∷◌
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (x ∷ rest) = x + total rest
+
+-- The sum of one index's chunk: up to 256 elements, from 256 * index on. Past the end there are none, and their sum is 0.
+abbrev pub part : List ℕ → (index : ℕ) → ℕ
+part xs index = total (take 256 (drop (index * 256) xs))

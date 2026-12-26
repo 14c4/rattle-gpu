@@ -15,7 +15,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 GROUPS = ["backend", "refinement-1", "refinement-2", "model", "f32"]
 # How a step is known by what it runs.
 STEPS = {"sin-cos": "tests/trig/", "small-kernels": "tests/kernels/", "uniform": "tools/uniform.py", "launcher": "cc ", "fake-driver": "tests/launcher/", "gpu-model": "tests/gpu_model/",
-         "proved": "tests/proved/", "refinement": "tests/refinement/run.py", "refinement-1": "tests/refinement/run.py", "refinement-2": "tests/refinement/run.py", "survey": "tests/refinement/survey.py", "launch-contract": "gpu/launch.py", "ptx-hash": "gpu/ptx_hash.py",
+         "proved": "tests/proved/", "refinement": "tests/refinement/run.py", "refinement-1": "tests/refinement/run.py", "refinement-2": "tests/refinement/run.py", "survey": "tests/refinement/survey.py", "sums": "kernels/sums/check.py", "sums-ptx": "kernels/sums/prove_ptx.py", "launch-contract": "gpu/launch.py", "ptx-hash": "gpu/ptx_hash.py",
          "model": "tests/refinement/model.py", "pixels": "golden/stairs_64x48.dump 2285", "a late pixel": "golden/stairs_64x48.dump 1945", "mir-optimize": "tools/mir_optimize/",
          "f32-kernel": "kernels/f32_pixel/check.py", "f32-ptx": "kernels/f32_pixel/prove_ptx.py", "f32-files": "kernels/f32_pixel/make_gpu_files.py", "render-gpu": "gpu/test.py", "m10-join": "launch/optimized/check.py", "m10-derived": "launch/optimized/derive/check.py",
          "tree-kernel": "kernels/bvh_pixel/check.py", "tree-files": "kernels/bvh_pixel/make_gpu_files.py",

@@ -35,6 +35,7 @@ which the proofs came to cover them.
 | `enums/` | `asked`, `enclosed`, `picked`, `loaded`, `moved`, `joined` | Enums, `Option` and `switch` |
 | `arrays/` | `filled`, `drawn`, `sliced`, `given` | Whole arrays, slices, and an array as a call's answer |
 | `recursion/` | `folded`, `layered`, `traded` | Functions that call themselves or each other |
+| `sums/` | `sum_bytes`, `sum_words` | The two kernels of a sum over several launches ([M13](../docs/M13_DESIGN.md)). They have exact contracts, and a slice as their context. `check.py` has wrong versions of them, and `prove_ptx.py` checks the proofs of their PTX |
 
 To add one, write it here, then add it to `SMALL` in `tests/proved/run.py`, with its result's type and a context, and to
 `PROOFS` in `tests/refinement/run.py`. `scripts/check.sh --update-golden` then adds it to `golden/proved`.
