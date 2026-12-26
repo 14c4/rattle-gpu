@@ -6,8 +6,8 @@ The design of [M13](ROADMAP.md#m13-reductions-over-several-launches), as the pro
 |---|---|
 | 1. The two kernels, with their contracts and the proof of their PTX | in this repository (C40, E160) |
 | 2. A theorem that puts launches of any kernels together | in this repository (P19, E161). `launch/chain/Chain.antt` is the new trusted file |
-| 3. What one launch of each kernel leaves, for any slice | in this repository (P20, E162), but for one premise that `antt-core` has to discharge in 4 |
-| 4. The sum: the mathematics of the rounds, and all launches together | in this repository (P21, E163), but for the premise of 3. `antt-core` hasn't put the two halves together |
+| 3. What one launch of each kernel leaves, for any slice | in this repository (P20, E162) |
+| 4. The sum: the mathematics of the rounds, and all launches together | in this repository (P21, E163), and `antt-core` accepts it together with the compiler's proofs of the kernels (E164) |
 | 5. The launcher, and runs on a GPU | not begun. The launcher and the file that says what it promises are trusted, and need the owner's OK |
 | 6. That each launch ends | open, see [below](#what-ends) |
 

@@ -113,6 +113,7 @@ CLAIMS.md.
 - [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
 - [E162](#e162-one-launch-of-each-kernel-of-the-sum-for-any-slice-m13). One launch of each kernel of the sum, for any slice (M13)
 - [E163](#e163-the-sum-of-a-slice-by-several-launches-m13). The sum of a slice, by several launches (M13)
+- [E164](#e164-the-sums-proof-with-the-compilers-proofs-of-its-kernels-m13). The sum's proof, with the compiler's proofs of its kernels (M13)
 
 **The optimized kernel, for M10**
 
@@ -4702,7 +4703,7 @@ Rerun: `python3.13 launch/chain/check.py out/refinement out/launch_chain`, after
 
 **After a launch of `sum_bytes` or `sum_words`, element `i` of the array is the sum of the slice's chunk `i`, and nothing else has changed.** `leaves` in `launch/sums/Kernel.antt` says it, for every slice that fits, for the PTX in `golden/proved` and in whatever order the threads go. AnTT accepts it with no axioms. Its premises are that the launch has ended, that memory held the slice, where the buffers lie, and that the kernel meets its contract in the runs of a program that calls it once.
 
-**The last of these is proved too, but apart.** The compiler checks `launch/sums/proofs/` in the step that proves the kernels, and accepts it with no axioms. From its own goal for a kernel it has that no run of that program does anything undefined, and that a run which says yes has the right sum. The compiler's step can't see the proofs about the PTX, and AnTT can't see the compiler's proof. Both halves have the same `Slice`, and the MIR that rattle-ptx was given, and each checks that these are its own. To put them together is `antt-core`'s work, as for the ray tracer (E69).
+**The last of these is proved too, but apart.** E164 puts them together. The compiler checks `launch/sums/proofs/` in the step that proves the kernels, and accepts it with no axioms. From its own goal for a kernel it has that no run of that program does anything undefined, and that a run which says yes has the right sum. The compiler's step can't see the proofs about the PTX, and AnTT can't see the compiler's proof. Both halves have the same `Slice`, and the MIR that rattle-ptx was given, and each checks that these are its own. To put them together is `antt-core`'s work, as for the ray tracer (E69).
 
 This is what `double` has in E68 and E76 for a context of four bytes, and the ray tracer in E69 to E78 for a scene. Here the context leads to an array of any length:
 
@@ -4740,7 +4741,7 @@ What is proved on the way, in `Rounds.antt` and `Sum.antt`:
 | No bytes | one launch, whose one thread sums an empty chunk |
 | Each launch finds what the one before it left | from `composes`. No later launch's array lies on a context that is still to be read |
 
-**What the claim assumes:** that the launches ran one after another and each has ended (`Chain`), where the buffers lie (`IsReady`), and what the host wrote before the first (`HasInput`). And that each kernel meets its contract in the runs of the program for one call, which is E162's premise and is proved apart. **It doesn't say that a launch ends.** The number of launches is finite. Whether the driver and the GPU finish each is outside of any proof here.
+**What the claim assumes:** that the launches ran one after another and each has ended (`Chain`), where the buffers lie (`IsReady`), and what the host wrote before the first (`HasInput`). And that each kernel meets its contract in the runs of the program for one call, which is E162's premise. E164 has it proved. **It doesn't say that a launch ends.** The number of launches is finite. Whether the driver and the GPU finish each is outside of any proof here.
 
 | What | Result |
 |---|---|
@@ -4753,6 +4754,24 @@ What is proved on the way, in `Rounds.antt` and `Sum.antt`:
 **Not shown:** that these launches run, in AnTT. In the simulator they do, and give the CPU's sum (E160).
 
 Rerun: as in E162
+
+## E164. The sum's proof, with the compiler's proofs of its kernels (M13)
+
+**`antt-core` accepts `Final.sum`: several launches leave the sum of a slice of bytes, with no premise about the kernels and no axioms.** E163 has it from what Rattle proves of each kernel. That was checked in the compiler's step, and the rest in AnTT beside the PTX. `launch/sums/link.py` writes the term that joins them, and gives `antt-core` that and all that it rests on. It is about the PTX in `golden/proved`, byte for byte.
+
+| Step | Result |
+|---|---|
+| Upstream's library and `kernels/sums` with `launch/sums/proofs/`, proved from source | 11 minutes on 4 cores |
+| `antt-core` on upstream's logic, the 3,621 other modules that the term reaches, and the term | accepted. `Final.sum` rests on 33,627 other items, and on no axioms |
+| The same with the two kernels' proofs exchanged | refused |
+| The same with the proof about `sum_words` for both kernels | refused |
+
+- **The compiler's theorem holds for whatever the library hides.** The proof of each kernel is stated for any value of 122 private definitions of `core`, `alloc` and `std`, most of them about iterators and cells that the kernels don't use. The term gives it the library's own. `link.py` reads which those are from the theorem as `antt-core` prints it.
+- **The two halves have types of their own.** Each has a copy of `Slice`, so its records are two types with the same fields. The term takes them apart and puts them together again. The program for one call is the same in both, by computing.
+
+**What this doesn't show.** The compiler that proved the library is the unofficial build of E63. `antt-core` checked its proofs again, so they don't rest on it. The run was by hand, once, and no check repeats it. What the claim assumes of the launches is as in E163.
+
+Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/README.md#run-it), about 20 minutes, with 15 GB of memory and 20 GB of disk
 
 ## E170. The CPU's results, made again (M11b)
 

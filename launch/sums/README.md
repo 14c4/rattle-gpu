@@ -22,6 +22,7 @@ the launch before can meet it.
 | `Sum.antt` | what is there after so many launches, and `leaves_the_sum` |
 | `Example.antt`, `TwoLaunches.antt` | slices of 3 and of 300 bytes that meet what the theorems ask of memory and of the buffers. The second takes two launches |
 | `check.py` | checks all of it, and that changed versions are refused |
+| `link.py`, `bazel/` | [puts the two halves together](#the-two-halves), for `antt-core` |
 
 `check.py` makes the files for `sum_words` out of `Call.antt` and `Kernel.antt`, by changing the lines that differ, and `Mir`, which is the MIR that rattle-ptx was given.
 
@@ -33,13 +34,18 @@ several ran, is `Chain.antt`'s and M6's.
 
 ## What is still a premise
 
-- **That a kernel meets its contract in the runs** (`IsProved`). `proofs/Call.antt` proves just that, from the compiler's goal for the kernel. But that proof is checked in the compiler's step and
-  this one in AnTT beside the PTX, and nothing puts the two together yet. Both are about the same `Slice` and the same MIR. `antt-core` has to check them as one, as it did for the ray tracer (E69).
 - **That the launches ran, one after another, and that each has ended.** `Chain` says so. The number of launches is proved to be finite (`it_ends`), and that a launch ends isn't.
 - **Where the buffers lie, and what the host writes before the first launch** (`IsReady` and `HasInput`): the bytes, and for each launch its slice's place and length. There is no launcher yet that sees
   to any of this.
 
 That a later launch finds its numbers is no premise. It is proved from what the one before it left.
+
+## The two halves
+
+That a kernel meets its contract in the runs of the program for one call (`IsProved`) is a premise of `leaves_the_sum`. `proofs/Call.antt` proves just that, from the compiler's goal for the kernel. But
+the compiler checks that in its own step, and AnTT the rest beside the PTX. Both are about the same `Slice` and the same MIR. `link.py` puts them together, and `antt-core`, upstream's small checker,
+accepts `Final.sum`: **the claim about the sum, with no premise about the kernels and no axioms** (E164). It checks all that this rests on again: upstream's logic, the library's proofs that are
+reached, the compiler's proofs of the kernels, and these files.
 
 ## Run it
 
@@ -49,3 +55,32 @@ python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out
 ```
 
 It needs what the checks `refinement-2`, `launch-chain` and `sums-ptx` of `scripts/check.sh` leave, and takes about a minute. It ends with `ALL PASS`.
+
+To put the halves together after that, with 15 GB of memory and 20 GB of disk. The first step proves upstream's library from source, in 11 minutes on 4 cores:
+
+```bash
+export REPO=$PWD W=$HOME/sums-link
+mkdir -p "$W" && git clone -q ~/rattle-gpu-env/rattle "$W/source" && mkdir -p "$W/source/rattle/build" "$W/source/rattle/gpu/sums"
+cp ~/.rattle/bin/rattle "$W/source/rattle/build/rattle"
+curl -fsSL -o "$W/bazel" https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-x86_64
+echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $W/bazel" | sha256sum --check && chmod +x "$W/bazel"
+cp -r out/sums_launch/calls/{src,specs,proofs} launch/sums/bazel/BUILD.bazel "$W/source/rattle/gpu/sums"
+```
+
+```bash
+cd "$W/source/rattle"
+"$W/bazel" --output_user_root="$W/root" build --jobs=1 --lockfile_mode=off --color=no --curses=no \
+  --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc //gpu/sums
+"$W/bazel" --output_user_root="$W/root" shutdown
+```
+
+```bash
+(cd "$W/source/antt" && cargo build --release --locked --package antt-core)
+```
+
+```bash
+cd "$REPO"
+python3.13 launch/sums/link.py "$W/source/rattle/bazel-bin" out/launch_chain "$W/source/antt/target/release/antt-core" out/sums_link
+```
+
+The last step takes 7 minutes. No check of `scripts/check.sh` or `scripts/weekly.sh` does this yet, so it has to be run again after a change here, in `launch/chain` or in the kernels.
