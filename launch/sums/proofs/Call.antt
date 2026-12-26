@@ -1,0 +1,494 @@
+mod Call {𝓁} where
+use Rattle.sums.contracts {𝓁} as contracts
+use Rattle.sums.crate.goals {𝓁} as goals
+use Rattle.sums.crate.src as src
+use RattleLanguage.Value
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.sums.crate.proofs.Slice use Each, HasItsContract, Suits, main-mir, program, all_of, IsPlain, are_encoded, are_values, elements_static, slice_static, u64_is_plain, u8_is_plain
+from Rattle.sums.crate.proofs.Slices {𝓁} use slices, slices_are_proved, slices_exports, slices_imports
+from Rattle.sums.specs use part
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
+from RattleChecker.Goals.Constants {𝓁} use accept_fields, constant_count, one_target, scalar_reader, slice_reader
+from RattleChecker.Proofs.Constants {𝓁} use reads_scalar, reads_slice
+from RattleChecker.Proofs.Constants.Holding {𝓁} use only_uses
+from RattleContracts.Steps {𝓁, 𝓁} use implementing, invoking, leaving
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleDescriptions.Crate {𝓁} use Contents, CrateIsProved, no_contents
+from RattleDescriptions.Function {𝓁} use FunctionContract
+from RattleDescriptions.Linking.Builtins {𝓁} use has_arrays, has_mut_slices, has_ref_slices
+from RattleDescriptions.Linking.Constant {𝓁} use witnesses_of
+from RattleDescriptions.Linking.Crates {𝓁} use RankedFunction
+from RattleDescriptions.Linking.HostFacts {𝓁} use Has64BitPointers, HasTarget, Supports, SupportsAtomicPointers
+from RattleDescriptions.Linking.Main use main_function
+from RattleDescriptions.Linking.ReadOnly {𝓁} use ReadOnly, read_only_item, read_only_type, read_only_use
+from RattleDescriptions.Program use MainContract, claim_of, without_io
+from RattleDescriptions.Use {𝓁} use Basics, Host, Use, UsesHold, a_static, marker_rule
+from RattleGenerated.Linking {𝓁} use by_contract
+from RattleGenerated.Rules {𝓁} use read_only_rule
+from RattleGenerated.Tables {𝓁} use leaf
+from RattleGlue.Linking {𝓁} use proved_read_only, ranked
+from RattleGlue.Proofs.Rules {𝓁} use proved_read_only_rule
+from RattleGuarantees.Crates use CrateCode, link
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleIntegers.Integer use eqb_ℤ, negsuc, pos, ℤ
+from RattleLanguage.Operators use constant_value
+from RattleLanguage.Options use repeat
+from RattleLanguage.Proofs.Value use fits_iff
+from RattleLanguage.Syntax use Function, IntTy, Static, Ty, assign, binary, bool, call, cond, constant, copy, eq, function, int, non_null, operand, return, scalar_constant, skip, static_pointer, u32, u64, u8, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use max_type_size, x86_64
+from RattleLanguage.Types use Declarations, array_of, instance_of, scalar, to_args
+from RattleLanguage.Value use Value, fits, next_value, no_values
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattleMachine.Statics use Placement
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Meaning {𝓁} use shared
+from RattleOwnership.Model use Model, listed, nil, number, number_of, pair, unlisted
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Setting {𝓁} use Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use RefSlice
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Values use HasType, IsValidTarget, int_type, integer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use same_type_itself
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Scalars use typed_int
+from RattleSep.Statements.Steps {𝓁} use branching, computing, returning, rewriting, typing
+from RattleSpecs.Accounts use Thread
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Loading {𝓁} use context_with
+from RattleSpecs.Marking {𝓁} use always
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleSpecs.ThisTarget use ThisTarget, targeting
+from RattleStatements.Goal {𝓁} use Goal, at_height, own_floor
+from RattleStatements.Linking.Closing {0, 0, 𝓁} use code_of
+from RattleStatements.Linking.Crates {𝓁} use CrateProofs, crate_is_proved
+from RattleStatements.Linking.Launching {𝓁} use no_loader
+from RattleStatements.Linking.Loading {𝓁} use have_room, have_values
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleStatements.Linking.Staged.Program {0, 0, 𝓁} use staged_is_correct
+from RattleStatements.Linking.Statics {𝓁} use any_goes_by_type
+from RattleStatements.Program {𝓁} use ProgramIsCorrect
+from RattleStatements.Proofs.Calls {𝓁} use called, declared_at, goal_contract, known_by
+from RattleStatements.Proofs.Floors {𝓁} use covers_height, may_enter_at
+from RattleStatements.ReadOnly {𝓁} use read_only_points
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
+from RattleTypes.Builtin.Shared {𝓁} use ref_in
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTypes.Observing use observed_always, observed_mono, observed_possible
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTyping.Givens {𝓁} use use_among
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use ∥∥₁_elim
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+instance abbrev on_x86 : ThisTarget
+on_x86 = targeting x86_64
+
+-- A thread has no system calls.
+abbrev gpu : Host
+gpu = record { target = x86_64; limits = record { max_type_depth = 128 }; system_calls = λ _. none }
+
+x86_64_is_valid : IsValidTarget x86_64
+x86_64_is_valid = record {
+  pointer_align = (3, refl);
+  int_max_align = (4, refl);
+  max_atomic_size = (3, refl);
+  page_size = (12, refl);
+  pointers_fit = omega;
+  has_futexes = omega;
+}
+
+abbrev known_gpu : KnownHost gpu
+known_gpu = record {
+  valid = x86_64_is_valid;
+  foreign = nothing_foreign;
+  loading = no_loader;
+  facts = [
+    record {
+      id = 0;
+      Holds = Supports;
+      proof = record { aligns_atomics = omega; aligns_pages = refl };
+    },
+    record {
+      id = 1;
+      Holds = SupportsAtomicPointers;
+      proof = record { aligned = refl; wide = omega; aligns_words = omega };
+    },
+    record { id = 2; Holds = Has64BitPointers; proof = record { size = refl } },
+    record { id = 3; Holds = HasTarget on_x86; proof = record { it = refl } },
+  ];
+}
+
+mod _ ⦃D : Declarations⦄ where
+  with_number : {value : Value} {m : Model} (n : ℕ)
+      → HasType (int_type u64) value
+      → scalar_model value ≡ m
+      → number_of m ≡ n
+      → value ≡ Value.int u64 (pos n)
+  with_number {value} {m} n typed is_model is_n =
+      let shape = typed_int typed in
+      shape.0 ∙ by_sign (integer_of value) shape.1 (ap scalar_model (sym shape.0) ∙ is_model)
+    where
+      by_sign : (z : ℤ)
+          → fits u64 z ≡ true
+          → scalar_model (Value.int u64 z) ≡ m
+          → Value.int u64 z ≡ Value.int u64 (pos n)
+      by_sign (pos k) _ h = ap (λ k. Value.int u64 (pos k)) (ap number_of h ∙ is_n)
+      by_sign (negsuc _) in_range _ = absurd (grind only in_range)
+
+equal : (a b : ℕ) → eqb_ℤ (pos b) (pos a) ≡ true → a ≡ b
+equal a b same = grind only same
+
+fits_32 : (n : ℕ) → n < 2 ^ 32 → fits u32 (pos n) ≡ true
+fits_32 n small = (fits_iff u32 (pos n)).1 (omega, omega small)
+
+fits_64 : (n : ℕ) → n < 2 ^ 64 → fits u64 (pos n) ≡ true
+fits_64 n small = (fits_iff u64 (pos n)).1 (omega, omega small)
+
+in_range : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true
+in_range kind n small = grind only small
+
+constant_is : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → fits kind (pos n) ≡ true
+    → constant_value (Ty.int kind) n ≡ some (Value.int kind (pos n))
+constant_is kind n small fit =
+    let below : ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true = grind only small in
+    rw (below, fit) refl
+
+
+-- What the two kernels differ in. check.py makes the same file for `sum_words`, with other lines here.
+abbrev pub kind : IntTy
+kind = u8
+abbrev pub plain : IsPlain kind
+plain = u8_is_plain
+abbrev pub size : ℕ
+size = 1
+-- What the contract asks of the slice
+abbrev pub Asks : List ℕ → Type 0
+Asks _ = Unit {0}
+
+abbrev the_kernel : FunctionContract
+the_kernel = contracts.sum_bytes-contract
+
+-- What the compiler proves of the kernel, word for word.
+abbrev pub KernelIsProved : Type (𝓁 + 2)
+KernelIsProved = (R : Resources) (S : Setting ⦃R = R⦄) → goals.sum_bytes ⦃R = R⦄ ⦃S = S⦄
+
+abbrev only : List RankedFunction → CrateProofs
+only functions = record {
+  functions = functions;
+  more_specs = [];
+  copies = [];
+  statics = [];
+  weakenings = [];
+  laws = [];
+  rules = [];
+  height = 2;
+}
+
+abbrev kernel : Contents
+kernel = record no_contents { functions = [ (the_kernel.id, src.sum_bytes) ] }
+
+kernel_is_proved : KernelIsProved → CrateIsProved kernel goals.sum_bytes-uses [ calls_function the_kernel ]
+kernel_is_proved proved =
+    crate_is_proved _ _ _
+      (only [ ranked 1 goals.sum_bytes-uses src.sum_bytes (by_contract 0 the_kernel none) proved ]) refl
+
+-- The slice as Rattle's logic has it
+abbrev pub slice_model : IntTy → List ℕ → Model
+slice_model kind xs = (slice_reader 0 (one_target (elements_static kind xs) scalar_reader)).read (slice_static kind (length xs)).initial
+
+mod _ (xs : List ℕ) where
+  is_accepted : (slice_reader 0 (one_target (elements_static kind xs) scalar_reader)).accepts (slice_static kind (length xs)).initial ≡ true
+  is_accepted = all_accepted xs
+    where
+      all_accepted : (xs : List ℕ) → accept_fields (repeat (length xs) scalar_reader) (all_of (scalar_constant (Ty.int kind)) xs) ≡ true
+      all_accepted [] = refl
+      all_accepted (_ ∷ rest) = all_accepted rest
+
+counts : (xs : List ℕ) → length xs ≡ constant_count (all_of (scalar_constant (Ty.int kind)) xs)
+counts [] = refl
+counts (_ ∷ rest) = ap suc (counts rest)
+
+model_is : (xs : List ℕ) → Each (λ n. n < 2 ^ RattleLanguage.Value.width kind) xs → map number_of (unlisted (slice_model kind xs)) ≡ xs
+model_is [] _ = refl
+model_is (x ∷ xs) (small, rest) =
+    let a = in_range kind x small in
+    let b : fits kind (pos x) ≡ true = plain.fits_so x small in
+    let first : number_of (scalar_reader.read (scalar_constant (Ty.int kind) x)) ≡ x = simp (a, b) refl in
+    λ k. first k ∷ model_is xs rest k
+
+goes_by_value : (xs : List ℕ) → any_goes_by_type (all_of (scalar_constant (Ty.int kind)) xs) ≡ false
+goes_by_value [] = refl
+goes_by_value (_ ∷ rest) = goes_by_value rest
+
+mod _ (xs : List ℕ) (i v : ℕ) (small : (length xs < 2 ^ 47) × (i < 2 ^ 32) × (v < 2 ^ 64) × Each (λ n. n < 2 ^ RattleLanguage.Value.width kind) xs × Asks xs) where
+  abbrev the_statics : List Static
+  the_statics = [ elements_static kind xs, slice_static kind (length xs) ]
+
+  -- If it returns 1, the result is right.
+  abbrev the_main : MainContract {0, 0}
+  the_main = record {
+    id = 104;
+    wanted = record { is_total = false; may_panic = false; limit = none };
+    clauses = without_io λ _ status. status ≡ 1 → v ≡ part xs i;
+  }
+
+  abbrev main-contract : FunctionContract
+  main-contract = main_function the_main 0
+
+  abbrev main-uses : List Use
+  main-uses = [
+    calls_function the_kernel, has_arrays, has_ref_slices, has_mut_slices,
+    read_only_use (elements_static kind xs), read_only_use (slice_static kind (length xs)),
+    a_static 101 (λ _. ReadOnly (elements_static kind xs)) nil, a_static 102 (λ _. ReadOnly (slice_static kind (length xs))) nil,
+  ]
+
+  abbrev the_slice : Name
+  the_slice = RefSlice (instance_of 12759133523821173070 (to_args [ scalar (Ty.int kind) ])) [] (Scalar (Ty.int kind))
+
+  mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+    -- What the program has of its context, as the kernel's contract asks for it.
+    lends_slice : (G : Basics) (callees : ℕ) (uses : UsesHold G callees main-uses)
+        → let instance builtins = G.runtime.builtins in
+          (t : Thread) (p : Value.Pointer)
+        → on_thread t ∗ shared (ReadOnly (slice_static kind (length xs))) [] nil p ⇛ on_thread t ∗ shared the_slice [] (slice_model kind xs) p
+    lends_slice G callees uses t p =
+        let instance builtins = G.runtime.builtins in
+        let instance globals = G.runtime.globals in
+        by do
+          let has = use_among G callees main-uses uses
+          let instance slices : HasSlices = record {
+            arrays = has has_arrays refl;
+            refs = has has_ref_slices refl;
+            muts = has has_mut_slices refl;
+          }
+          let s = slice_static kind (length xs)
+          begin [ "thread", "context" ]
+          update [ "context" ] [ "place" ] (read_only_points s (concrete_of the_slice) p (has (read_only_use s) refl) refl)
+          w ← obtain "place" itself
+          let reads = reads_slice (only_uses G callees main-uses uses) slices {E = witnesses_of S.declarations s} 0 (concrete_of the_slice) (Scalar (Ty.int kind))
+                (one_target (elements_static kind xs) scalar_reader) ((λ k. (some (a_static 101 (λ _. ReadOnly (elements_static kind xs)) nil), some (read_only_use (elements_static kind xs)), some (array_of (scalar (Ty.int kind)) (counts xs k)))), reads_scalar)
+          update [ "thread", "place" ] [ "thread", "context" ] (reads.shares s.initial w.1 t w.0 p (is_accepted xs) w.2)
+          finish [ "thread", "context" ] itself
+
+    main-proof : Goal main-uses (main-mir the_kernel.id i v) main-contract none
+    main-proof G B g uses met _ =
+        let instance builtins = G.runtime.builtins in
+        let instance globals = G.runtime.globals in
+        implementing (main-mir the_kernel.id i v) [] (goal_contract main-contract none B g)
+          (known_by G B.callees main-uses uses) refl refl
+          λ a τ t lasts offers. do
+            let ϝ = B.witnesses.during
+            let has = use_among G B.callees main-uses uses
+            let it =
+                called {is_total = B.wanted.is_total} G the_kernel record {}
+                  (at_height B ϝ B.witnesses.level 0) (has (calls_function the_kernel) refl) tt tt
+            p ← finding_static {id = 102} {T = ReadOnly (slice_static kind (length xs))} {m = nil} t
+                (record { listed = (has (a_static 102 (λ _. ReadOnly (slice_static kind (length xs))) nil) refl).found }) "context" refl
+            computing {types = [ int_type u32 ]} {c = int_type u32}
+                {result = some (Value.int u32 (pos i))} {v = Value.int u32 (pos i)}
+                (rw (in_range u32 i small.1, fits_32 i small.1) refl) refl
+            let instance slices : HasSlices = record {
+              arrays = has has_arrays refl;
+              refs = has has_ref_slices refl;
+              muts = has has_mut_slices refl;
+            }
+            update [ "thread", "context" ] [ "thread", "context" ] (lends_slice G B.callees uses t p)
+            let may = covers_height B ϝ 1
+            _ ←
+                invoking τ t (declared_at B.wanted it)
+                  (record {
+                    ghost = (λ _. [], tt);
+                    models = pair (slice_model kind xs) (pair (number i) nil);
+                    values =
+                        next_value (Value.ptr p) (next_value (Value.int u32 (pos i)) no_values);
+                  },
+                    tt)
+                  ⦃calm = may_enter_at B.wanted (own_floor B) _ t offers⦄ [ "context", "pre" ] "post"
+                  refl
+                  (⊑_meet ⊑_static (⊑_meet ⊑_static lasts)) (may.offers t offers) may.fold (
+                    mono
+                      (ref_in _ _ _ (Value.ptr p)
+                        ⨾ alone
+                        ⨾ mono itself (scalar_in (Ty.int u32) (Value.int u32 (pos i)) ⨾ alone))
+                      (second _
+                        ⨾ observed_mono λ π h.
+                            (tt, λ _. tt, h.2, (⊑_static, tt))))
+            m ← obtain "post" itself
+            have [ "post" ] [ "result", "ensures" ] itself
+            is_model ← learn [ "result" ] (scalar_out _ _ _)
+            facts ← learn [ "ensures" ] (observed_possible _)
+            typed ← typing 2 refl
+            let is_product = with_number (part xs i) typed is_model (facts.1.lower ∙ ap (λ ys. part ys i) (model_is xs small.3))
+            rewriting 2 refl is_product
+            computing {types = [ int_type u64 ]} {c = int_type u64}
+                {result = some (Value.int u64 (pos v))} {v = Value.int u64 (pos v)}
+                (rw (in_range u64 v small.2, fits_64 v small.2) refl) refl
+            computing refl refl
+            differs ← branching refl λ same. do
+                returning refl
+                leaving [] refl (
+                    choosing _ (number 1) (
+                      add_emp
+                      ⨾ mono (scalar_in (Ty.int u8) (Value.int u8 (pos 1)))
+                          (observed_always λ _. record { lower = λ _. equal v (part xs i) same })))
+            returning refl
+            leaving [] refl (
+                choosing _ (number 0) (
+                  add_emp
+                  ⨾ mono (scalar_in (Ty.int u8) (Value.int u8 (pos 0)))
+                      (observed_always λ _. record { lower = λ never. absurd (grind only never) })))
+
+
+  abbrev pub caller : Contents
+  caller = record no_contents {
+    functions = [ (104, main-mir the_kernel.id i v) ];
+    statics = map read_only_item the_statics;
+    definitions = map (λ (one : Static). (one.id, read_only_type one)) the_statics;
+    rules = map read_only_rule the_statics;
+  }
+
+  abbrev pub imports : List Use
+  imports = [ calls_function the_kernel, has_arrays, has_ref_slices, has_mut_slices, marker_rule 0 always ]
+
+  pub caller_is_proved : CrateIsProved caller imports [ calls_function main-contract ]
+  caller_is_proved =
+      crate_is_proved _ _ _
+        (record {
+          functions =
+              [ ranked 2 main-uses (main-mir the_kernel.id i v) (by_contract 0 main-contract none)
+                  λ R S. main-proof ⦃R = R⦄ ⦃S = S⦄ ];
+          more_specs = [];
+          copies = [];
+          statics = map proved_read_only the_statics;
+          weakenings = [];
+          laws = [];
+          rules = map proved_read_only_rule the_statics;
+          height = 3;
+        })
+        refl
+
+  abbrev crates : KernelIsProved → List StagedCrate
+  crates proved = [
+    record {
+      contents = caller;
+      imports = imports;
+      exports = leaf [ calls_function main-contract ];
+      theorem = caller_is_proved;
+      ids = [ 101, 102, 104 ];
+      has_ids = refl;
+    },
+    record {
+      contents = kernel;
+      imports = goals.sum_bytes-uses;
+      exports = leaf [ calls_function the_kernel ];
+      theorem = kernel_is_proved proved;
+      ids = [ the_kernel.id ];
+      has_ids = refl;
+    },
+    record {
+      contents = slices;
+      imports = slices_imports;
+      exports = leaf slices_exports;
+      theorem = slices_are_proved;
+      ids = [ 1307246264623212651, 4235604310792349540, 12759133523821173070 ];
+      has_ids = refl;
+    },
+  ]
+
+  abbrev the_code : List CrateCode
+  the_code = [ code_of caller, code_of kernel, code_of slices ]
+
+  joined : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+  joined p q = λ k. p k && q k
+
+  has_room_there : KernelIsProved → have_room (link x86_64 gpu.limits gpu.system_calls the_code).declarations the_statics ≡ true
+  has_room_there _ =
+      let n = length xs in
+      let r = (size + n * size) + (8 - (size + n * size) % 8) % 8 in
+      let a : leb (n * size) (max_type_size x86_64) ≡ true = grind only small.0 in
+      let b : ltb (size + n * size) (2 ^ 64) ≡ true = grind only small.0 in
+      let c : leb (n * size) (n * size) ≡ true = grind in
+      let d : ltb (r + 16) (2 ^ 64) ≡ true = grind only small.0 in
+      let e : eqb (r % 8) 0 ≡ true = grind in
+      simp (a, b, c, d, e) refl
+
+  has_values_there : (more : List Static) (placement : Placement x86_64)
+      → have_values (with_statics more (link x86_64 gpu.limits gpu.system_calls the_code)) placement the_statics ≡ true
+  has_values_there more placement =
+      let P = with_statics more (link x86_64 gpu.limits gpu.system_calls the_code) in
+      let C = context_with P placement [ some (scalar (Ty.int kind)), some (array_of (scalar (Ty.int kind)) (length xs)) ] in
+      let n = length xs in
+      let a : ltb n (2 ^ 64) ≡ true = grind only small.0 in
+      let b : leb (n * size) (max_type_size x86_64) ≡ true = grind only small.0 in
+      let r = u64_is_plain.reads n (omega only small.0) in
+      let f = u64_is_plain.fits_so n (omega only small.0) in
+      let w = u64_is_plain.writes n (omega only small.0) in
+      joined
+        (simp (goes_by_value xs) (simp (are_values kind plain P placement 101 C xs small.3)
+          (simp b (simp (same_type_itself (array_of (scalar (Ty.int kind)) n), are_encoded kind plain xs 0 0 small.3) refl))))
+        (joined (simp (a, r, f, w) refl) refl)
+
+  closes : (proved : KernelIsProved) → ProgramIsCorrect no_loader.launcher gpu the_code the_main
+  closes proved =
+      staged_is_correct gpu known_gpu (crates proved) the_main the_code 0
+        refl refl (refl, (refl, (refl, tt))) refl
+        (no_loader.loads (link x86_64 gpu.limits gpu.system_calls the_code) (refl, (refl, tt)) refl λ more placement. joined (has_room_there proved) (has_values_there more placement)) refl
+
+  -- ## What that says of runs
+
+  abbrev the_program : Program
+  the_program = with_statics [] (link x86_64 gpu.limits gpu.system_calls the_code)
+
+  every_run : KernelIsProved → IsCorrect the_program 104 (claim_of the_main nil)
+  every_run proved =
+      let it = (closes proved).correct in
+      it.given tt it.starts.1
+
+  -- No run does anything undefined.
+  pub never_faults : KernelIsProved
+      → (trace : List Event) → MayEnd the_program (main_call 104) faulted trace → ⊥
+  never_faults proved trace run =
+      ∥∥₁_elim ((every_run proved).ends_well faulted trace run) (λ a _. absurd a)
+        λ never. never.lower
+
+  abbrev number_shown : Value → ℕ
+  number_shown value = number_of (scalar_model value)
+
+  -- A run that ends with 1 shows that `v` is the sum of the chunk.
+  pub gives_the_contract : KernelIsProved
+      → (trace : List Event)
+      → MayEnd the_program (main_call 104) (returned (Value.int u8 (pos 1))) trace
+      → v ≡ part xs i
+  gives_the_contract proved trace run =
+      ∥∥₁_elim ((every_run proved).ends_well (returned (Value.int u8 (pos 1))) trace run) hlevel
+        λ it. it.3 (ap number_shown it.2)
+
+  -- It is the program that `Slice` has.
+  same_program : the_program ≡ program kind the_kernel.id src.sum_bytes xs i v
+  same_program = refl
+
+pub has_its_contract : KernelIsProved → HasItsContract kind Asks the_kernel.id src.sum_bytes λ xs i v. v ≡ part xs i
+has_its_contract proved = record {
+  gives = λ xs i v suits below. gives_the_contract xs i v (suits.few, suits.index, below, suits.small, suits.asked) proved;
+  never_faults = λ xs i v suits below. never_faults xs i v (suits.few, suits.index, below, suits.small, suits.asked) proved;
+}

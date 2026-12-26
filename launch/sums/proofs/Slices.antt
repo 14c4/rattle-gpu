@@ -1,0 +1,164 @@
+mod Slices {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.core.contracts {𝓁} as core
+use Rattle.core.mir as core_mir
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Unsafe.Fields use computes, field_at
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Steps {0, 𝓁} use implementing as implementing_row, leaving as leaving_row
+from RattleContracts.Steps {𝓁, 𝓁} use implementing, leaving
+from RattleDescriptions.Calls use needs_for
+from RattleDescriptions.Crate {𝓁} use Contents, CrateIsProved, no_contents
+from RattleDescriptions.Linking.Builtins {𝓁} use has_arrays, has_mut_slices, has_ref_slices
+from RattleDescriptions.Rows {𝓁} use row_for_index
+from RattleDescriptions.Use {𝓁} use Use, lower_rank, marker_rule, mir_type
+from RattleGenerated.Linking {𝓁} use by_contract, by_written_rows, use_of
+from RattleGenerated.Prelude use ThisTarget
+from RattleGlue.Linking {𝓁} use ranked
+from RattleLanguage.Syntax use Function, Ty, assign, copy, extract, named_term, non_null, return, skip, usize, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use unsigned_word
+from RattleLanguage.Types use Concrete, Declarations, instance_of, to_args
+from RattleLanguage.Value use Pointer, Value, aggregate, next_value, no_values
+from RattleOwnership.Model use left_of, number, unlisted
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.Setting {𝓁} use Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use FieldValues, HasType, HasVariants, a_usize, first_value, non_null_type, other_values, slice_length, usize_type, values_in
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use IsAggregateValue, declared_variants, is_aggregate, is_non_null
+from RattleSep.Statements.Scalars use typed_usize
+from RattleSep.Statements.Steps {𝓁} use computing, returning, rewriting, typing
+from RattleSep.Typing use HaveTypes, field_values
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Marking {𝓁} use always
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, first, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleSpecs.Proofs.SepScript {𝓁} use ◌>>=◌, ◌>>◌
+from RattleStatements.Goal {𝓁} use Goal, own_floor
+from RattleStatements.Linking.Crates {𝓁} use crate_is_proved
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleStatements.Proofs.Rows {𝓁} use as_asked
+from RattleStatements.Rows {𝓁} use RowsGoal
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in
+from RattleTypes.Observing use observed_always
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.References {𝓁} use ref_slice_out
+from native.List use get_elem?, length
+from std.Bool use false
+from std.List use List, [], map, ◌∷◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `core`'s `len` of a slice: its second field.
+abbrev len-mir : Function
+len-mir = record {
+  generics = record { parameter_count = 1; terms = [ named_term 12759133523821173070 [ 0 ] ] };
+  parameters = [ Ty.generic 1 ];
+  result = usize;
+  variables = [ usize, non_null, non_null, usize, Ty.int RattleLanguage.Syntax.u32, Ty.unit, Ty.raw_pointer, non_null, non_null ];
+  body = assign 1 (extract (copy 0) 0 1) ⨟ return (copy 1) ⨟ skip;
+}
+
+abbrev len_uses : List Use
+len_uses = [ mir_type 12759133523821173070 core_mir.slice-RefSlice, has_arrays, has_ref_slices, has_mut_slices ]
+
+as_long : {A B : Type 0} (f : A → B) (all : List A) → length (map f all) ≡ length all
+as_long _ [] = refl
+as_long f (_ ∷ rest) = ap suc (as_long f rest)
+
+abbrev slice_of : Concrete → Concrete
+slice_of c = instance_of 12759133523821173070 (to_args [ c ])
+
+mod _ ⦃D : Declarations⦄ (has : D.types 12759133523821173070 ≡ some core_mir.slice-RefSlice) where
+  is_declared : (c : Concrete) → HasVariants (slice_of c) false [ [ non_null_type, usize_type ] ]
+  is_declared c = declared_variants has (to_args [ c ]) refl
+
+  record Shape (c : Concrete) (v : Value) : Type 0 where
+    start : Pointer
+    is : v ≡ aggregate (slice_of c) 0 (next_value (Value.ptr start) (next_value (a_usize (slice_length v)) no_values))
+
+  shape : (c : Concrete) (v : Value) → HasType (slice_of c) v → Shape c v
+  shape c v typed = go (is_aggregate (is_declared c) typed)
+    where
+      at : (k : ℕ) (types : List Concrete) → get_elem? [ [ non_null_type, usize_type ] ] k ≡ some types
+          → (values : FieldValues types) → HaveTypes types values → aggregate (slice_of c) k (field_values types values) ≡ v → Shape c v
+      at zero types found = subst (λ (ts : List Concrete). (values : FieldValues ts) → HaveTypes ts values → aggregate (slice_of c) 0 (field_values ts values) ≡ v → Shape c v)
+          (some-injective _ _ found)
+          λ (p, (n, _)) (typed_p, (typed_n, _)) is.
+            let q = is_non_null typed_p in
+            record {
+              start = q.0;
+              is = sym is ∙ (λ k. aggregate (slice_of c) 0 (next_value (sym q.1 k) (next_value ((typed_usize typed_n).0 k) no_values)))
+                  ∙ ap (λ w. aggregate (slice_of c) 0 (next_value (Value.ptr q.0) (next_value (a_usize (slice_length w)) no_values))) is;
+            }
+      at (suc _) _ never = absurd (none-ne-some _ never)
+      go : IsAggregateValue (slice_of c) [ [ non_null_type, usize_type ] ] v → Shape c v
+      go it = at it.variant it.types it.found it.values it.typed it.is
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  len_is : Goal len_uses len-mir core.slice-impl-RefSlice-a-T-3-len-contract none
+  len_is G B g uses met _ =
+      implementing len-mir [ concrete_of g.T.name ] (goal_contract core.slice-impl-RefSlice-a-T-3-len-contract none B g)
+        (known_by G B.callees len_uses uses) refl refl
+        λ a τ t lasts offers. do
+          let instance builtins = G.runtime.builtins
+          let instance slices : HasSlices = record { arrays = (uses.1).0; refs = ((uses.1).1).0; muts = (((uses.1).1).1).0 }
+          typed ← typing 0 refl
+          let s = shape uses.0.lower (concrete_of g.T.name) (first_value a.0.values) typed
+          rewriting 0 refl s.is
+          computing {types = [ slice_of (concrete_of g.T.name) ]} {c = usize_type}
+              {result = some (a_usize (slice_length (first_value a.0.values)))} {v = a_usize (slice_length (first_value a.0.values))} refl refl
+          returning refl
+          is ← learn [ "pre" ] (first _ ⨾ first _ ⨾ ref_slice_out _ _ _ _ _ ⨾ for_each λ is. add_emp ⨾ first _ ⨾ give is)
+          leaving [] refl (
+            choosing _ (number (slice_length (first_value a.0.values))) (
+              add_emp
+              ⨾ mono (scalar_in (Ty.int (unsigned_word S.declarations.target)) (a_usize (slice_length (first_value a.0.values))))
+                  (observed_always λ π. record { lower = sym (is.0).1 ∙ sym (as_long (g.T.decode π) (unlisted (left_of a.0.models))) })))
+
+  len_rows : RowsGoal len_uses len-mir core.slice-impl-RefSlice-a-T-3-len-contract core.slice-impl-RefSlice-a-T-3-len-rows
+  len_rows G B g uses _ _ _ (row_for_index _) =
+      as_asked (λ _. refl)
+        (implementing_row len-mir [ concrete_of g.T.name ]
+          (computes (λ v. field_at 1 (values_in v)) (slice_of (concrete_of g.T.name)) usize_type (needs_for B.wanted (own_floor B))) (known_by G B.callees len_uses uses) refl refl
+          λ v τ t lasts offers. do
+            typed ← typing 0 refl
+            let s = shape uses.0.lower (concrete_of g.T.name) v typed
+            rewriting 0 refl s.is
+            computing {types = [ slice_of (concrete_of g.T.name) ]} {c = usize_type} {result = some (a_usize (slice_length v))} {v = a_usize (slice_length v)} refl refl
+            returning refl
+            leaving_row [] refl (choosing _ (sym (ap (λ w. first_value (other_values (values_in w))) s.is)) itself))
+
+-- What the kernels of the sum need of `core`, as a crate of its own.
+abbrev pub slices : Contents
+slices = record no_contents {
+  types = [ (12759133523821173070, core_mir.slice-RefSlice), (1307246264623212651, core_mir.ptr-NonNull) ];
+  functions = [ (core.slice-impl-RefSlice-a-T-3-len-contract.id, len-mir) ];
+}
+
+abbrev pub slices_imports : List Use
+slices_imports = [ has_arrays, has_ref_slices, has_mut_slices, marker_rule 0 always ]
+
+abbrev pub slices_exports : List Use
+slices_exports = [
+  mir_type 12759133523821173070 core_mir.slice-RefSlice, mir_type 1307246264623212651 core_mir.ptr-NonNull,
+  use_of lower_rank (by_contract 0 core.slice-impl-RefSlice-a-T-3-len-contract none),
+  use_of lower_rank (by_written_rows core.slice-impl-RefSlice-a-T-3-len-contract core.slice-impl-RefSlice-a-T-3-len-rows),
+]
+
+pub slices_are_proved : CrateIsProved slices slices_imports slices_exports
+slices_are_proved =
+    crate_is_proved _ _ _
+      (record {
+        functions = [
+          ranked 0 len_uses len-mir (by_contract 0 core.slice-impl-RefSlice-a-T-3-len-contract none) λ R S. len_is ⦃R = R⦄ ⦃S = S⦄,
+        ];
+        more_specs = [
+          ranked 0 len_uses len-mir (by_written_rows core.slice-impl-RefSlice-a-T-3-len-contract core.slice-impl-RefSlice-a-T-3-len-rows) λ R S. len_rows ⦃R = R⦄ ⦃S = S⦄,
+        ];
+        copies = [];
+        statics = [];
+        weakenings = [];
+        laws = [];
+        rules = [];
+        height = 1;
+      })
+      refl

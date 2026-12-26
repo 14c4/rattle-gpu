@@ -17,12 +17,16 @@ from RattleLanguage.Layout.Rules use arrangement_of
 from RattleLanguage.Layout.Scalars use Layout, int_layout, pointer_layout, restricted
 from RattleLanguage.Options use all, bind
 from RattleLanguage.Layout.Shapes use Shape, aggregate_layout, array_shape, elements, encode_fields
-from RattleLanguage.Syntax use Constant, Constants, Function, FunctionId, Impl, ImplId, IntTy, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, aggregate_constant, default_repr, non_null, named_term, next_constant, no_constants, scalar_constant, static_constant, type_term, u64, u8
+from RattleLanguage.Syntax use Constant, Constants, Function, FunctionId, Impl, ImplId, IntTy, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, aggregate_constant, assign, binary, bool, call, cond as cond_statement, constant, copy, default_repr, eq, extract, function, operand, return, skip, static_pointer, u32, unit, usize, raw_pointer, ◌⨾◌ as ◌⨟◌, non_null, named_term, next_constant, no_constants, scalar_constant, static_constant, type_term, u64, u8
 from RattleLanguage.Target use address_space, little_endian, max_type_size, x86_64
 from RattleLanguage.Value use Value, eqb_IntTy, fits, from_bits, int, no_provenance, to_bits, to_values, uninit, width
 from RattleLanguage.Types use Concrete, Environment, array_of, instance_of, instantiate, scalar, to_args
 from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant, values_of_constants
 from RattleSep.Places.Typing use same_type_itself
+from RattleDenotation.Platform use Event
+from RattleGuarantees.Crates use link
+from RattleGuarantees.Guarantee use main_call
+from RattleMachine.Machine use MayEnd, Outcome, faulted, returned
 from RattleTrees.Node use ◌⊕◌
 from RattleTrees.Tree use Tree
 from native.Bool use eqb, leb, ltb
@@ -122,6 +126,15 @@ placement at = record {
   of_nans = λ _. 0;
   of_function = λ _ _. (1, omega);
   of_table = λ _ _. (1, omega);
+}
+
+-- The other type that the kernels' MIR names. It has nothing in it.
+abbrev pub pointer_type : TypeDefinition
+pointer_type = record {
+  generics = record { parameter_count = 1; terms = [] };
+  variants = [ [] ];
+  repr = default_repr;
+  hides_niche = false;
 }
 
 mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) where
@@ -335,3 +348,67 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
   words_load at xs small fit =
       let a : leb (length xs * 8) (max_type_size x86_64) ≡ true = grind only fit.few in
       loads u64 u64_is_plain at xs small fit (simp a refl) (grind only fit.elements_are_aligned) refl
+
+-- ## The program for one call
+
+-- `core`'s `len` of a slice: its second field
+abbrev pub len_id : ℕ
+len_id = 4235604310792349540
+
+abbrev pub len-mir : Function
+len-mir = record {
+  generics = record { parameter_count = 1; terms = [ named_term 12759133523821173070 [ 0 ] ] };
+  parameters = [ Ty.generic 1 ];
+  result = usize;
+  variables = [ usize, non_null, non_null, usize, Ty.int u32, Ty.unit, Ty.raw_pointer, non_null, non_null ];
+  body = assign 1 (extract (copy 0) 0 1) ⨟ return (copy 1) ⨟ skip;
+}
+
+-- fn main() -> u8 { (KERNEL(&CONTEXT, i) == v) as u8 }
+abbrev pub main-mir : (kernel_id i v : ℕ) → Function
+main-mir kernel_id i v = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u64, Ty.int u64, Ty.bool ];
+  body =
+      assign 0 (static_pointer 102)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function kernel_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (operand (constant (Ty.int u64) v))
+      ⨟ assign 4 (binary eq (Ty.int u64) (copy 2) (copy 3))
+      ⨟ cond_statement (copy 4) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}
+
+-- Whether a kernel gives `v` for this slice and this index. A thread has no system calls.
+abbrev pub program : (kind : IntTy) (kernel_id : ℕ) (kernel : Function) (xs : List ℕ) (i v : ℕ) → Program
+program kind kernel_id kernel xs i v =
+    link x86_64 (record { max_type_depth = 128 }) (λ _. none)
+      [ record {
+        types = [ (12759133523821173070, slice_type), (1307246264623212651, pointer_type) ];
+        impls = [];
+        functions = [ (104, main-mir kernel_id i v), (kernel_id, kernel), (len_id, len-mir) ];
+        statics = [ elements_static kind xs, slice_static kind (length xs) ];
+        thread_locals = [];
+      } ]
+
+-- ## What Rattle's proof gives, for the runs of that program
+
+-- What the kernel's contract asks for: that each number fits, that a slice so long can be, and whatever else (`Asks`)
+pub record Suits (kind : IntTy) (Asks : List ℕ → Type 0) (xs : List ℕ) (i : ℕ) : Type 0 where
+  pub few : length xs < 2 ^ 47
+  pub index : i < 2 ^ 32
+  pub small : Each (λ n. n < 2 ^ width kind) xs
+  pub asked : Asks xs
+
+abbrev pub Yes : Outcome
+Yes = returned (int u8 (pos 1))
+
+-- `Sums` in proofs/Call.antt proves this for both kernels, and the proof about a launch starts from it.
+pub record HasItsContract (kind : IntTy) (Asks : List ℕ → Type 0) (kernel_id : ℕ) (kernel : Function) (Allowed : List ℕ → (i v : ℕ) → Type 0) : Type 0 where
+  pub gives : (xs : List ℕ) (i v : ℕ) → Suits kind Asks xs i → v < 2 ^ 64 → (trace : List Event)
+      → MayEnd (program kind kernel_id kernel xs i v) (main_call 104) Yes trace → Allowed xs i v
+  pub never_faults : (xs : List ℕ) (i v : ℕ) → Suits kind Asks xs i → v < 2 ^ 64 → (trace : List Event)
+      → MayEnd (program kind kernel_id kernel xs i v) (main_call 104) faulted trace → ⊥
