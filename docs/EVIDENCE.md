@@ -113,6 +113,9 @@ CLAIMS.md.
 **Several launches, for M13 and M12**
 
 - [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
+- [E162](#e162-one-launch-of-each-kernel-of-the-sum-for-any-slice-m13). One launch of each kernel of the sum, for any slice (M13)
+- [E163](#e163-the-sum-of-a-slice-by-several-launches-m13). The sum of a slice, by several launches (M13)
+- [E164](#e164-the-sums-proof-with-the-compilers-proofs-of-its-kernels-m13). The sum's proof, with the compiler's proofs of its kernels (M13)
 
 **The optimized kernel, for M10**
 
@@ -4665,7 +4668,6 @@ Of 269 other changes, which the checker refuses, 266 show there: another result,
 - The interpreter's run is a test, for those inputs. The argument for each change is the table's.
 
 Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, `python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx`, a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`
-
 ## E161. Launches one after another, for any kernels (M13)
 
 M6 has a theorem about one launch, and it takes for granted that memory holds the kernel's input when the launch starts. For a second launch that reads what the first one wrote this has to be proved. `launch/chain` does that.
@@ -4698,6 +4700,80 @@ input needn't be there, or may be in memory that isn't the program's, or a table
 - Anything on a GPU. That a GPU keeps memory between launches, and shows it to the next one, is assumed.
 
 Rerun: `python3.13 launch/chain/check.py out/refinement out/launch_chain`, after `scripts/check.sh`, half a minute
+
+## E162. One launch of each kernel of the sum, for any slice (M13)
+
+**After a launch of `sum_bytes` or `sum_words`, element `i` of the array is the sum of the slice's chunk `i`, and nothing else has changed.** `leaves` in `launch/sums/Kernel.antt` says it, for every slice that fits, for the PTX in `golden/proved` and in whatever order the threads go. AnTT accepts it with no axioms. Its premises are that the launch has ended, that memory held the slice, where the buffers lie, and that the kernel meets its contract in the runs of a program that calls it once.
+
+**The last of these is proved too, but apart.** E164 puts them together. The compiler checks `launch/sums/proofs/` in the step that proves the kernels, and accepts it with no axioms. From its own goal for a kernel it has that no run of that program does anything undefined, and that a run which says yes has the right sum. The compiler's step can't see the proofs about the PTX, and AnTT can't see the compiler's proof. Both halves have the same `Slice`, and the MIR that rattle-ptx was given, and each checks that these are its own. To put them together is `antt-core`'s work, as for the ray tracer (E69).
+
+This is what `double` has in E68 and E76 for a context of four bytes, and the ray tracer in E69 to E78 for a scene. Here the context leads to an array of any length:
+
+- **Upstream has the rule for a slice in read-only memory,** `reads_slice`. So the program's proof is short: 500 lines with the linking. The ray tracer's was about 3,100.
+- **`core`'s `len` is proved here,** as a crate of its own with a slice's type, against `core`'s own contracts for it. So nothing of the library has to be proved from source for these kernels, which took 25 GB and up to 17 minutes for the ray tracer.
+- **The memory is what a launch leaves.** `HoldsSlice` asks for each number, and for the slice's place and length. By `Elements` of `launch/chain` that is, byte for byte, what upstream's layout gives the two statics. So it doesn't matter whether the host wrote them or the launch before.
+
+| What | Result |
+|---|---|
+| The compiler, on `kernels/sums` with `launch/sums/proofs/`, for both kernels | accepted, no axioms |
+| AnTT, on both of rattle-ptx's proofs beside only the types that the program has | accepted |
+| AnTT, on what a launch leaves, for both kernels | accepted, no axioms |
+| 6 changed versions of the first | refused |
+| 14 changed versions of the last | refused, each where what was changed is needed |
+
+**The changed versions.** For the compiler: the claim is about the next chunk, `main` says yes without comparing, the program has another kernel, `len` reads the slice's address, the slice is longer than its array, and the sums may be too large for 64 bits. For AnTT: the claim is about the next chunk, or about elements four bytes apart, other MIR, another function behind the entry, the other kernel's PTX, a wrong place, length or distance of the numbers, the array on the slice's elements or on its length, another context, too many results, a slice past what upstream's memory has room for, and an example whose slice is elsewhere.
+
+**Not shown:** a run of either kernel in AnTT. `Example.antt` has a slice that meets all that is asked of memory, and `launch/chain` has starts and whole runs, but of other kernels. `kernels/sums/check.py` runs these in the simulator.
+
+Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out/sums_launch`, a minute
+
+## E163. The sum of a slice, by several launches (M13)
+
+**When the last launch has ended, its one number is the sum of all bytes of the slice.** `leaves_the_sum` in `launch/sums/Sum.antt` says it for every slice that fits, with as many launches as it takes, and in whatever order the threads of each went. AnTT accepts it with no axioms. It uses `composes` (E161), which knows nothing of a sum, and what one launch leaves (E162).
+
+What is proved on the way, in `Rounds.antt` and `Sum.antt`:
+
+| | |
+|---|---|
+| Each element is in exactly one chunk | the chunks' sums add up to the slice's, whatever is in it (`keeps_total`). The last chunk may be partly full |
+| No sum overflows | bytes add up to at most 255 times their number, which is below 2^64 here, and no partial sum is above the whole |
+| Fewer numbers are left after each launch, until there is one | `gets_smaller`, and `it_ends` for any length |
+| At most five launches | `are_few`, for as many first results as a `u32` counts |
+| The bound | up to `2^40 - 2^15` bytes, and for no more, each chunk has a thread with an index of its own below 2^32, in whole blocks of 128 (`is_the_bound`) |
+| No bytes | one launch, whose one thread sums an empty chunk |
+| Each launch finds what the one before it left | from `composes`. No later launch's array lies on a context that is still to be read |
+
+**What the claim assumes:** that the launches ran one after another and each has ended (`Chain`), where the buffers lie (`IsReady`), and what the host wrote before the first (`HasInput`). And that each kernel meets its contract in the runs of the program for one call, which is E162's premise. E164 has it proved. **It doesn't say that a launch ends.** The number of launches is finite. Whether the driver and the GPU finish each is outside of any proof here.
+
+| What | Result |
+|---|---|
+| `launch/sums`, with the 20 changed versions of E162 | as expected |
+| 300 bytes, for which there are two launches (`TwoLaunches.antt`) | meet all that is asked of the buffers and of the host |
+| 18 more changed versions | refused, each where what was changed is needed |
+
+**The changed versions.** Of the arithmetic: two threads sum the same chunk, a chunk leaves out its last element or begins one late, the last chunk is dropped if it isn't full, a round may leave as many numbers as there were, four launches are always enough, the bound is a byte higher, a byte may be 256, and no bytes need no launch. Of the launches: a sum may be too large for 64 bits, a launch reads the array that it writes instead of the last one's, it reads too few numbers, the launcher forgets how many are left, the first launch is one of the other kernel, an array lies on the context of a later launch, the launcher stops with two numbers left, and the result is read from the first array. And of the example: one of the 300 bytes isn't there.
+
+**Not shown:** that these launches run, in AnTT. In the simulator they do, and give the CPU's sum (E160).
+
+Rerun: as in E162
+
+## E164. The sum's proof, with the compiler's proofs of its kernels (M13)
+
+**`antt-core` accepts `Final.sum`: several launches leave the sum of a slice of bytes, with no premise about the kernels and no axioms.** E163 has it from what Rattle proves of each kernel. That was checked in the compiler's step, and the rest in AnTT beside the PTX. `launch/sums/link.py` writes the term that joins them, and gives `antt-core` that and all that it rests on. It is about the PTX in `golden/proved`, byte for byte.
+
+| Step | Result |
+|---|---|
+| Upstream's library and `kernels/sums` with `launch/sums/proofs/`, proved from source | 11 minutes on 4 cores |
+| `antt-core` on upstream's logic, the 3,621 other modules that the term reaches, and the term | accepted. `Final.sum` rests on 33,627 other items, and on no axioms |
+| The same with the two kernels' proofs exchanged | refused |
+| The same with the proof about `sum_words` for both kernels | refused |
+
+- **The compiler's theorem holds for whatever the library hides.** The proof of each kernel is stated for any value of 122 private definitions of `core`, `alloc` and `std`, most of them about iterators and cells that the kernels don't use. The term gives it the library's own. `link.py` reads which those are from the theorem as `antt-core` prints it.
+- **The two halves have types of their own.** Each has a copy of `Slice`, so its records are two types with the same fields. The term takes them apart and puts them together again. The program for one call is the same in both, by computing.
+
+**What this doesn't show.** The compiler that proved the library is the unofficial build of E63. `antt-core` checked its proofs again, so they don't rest on it. The run was by hand, once, and no check repeats it. What the claim assumes of the launches is as in E163.
+
+Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/README.md#run-it), about 20 minutes, with 15 GB of memory and 20 GB of disk
 
 ## E170. The CPU's results, made again (M11b)
 
