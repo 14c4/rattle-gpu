@@ -34,6 +34,9 @@
 #  12. render_gpu is proved but for its axiom, and its launcher behaves on a fake driver (gpu/test.py)
 #  13. what the optimizer wrote for `walk` of kernels/calls is derived from the verdict's MIR, and a launch's proof carries over
 #      to it (launch/optimized, for M10). That is about `walk` alone
+#  14. the blur's two kernels, and that both passes together are the blur, have a verdict with no axioms, their broken versions have none, and
+#      in the simulator they give a reference's bytes (kernels/blur/check.py). AnTT accepts the proofs of their PTX, and refuses changed
+#      ones (kernels/blur/prove_ptx.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -290,6 +293,9 @@ if [ -n "$model" ]; then
 fi
 # After the others, since AnTT takes several gigabytes here too.
 check render-gpu 'render_gpu without a GPU' python3.13 gpu/test.py out/gpu
+check blur 'blur' python3.13 kernels/blur/check.py out/blur
+check blur-ptx 'PTX proofs of the blur' python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx
+check blur-mir 'changed MIR of the blur' python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir
 check mir-optimize 'build mir-optimize' python3.13 tools/mir_optimize/build.py
 check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py --broken
 check f32-ptx 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py

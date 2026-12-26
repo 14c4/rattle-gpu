@@ -14,7 +14,7 @@ GitHub Actions runs `scripts/check.sh`, one group of checks on each machine: `ba
 | Each Saturday, on `main` (`weekly.yml`), and by hand | every check of `check.sh --full` with a toolchain made anew, and [the parts of `scripts/weekly.sh`](#the-weekly-run) | below |
 | By hand: `gh workflow run check.yml --ref BRANCH -f group=refinement -f full=true` | one group, both halves of `refinement`, or `all` | that group's checks |
 
-What the groups have besides what they are named for: `model` also has `gpu/test.py`, which proves `render_gpu` and tests its launcher on a fake driver. `f32` has both `f32` kernels. `refinement-2` has the launch's contract and M10's checks of `walk`.
+What the groups have besides what they are named for: `model` also has `gpu/test.py`, which proves `render_gpu` and tests its launcher on a fake driver, and the blur's two kernels. `f32` has both `f32` kernels. `refinement-2` has the launch's contract and M10's checks of `walk`.
 
 **`check` is the job to require before a merge.** Only a pull request's run has it, and it is green only if all that the table says has passed for that commit. A newer push cancels the older run of a branch or pull request, and then its `check` is red. Runs of `main` are never cancelled.
 

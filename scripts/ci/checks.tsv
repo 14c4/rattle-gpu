@@ -21,6 +21,9 @@ launch-contract	refinement-2	proved	the contract of launch_pixels is the kernel'
 ptx-hash	refinement-1	refinement-1	the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher
 model	model	-	the proof's model of PTX and the simulator agree on random functions, and broken models don't
 render-gpu	model	-	render_gpu is proved, and its launcher does as it should on a fake driver. Changed launchers are found, and changed crates have no proof
+blur	model	build	the blur's two kernels and its mathematics are proved, golden/blur is current, broken versions have no proof, and the simulator gives a reference's bytes
+blur-ptx	model	blur	the PTX of those two kernels does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
+blur-mir	model	blur	what the checker accepts of their changed MIR means the same to upstream's interpreter
 mir-optimize	f32	-	mir-optimize builds, with upstream's optimizer
 f32-kernel	f32	build,mir-optimize	the f32 pixel kernel is proved, ptxas accepts its PTX, and its broken versions aren't proved
 f32-ptx	f32	f32-kernel	the f32 pixel kernel's optimized PTX does what its optimized MIR says, and changed ones have no proof
