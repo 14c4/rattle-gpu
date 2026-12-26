@@ -17,7 +17,12 @@ cc -O2 -Wall -Wextra -o build/sum_run launcher/sum_run.c launcher/sum_launch.c -
 {
   echo "rattle-gpu, the sum over several launches"
   echo "date    $(date -u +%Y-%m-%dT%H:%MZ)"
-  echo "commit  $(git rev-parse --short HEAD 2> /dev/null || echo unknown)$(git diff --quiet HEAD 2> /dev/null || echo ', with changes')"
+  if commit=$(git rev-parse --short HEAD 2> /dev/null); then
+    echo "commit  $commit$(git diff --quiet HEAD || echo ', with changes')"
+  else
+    echo "commit  not a checkout of git"
+  fi
+  echo "launcher's SHA-256  $(sha256sum launcher/sum_launch.c | cut -d' ' -f1)"
   smi=$(command -v nvidia-smi || echo /usr/lib/wsl/lib/nvidia-smi)
   echo "gpu     $("$smi" --query-gpu=name,driver_version,memory.total --format=csv,noheader 2> /dev/null || echo 'nvidia-smi not found')"
   echo

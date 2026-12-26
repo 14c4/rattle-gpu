@@ -1,6 +1,6 @@
 # M13: a sum over several launches (design)
 
-The design of [M13](ROADMAP.md#m13-reductions-over-several-launches), as the project's owner approved it in outline, with the conditions that came with that. **M13 isn't done.** What is shown so far is in [CLAIMS.md](CLAIMS.md), and that counts where the two differ.
+The design of [M13](ROADMAP.md#m13-reductions-over-several-launches), as the project's owner approved it in outline, with the conditions that came with that. **M13 is done by the roadmap's criterion.** Part 6 isn't in that: that each launch ends stays an assumption. What is shown is in [CLAIMS.md](CLAIMS.md), and that counts where the two differ.
 
 | Part | Status |
 |---|---|
@@ -8,7 +8,7 @@ The design of [M13](ROADMAP.md#m13-reductions-over-several-launches), as the pro
 | 2. A theorem that puts launches of any kernels together | in this repository (P19, E161). `launch/chain/Chain.antt` is the new trusted file |
 | 3. What one launch of each kernel leaves, for any slice | in this repository (P20, E162) |
 | 4. The sum: the mathematics of the rounds, and all launches together | in this repository (P21, E163), and `antt-core` accepts it together with the compiler's proofs of the kernels (E164) |
-| 5. The launcher, and runs on a GPU | the launcher is in this repository (P22, E165). It and `launch/sums/Promises.antt` are trusted, and the owner approved both. **It hasn't run on a GPU** |
+| 5. The launcher, and runs on a GPU | the launcher is in this repository (P22, E165). It and `launch/sums/Promises.antt` are trusted, and the owner approved both. It gives the CPU's sum for 81 slices on a GPU, by up to five launches (E166) |
 | 6. That each launch ends | open, see [below](#what-ends) |
 
 ## The program
