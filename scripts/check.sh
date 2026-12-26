@@ -41,6 +41,8 @@
 #  16. the blur's two kernels, and that both passes together are the blur, have a verdict with no axioms, their broken versions have none, and
 #      in the simulator they give a reference's bytes (kernels/blur/check.py). AnTT accepts the proofs of their PTX, and refuses changed
 #      ones (kernels/blur/prove_ptx.py)
+#  17. the CPU's results that 3 and the GPU runs compare with can be made again (tests/scene_dump/check.py), and scripts/reproduce.sh
+#      and scripts/bootstrap.sh tell a pass from a failure (tests/reproduce, tests/bootstrap)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -220,6 +222,9 @@ check small-kernels 'small kernels' python3.13 tests/kernels/run.py out/regen ${
 check uniform 'uniform registers' python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx 2> /dev/null | grep -v refused)
 check fake-driver 'launcher on a fake driver' python3.13 tests/launcher/run.py build/gpu_run out/launcher
 check gpu-model 'GPU model script on a fake driver' python3.13 tests/gpu_model/test.py out/gpu_model_test
+check cpu-results 'the CPU again' python3.13 tests/scene_dump/check.py out/cpu_results
+check reproduce 'reproduce.sh with stand-ins' python3.13 tests/reproduce/run.py
+check bootstrap 'bootstrap.sh with stand-ins' python3.13 tests/bootstrap/run.py
 
 # Beside the pixels, since each takes a minute or so. A subshell can't set `state`, so each step leaves its status in a file.
 proofs() {

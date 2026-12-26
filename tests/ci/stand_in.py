@@ -19,7 +19,7 @@ STEPS = {"sin-cos": "tests/trig/", "small-kernels": "tests/kernels/", "uniform":
          "blur": "kernels/blur/check.py", "blur-ptx": "kernels/blur/prove_ptx.py", "blur-mir": "kernels/blur/changed_mir.py", "model": "tests/refinement/model.py", "pixels": "golden/stairs_64x48.dump 2285", "a late pixel": "golden/stairs_64x48.dump 1945", "mir-optimize": "tools/mir_optimize/",
          "f32-kernel": "kernels/f32_pixel/check.py", "f32-ptx": "kernels/f32_pixel/prove_ptx.py", "f32-files": "kernels/f32_pixel/make_gpu_files.py", "render-gpu": "gpu/test.py", "m10-join": "launch/optimized/check.py", "m10-derived": "launch/optimized/derive/check.py",
          "tree-kernel": "kernels/bvh_pixel/check.py", "tree-files": "kernels/bvh_pixel/make_gpu_files.py",
-         "tree-ptx": "kernels/bvh_pixel/prove_ptx.py"}
+         "tree-ptx": "kernels/bvh_pixel/prove_ptx.py", "cpu-results": "tests/scene_dump/", "reproduce": "tests/reproduce/", "bootstrap": "tests/bootstrap/"}
 TOOL = r"""#!/usr/bin/env bash
 said="$(basename "$0") $*"
 echo "$said" >> ran

@@ -1,6 +1,6 @@
 # Tests
 
-`scripts/check.sh` runs all of these but `ci/`, `reproduce/` and `bootstrap/`, in this order. Each script's head has its usage.
+`scripts/check.sh` runs all of these but `ci/`. Each script's head has its usage.
 
 | Folder | What it checks |
 |---|---|
@@ -14,6 +14,6 @@
 | `reproduce/` | That `scripts/reproduce.sh` is red if a part failed, wasn't run or changed a committed file, with stand-ins for all the parts. `zombies.py`: that it says so where ended processes stay, as in a container without an init |
 | `bootstrap/` | That `scripts/bootstrap.sh` is red if another compiler or other proof results come out, or a step fails, with stand-ins for upstream's source and for Bazel |
 
-`scene_dump/` writes the scenes in `golden/`. Its `check.py` makes them again, and the CPU's results for `trig/`, and says whether they are as committed. `scripts/check.sh` doesn't run it.
+`scene_dump/` writes the scenes in `golden/`. Its `check.py` makes them again, and the CPU's results for `trig/`, and says whether they are as committed. `scripts/check.sh` runs it.
 
 What each layer can and can't catch is in [docs/DESIGN.md](../docs/DESIGN.md#7-testing-strategy).
