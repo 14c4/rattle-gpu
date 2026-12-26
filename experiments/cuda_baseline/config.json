@@ -1,0 +1,102 @@
+{
+ "frozen": true,
+ "headline": "1280x720",
+ "continuity": "320x240",
+ "warm_up": 1,
+ "launches": 4,
+ "rounds": 10,
+ "block": 128,
+ "stack": 16384,
+ "seed": 7,
+ "kernels": {
+  "tree_proved": {
+   "ptx": "kernels/bvh_pixel/gpu/tree_proved.ptx",
+   "entry": "tree_proved",
+   "exact": true
+  },
+  "tree_4": {
+   "ptx": "experiments/bvh_speed/gpu/tree_4.ptx",
+   "entry": "tree_4",
+   "exact": true
+  },
+  "cuda_same": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_same.ptx",
+   "entry": "cuda_same",
+   "exact": true
+  },
+  "cuda_unchecked": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_unchecked.ptx",
+   "entry": "cuda_unchecked",
+   "exact": true
+  },
+  "cuda_best_strict": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_best_strict.ptx",
+   "entry": "cuda_best",
+   "tree": "wide4",
+   "exact": false
+  },
+  "cuda_best": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_best.ptx",
+   "entry": "cuda_best",
+   "tree": "wide4",
+   "exact": false
+  },
+  "cuda_cubql": {
+   "ptx": "experiments/cuda_baseline/gpu/cuda_cubql.ptx",
+   "entry": "cuda_best",
+   "tree": "cubql2lean4",
+   "exact": false
+  }
+ },
+ "ends": 3,
+ "widest": 0.05,
+ "chain": [
+  "tree_proved",
+  "cuda_same",
+  "cuda_unchecked",
+  "cuda_best_strict",
+  "cuda_best"
+ ],
+ "tune": {
+  "by_hand": [
+   "wide4",
+   "fast"
+  ],
+  "cubql": [
+   "cubql2",
+   "cubql2lean1",
+   "cubql2lean2",
+   "cubql2lean4",
+   "cubql2early",
+   "cubql4",
+   "cubql4lean1",
+   "cubql4lean4",
+   "cubql4early"
+  ],
+  "flags": [
+   "strict",
+   "default",
+   "fast"
+  ],
+  "rounds": 3,
+  "rounds_again": 10,
+  "launches": 3,
+  "close": 0.05
+ },
+ "scale": {
+  "kernels": [
+   "tree_proved",
+   "cuda_same",
+   "cuda_best",
+   "cuda_cubql"
+  ],
+  "sizes": [
+   "320x180",
+   "640x360",
+   "1280x720",
+   "1920x1080"
+  ],
+  "rounds": 3,
+  "launches": 3
+ }
+}

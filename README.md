@@ -122,7 +122,10 @@ The [benchmark](experiments/bvh_speed/run.sh) takes the median across five round
 
 On `stairs` (27 objects), the BVH took 21% longer at 64×48. At 320×240 the timing ranges overlapped with no clear winner.
 On `town` (6,251 objects), the BVH was 33.36 times as fast at 320×240.
-[External CUDA and OptiX comparisons](docs/ROADMAP.md#m7-fast) remain open.
+
+**Against CUDA it is slower.** At 1280×720, `tree_proved` takes 3.5 to 3.9 times as long as an unproven CUDA renderer that samples the same paths,
+and 2.7 to 2.9 times as long as its own algorithm written in CUDA C++ ([E125](docs/EVIDENCE.md#e125-the-benchmark-again-the-proved-kernel-takes-35-to-39-times-as-long-as-cuda-m7),
+[how to run it](experiments/cuda_baseline/README.md)). That benchmark uses another launcher, so its times and those above don't compare. OptiX wasn't compared.
 
 ## Installation and reproduction
 
