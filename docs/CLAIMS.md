@@ -21,7 +21,7 @@ full statement is the one that counts.
 | C4 | Same, for `f64::sin_cos` at 8 angles from 0.5 to 1e300, which runs the 128-bit argument reduction | shown | E7, `scripts/check.sh` |
 | C5 | Every one of the 89 generated functions runs in some test: pixel 2285 runs 73, and the angle test runs the other 16 | shown | E7 |
 | C6 | A deliberately wrong instruction makes the simulated pixel differ | shown | E6 |
-| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI for every pull request and every push to `main`, and for a push to another branch unless a pull request covers it or a newer push replaces it | E8, E63 |
+| C7 | A fresh setup rebuilds `golden/pixel.ptx` byte for byte | shown on three machines, the last without rattleup, which is gone (E63), and in CI for every push to `main`, every pull request that changes more than docs, and a push to another branch unless a pull request covers it or a newer push replaces it ([CI.md](CI.md)) | E8, E63 |
 | [C8](#c8-the-simulator) | `tools/ptxsim.py` models every PTX instruction rattle-ptx emits as the PTX ISA defines it | shown by reading the ISA, not proven | E12, E16, E27 |
 | [C9](#c9-the-gpu-runs) | **An NVIDIA GPU produces the CPU's bytes** for the ray tracer, the image filter, all 54 small kernels and the 45 proved ones | shown on one GPU, an RTX 4080 SUPER | E65, E133, `scripts/gpu_test.sh` |
 | [C10](#c10-the-mir-is-the-proved-one) | The MIR compiled is the MIR the ray tracer's proof covers | shown | E19, `scripts/check.sh` |

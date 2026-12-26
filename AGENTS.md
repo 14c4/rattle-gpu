@@ -47,6 +47,7 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 | The Level 2 proofs, or making rattle-ptx's `--proof` cover more | `refinement/README.md` |
 | Reporting status | `docs/CLAIMS.md` |
 | Adding a small kernel, or a file to `golden/` | `kernels/README.md`, `golden/README.md` |
+| Changing the CI, or adding a check to `scripts/check.sh` | `docs/CI.md` |
 
 ## Facts the code doesn't state
 
