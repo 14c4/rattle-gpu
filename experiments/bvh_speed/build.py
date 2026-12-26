@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds what experiments/bvh_speed/run.sh needs: UNPROVEN kernels that go down a tree, scenes for them, and the CPU's pictures.
 
-usage: build.py [--quick]        writes to experiments/bvh_speed/gpu, in about 25 minutes on 4 cores. --quick takes one, and leaves
-                                 the pictures of `town` that try every thing for every ray as they are
+usage: build.py [--quick | --ptx]        writes to experiments/bvh_speed/gpu, in about 25 minutes on 4 cores. --quick takes one, and leaves
+                                         the pictures of `town` that try every thing for every ray as they are. --ptx makes only the PTX
 
 Each kernel is the proved one of kernels/f32_pixel with another search (kernel/), through tools/mir_optimize and rattle-ptx as that one goes.
 Needs scripts/setup.sh's environment, build/rattle-ptx, build/mir-optimize, and a CPU with AVX2, which upstream's `fast` builds its tree with.
@@ -242,6 +242,11 @@ def main():
     run([sys.executable, f"{here}/unproved_mir/build.py"])
     for name in KERNELS:
         make_kernel(name)
+    if "--ptx" in sys.argv:
+        with concurrent.futures.ThreadPoolExecutor(parts) as pool:
+            list(pool.map(build_ptx, KERNELS))
+        print(f"wrote the PTX of {len(KERNELS)} kernels to {gpu}")
+        return
     names = ["loop", *KERNELS]
     with concurrent.futures.ThreadPoolExecutor(parts) as pool:
         list(pool.map(lambda job: job[0](job[1]), [(step, name) for name in KERNELS for step in (build_ptx, build_dump)] + [(lambda _: build_loop(), 0)]))

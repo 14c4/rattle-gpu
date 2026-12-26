@@ -13,6 +13,7 @@ other checks pass.
 | `kernels/` | The 54 small kernels that test the compiler: the same | `tests/kernels/main.rs`, by `tests/kernels/run.py` |
 | `panics/` | Three kernels whose launch has to fail | `tests/kernels/panics.rs` and `writes.rs`, by the same |
 | `filter/` | The image filter | `kernels/filter`, by the same |
+| `blur/` | The two kernels of the blur: PTX, and the CPU's results for one picture. `columns` gets the sums that `rows` gave | `kernels/blur`, by its `check.py`, which `check.sh` doesn't run yet |
 
 These aren't compared by `check.sh`, and were made once:
 
@@ -26,5 +27,5 @@ The first line of each `.ptx` file says that proofs don't cover the whole file. 
 
 A `.dump` has a kernel's memory and the CPU's result for each index. `class Dump` in `tools/ptxsim.py` describes the format.
 
-The folders `proved/`, `kernels/`, `panics/` and `filter/` may hold nothing else: their tests fail on a file that they
+The folders `proved/`, `kernels/`, `panics/`, `filter/` and `blur/` may hold nothing else: their tests fail on a file that they
 didn't make.

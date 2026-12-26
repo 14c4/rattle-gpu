@@ -1,0 +1,103 @@
+-- The division by 256, and what rounding after each pass would do instead.
+
+mod Rounding where
+from Rattle.blur.specs use blurred, near, pixel, sum, weighed, weight
+from Rattle.blur.crate.proofs.Sums use above, below, same, separates
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌≡◌
+
+pub weights_are_16 : sum 5 weight ≡ 16
+weights_are_16 = refl
+
+-- The nearest number: no whole number is nearer to s / 256, and of two that are as near it is the larger.
+pub nearest : (s : ℕ) → ((s + 128) / 256 * 256 ≤ s + 128) × (s < (s + 128) / 256 * 256 + 128)
+nearest s = (omega, omega)
+
+mod _ (xs : List ℕ) (width height x y : ℕ) where
+  abbrev one_row : (j : ℕ) → ℕ
+  one_row j = sum 5 λ k. weight k * pixel xs width (near width x k) (near height y j)
+
+  as_passes : weighed xs width height x y ≡ sum 5 (λ j. weight j * one_row j)
+  as_passes = sym (separates 5 5 weight weight (λ k j. pixel xs width (near width x k) (near height y j)))
+
+  -- **If the pixels that it takes are between `low` and `high`, so is the blur.**
+  pub weighed_between : (low high : ℕ)
+      → ((j k : ℕ) → (low ≤ pixel xs width (near width x k) (near height y j)) × (pixel xs width (near width x k) (near height y j) ≤ high))
+      → (256 * low ≤ weighed xs width height x y) × (weighed xs width height x y ≤ 256 * high)
+  weighed_between low high each =
+      let row_low : (j : ℕ) → 16 * low ≤ one_row j = λ j. omega (above 5 low weight (λ k. pixel xs width (near width x k) (near height y j)) (λ k _. (each j k).0)) in
+      let row_high : (j : ℕ) → one_row j ≤ 16 * high = λ j. omega (below 5 high weight (λ k. pixel xs width (near width x k) (near height y j)) (λ k _. (each j k).1)) in
+      (omega (as_passes, above 5 (16 * low) weight one_row (λ j _. row_low j)), omega (as_passes, below 5 (16 * high) weight one_row (λ j _. row_high j)))
+
+  pub blurred_between : (low high : ℕ)
+      → ((j k : ℕ) → (low ≤ pixel xs width (near width x k) (near height y j)) × (pixel xs width (near width x k) (near height y j) ≤ high))
+      → (low ≤ blurred xs width height x y) × (blurred xs width height x y ≤ high)
+  blurred_between low high each = let (l, h) = weighed_between low high each in (omega only l, omega only h)
+
+  -- **A picture of bytes gives bytes.**
+  pub is_byte : ((a b : ℕ) → pixel xs width a b ≤ 255) → blurred xs width height x y ≤ 255
+  is_byte small = (blurred_between 0 255 (λ j k. (omega, small _ _))).1
+
+  -- **Where the five by five pixels are all the same, nothing changes.**
+  pub keeps : (v : ℕ) → ((j k : ℕ) → pixel xs width (near width x k) (near height y j) ≡ v) → blurred xs width height x y ≡ v
+  keeps v each = let (l, h) = blurred_between v v (λ j k. (omega (each j k), omega (each j k))) in omega only (l, h)
+
+  -- ## Rounded after each pass
+
+  -- What a program would give that divides by 16 after each of the two passes, each time to the nearest
+  abbrev pub twice : ℕ
+  twice = (sum 5 (λ j. weight j * ((one_row j + 8) / 16)) + 8) / 16
+
+  -- **It is off by one at most.**
+  pub twice_is_close : (twice ≤ blurred xs width height x y + 1) × (blurred xs width height x y ≤ twice + 1)
+  twice_is_close =
+      let whole : weighed xs width height x y ≡ sum 5 (λ j. weight j * one_row j) = as_passes in
+      go (one_row 0) (one_row 1) (one_row 2) (one_row 3) (one_row 4) (weighed xs width height x y) whole
+    where
+      go : (a b c d e s : ℕ) → s ≡ 0 + 1 * a + 4 * b + 6 * c + 4 * d + 1 * e
+          → let t : ℕ = (0 + 1 * ((a + 8) / 16) + 4 * ((b + 8) / 16) + 6 * ((c + 8) / 16) + 4 * ((d + 8) / 16) + 1 * ((e + 8) / 16) + 8) / 16 in
+            (t ≤ (s + 128) / 256 + 1) × ((s + 128) / 256 ≤ t + 1)
+      go a b c d e s is = (omega only is, omega only is)
+
+-- **But it isn't the same.** Two by two pixels, all 0 but one, which is 1: the mean there is 121 / 256, and that is nearer to 0. Rounded after each pass it becomes 1.
+pub it_differs : twice [ 0, 0, 0, 1 ] 2 2 1 1 ≢ blurred [ 0, 0, 0, 1 ] 2 2 1 1
+it_differs same = absurd (omega only same)
+
+-- And then the order of the passes matters. This picture is its own mirror image along the diagonal, and what the two rounded passes make of it isn't: 1 at one of the two corners
+-- beside the diagonal, and 0 at the other.
+pub order_matters : twice [ 0, 0, 0, 2 ] 2 2 0 1 ≢ twice [ 0, 0, 0, 2 ] 2 2 1 0
+order_matters same = absurd (omega only same)
+
+-- ## The smallest pictures
+
+-- A picture with one pixel stays as it is,
+pub one_pixel : (v : ℕ) → blurred [ v ] 1 1 0 0 ≡ v
+one_pixel v = keeps [ v ] 1 1 0 0 v λ j k. ap (λ at. get_or [ v ] at 0) (nothing j k)
+  where
+    nothing : (j k : ℕ) → near 1 0 j * 1 + near 1 0 k ≡ 0
+    nothing j k = omega
+
+line : (a b c d e : ℕ) →
+    let s : ℕ = 0 + 1 * a + 4 * b + 6 * c + 4 * d + 1 * e in
+    let r : ℕ = (s + 8) / 16 in
+    (0 + 1 * r + 4 * r + 6 * r + 4 * r + 1 * r + 8) / 16
+    ≡ (0 + s + (0 + 4 * a + 16 * b + 24 * c + 16 * d + 4 * e) + (0 + 6 * a + 24 * b + 36 * c + 24 * d + 6 * e) + (0 + 4 * a + 16 * b + 24 * c + 16 * d + 4 * e) + s + 128) / 256
+line a b c d e = omega
+
+column : (a b c d e : ℕ) →
+    let row : ℕ → ℕ = λ a. 0 + 1 * a + 4 * a + 6 * a + 4 * a + 1 * a in
+    (0 + 1 * ((row a + 8) / 16) + 4 * ((row b + 8) / 16) + 6 * ((row c + 8) / 16) + 4 * ((row d + 8) / 16) + 1 * ((row e + 8) / 16) + 8) / 16
+    ≡ (0 + row a + (0 + 4 * b + 16 * b + 24 * b + 16 * b + 4 * b) + (0 + 6 * c + 24 * c + 36 * c + 24 * c + 6 * c) + (0 + 4 * d + 16 * d + 24 * d + 16 * d + 4 * d) + row e + 128) / 256
+column a b c d e = omega
+
+-- With one row or one column, rounding after each pass changes nothing: five times the same number have it as their mean.
+pub one_row_twice : (xs : List ℕ) (width x : ℕ) → twice xs width 1 x 0 ≡ blurred xs width 1 x 0
+one_row_twice xs width x =
+    line (pixel xs width (near width x 0) 0) (pixel xs width (near width x 1) 0) (pixel xs width (near width x 2) 0) (pixel xs width (near width x 3) 0) (pixel xs width (near width x 4) 0)
+
+pub one_column_twice : (xs : List ℕ) (height y : ℕ) → twice xs 1 height 0 y ≡ blurred xs 1 height 0 y
+one_column_twice xs height y =
+    column (pixel xs 1 0 (near height y 0)) (pixel xs 1 0 (near height y 1)) (pixel xs 1 0 (near height y 2)) (pixel xs 1 0 (near height y 3)) (pixel xs 1 0 (near height y 4))

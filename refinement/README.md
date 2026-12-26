@@ -236,8 +236,8 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
-- No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
-  and a reader puts them together.
+- No theorem here joins these to Rattle's proofs of the contracts. Those are about the MIR, and these take the same MIR. For the pixel kernel,
+  the proofs in `launch/` join them ([CLAIMS.md](../docs/CLAIMS.md), P13 and P14). For the others, a reader puts them together.
 
 ## The entry
 

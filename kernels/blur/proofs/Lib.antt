@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.blur.crate.needs use columns-returns-goal, rows-returns-goal
+from Rattle.blur.specs use are_small, near, pixel
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use List, Some, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≡◌, ◌≤◌, ◌∷◌, []
+from native.List use get_elem?, get_or
+from std.Path use ap, sym, ◌∙◌
+from std.Option use none-ne-some, some-injective
+
+pub mod Sums
+pub mod Places
+pub mod Rounding
+pub mod Passes
+pub mod Bounds
+
+-- The element that is found at a place is the one that the specification reads there.
+is_there : (xs : List ℕ) (at x : ℕ) → get_elem? xs at ≡ Some x → get_or xs at 0 ≡ x
+is_there [] _ x never = absurd (none-ne-some x never)
+is_there (_ ∷ _) zero x found = some-injective _ x found
+is_there (_ ∷ xs) (suc at) x found = is_there xs at x found
+
+-- So a sum that `columns` reads is no more than what is asked of all of them. The tactic uses this for each step of its arithmetic.
+pub is_small : (sums : List ℕ) (at x : ℕ) → are_small sums → get_elem? sums at ≡ Some x → x ≤ 4080
+is_small sums at x small found = omega (small at, is_there sums at x found)
+
+-- One element that `rows` reads, from the numbers that it has computed
+in_row : (xs : List ℕ) (w i k width x row n v : ℕ) → width ≡ w → x ≡ i % width → row ≡ i / width * width → n ≡ near width x k
+    → get_elem? xs (row + n) ≡ Some v → pixel xs w (near w (i % w) k) (i / w) ≡ v
+in_row xs w i k width x row n v width_is x_is row_is n_is found =
+    let place : i / w * w + near w (i % w) k ≡ row + n = rw (n_is, x_is, row_is, width_is) refl in
+    ap (λ p. get_or xs p 0) place ∙ is_there xs (row + n) v found
+
+-- And one that `columns` reads
+in_column : (xs : List ℕ) (w h i j width height x y n v : ℕ) → width ≡ w → height ≡ h → x ≡ i % width → y ≡ i / width → n ≡ near height y j
+    → get_elem? xs (n * width + x) ≡ Some v → pixel xs w (i % w) (near h (i / w) j) ≡ v
+in_column xs w h i j width height x y n v width_is height_is x_is y_is n_is found =
+    let place : near h (i / w) j * w + i % w ≡ n * width + x = rw (n_is, x_is, y_is, width_is, height_is) refl in
+    ap (λ p. get_or xs p 0) place ∙ is_there xs (n * width + x) v found
+
+pub ruleset default_tactic = (auto, is_small)
+
+pub rows-returns {𝓁} : rows-returns-goal {𝓁}
+rows-returns known =
+    let read = in_row known.args.context.now.pixels.now known.args.context.now.width known.args.index in
+    let on = λ (k n v : ℕ). read k known.width.result known.x.result known.row.result n v known.width.is known.x.is known.row.is in
+    omega (
+      known.a.is, on 0 known.near.result known.element-pixels.value known.near.ensures.value known.element-pixels.is,
+      known.b.is, on 1 known.near-2.result known.element-pixels-2.value known.near-2.ensures.value known.element-pixels-2.is,
+      known.c.is, on 2 known.near-3.result known.element-pixels-3.value known.near-3.ensures.value known.element-pixels-3.is,
+      known.d.is, on 3 known.near-4.result known.element-pixels-4.value known.near-4.ensures.value known.element-pixels-4.is,
+      known.e.is, on 4 known.near-5.result known.element-pixels-5.value known.near-5.ensures.value known.element-pixels-5.is)
+
+pub columns-returns {𝓁} : columns-returns-goal {𝓁}
+columns-returns known =
+    let read = in_column known.args.context.now.sums.now known.args.context.now.width known.args.context.now.height known.args.index in
+    let on = λ (j n v : ℕ). read j known.width.result known.height.result known.x.result known.y.result n v known.width.is known.height.is known.x.is known.y.is in
+    omega (
+      on 0 known.near.result known.element-sums.value known.near.ensures.value known.element-sums.is,
+      on 1 known.near-2.result known.element-sums-2.value known.near-2.ensures.value known.element-sums-2.is,
+      on 2 known.near-3.result known.element-sums-3.value known.near-3.ensures.value known.element-sums-3.is,
+      on 3 known.near-4.result known.element-sums-4.value known.near-4.ensures.value known.element-sums-4.is,
+      on 4 known.near-5.result known.element-sums-5.value known.near-5.ensures.value known.element-sums-5.is)
