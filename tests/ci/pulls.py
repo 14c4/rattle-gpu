@@ -1,10 +1,12 @@
 """Tests of what a pull request gets, for run.py: the shell in the workflows, changes.py on real merges, and docs.py."""
 import gzip
+import hashlib
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 sys.dont_write_bytecode = True
 import changes
@@ -33,6 +35,8 @@ def workflows(say, texts):
     say("a run by hand can have each group", sorted(re.search(r"options: \[(.*?)\]", push)[1].split(", ")) == sorted(["all", *gate.TOGETHER, *groups]))
     say("a pull request asks for nothing less than all", "uses: ./.github/workflows/suite.yml\n\n" in pull and re.findall(r"with:\n +(.*)", pull) == ["fetch-depth: 2"]
         and inputs.count("        default: all\n") == 1 and inputs.count("        default: true\n") == 1 and "      fresh:" in inputs and inputs.count("        default: false\n") == 1)
+    used = [word for text in texts.values() for word in re.findall(r"uses: (\S+)", text)]
+    say("each action is named by its commit", used and all(word.startswith("./.github/workflows/") or re.fullmatch(r"actions/[\w/-]+@[0-9a-f]{40}", word) for word in used))
     say("one group's failure doesn't stop the others", "fail-fast: false" in suite)
     last, job = suite.split("\n  gate:\n")[1], pull.split("\n  check:\n")[1]
     say("the gate always runs, after all jobs", last.startswith("    needs: [prepare, checks]\n    if: always()\n"))
@@ -257,6 +261,51 @@ def files(say):
     for what, edit in {"another content": written("a.gz", gzip.compress(b"a wurld" * 99, 9, mtime=0)), "a .gz file that isn't one": written("a.gz", b"?"), "another text": written("b.ptx", b"a kernel."),
                        "one more": written("c.ptx", b""), "one less": lambda place: os.remove(f"{place}/b.ptx")}.items():
         say(f"made files: {what} is found", fine(edit)[0] is False)
+
+
+def downloads(say):
+    """from_wheel of scripts/setup.sh, with a stand-in for curl: only the very file that is named gets installed."""
+    with open(f"{gate.root}/scripts/setup.sh") as file:
+        text = file.read()
+    functions = "\n".join(re.search(rf"^{name}\(\) (?:{{.*?^}}$|{{[^\n]*}}$)", text, re.M | re.S)[0] for name in ("die", "fetch", "from_wheel"))
+
+    def installed(tool=b"a tool", wheel_sum=None, tool_sum=None, before=None):
+        with tempfile.TemporaryDirectory() as place:
+            with zipfile.ZipFile(f"{place}/served", "w") as wheel:
+                wheel.writestr("bin/tool", tool)
+            with open(f"{place}/served", "rb") as file:
+                real = hashlib.sha256(file.read()).hexdigest()
+            stand_in.write(f"{place}/bin/curl", f'#!/bin/bash\necho asked >> {place}/asked\nwhile [ "$1" != -o ]; do shift; done\ncp {place}/served "$2"\n')
+            if before is not None:
+                stand_in.write(f"{place}/tool", before)
+            done = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{functions}\nfrom_wheel {place}/tool {tool_sum or hashlib.sha256(b'a tool').hexdigest()} a.whl {wheel_sum or real} bin/tool"],
+                                  capture_output=True, env={**os.environ, "PATH": f"{place}/bin:{os.environ['PATH']}"})
+            there = None
+            if os.path.exists(f"{place}/tool"):
+                with open(f"{place}/tool", "rb") as file:
+                    there = file.read()
+            return done.returncode == 0, there, os.path.exists(f"{place}/asked")
+
+    retry = re.search(r"^downloading\(\) {.*?^}$", text, re.M | re.S)[0]
+
+    def tries(says, passes_at):
+        """Whether a command that fails with this message until its Nth run passes, and how often it ran."""
+        with tempfile.TemporaryDirectory() as place:
+            stand_in.write(f"{place}/it", f"#!/bin/bash\necho >> {place}/runs\n[ $(wc -l < {place}/runs) = {passes_at} ] || {{ echo '{says}' >&2; exit 1; }}\n")
+            code = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{retry}\ndownloading {place}/log {place}/it || exit 1"], capture_output=True, env={**os.environ, "PAUSE": "0"}).returncode
+            with open(f"{place}/runs") as file:
+                return code == 0, len(file.readlines())
+
+    say("setup.sh tries again if a server is busy", tries("GET returned 503 Backend.max_conn reached", 2) == (True, 2))
+    say("setup.sh gives up after three times", tries("GET returned 503 Backend.max_conn reached", 9) == (False, 3))
+    say("setup.sh doesn't try again for another failure", tries("ERROR: a rule is wrong", 2) == (False, 1))
+    say("setup.sh doesn't try again for a file that isn't there", tries("GET returned 404 Not Found", 2) == (False, 1))
+    say("setup.sh installs a tool", installed() == (True, b"a tool", True))
+    say("setup.sh leaves the right tool as it is, and downloads nothing", installed(before="a tool") == (True, b"a tool", False))
+    say("setup.sh replaces another tool in its place", installed(before="another") == (True, b"a tool", True))
+    say("setup.sh stops at another wheel", installed(wheel_sum="0" * 64) == (False, None, True))
+    say("setup.sh stops at another tool in the wheel", installed(tool=b"another") == (False, None, True))
+    say("setup.sh asks nobody else for a checksum", "pypi.org/pypi" not in text and "digests" not in text)
 
 
 def headings(say):

@@ -4,7 +4,7 @@
 #   scripts/reproduce.sh WORK_DIR [PART]...        (default: setup check cpu link)
 #
 #   setup       scripts/setup.sh: the toolchain. 25 minutes, 2 GB of downloads
-#   check       scripts/check.sh --full: the PTX, the proofs from MIR to PTX, the simulator. An hour and more on 4 cores
+#   check       scripts/check.sh --full: the PTX, the proofs from MIR to PTX, the simulator. An hour on 4 cores, 21 GB of disk
 #   cpu         tests/scene_dump/check.py: the CPU's results that others are compared with. A minute
 #   link        scripts/weekly.sh link: the library's proofs from source, and the launch's proof by antt-core. Half an hour, 25 GB of disk
 #   launch, renderers, trees, programs, optimizer        the other parts of scripts/weekly.sh, which says what each is
@@ -12,6 +12,7 @@
 #
 # It clones this repository's last commit into WORK_DIR, and gives everything a HOME in there and an environment with nothing of yours but the proxy, so nothing that
 # is installed for you or built here is used. What the machine has for everyone, as in /usr, is. setup.sh installs Ubuntu's packages with sudo (SKIP_APT=1 skips that).
+# Give it 52 GB of disk: 5 for the toolchain, 21 for what check.sh leaves, and link wants 25 to begin. In a container it needs an init, as `docker run --init` gives.
 #
 # A part that has passed for this commit isn't run again, so after a failure the same command goes on. Each part has to leave the clone as it was committed. One that
 # needs what hasn't passed isn't run. WORK_DIR/report.md has the result of each, with its time, the least memory and disk that were free, and what was used.
@@ -22,7 +23,7 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-usage() { sed -n '2,24p' "$0" >&2; exit 2; }
+usage() { sed -n '2,/^set /{/^#/p}' "$0" >&2; exit 2; }
 die() { echo "reproduce: $*" >&2; exit 2; }
 PARTS=(setup check cpu link launch renderers trees programs optimizer)
 [ $# -ge 1 ] || usage
@@ -48,6 +49,11 @@ else
 fi
 exec 9> "$work/lock"
 flock -n 9 || die "another run is using $work"
+
+# Bazel's server stays as a zombie if nothing takes note of its end, as in a container whose first process isn't an init. Then its `shutdown` in weekly.sh fails.
+orphan=$(bash -c 'sleep 0.1 > /dev/null 2>&1 9>&- & echo $!')
+for ((tries = 0; tries < 60; tries++)); do [ -e "/proc/$orphan" ] || break; sleep 0.25; done
+[ ! -e "/proc/$orphan" ] || die "processes that have ended stay here as zombies, and with them the part link fails. In Docker, start the container with --init"
 
 # Only what a download needs to get out of this network, and nothing else that is set here.
 clean=("HOME=$work/home" "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "LANG=C.UTF-8" "USER=$(id -un)")
@@ -101,7 +107,7 @@ part() {
 }
 
 part setup "" 15 'bash scripts/setup.sh'
-part check setup 10 'scripts/check.sh --full'
+part check setup 20 'scripts/check.sh --full'
 part cpu setup 1 'python3.13 tests/scene_dump/check.py'
 part link setup 25 'rm -rf ~/rattle-gpu-weekly/link; scripts/weekly.sh link'
 for one in launch renderers trees programs; do part $one setup 5 "scripts/weekly.sh $one"; done
