@@ -37,6 +37,7 @@
 #  14. the two kernels of a sum over several launches have no proof with a mistake in them, and in the simulator launches
 #      of them add up to the CPU's sum (kernels/sums/check.py). AnTT accepts the proofs of their PTX, and refuses
 #      changed ones (kernels/sums/prove_ptx.py)
+#  15. AnTT accepts the theorem that puts several launches together, and refuses changed versions (launch/chain/check.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -289,6 +290,7 @@ check sums 'sums' python3.13 kernels/sums/check.py out/proved out/sums
 check sums-ptx 'PTX proofs of the sums' python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
 check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
+check launch-chain 'launches in a chain' python3.13 launch/chain/check.py out/refinement out/launch_chain
 if [ -n "$model" ]; then
   wait "$model"
   result model $?
