@@ -20,6 +20,8 @@ the launch before can meet it.
 | `Kernel.antt` | `sum_bytes` out of the proof that rattle-ptx wrote of it, and `leaves` |
 | `Rounds.antt` | the arithmetic: a round keeps the sum, all but the last leave fewer numbers, five launches are enough, and `2^40 - 2^15` bytes is the largest length for which each chunk has a thread with a number of its own |
 | `Sum.antt` | what is there after so many launches, and `leaves_the_sum` |
+| `Promises.antt` | when `launch_sum` of `launcher/sum_launch.c` may give 0. **Trusted** |
+| `Promised.antt` | then the number that it leaves is the sum of its bytes, and five launches were enough |
 | `Example.antt`, `TwoLaunches.antt` | slices of 3 and of 300 bytes that meet what the theorems ask of memory and of the buffers. The second takes two launches |
 | `check.py` | checks all of it, and that changed versions are refused |
 | `link.py`, `bazel/` | [puts the two halves together](#the-two-halves), for `antt-core` |
@@ -28,15 +30,15 @@ the launch before can meet it.
 
 ## What has to be read
 
-No file here is trusted for its proofs, and no trusted file changed. But the claim is only as good as what it says, so read these: `leaves_the_sum`, and in `Sum.antt` all from `Round` to
+**`Promises.antt` and `launcher/sum_launch.c` are trusted:** nothing proves that the launcher keeps what the first one says. No other file here is. But the claim is only as good as what it says, so read these: `leaves_the_sum`, and in `Sum.antt` all from `Round` to
 `HasInput`, which say which launches there are, where their buffers lie and what the host writes. They use `IsPlaced`, `Fit` and `HasNumbers`. `part` and `total` are the kernels' own spec. How a launch starts and runs, and what it means that
 several ran, is `Chain.antt`'s and M6's.
 
 ## What is still a premise
 
 - **That the launches ran, one after another, and that each has ended.** `Chain` says so. The number of launches is proved to be finite (`it_ends`), and that a launch ends isn't.
-- **Where the buffers lie, and what the host writes before the first launch** (`IsReady` and `HasInput`): the bytes, and for each launch its slice's place and length. There is no launcher yet that sees
-  to any of this.
+- **Where the buffers lie, and what the host writes before the first launch** (`IsReady` and `HasInput`): the bytes, and for each launch its slice's place and length. `launcher/sum_launch.c`
+  has to see to all of this.
 
 That a later launch finds its numbers is no premise. It is proved from what the one before it left.
 
@@ -44,10 +46,12 @@ That a later launch finds its numbers is no premise. It is proved from what the 
 
 That a kernel meets its contract in the runs of the program for one call (`IsProved`) is a premise of `leaves_the_sum`. `proofs/Call.antt` proves just that, from the compiler's goal for the kernel. But
 the compiler checks that in its own step, and AnTT the rest beside the PTX. Both are about the same `Slice` and the same MIR. `link.py` puts them together, and `antt-core`, upstream's small checker,
-accepts `Final.sum`: **the claim about the sum, with no premise about the kernels and no axioms** (E164). It checks all that this rests on again: upstream's logic, the library's proofs that are
+accepts `Final.sum`: **the claim about the sum, with no premise about the kernels and no axioms** (E164). `Final.launch_sum` is the same for a launcher that keeps `Promises`. It checks all that this rests on again: upstream's logic, the library's proofs that are
 reached, the compiler's proofs of the kernels, and these files.
 
 ## Run it
+
+On a GPU, `scripts/gpu_sum.sh`. It needs a C compiler and NVIDIA's driver, and nothing else. The proofs:
 
 ```bash
 source ~/rattle-gpu-env/env.sh

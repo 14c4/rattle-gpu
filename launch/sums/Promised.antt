@@ -1,0 +1,30 @@
+-- **If `launch_sum` gives 0 only when it may, the number that it leaves is the sum of the bytes.** Nothing here is trusted.
+
+mod Promised where
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌^◌, ◌≤◌
+use Sums.Kernel as Bytes
+from Sums.Promises use MayGiveZero
+from Sums.Rounds use few_results
+from Sums.Spec use total
+from Sums.Sum use Round, are_few, later_stages, leaves_the_sum, stages
+use Sums.Words as Words
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev pub GivesTheSum : Type 0
+GivesTheSum = (bytes : List ℕ) (sum : ℕ) → MayGiveZero bytes sum → sum ≡ total bytes
+
+pub gives_the_sum : Bytes.IsProved → Words.IsProved → GivesTheSum
+gives_the_sum bytes_proved words_proved bytes sum it =
+    it.is_copied ∙ leaves_the_sum bytes_proved words_proved it.owned it.first it.rest it.place bytes it.are_bytes it.is_ready it.before it.after it.has_input it.ran
+
+-- And it was at most five launches, so the launcher's room for five is enough.
+pub at_most_five : (bytes : List ℕ) (sum : ℕ) (it : MayGiveZero bytes sum) → length (stages it.first it.rest (length bytes)) ≤ 5
+at_most_five bytes sum it =
+    let few = are_few it.owned it.rest it.first.results _ it.is_ready.later (few_results (length bytes) it.is_short) in
+    omega (few, as_many it.rest _)
+  where
+    as_many : (rest : List Round) (many : ℕ) → length (later_stages rest many) ≡ length rest
+    as_many [] _ = refl
+    as_many (r ∷ rest) many = ap suc (as_many rest _)

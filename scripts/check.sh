@@ -38,7 +38,8 @@
 #      of them add up to the CPU's sum (kernels/sums/check.py). AnTT accepts the proofs of their PTX, and refuses
 #      changed ones (kernels/sums/prove_ptx.py)
 #  15. AnTT accepts the theorem that puts several launches together, and refuses changed versions (launch/chain/check.py). And one
-#      launch of each kernel of the sum leaves what its contract says, and several leave the sum (launch/sums/check.py)
+#      launch of each kernel of the sum leaves what its contract says, and several leave the sum (launch/sums/check.py).
+#      Their launcher does as it promises on a fake driver, and changed ones are found (tests/sum_launch/run.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -299,6 +300,7 @@ if [ -n "$model" ]; then
 fi
 # After the others, since AnTT takes several gigabytes here too.
 check render-gpu 'render_gpu without a GPU' python3.13 gpu/test.py out/gpu
+check sum-launcher 'the launcher of the sum without a GPU' python3.13 tests/sum_launch/run.py out/sum_launch
 check mir-optimize 'build mir-optimize' python3.13 tools/mir_optimize/build.py
 check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py --broken
 check f32-ptx 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py
