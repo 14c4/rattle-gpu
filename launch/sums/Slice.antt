@@ -157,15 +157,15 @@ mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) where
   abbrev pub slice_memory : Memory
   slice_memory = [ elements_block, context_block ]
 
--- Where the two lie, for a slice of this length. The model of memory has room from 4096 up to 4096 below 2 ^ 47.
-pub record Fit (size : ℕ) (at : Places) (xs : List ℕ) : Type 0 where
-  pub few : length xs * size < 2 ^ 47
-  pub few_elements : length xs < 2 ^ 47
+-- Where the two lie, for a slice of so many numbers. The model of memory has room from 4096 up to 4096 below 2 ^ 47.
+pub record Fit (size : ℕ) (at : Places) (count : ℕ) : Type 0 where
+  pub few : count * size < 2 ^ 47
+  pub few_numbers : count < 2 ^ 47
   pub elements_are_aligned : at.elements % size ≡ 0
-  pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 47)
+  pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + count * size + 4096 ≤ 2 ^ 47)
   pub context_is_aligned : at.context % 8 ≡ 0
   pub context_is_mapped : (4096 ≤ at.context) × (at.context + 16 + 4096 ≤ 2 ^ 47)
-  pub are_apart : (at.elements + length xs * size ≤ at.context) ⊎ (at.context + 16 ≤ at.elements)
+  pub are_apart : (at.elements + count * size ≤ at.context) ⊎ (at.context + 16 ≤ at.elements)
 
 -- ## They load
 
@@ -284,7 +284,7 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
         simp (z, plain.is_itself, a, r, f, w, b, c) (simp (z, same, a, r, f, w, b, c) refl)
 
     -- Both passes put the same two blocks there, and only what is in them differs.
-    mod _ (fit : Fit (width kind / 8) at xs) (has_layout : type_layout (context_in in_elements) (Ty.generic 1) ≡ some (elements_layout kind (length xs)))
+    mod _ (fit : Fit (width kind / 8) at (length xs)) (has_layout : type_layout (context_in in_elements) (Ty.generic 1) ≡ some (elements_layout kind (length xs)))
           (is_aligned : eqb (at.elements % (int_layout x86_64 kind).align) 0 ≡ true) (is_size : (int_layout x86_64 kind).size ≡ width kind / 8) where
       abbrev both : (elements context : Bytes) → Memory
       both elements context = [
@@ -336,15 +336,15 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
           contents : Static → Context → Layout → Option Bytes
           contents item context layout = bind (value_of_constant its (placement at) item.id context item.initial) (layout.encode 0)
           few : length xs < 2 ^ 47
-          few = fit.few_elements
+          few = fit.few_numbers
 
-  pub bytes_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → Fit 1 at xs
+  pub bytes_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → Fit 1 at (length xs)
       → initial_memory (any_program u8 xs) (placement at) ≡ done (slice_memory u8 u8_is_plain at xs)
   bytes_load at xs small fit =
       let a : leb (length xs * 1) (max_type_size x86_64) ≡ true = grind only fit.few in
       loads u8 u8_is_plain at xs small fit (simp a refl) (grind only fit.elements_are_aligned) refl
 
-  pub words_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 64) xs → Fit 8 at xs
+  pub words_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 64) xs → Fit 8 at (length xs)
       → initial_memory (any_program u64 xs) (placement at) ≡ done (slice_memory u64 u64_is_plain at xs)
   words_load at xs small fit =
       let a : leb (length xs * 8) (max_type_size x86_64) ≡ true = grind only fit.few in

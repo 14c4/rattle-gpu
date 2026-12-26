@@ -58,18 +58,18 @@ mod _ (kind : IntTy) (plain : IsPlain kind) (kernel_id : ℕ) (mir : Function) (
 
   mod _ (one_call : (xs : List ℕ) (at : Places) (index v : ℕ) → OneCall its_kernel (asks (question kind plain kernel_id mir parts tables types entry part is_callee xs at) index v) 1)
       (no_tables : tables ≡ []) (proved : HasItsContract kind Asks kernel_id mir Allowed)
-      (loads : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ width kind) xs → Fit size at xs
+      (loads : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ width kind) xs → Fit size at (length xs)
         → (index v : ℕ) → initial_memory (program kind kernel_id mir xs index v) (placement at) ≡ done (slice_memory kind plain at xs))
       (are_there : (memory : Memory) (bytes : Shared) (xs : List ℕ) (place : ℕ) → AreNumbers memory bytes xs place 0 (written kind plain 0 xs) size
         → AreEncoded memory bytes xs place 0 (written kind plain 0 xs) kind) where
     pub is_ready : (owned : (address : ℕ) → Bool) (grid : Grid) (it : Launch) (at : Places) (xs : List ℕ) (first : State)
-        → IsPlaced owned size at (length xs) it → Fit size at xs → HoldsSlice size at xs first.shared
+        → IsPlaced owned size at (length xs) it → Fit size at (length xs) → HoldsSlice size at xs first.shared
         → Each (λ n. n < 2 ^ width kind) xs → Asks xs → it.count < 2 ^ 32
         → IsReady owned its_kernel (question kind plain kernel_id mir parts tables types entry part is_callee xs at) (placement at) (slice_memory kind plain at xs) grid it (Allowed xs) first
     is_ready owned grid it at xs first placed fit holds small asked few = record {
       holds = record {
         loads = λ index answer. loads at xs small fit index answer;
-        has_bytes = has_bytes kind plain at xs small first.shared holds fit.few_elements (fit.elements_are_mapped.0, omega only fit.elements_are_mapped)
+        has_bytes = has_bytes kind plain at xs small first.shared holds fit.few_numbers (fit.elements_are_mapped.0, omega only fit.elements_are_mapped)
             (are_there (slice_memory kind plain at xs) first.shared xs at.elements
               (λ index x found. (holds.has_numbers index x found, λ i less. holds.are_bytes _ (inside index x found i less))) (are_encoded kind plain xs 0 0 small));
         are_mapped = each_block (λ block. (4096 ≤ block.addresses.start) × (end_of block.addresses + 4096 ≤ 2 ^ 47)) fit.elements_are_mapped fit.context_is_mapped;
@@ -94,7 +94,7 @@ mod _ (kind : IntTy) (plain : IsPlain kind) (kernel_id : ℕ) (mir : Function) (
     }
       where
         suits : (index : ℕ) → index < it.count → Suits kind Asks xs index
-        suits index less = record { few = fit.few_elements; index = omega (less, few); small = small; asked = asked }
+        suits index less = record { few = fit.few_numbers; index = omega (less, few); small = small; asked = asked }
 
         each_block : (P : Block → Type 0) → P (elements_block kind plain at xs) → P (context_block kind plain at xs)
             → (id : ℕ) (block : Block) → get_elem? (slice_memory kind plain at xs) id ≡ some block → P block

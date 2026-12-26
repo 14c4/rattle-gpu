@@ -178,7 +178,7 @@ stage grid launch = record { file = its_file; entry = length it.parts; grid = gr
 
 -- **What a launch of `sum_bytes` leaves, for any slice:** element `i` of the array is the sum of the slice's chunk `i`, and all else is as it was. It has to have ended.
 pub leaves : IsProved → (owned : (address : ℕ) → Bool) (grid : Grid) (launch : Launch) (at : Places) (xs : List ℕ) (first last : State)
-    → IsPlaced owned size at (length xs) launch → Fit size at xs → HoldsSlice size at xs first.shared → Each (λ n. n < 2 ^ width kind) xs → Asks xs
+    → IsPlaced owned size at (length xs) launch → Fit size at (length xs) → HoldsSlice size at xs first.shared → Each (λ n. n < 2 ^ width kind) xs → Asks xs
     → IsStarted (stage grid launch) first → StacksAreApart owned (stage grid launch) → RunsTo its_file grid first last → AllHaveEnded its_file grid last
     → ((index : ℕ) → index < launch.count → number_at 8 last.shared (launch.results + index * 8) ≡ part xs index)
       × ((address : ℕ) → in_range (range launch.results (launch.count * 8)) address ≡ false → last.shared address ≡ first.shared address)

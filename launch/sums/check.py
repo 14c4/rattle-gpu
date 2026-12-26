@@ -66,8 +66,8 @@ WRONG = [
      "pub leaves_context : (address : ℕ) → in_range (range at.context 16) address ≡ true → in_range (range at.context 16) address ≡ true", "in `is_ready`"),
     ("the launch's context is another one", "Launch", "pub is_context : it.context ≡ at.context", "pub is_context : it.context ≡ at.elements", "in `is_ready`"),
     ("there may be more results than an index of 32 bits can tell apart", "Launch", "→ it.count < 2 ^ 32\n", "→ it.count < 2 ^ 33\n", "in `is_ready`"),
-    ("the slice may be past what upstream's memory has room for", "Slice", "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 47)",
-     "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 48)", "in `is_ready`"),
+    ("the slice may be past what upstream's memory has room for", "Slice", "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + count * size + 4096 ≤ 2 ^ 47)",
+     "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + count * size + 4096 ≤ 2 ^ 48)", "in `is_ready`"),
     ("the slice's place in `Example` is where nothing is", "Example", "(in_range (range 8193 1) address) 16 ", "(in_range (range 8193 1) address) 17 ", "in `holds`"),
 ]
 
