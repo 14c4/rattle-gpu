@@ -32,7 +32,7 @@ rattle_ptx = os.environ.get("RATTLE_PTX", os.path.join(root, "build", "rattle-pt
 
 LIBRARIES = ["core", "os", "access", "heap", "global", "alloc", "std"]
 # Kernels whose PTX gets a proof (tests/refinement): the crate, and for each kernel its result and a context, whose type
-# and fields come first. They are for golden/proved.
+# and fields come first. For a slice it is the type and how many elements there are. They are for golden/proved.
 SMALL = {
     "double": {"double": ("u64", "u32", ["0xfffffffe_u32"])},
     "integers": {
@@ -73,6 +73,8 @@ SMALL = {
     "recursion": {name: ("u64", "u64", ["0x9e3779b97f4a7c15_u64"]) for name in ("folded", "layered", "traded")},
     "wide": {"carried": ("u64", "u64", ["0xfedcba9876543211_u64"]), "added": ("u64", "u64", ["0_u64"]), "shifted": ("u64", "u64", ["0_u64"])},
     "tables": {"looked_up": ("u64", "u32", ["0xfffffffb_u32"]), "entered": ("u64", "u32", ["0x80000001_u32"])},
+    # A slice, and how many elements it has: three whole chunks of 256 and one that isn't full, and two and one. Past those a chunk is empty.
+    "sums": {"sum_bytes": ("u64", "&[u8]", 1000), "sum_words": ("u64", "&[u64]", 600)},
 }
 COUNT = 1024
 # Functions of the pixel kernel that get one too.
@@ -98,10 +100,44 @@ WITHIN = {"is_empty": "core::slice::ends::impl-RefSlice-a-T::is_empty",
           "pixel": "plain_gpu::picture::impl-Tracer::pixel", "pixel_kernel": "plain_gpu::pixel_kernel"}
 
 
+def dump_slice(name, result, element, count):
+    """The same for a kernel whose context is a slice: its place and its length, which lead to the elements. Those are below 2 ** 52, so that the sum of all fits in 64 bits."""
+    return f"""    {{
+        let mut elements: Vec<{element}> = Vec::new();
+        for n in 0..{count}_u64 {{
+            elements.push((n.wrapping_mul(0x9e3779b97f4a7c15) / 4096) as {element});
+        }}
+        let context: &[{element}] = &elements;
+        print!("kernel {name} {COUNT} {result}\\ncontext 10000 16\\n");
+        for word in [0x20000_u64, {count}] {{
+            for byte in word.to_le_bytes() {{
+                print!("{{:02x}}", byte);
+            }}
+        }}
+        print!("\\npointers 1 0\\nelements 20000 {count * int(element[1:]) // 8}\\n");
+        for one in context {{
+            for byte in one.to_le_bytes() {{
+                print!("{{:02x}}", byte);
+            }}
+        }}
+        print!("\\nresults ");
+        for index in 0..{COUNT} {{
+            for byte in {name}(&context, index).to_le_bytes() {{
+                print!("{{:02x}}", byte);
+            }}
+        }}
+        println!();
+    }}
+"""
+
+
 def dump_program(kernels):
     """A `main` that prints a dump (tools/ptxsim.py, class Dump) of what this machine gives for each kernel."""
     text = "fn main() {\n"
     for name, (result, kind, fields) in kernels.items():
+        if kind.startswith("&["):
+            text += dump_slice(name, result, kind[2:-1], fields)
+            continue
         names = kind[kind.index("{") + 1:-1].split(",") if "{" in kind else ["context"]
         size = sum(int(re.search(r"\d+$", field)[0]) // 8 for field in fields)
         text += "    {\n"
@@ -200,7 +236,7 @@ def main():
             "tables": [f"tables={root}/kernels/tables"], "wide": [f"wide={root}/kernels/wide"],
             "branches": [f"branches={root}/kernels/branches"], "frames": [f"frames={root}/kernels/frames"],
             "loops": [f"loops={root}/kernels/loops"], "enums": [f"enums={root}/kernels/enums"],
-            "arrays": [f"arrays={root}/kernels/arrays"], "recursion": [f"recursion={root}/kernels/recursion"]}
+            "arrays": [f"arrays={root}/kernels/arrays"], "recursion": [f"recursion={root}/kernels/recursion"], "sums": [f"sums={root}/kernels/sums"]}
     # The same crates, each with one thing wrong.
     jobs["double, wrong body"] = [f"double={out}/crates/double"]
     shutil.copytree(f"{root}/kernels/double", f"{out}/crates/double")
@@ -258,7 +294,8 @@ def main():
             say(f"{name}: ptxas accepts it with no warnings", not any(done.returncode for done in assembled) and not report, report)
             machine = ptxsim.Machine(*ptxsim.parse(f"{out}/{name}.ptx"))
             dump = ptxsim.read_dump(dumps[name])
-            machine.memory.write(*dump.regions[0])
+            for region in dump.regions:
+                machine.memory.write(*region)
             same = ptxsim.run_entry(machine, dump, range(dump.count)) == dump.results
             say(f"{name}: simulated, it gives the CPU's bytes for {dump.count} indices", same)
             if name == "double":

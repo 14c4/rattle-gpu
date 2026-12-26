@@ -13,7 +13,8 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Denotation use can_start
 from RattleLanguage.Options use bind
-from RattleLanguage.Syntax use Body, Function, FunctionId, Local, Statement, TermIndex, Ty, block, local_types, loop, return, skip, with_storage, ◌⨾◌
+from RattleLanguage.Syntax use
+    Arms, Body, Function, FunctionId, Local, Statement, TermIndex, Ty, arm, block, local_types, loop, otherwise, return, skip, switch, with_storage, ◌⨾◌
 from RattleLanguage.Types use Declarations, Environment, instantiate
 from RattleMirOptimizer.Copying use to_caller
 from RattleMirOptimizer.Inlined use Functions
@@ -65,10 +66,15 @@ abbrev mutual
   returns_by : Statement → ℕ
   returns_by (return _) = 1
   returns_by (Statement.cond _ on_true on_false) = returns_in on_true + returns_in on_false
+  returns_by (switch _ arms) = returns_of arms
   returns_by (block body) = returns_in body
   returns_by (loop body) = returns_in body
   returns_by (with_storage _ _ body) = returns_in body
   returns_by _ = 0
+
+  returns_of : Arms → ℕ
+  returns_of (arm _ body rest) = returns_in body + returns_of rest
+  returns_of (otherwise body) = returns_in body
 
 abbrev ends_in_return : Body → Bool
 ends_in_return (return _ ⨾ skip) = true

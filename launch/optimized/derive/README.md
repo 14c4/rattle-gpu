@@ -15,10 +15,15 @@ The optimizer's run is followed step by step (`record.py`), and each version of 
 Proved once, for all functions: a yes gives upstream's relation (`Copied.antt`, `Propagates.antt`), and a function whose steps all pass is `Derived` (`Derives.antt`).
 A no says that the checker doesn't see why a step is right, not that it is wrong.
 
+**The program may declare more than the checkers know.** They compute with the types of the kernel's file. The proof that a yes is right is about any program that has these types too (`Extends`): what the file's declarations give, the program's give.
+It doesn't say that the program lacks what the file lacks, and that isn't so. So each lemma rests only on types and layouts that were found.
+
 | File | What it has |
 |---|---|
 | `Tables.antt` | tables with numbers as keys, so that the checkers take time in proportion to the bodies |
 | `Forms.antt`, `Heads.antt` | whether two expressions have the same form, and what a body begins with |
+| `Folds.antt` | computing with constants. The arithmetic is upstream's, and so is the proof of it |
+| `Wider.antt` | programs that declare more than the kernel's file |
 | `Views.antt` | which local and which type has which name in a copy |
 | `Copier.antt`, `Copied.antt` | the first checker, and that a yes is right |
 | `Propagator.antt`, `Learning.antt`, `Propagates.antt` | the second, what it knows held against upstream's list of facts, and that a yes is right |
@@ -27,7 +32,9 @@ A no says that the checker doesn't see why a step is right, not that it is wrong
 | `Pieces.antt` | a function's whole way again, in pieces that are declarations of their own. AnTT allows 50 million steps for one, and a large function can need more |
 | `Assembled.antt` | from functions that are derived one by one to `AreDerived`, for any program and any list of functions |
 | `WalkedInPieces.antt` | the claim of `Walked` once more, by those two |
-| `Refusals.antt` | what the checkers refuse |
+| `InAnyProgram.antt` | `walk` in any program that has its functions and its type, whatever else it declares |
+| `Refusals.antt` | what the checkers refuse, on `walk` |
+| `Rules.antt` | each rule for `switch`, known variants and constants on small bodies: right steps, and wrong ones that break one premise |
 | `cut.py`, `record.py` | give the optimizer only the kernel, and write its steps down for AnTT. Neither is trusted: if one is wrong, AnTT refuses |
 | `check.py` | checks all of this |
 | `coverage.py` | how far it gets with a renderer |
@@ -47,6 +54,7 @@ python3.13 launch/optimized/derive/check.py out/refinement out/proved/calls/call
 ```
 
 It takes 20 s on 4 cores and ends with `ALL PASS`. A wrong version counts as refused only if the types don't fit in the lemma that needs what it leaves out. One that AnTT can't make sense of would test nothing.
+For the rules in `Rules.antt`, exactly the tests of the premise that is left out have to come out otherwise then.
 
 ## The renderers
 
@@ -61,9 +69,9 @@ Each takes one to two minutes on 4 cores. None of this is part of `scripts/check
 
 | | What it says | How | `f32_pixel` | `bvh_pixel` |
 |---|---|---|---|---|
-| **Steps** | a checker takes this step of the optimizer, by itself | AnTT, a declaration for each | 706 of 803 | 753 of 929 |
-| **Functions** | this function is `Derived` all the way from the verdict's bytes to the optimizer's, with all that it inlines | AnTT, `Together` in the output folder | 100 of 159 | 102 of 179 |
-| **The verdict** | the source bytes in AnTT are those of the verdict's file | this script compares them. That a program has them is a premise, `HasSources` | yes | yes |
+| **Steps** | a checker takes this step of the optimizer, by itself | AnTT, a declaration for each | 724 of 803 | 799 of 929 |
+| **Functions** | this function is `Derived` all the way from the verdict's bytes to the optimizer's, with all that it inlines, in any program that has the kernel's functions and types | AnTT, `Together` in the output folder | 107 of 159 | 109 of 179 |
+| **The verdict** | the source bytes in AnTT are those of the verdict's file | this script compares them. That a program has them is a premise, `HasThese` | yes | yes |
 | **The PTX** | rattle-ptx makes the committed `.ptx` file of this output, byte for byte | this script. No theorem joins the two proofs | yes | yes |
 
 **So nothing is proved of either renderer as a whole.** None of the functions that are left after the optimizer is done, and the kernel itself isn't.
@@ -74,10 +82,10 @@ For each step that isn't taken it prints the function, upstream's relation and w
 
 - **Three of upstream's relations:** `IsSplit`, `IsPromotion` and `Rearranges`. `walk` has no such step. That a checker for `IsPromotion` can rest on upstream's theorem about plans is shown on one step
   ([`experiments/promotion_gate`](../../../experiments/promotion_gate/Develop.antt), E147).
-- In the two that are: `switch`, vectors, bulk copies, intrinsics, computations on constants that the optimizer did, the value of a generic constant and the size of a type, a variant that is known, calls with generic arguments or by a trait, and instances of
-  generic functions. None is in `walk`. The checkers refuse them. The renderers have no vectors and no bulk copies.
-- **A program with more types than the kernel's file.** For the renderers the checkers compute with the declarations of the verdict's file, and what comes out is about programs that have just these. A launch's program is linked and may have more. That AnTT computes the same with
-  more is shown for the proofs of the PTX (`refinement/src/Types.antt`), and not used here yet. The verdict's impls aren't given to the checkers either.
+- In the two that are, and that the renderers need: calls with generic arguments or by a trait, instances of generic functions, the value of a generic constant and the size of a type, the intrinsics `Repeat`, `Addr` and `WithAddr`, a pointer to an array as one to its first element, and that
+  nothing after a block is reached if control never leaves the block at its end. All but the first two are in the kernel with a tree only.
+- Also in these two, and in neither renderer: vectors, bulk copies, a `switch` whose arms are all the same, a load at an index that becomes a `switch`, computations on floats or on more than 64 bits, and loops that are written out.
+- **That a launch's program has the kernel's functions and types.** It is a premise here. The verdict's impls aren't given to the checkers, which refuse a call by a trait.
 - `fold_loads` has a theorem of its own. For `walk` it changes nothing: the bytes that are checked are those that the whole tool wrote, after it.
 
 ## What stays trusted

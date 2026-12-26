@@ -108,6 +108,7 @@ CLAIMS.md.
 
 **Several launches, for M13 and M12**
 
+- [E160](#e160-the-two-kernels-of-a-sum-over-several-launches-m13). The two kernels of a sum over several launches (M13)
 - [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
 
 **The optimized kernel, for M10**
@@ -120,6 +121,8 @@ CLAIMS.md.
 - [E145](#e145-any-kernels-functions-one-by-one-and-in-pieces-m10). Any kernel's functions, one by one and in pieces (M10)
 - [E146](#e146-how-far-the-checkers-get-with-both-renderers-m10). How far the checkers get with both renderers (M10)
 - [E147](#e147-a-gate-for-ispromotion-m10). A gate for `IsPromotion` (M10)
+- [E148](#e148-switch-known-variants-and-constants-in-any-program-with-the-kernels-types-m10). `switch`, known variants and constants, in any program with the kernel's types (M10)
+- [E149](#e149-both-renderers-since-then-m10). Both renderers since then (M10)
 
 **Proofs from MIR to PTX**
 
@@ -4470,6 +4473,75 @@ no axioms, 2 s. So a checker has to decide those three, and the hard part, what 
 
 Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 experiments/promotion_gate/check.py out/launch_derive out/f32_pixel out/gate`, 6 s
 
+## E148. `switch`, known variants and constants, in any program with the kernel's types (M10)
+
+More rules for the two checkers of E143, each a rule of upstream's `Copies` or `Propagated`, and proved to be one. No axioms, and nothing outside `launch/optimized/derive/` changed.
+
+| Rule | What the checker asks | Upstream's |
+|---|---|---|
+| A copy of a `switch` | the same keys in the same order, and each arm a copy | `copy_switch` |
+| A `switch` that goes | nothing is left of any arm | `drop_switch` |
+| Propagation through a `switch` | the same keys. An arm with one key knows it. After it holds what held before and no arm changed, or what the only arm knows that gets there | `of_switch` |
+| A `switch` on a constant | the body is that of its arm | `of_known_switch` |
+| A variant that is known | the constant is that variant, a `u32`, and below 2^32 | `known_variant` |
+| Computations on constants | the operator's result, for `bool` and integers of up to 64 bits | `folded`, with its proofs in `Proofs/Locals/Folding.antt` |
+
+A `cond` on a constant was there already. Not here, since neither renderer has it: a `switch` whose arms are all the same (`of_common_arm`).
+
+**Programs that declare more.** The checkers compute with the declarations of the kernel's file alone. That a yes is right is now proved for any program that `Extends` these: for x86-64, with the file's types, and with a limit of at least 32 on how deep types nest. Whatever else it declares is left open (`Wider.antt`, by the
+lemmas of `refinement/src/Types.antt`). The premise goes one way only. **A type that the file lacks may be in the program,** so no lemma rests on a type or a layout that wasn't found. `InAnyProgram.antt` has the three functions of `walk` in any such program, an example with one more type, of which the file has no
+layout and the program has one, and a program that declares the file's type otherwise, for which `Extends` is false.
+
+| What | Result |
+|---|---|
+| `walk`'s two claims, by `Walked.antt` and `WalkedInPieces.antt`, which didn't change | accepted, no axioms, from an empty cache |
+| `Rules.antt`: each rule on small bodies, 28 right steps, and 40 wrong ones that differ from a right one in what one premise is about | AnTT computes yes for the first, and no for the others |
+| 50 wrong versions of checkers and lemmas, 21 of them new: a premise left out in turn, 17 for these rules and 4 for `Extends` | refused, in the lemma that needs it. With each of the 17, exactly the tests of that premise in `Rules.antt` come out otherwise |
+| The gate of E147 and the join of E141 | pass as before |
+
+**What changed in statements that were there.** `all_derived`, `begun_so`, `on_so` and `ended_so`, on which the claims for `walk` rest, say what they said. Each is now a case of a wider one (`all_derived_wider` and so on). The lemmas below them (`copied_so`, `propagated_so`, `chain`, `told_so` and others) got
+wider themselves: they take the declarations that the test computes with, and that the program extends them. With the program's own declarations for these, each is what it was.
+
+Rerun: E143's check, 23 s
+
+## E149. Both renderers since then (M10)
+
+E146 again with the rules of E148. **Still nothing is proved of either renderer as a whole.**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| **1. Steps** that a checker takes, by AnTT | 724 of 803 (was 706) | 799 of 929 (was 753) |
+| **2. Functions** that are `Derived` from the verdict's bytes to the optimizer's, with all that they inline, by AnTT | 107 of 159 (was 100) | 109 of 179 (was 102) |
+| Functions of which all steps are taken, and that inline others which aren't done | 10 | 10 |
+| **3. Of the functions that are left after the optimizer, done** | 0 of 5 | 0 of 6 |
+| **4. The verdict:** the bytes in AnTT are its file's | yes, a script compares them | yes, likewise |
+| **5. The PTX:** rattle-ptx makes the committed file of this output | yes, byte for byte | yes, byte for byte |
+
+What 2 says is wider than in E146: it holds in each program that has the kernel's functions and types, whatever else it declares. That a program has them is still a premise.
+
+**The steps that aren't taken:**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| `IsSplit`, `Rearranges` and `IsPromotion`, which have no checker | 62 | 79 |
+| Instances of generic functions, which have no source in AnTT yet | 11 | 24 |
+| Specializing a function with generic calls or calls by a trait | 6 | 9 |
+| Other steps of the two relations | 0 | 18 |
+
+So the two checkers take every step of the `f32` kernel that is theirs, but for generic functions. The 18 of the kernel with a tree are in `push`, `visit`, `walk`, `stack` and `pixel`, and in one instance of `core::slice::element`.
+
+**No `switch` is left among the reasons.** Three steps named only a `switch` as the reason after its rules were there, so the reasons were tried and not guessed. A throwaway checker that lets generic constants and `Repeat` pass took 11 of the 14 such steps of `push`, `visit`, `walk` and `pixel`, and the other three asked for two more rules of upstream's that nobody had
+listed. With both it took those three as well:
+
+- **`visit` and `walk`:** control never leaves a block at its end, since each way out of it leaves the block around it too. So the `Unreachable` after it goes (`of_block` with no ending).
+- **`pixel`:** a pointer to an array of 64 is one to its first element (`first_element_of`).
+
+They belong with the pointer steps and the generic constants that these functions need anyway. The steps that specialize or finish weren't tried this way, and neither was `element`'s, which has `Addr`, `WithAddr` and the size of a type. Nothing here hints at a wrong step of the optimizer.
+
+**Wrong versions,** as in E146: all refused, for the largest step taken of each of four kinds, for each kernel. With the tree that is now `path`, with 2,345 statements. The way of E145 that is too long for one declaration is accepted in 8 pieces as before.
+
+Rerun as in E146
+
 ## E150. A proof held of files without the proved code (M11a)
 
 At commit `85860c7`. `RunsKernel`, what was proved of a kernel's file, said that the file has the text of the proved tables, functions and entry **with any other text around them**. So it was also true of files in which the proved code is in a comment, or has other code beside it.
@@ -4580,6 +4652,87 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E160. The two kernels of a sum over several launches (M13)
+
+`kernels/sums` has `sum_bytes`, for the first launch, and `sum_words`, for each later one. An index sums a chunk of its own: up to 256 elements from `256 * index` on. [M13_DESIGN.md](M13_DESIGN.md) has the program that they are for.
+
+**Each by itself is proved, from its contract to its PTX. Nothing is proved of several launches, and neither ran on a GPU.** No trusted file changed, `tests/refinement/run.py` among them, and neither did rattle-ptx.
+
+| Step | Result |
+|---|---|
+| Rattle, on the contract `result ≡ specs.part context.now.now index`, with `#[total]` | a verdict with no axioms, in 6 s. `sum_words` asks that all elements together are below 2^64, and `sum_bytes` asks nothing |
+| AnTT, on the proof that rattle-ptx writes of each, with `core`'s `len`, the entry and the whole file. `kernels/sums/prove_ptx.py` has `run.py` do this, with its own code | accepted, no axioms |
+| The same with one instruction changed: 932 changes of `sum_bytes` and 918 of `sum_words` that give another result in the simulator | none has a proof |
+| 13 files with something else in them, and 6 other entries, for each | none has a proof, each for its own reason |
+| ptxas, for sm_75 and sm_89 | accepted, no warnings |
+| The simulator, for 1,024 indices: a slice of 1,000 bytes and one of 600 numbers, so with a chunk that isn't full, and empty ones | the CPU's bytes (`golden/proved`) |
+
+**Wrong versions.** `kernels/sums/check.py` has ten, and the theorem step refuses each at a goal about the mistake:
+
+| Wrong | Refused at |
+|---|---|
+| chunks that overlap by a byte, or miss their first or last one | the invariant, where the loop begins |
+| `<=` at the chunk's end | the invariant, after a round |
+| no check of the slice's length, or `<=` there | the element is in the slice |
+| a chunk that isn't full gives 0 | the result |
+| a counter that stands still | the measure gets smaller |
+| sums in 32 bits | the number fits its type |
+| nothing asked of the sums' size | the addition doesn't overflow. AnTT gives an example: a sum of 2^64 - 1, and then a 1 |
+
+**Launches one after another, as a test.** The same script runs the PTX in the simulator, each launch on what the one before left: 15 inputs, of 0, 1, 255, 256, 257, 511, 512, 513, 65,535, 65,536 and 65,537 bytes, some of them all 255 or all 0. With one, two and three launches it gives Python's sum. Each array on the way
+is right too, and nothing else in memory changes. With the launches in the wrong order the result is another number.
+
+### Changed MIR that the checker accepts
+
+The tests of `tests/refinement/run.py` change each byte of a function's MIR, and want the checker to refuse the code for it. For these two kernels the checker accepted 23 changes. For 4 of them the test sees by itself why that is right (`Alike.antt`). **The other 19 were looked at one by one. In each the changed MIR gives what the right one gives, so the code is right for both, and none shows a fault of the checker.**
+They are all in the loop, which `Alike.antt` doesn't look into.
+
+The loop, as MIR has it. An exit's number says how many blocks or loops around it to leave out, from the inside:
+
+```
+block A {
+  loop L {
+    block C {
+      block B {
+        if !(at < end) { exit 0 }          to the end of B
+        if !(at < length) { exit 0 }
+        left = length - at;  left = left - 1        nothing reads `left`
+        place = &all[at];  one = *place;  sum = sum + one as u64;  at = at + 1
+        exit 1                              to the end of C
+      }
+      exit 2                                to the end of A
+    }
+  }
+}
+```
+
+| What changed | Bytes from the end: `sum_bytes`, `sum_words` | Why the checker accepts it | Is it the same? |
+|---|---|---|---|
+| `block C` is a `loop` | 177, 168 | `exit 1` now goes to C's head, and not by its end to L's. C is all that L has, so both are one place in the code | yes. The same statements come next. No way leads to C's end but that one |
+| the first `exit 0` is `exit 3` | 146, 137 | it leaves A at once. After B comes only `exit 2`, which leaves A | yes |
+| the second `exit 0` is `exit 3` | 126, 117 | the same | yes |
+| `length - at` may wrap | 97, 88 | `sub.u64` is the code for both | yes. It is only reached with `at < length`. Nothing reads the result |
+| `left - 1` may wrap | 87, 78 | the same | yes. `left` is at least 1 there. Nothing reads the result |
+| the element's type in `&all[at]`: the function's term 0 for `u8` | 68, none | term 0 is `u8` | yes. It is the same type |
+| the element's type in `*place`, so too | 53, none | the same | yes |
+| the cast from `u8` to `u64` may lose bits | 48, none | the code keeps the low 64 bits in both | yes. A `u8` loses none |
+| `sum + one` may wrap | 37, 37 | `add.u64` is the code for both | yes, where the right one is defined, which is where the sum fits. Rattle proves that it does |
+| `at + 1` may wrap | 26, 26 | the same | yes. `at` is below `end` |
+| `exit 1` is `exit 2` | 11, 11 | it goes to L's head at once. After C the loop goes there | yes |
+
+`sum_words` has no counterpart for three of them. It casts nothing. And 3 more in the byte for `u64` where it says the element's type names a term that the function doesn't have, so the checker refuses that.
+
+**Asked of somebody else, too.** That the checker accepts them can't show that the checker is right. So `kernels/sums/changed_mir.py` gives each changed function to upstream's interpreter of MIR, which knows nothing of PTX. On slices of ten lengths from 0 to 700, for five indices each, all 19 give the 50 results of the right program and end as it does.
+Of 269 other changes, which the checker refuses, 266 show there: another result, a fault, no end, or a file that isn't MIR any more. So the test can tell. For the other three the checker says no to code that may well be right, which it may.
+
+**What this doesn't show.**
+
+- That launches can be put together, that all sums fit for each slice of some length, or that the rounds come to an end. That is what M13 has to prove.
+- Anything on a GPU. `scripts/gpu_test.sh` runs the two kernels now, since they are in `golden/proved`.
+- The interpreter's run is a test, for those inputs. The argument for each change is the table's.
+
+Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, `python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx`, a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`
 
 ## E161. Launches one after another, for any kernels (M13)
 
