@@ -1,0 +1,149 @@
+-- **Computing with constants.** What the test of propagation asks of an operator on constants, and a proof that a yes gives upstream's `FoldsTo`. The arithmetic and the proofs that
+-- it is right are upstream's (`Folding`), for integers and `bool` of at most 64 bits. Here is only the test's side: which numbers those rules ask for.
+
+mod Folds where
+from Derive.Forms use are_same, compare_operands, is_same
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from RattleDenotation.Context use Context, concrete
+from RattleLanguage.Syntax use
+    BinaryOp, Operand, Ty, UnaryOp, add, binary, bit_and, bit_or, bit_xor, bool, cast, constant, div, int, mul, neg, rem, shl, shr, strict, sub,
+    truncating_cast, unary
+from RattleLanguage.Types use Concrete, scalar
+from RattleLanguage.Value use bool, int, width
+from RattleMirOptimizer.Folding use
+    Computes, IsScalar, Scalar, a_bool, an_int, compared, computes_add, computes_and, computes_div, computes_mul, computes_or, computes_rem, computes_shl, computes_shr,
+    computes_sub, computes_xor, extended, is_identity, may_wrap, rank, scalar_of
+from RattleMirOptimizer.Proofs.Locals.Folding use arithmetic_folds, cast_folds, comparison_folds, complement_folds, identity_folds, negation_folds, truncation_folds
+from RattleMirOptimizer.Propagate use FoldsTo
+from RattlePtx.Code use both
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The numbers of a type, if it is a `bool` or an integer of at most 64 bits
+abbrev pub scalar_in : Option Concrete → Option Scalar
+scalar_in (some (scalar bool)) = some (record { width = 1; count = 2; sign = 0 })
+scalar_in (some (scalar (int ty))) = cond (leb (width ty) 64) (some (scalar_of ty)) none
+scalar_in _ = none
+
+-- What an operator gives, or `none` if upstream has no rule for that, or if it may fault
+abbrev pub worked_out : Scalar → BinaryOp → (left right : ℕ) → Option ℕ
+worked_out it (add mode) a b = cond (may_wrap mode) (some ((a + b) % it.count)) none
+worked_out it (sub mode) a b = cond (may_wrap mode) (some ((a + (it.count - b)) % it.count)) none
+worked_out it (mul mode) a b = cond (may_wrap mode) (some (a * b % it.count)) none
+worked_out it (shl _) a b = cond (ltb b it.width) (some (a * 2 ^ b % it.count)) none
+worked_out it (shr _) a b = cond (ltb b it.width && eqb it.sign 0) (some (a / 2 ^ b)) none
+worked_out it (div strict) a b = cond (eqb it.sign 0) (some (a / b)) none
+worked_out it (rem strict) a b = cond (eqb it.sign 0) (some (a % b)) none
+worked_out _ bit_and a b = some (Prim.Native.Nat.bit_and a b)
+worked_out _ bit_or a b = some (Prim.Native.Nat.bit_or a b)
+worked_out _ bit_xor a b = some (Prim.Native.Nat.bit_xor a b)
+worked_out _ _ _ _ = none
+
+abbrev pub if_below : (count : ℕ) → Option ℕ → Option ℕ
+if_below count (some bits) = cond (ltb bits count) (some bits) none
+if_below _ none = none
+
+abbrev pub computed : Scalar → BinaryOp → (left right : ℕ) → Option ℕ
+computed it operator a b = if_below it.count (worked_out it operator a b)
+
+abbrev pub negated : Scalar → UnaryOp → ℕ → Option ℕ
+negated it neg a = some ((it.count - a) % it.count)
+negated it UnaryOp.not a = some (it.count - 1 - a)
+negated _ _ _ = none
+
+abbrev pub as_bits : Option Bool → Option ℕ
+as_bits (some holds) = some (cond holds 1 0)
+as_bits none = none
+
+abbrev pub is_constant : Operand → Ty → Option ℕ → Bool
+is_constant b ty (some bits) = is_same compare_operands b (constant ty bits)
+is_constant _ _ none = false
+
+-- ## A yes is right
+
+pub constant_so : (b : Operand) (ty : Ty) (found : Option ℕ) → is_constant b ty found ≡ true → (bits : ℕ) × (found ≡ some bits) × (b ≡ constant ty bits)
+constant_so b ty (some bits) same = (bits, refl, are_same compare_operands b (constant ty bits) same)
+constant_so _ _ none bad = absurd (false≢true bad)
+
+kept : {A : Type 0} (test : Bool) {it found : A} → cond test (some it) none ≡ some found → (test ≡ true) × (it ≡ found)
+kept true {it} {found} same = (refl, some-injective it found same)
+kept false bad = absurd (none-ne-some _ bad)
+
+pub scalar_so : (own : Option Concrete) (it : Scalar) → scalar_in own ≡ some it → IsScalar own it
+scalar_so (some (scalar bool)) it same = subst (IsScalar (some (scalar bool))) (some-injective _ it same) a_bool
+scalar_so (some (scalar (int ty))) it found =
+    let (narrow, same) = kept (leb (width ty) 64) found in subst (IsScalar (some (scalar (int ty)))) same (an_int ty ((leb-eq-true_iff (width ty) 64).0 narrow))
+scalar_so _ it bad = absurd (none-ne-some it bad)
+
+mod _ (it : Scalar) (a b bits : ℕ) where
+  works_so : (operator : BinaryOp) → worked_out it operator a b ≡ some bits → Computes it a b operator bits
+  works_so (add mode) found = let (wraps, same) = kept (may_wrap mode) found in subst (Computes it a b (add mode)) same (computes_add mode wraps)
+  works_so (sub mode) found = let (wraps, same) = kept (may_wrap mode) found in subst (Computes it a b (sub mode)) same (computes_sub mode wraps)
+  works_so (mul mode) found = let (wraps, same) = kept (may_wrap mode) found in subst (Computes it a b (mul mode)) same (computes_mul mode wraps)
+  works_so (shl mode) found = let (small, same) = kept (ltb b it.width) found in subst (Computes it a b (shl mode)) same (computes_shl mode ((ltb-eq-true_iff b it.width).0 small))
+  works_so (shr mode) found =
+      let (passes, same) = kept (ltb b it.width && eqb it.sign 0) found in
+      let (small, unsigned) = both (ltb b it.width) _ passes in
+      subst (Computes it a b (shr mode)) same (computes_shr mode ((ltb-eq-true_iff b it.width).0 small) ((eqb-eq-true_iff it.sign 0).0 unsigned))
+  works_so (div strict) found = let (unsigned, same) = kept (eqb it.sign 0) found in subst (Computes it a b (div strict)) same (computes_div ((eqb-eq-true_iff it.sign 0).0 unsigned))
+  works_so (rem strict) found = let (unsigned, same) = kept (eqb it.sign 0) found in subst (Computes it a b (rem strict)) same (computes_rem ((eqb-eq-true_iff it.sign 0).0 unsigned))
+  works_so bit_and same = subst (Computes it a b bit_and) (some-injective _ bits same) computes_and
+  works_so bit_or same = subst (Computes it a b bit_or) (some-injective _ bits same) computes_or
+  works_so bit_xor same = subst (Computes it a b bit_xor) (some-injective _ bits same) computes_xor
+  works_so _ bad = absurd (none-ne-some bits bad)
+
+  computed_so : (operator : BinaryOp) → computed it operator a b ≡ some bits → Computes it a b operator bits × (bits < it.count)
+  computed_so operator = by_value (worked_out it operator a b) refl
+    where
+      by_value : (found : Option ℕ) → worked_out it operator a b ≡ found → if_below it.count found ≡ some bits → Computes it a b operator bits × (bits < it.count)
+      by_value (some own) is_own passes =
+          let (below, same) = kept (ltb own it.count) passes in
+          (works_so operator (is_own ∙ ap some same), subst (λ n. n < it.count) same ((ltb-eq-true_iff own it.count).0 below))
+      by_value none _ bad = absurd (none-ne-some bits bad)
+
+mod _ (context : Context) where
+  pub arithmetic_so : (ty : Ty) (it : Scalar) → scalar_in (concrete context ty) ≡ some it → (operator : BinaryOp) (left right : Ty) (a c : ℕ) (b : Operand)
+      → is_constant b ty (computed it operator a c) ≡ true → FoldsTo context (binary operator ty (constant left a) (constant right c)) b
+  arithmetic_so ty it is_it operator left right a c b passes =
+      let (bits, found, same) = constant_so b ty (computed it operator a c) passes in
+      let (computes, below) = computed_so it a c bits operator found in
+      subst (FoldsTo context (binary operator ty (constant left a) (constant right c))) (sym same)
+        (arithmetic_folds context ty it (scalar_so (concrete context ty) it is_it) operator left right a c bits computes below)
+
+  pub comparison_so : (ty : Ty) (it : Scalar) → scalar_in (concrete context ty) ≡ some it → (operator : BinaryOp) (left right : Ty) (a c : ℕ) (b : Operand)
+      → is_constant b bool (as_bits (compared operator (rank it a) (rank it c))) ≡ true → FoldsTo context (binary operator ty (constant left a) (constant right c)) b
+  comparison_so ty it is_it operator left right a c b = by_answer (compared operator (rank it a) (rank it c)) refl
+    where
+      by_answer : (found : Option Bool) → compared operator (rank it a) (rank it c) ≡ found → is_constant b bool (as_bits found) ≡ true
+          → FoldsTo context (binary operator ty (constant left a) (constant right c)) b
+      by_answer (some holds) found same =
+          subst (FoldsTo context (binary operator ty (constant left a) (constant right c))) (sym (are_same compare_operands b (constant bool (cond holds 1 0)) same))
+            (comparison_folds context ty it (scalar_so (concrete context ty) it is_it) operator left right a c holds found)
+      by_answer none _ bad = absurd (false≢true bad)
+
+  pub unary_so : (ty : Ty) (it : Scalar) → scalar_in (concrete context ty) ≡ some it → (operator : UnaryOp) (own : Ty) (a : ℕ) (b : Operand)
+      → is_constant b ty (negated it operator a) ≡ true → FoldsTo context (unary operator ty (constant own a)) b
+  unary_so ty it is_it neg own a b same =
+      subst (FoldsTo context (unary neg ty (constant own a))) (sym (are_same compare_operands b _ same)) (negation_folds context ty it (scalar_so (concrete context ty) it is_it) own a)
+  unary_so ty it is_it UnaryOp.not own a b same =
+      subst (FoldsTo context (unary UnaryOp.not ty (constant own a))) (sym (are_same compare_operands b _ same))
+        (complement_folds context ty it (scalar_so (concrete context ty) it is_it) own a)
+  unary_so _ _ _ _ _ _ _ bad = absurd (false≢true bad)
+
+  mod _ (from to : Ty) (it other : Scalar) (is_it : scalar_in (concrete context from) ≡ some it) (is_other : scalar_in (concrete context to) ≡ some other) (own : Ty) (a : ℕ) (b : Operand)
+      (same : is_constant b to (some (extended it other a)) ≡ true) where
+    pub cast_so : FoldsTo context (cast from to (constant own a)) b
+    cast_so =
+        subst (FoldsTo context (cast from to (constant own a))) (sym (are_same compare_operands b _ same))
+          (cast_folds context from it (scalar_so (concrete context from) it is_it) to other (scalar_so (concrete context to) other is_other) own a)
+
+    pub truncation_so : FoldsTo context (truncating_cast from to (constant own a)) b
+    truncation_so =
+        subst (FoldsTo context (truncating_cast from to (constant own a))) (sym (are_same compare_operands b _ same))
+          (truncation_folds context from it (scalar_so (concrete context from) it is_it) to other (scalar_so (concrete context to) other is_other) own a)
+
+  pub identity_so : (ty : Ty) (it : Scalar) → scalar_in (concrete context ty) ≡ some it → (operator : BinaryOp) (a : Operand) (right : Ty) (c : ℕ)
+      → is_identity operator c ≡ true → FoldsTo context (binary operator ty a (constant right c)) a
+  identity_so ty it is_it operator a right c same = identity_folds context ty it (scalar_so (concrete context ty) it is_it) operator a right c same

@@ -34,7 +34,11 @@
 #  12. render_gpu is proved but for its axiom, and its launcher behaves on a fake driver (gpu/test.py)
 #  13. what the optimizer wrote for `walk` of kernels/calls is derived from the verdict's MIR, and a launch's proof carries over
 #      to it (launch/optimized, for M10). That is about `walk` alone
-#  14. the blur's two kernels, and that both passes together are the blur, have a verdict with no axioms, their broken versions have none, and
+#  14. the two kernels of a sum over several launches have no proof with a mistake in them, and in the simulator launches
+#      of them add up to the CPU's sum (kernels/sums/check.py). AnTT accepts the proofs of their PTX, and refuses
+#      changed ones (kernels/sums/prove_ptx.py)
+#  15. AnTT accepts the theorem that puts several launches together, and refuses changed versions (launch/chain/check.py)
+#  16. the blur's two kernels, and that both passes together are the blur, have a verdict with no axioms, their broken versions have none, and
 #      in the simulator they give a reference's bytes (kernels/blur/check.py). AnTT accepts the proofs of their PTX, and refuses changed
 #      ones (kernels/blur/prove_ptx.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
@@ -285,8 +289,11 @@ if [ -n "$proofs" ]; then
   if [ -z "${state[survey]:-}" ] && [ "${state[refinement-1]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement-1, with --update-golden"; fi
   title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
+check sums 'sums' python3.13 kernels/sums/check.py out/proved out/sums
+check sums-ptx 'PTX proofs of the sums' python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
 check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
+check launch-chain 'launches in a chain' python3.13 launch/chain/check.py out/refinement out/launch_chain
 if [ -n "$model" ]; then
   wait "$model"
   result model $?

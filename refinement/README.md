@@ -5,7 +5,7 @@ and a file that proves the kernel's function and every function that it calls. `
 function that the kernel leads to. Nobody writes anything by hand for a kernel, and rattle-ptx doesn't have to be trusted
 for a proof: AnTT checks it.
 
-There are proofs for the 45 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
+There are proofs for the 47 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
 which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLAIMS.md](../docs/CLAIMS.md) (C20 to C33)
 has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
 
@@ -236,8 +236,8 @@ The other files are proof. AnTT checks them, so they can't make a theorem false.
 - Not which NaN comes out, nor that it is the CPU's.
 - It assumes that the GPU sees the context at the address and with the bytes that MIR has. The launcher has to see to
   that.
-- No single theorem joins these to Rattle's proofs of the contracts. Those are about the MIR, these take the same MIR,
-  and a reader puts them together.
+- No theorem here joins these to Rattle's proofs of the contracts. Those are about the MIR, and these take the same MIR. For the pixel kernel,
+  the proofs in `launch/` join them ([CLAIMS.md](../docs/CLAIMS.md), P13 and P14). For the others, a reader puts them together.
 
 ## The entry
 

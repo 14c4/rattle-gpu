@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.sums.crate.needs use sum_bytes-returns-goal, sum_words-overflow_add-sum-goal, sum_words-returns-goal
+from Rattle.sums.specs use part, total
+from RattleGenerated.Prelude use List, Some, [], drop, inl, inr, length, refl, take, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌
+
+take_first : (k : ℕ) (x : ℕ) (xs : List ℕ) → total (take (suc k) (x ∷ xs)) ≡ x + total (take k xs)
+take_first _ _ _ = refl
+
+-- One more element of what is left
+pub goes_on : (xs : List ℕ) (at end x : ℕ) → at < end → get_elem? xs at ≡ Some x
+    → total (take (end - at) (drop at xs)) ≡ x + total (take (end - (at + 1)) (drop (at + 1) xs))
+goes_on xs at end x less found =
+    let n : end - at ≡ suc (end - (at + 1)) = omega less in
+    ap (λ k. total (take k (drop at xs))) n ∙ ap (λ l. total (take (suc (end - (at + 1))) l)) (drop_next xs at found)
+    ∙ take_first (end - (at + 1)) x (drop (at + 1) xs)
+
+none_taken : (xs : List ℕ) → total (take 0 xs) ≡ 0
+none_taken [] = refl
+none_taken (_ ∷ _) = refl
+
+of_none : (k : ℕ) → total (take k []) ≡ 0
+of_none zero = refl
+of_none (suc _) = refl
+
+past_end : (xs : List ℕ) (at k : ℕ) → length xs ≤ at → total (take k (drop at xs)) ≡ 0
+past_end [] zero k _ = of_none k
+past_end [] (suc _) k _ = of_none k
+past_end (_ ∷ _) zero _ never = absurd omega
+past_end (_ ∷ xs) (suc at) k more = past_end xs at k omega
+
+-- Nothing is left at the chunk's end, nor at the slice's.
+pub at_end : (xs : List ℕ) (at end : ℕ) → (end ≤ at) ⊎ (length xs ≤ at) → total (take (end - at) (drop at xs)) ≡ 0
+at_end xs at end (inl ended) = let n : end - at ≡ 0 = omega in ap (λ k. total (take k (drop at xs))) n ∙ none_taken (drop at xs)
+at_end xs at end (inr past) = past_end xs at (end - at) past
+
+take_below : (k : ℕ) (xs : List ℕ) → total (take k xs) ≤ total xs
+take_below zero [] = omega
+take_below zero (_ ∷ _) = omega
+take_below (suc _) [] = omega
+take_below (suc k) (x ∷ xs) = omega (take_below k xs)
+
+drop_below : (at : ℕ) (xs : List ℕ) → total (drop at xs) ≤ total xs
+drop_below zero [] = omega
+drop_below zero (_ ∷ _) = omega
+drop_below (suc _) [] = omega
+drop_below (suc at) (x ∷ xs) = omega (drop_below at xs)
+
+pub part_below : (xs : List ℕ) (index : ℕ) → part xs index ≤ total xs
+part_below xs index = omega (take_below 256 (drop (index * 256) xs), drop_below (index * 256) xs)
+
+pub ruleset default_tactic = (auto, goes_on)
+
+pub sum_bytes-returns {𝓁} : sum_bytes-returns-goal {𝓁}
+sum_bytes-returns known =
+    let xs = known.args.context.now.now in
+    let ended : (known.end.result ≤ known.loop-at.at) ⊎ (length xs ≤ known.loop-at.at) =
+      elim known.not-then-at-end.branch [ inl way ↦ inl way.if-at-end.is | inr way ↦ inr (grind only (known.len-length.ensures.value, way.if-at-length.is)) ] in
+    omega (known.loop-at.invariant, at_end xs known.loop-at.at known.end.result ended)
+
+pub sum_words-overflow_add-sum {𝓁} : sum_words-overflow_add-sum-goal {𝓁}
+sum_words-overflow_add-sum known =
+    let xs = known.args.context.now.now in
+    omega (known.requires, known.loop-at.invariant, part_below xs known.args.index,
+      goes_on xs known.loop-at.at known.end.result known.element-all.value known.if-at-end.is known.element-all.is)
+
+pub sum_words-returns {𝓁} : sum_words-returns-goal {𝓁}
+sum_words-returns known =
+    let xs = known.args.context.now.now in
+    let ended : (known.end.result ≤ known.loop-at.at) ⊎ (length xs ≤ known.loop-at.at) =
+      elim known.not-then-at-end.branch [ inl way ↦ inl way.if-at-end.is | inr way ↦ inr (grind only (known.len-length.ensures.value, way.if-at-length.is)) ] in
+    omega (known.loop-at.invariant, at_end xs known.loop-at.at known.end.result ended)

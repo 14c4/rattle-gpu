@@ -12,6 +12,7 @@ usage: check.py OUT_DIR [--update-golden]        (a minute on 4 cores)
 Needs scripts/setup.sh's environment, and build/rattle-ptx (or RATTLE_PTX).
 """
 import math
+import multiprocessing
 import os
 import random
 import re
@@ -343,7 +344,9 @@ def main():
         list(struct.unpack(f"<{first.count}I", first.results)) == between(first.regions[1][1], width, height) and list(second.results) == reference(first.regions[1][1], width, height)
         and second.regions[1][1] == first.results)
 
-    with ThreadPoolExecutor(3) as pool, ProcessPoolExecutor(2) as others:
+    # Not by `fork`, Python 3.13's default here. A process that is forked just as a thread starts prove.py can get the pipe for its output too. It keeps that open, and the thread waits for
+    # the pipe's end forever.
+    with ThreadPoolExecutor(3) as pool, ProcessPoolExecutor(2, multiprocessing.get_context("forkserver")) as others:
         broken = [pool.submit(refused, out, number) for number in range(len(WRONG))]
         tried = [others.submit(picture_right, proved, *each) for each in pictures()]
         # The last has the most pixels that a launch can have.
