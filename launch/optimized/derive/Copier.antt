@@ -6,14 +6,14 @@
 
 mod Copier where
 from Derive.Forms use are_pairs, compare_types, is_same, places_match, rvalues_match
-from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_unreachable, if_so, is_empty
+from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_switch, as_unreachable, if_so, is_empty, same_keys
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from RattleDenotation.Context use Context
 from RattleDenotation.Tables use late_method
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use
-    AbortKind, Body, Function, FunctionId, FunctionRef, Local, Operand, Rvalue, Statement, Ty, abort, assign, block, call, constant, copy, exit, function, label, local_types,
-    loop, return, skip, store, unreachable, with_storage, ◌⨾◌
+    AbortKind, Arms, Body, Function, FunctionId, FunctionRef, Local, Operand, Rvalue, Statement, Ty, abort, arm, assign, block, call, constant, copy, exit, function, label, local_types,
+    loop, otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
 from RattleLanguage.Types use Declarations, Environment
 from RattleMirOptimizer.Copying use Returning, by_exit, is_pure, never, to_caller
 from native.Bool use eqb, leb, ltb
@@ -223,6 +223,23 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
         | none ↦ if_so (is_whole depth on_true skip && is_whole depth on_false skip) (onward old new)
       ]
 
+      -- Whether these arms are copies of the old ones, for the same keys in the same order
+      abbrev pub arms_whole : Arms → Arms → Bool
+      arms_whole (arm keys old olds) (arm keys' new news) = same_keys keys keys' && is_whole depth old new && arms_whole olds news
+      arms_whole (otherwise old) (otherwise new) = is_whole depth old new
+      arms_whole _ _ = false
+
+      -- Whether nothing is left of any arm
+      abbrev pub arms_gone : Arms → Bool
+      arms_gone (arm _ old olds) = is_whole depth old skip && arms_gone olds
+      arms_gone (otherwise old) = is_whole depth old skip
+
+      abbrev pub switched : Operand → Arms → Body → Body → Option End
+      switched a arms old new = elim (as_switch new) [
+        | some (b, arms', rest) ↦ cond (operands_match it a b && arms_whole arms arms') (onward old rest) (if_so (arms_gone arms) (onward old new))
+        | none ↦ if_so (arms_gone arms) (onward old new)
+      ]
+
       abbrev pub first_copied : Statement → Body → Body → Option End
       first_copied (assign x e) old new = assigned x e old new
       first_copied (store p a) old new = bind (as_store new) λ found.
@@ -232,6 +249,7 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
       first_copied (with_storage x ty body) old new = bind (as_storage new) λ found.
           if_so (is_name (it.new_name x) found.0 && it.are_same_types ty found.1 && is_whole depth body found.2) (onward old found.3)
       first_copied (Statement.cond a on_true on_false) old new = branched a on_true on_false old new
+      first_copied (switch a arms) old new = switched a arms old new
       first_copied (block body) old new = bind (as_block new) λ found. if_so (is_whole (suc depth) body found.0) (onward old found.1)
       first_copied (loop body) old new = bind (as_loop new) λ found. if_so (is_whole (suc depth) body found.0) (onward old found.1)
       first_copied (exit levels) old new = bind (as_exit new) λ found. if_so (eqb levels found.0 && ltb levels depth) (onward old found.1)

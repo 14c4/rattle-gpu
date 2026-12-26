@@ -9,11 +9,11 @@ other checks pass.
 | `pixel.ptx` | The ray tracer's pixel kernel | `kernels/plain_gpu`, by `scripts/make_kernel.sh` |
 | `ptxas.log` | What ptxas says of it, with each function's stack | the same |
 | `pixel_proofs.txt` | Which of its functions have a proof | `tests/refinement/survey.py` |
-| `proved/` | The 45 small kernels with a proof: PTX, and the CPU's results | `kernels/`, by `tests/proved/run.py` |
+| `proved/` | The 47 small kernels with a proof: PTX, and the CPU's results | `kernels/`, by `tests/proved/run.py` |
 | `kernels/` | The 54 small kernels that test the compiler: the same | `tests/kernels/main.rs`, by `tests/kernels/run.py` |
 | `panics/` | Three kernels whose launch has to fail | `tests/kernels/panics.rs` and `writes.rs`, by the same |
 | `filter/` | The image filter | `kernels/filter`, by the same |
-| `blur/` | The two kernels of the blur: PTX, and the CPU's results for one picture. `columns` gets the sums that `rows` gave | `kernels/blur`, by its `check.py`, which `check.sh` doesn't run yet |
+| `blur/` | The two kernels of the blur: PTX, and the CPU's results for one picture. `columns` gets the sums that `rows` gave | `kernels/blur`, by its `check.py` |
 
 These aren't compared by `check.sh`, and were made once:
 

@@ -5,7 +5,7 @@ and a file that proves the kernel's function and every function that it calls. `
 function that the kernel leads to. Nobody writes anything by hand for a kernel, and rattle-ptx doesn't have to be trusted
 for a proof: AnTT checks it.
 
-There are proofs for the 45 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
+There are proofs for the 47 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
 which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLAIMS.md](../docs/CLAIMS.md) (C20 to C33)
 has the exact claims, and [EVIDENCE.md](../docs/EVIDENCE.md) the results.
 

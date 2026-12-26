@@ -1,0 +1,367 @@
+-- **Two launches of two different kernels, with all their runs:** `outer`, the small kernel of launch/thread that reads a table and calls, and then `double`, on the first number that
+-- `outer` left. So a `Chain` can be met, and what `One` and `Composes` ask of a program too. Only Rattle's own proofs about the two kernels are left as assumptions.
+--
+-- `outer` leaves 49, 50 and 51, by 211 instructions of 4 threads, and `double` 0, 49 and 98. Nothing here is trusted.
+
+mod TwoKernels where
+from LaunchChain.Bytes use is_byte, still_bytes
+from LaunchChain.Chain use Chain, IsStarted, Shared, Stage, is_done, runs
+from LaunchChain.Composes use Does, IsAboutOwned, composes
+from LaunchChain.NoMore use is_started
+from LaunchChain.One use Leads, does
+from LaunchChain.Twice use HasPlace, low_half, one_does, stage
+from LaunchThread.AnsweredExample use asks_it, has_proof
+use LaunchThread.LaunchingExample as Outer
+from LaunchThread.LaunchingExample use asked, scene, statics
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State, Step, after_thread, goes, is_there, seen_by
+from LaunchThread.StartingExample use is_kernel, kernel, placement
+from LaunchThread.Statement use IsProved, Launch, double_code, the_file
+from LaunchThread.Starting use IsLaunched
+from LaunchThread.Stored use IsProved as IsProved', asks
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from RattleFunction.Agreement use Encodes
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Syntax use u32, u64
+from RattleLanguage.Value use uninit
+from RattleMemory.Memory use Block, new_block, static
+from RattlePtx.Abi use nothing, stored as a_cell
+from RattlePtx.Machine use Globals, GoesOn, HasRoom, Registers, Unknown, Window, execute, fetched, number_at, passes_nothing
+from RattlePtx.Syntax use Instruction, call, check_local, integer, ret, trap
+from RattlePtx.Thread use with_entry
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+-- The program's own memory: `outer`'s scene and its table, the array that it leaves, and the one that `double` leaves
+abbrev owned : (address : ℕ) → Bool
+owned address = in_range (range 8192 8) address || in_range (range 16384 16) address || in_range (range 20480 24) address || in_range (range 24576 24) address
+
+-- ## The launch of `double`
+
+abbrev doubles_grid : Grid
+doubles_grid = record {
+  blocks = 2;
+  block_size = 2;
+  globals = λ who. record {
+    address = λ _. 4096;
+    generic = λ address. address;
+    generic_local = λ address. address + 65536;
+    is_local = λ _. false;
+    stack = range 65536 4096;
+    thread = who % 2;
+    block = who / 2;
+    block_size = 2;
+  };
+}
+
+-- Its context is where `outer`'s array begins.
+abbrev doubles : Launch
+doubles = record { context = 20480; results = 24576; count = 3 }
+
+abbrev window : Window
+window = record {
+  own = 1;
+  pc = 0;
+  p = λ _. 0;
+  rs = λ _. 0;
+  r = λ _. 0;
+  rd = λ _. 0;
+  fd = λ _. 0;
+  f = λ _. 0;
+  parameters = λ n.
+      cond (eqb n 0) (a_cell (integer u64) 0 20480 nothing)
+        (cond (eqb n 1) (a_cell (integer u64) 0 24576 nothing) (cond (eqb n 2) (a_cell (integer u32) 0 3 nothing) nothing));
+  frame = range 0 0;
+  passing = passes_nothing;
+}
+
+-- It starts with the memory that `outer` left.
+abbrev second : State
+second = record {
+  registers = λ _. record { now = window; callers = [] };
+  shared = Outer.last.shared;
+  stacks = λ who _. who % 256;
+}
+
+outers_bytes : (address : ℕ) → in_range (range 65536 4096) address ≡ false → Outer.last.shared address < 256
+outers_bytes address off =
+    is_byte Outer.the_file Outer.grid Outer.last
+      (still_bytes Outer.the_file Outer.grid Outer.runs λ who is_thread. (Outer.is_a_launch.starts who is_thread 0).are_bytes) 0 omega address off
+
+second_is_started : IsStarted (stage doubles_grid doubles) second
+second_is_started = record {
+  has_thread = λ _ _. refl;
+  has_block = λ _ _. refl;
+  has_block_size = λ _ _. refl;
+  are_enough = omega;
+  are_few = omega;
+  few = omega;
+  is_at_entry = λ _ _. refl;
+  is_at_first = λ _ _. refl;
+  has_no_caller = λ _ _. refl;
+  has_no_frame = λ _ _. refl;
+  has_context = λ _ _. refl;
+  has_results = λ _ _. refl;
+  has_count = λ _ _. refl;
+  stack_is_mapped = λ _ _. (omega, omega);
+  are_bytes = λ who _ address. by_place who address (in_range (range 65536 4096) address) refl;
+}
+  where
+    by_place : (who address : ℕ) (b : Bool) → in_range (range 65536 4096) address ≡ b → cond b (who % 256) (Outer.last.shared address) < 256
+    by_place who _ true _ = mod-lt who omega
+    by_place _ address false off = outers_bytes address off
+
+-- ## Its run, as in `LaunchExample` of launch/thread: the threads take turns, one instruction each
+
+abbrev fresh : Unknown
+fresh = record { window = record window { frame = range 1024 0 }; nan = 0 }
+
+abbrev or_trap : Option Instruction → Instruction
+or_trap (some it) = it
+or_trap none = trap
+
+abbrev next : (who : ℕ) → State → State
+next who now =
+    after_thread the_file doubles_grid now who
+      (execute (doubles_grid.globals who) the_file fresh (or_trap (fetched the_file (now.registers who).now))
+        (seen_by the_file doubles_grid now who))
+
+abbrev after : (turns : List ℕ) → State → State
+after [] now = now
+after (who ∷ turns) now = after turns (next who now)
+
+-- It has an instruction to do that asks nothing more of `GoesOn`: neither a call nor a check of an address, nor the end.
+abbrev is_plain : Option Instruction → List Window → Bool
+is_plain (some (call _ _ _)) _ = false
+is_plain (some (check_local _ _)) _ = false
+is_plain (some ret) [] = false
+is_plain (some _) _ = true
+is_plain none _ = false
+
+abbrev may_go : ℕ → State → Bool
+may_go who now = ltb who 4 && is_plain (fetched the_file (now.registers who).now) (now.registers who).callers
+
+abbrev all_may_go : List ℕ → State → Bool
+all_may_go [] _ = true
+all_may_go (who ∷ turns) now = may_go who now && all_may_go turns (next who now)
+
+both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true _ it = (refl, it)
+both false _ never = absurd (false≢true never)
+
+is_there_so : (o : Option Instruction) (callers : List Window) → is_plain o callers ≡ true → o ≡ some (or_trap o)
+is_there_so (some _) _ _ = refl
+is_there_so none _ never = absurd (false≢true never)
+
+not_the_end : (o : Option Instruction) (callers : List Window) → is_plain o callers ≡ true
+    → (callers ≡ []) × (o ≡ some ret) → ⊥
+not_the_end o callers plain (nobody, at_ret) =
+    absurd (false≢true (subst (λ it. is_plain it [] ≡ true) at_ret (subst (λ it. is_plain o it ≡ true) nobody plain)))
+
+plain_goes_on : (globals : Globals) (o : Option Instruction) (callers : List Window) (after : Registers)
+    → is_plain o callers ≡ true → GoesOn globals the_file (or_trap o) after
+plain_goes_on _ none _ _ never = absurd (false≢true never)
+plain_goes_on _ (some (call _ _ _)) _ _ never = absurd (false≢true never)
+plain_goes_on _ (some (check_local _ _)) _ _ never = absurd (false≢true never)
+plain_goes_on _ (some _) _ _ _ = tt
+
+goes_plainly : (turns : List ℕ) (now : State) → all_may_go turns now ≡ true
+    → {end : State} → RunsTo the_file doubles_grid (after turns now) end → RunsTo the_file doubles_grid now end
+goes_plainly [] _ _ rest = rest
+goes_plainly (who ∷ turns) now may rest =
+    let (here, later) = both (may_go who now) (all_may_go turns (next who now)) may in
+    let (is_one, plain) = both (ltb who 4) (is_plain (fetched the_file (now.registers who).now) (now.registers who).callers) here in
+    let o = fetched the_file (now.registers who).now in
+    let callers = (now.registers who).callers in
+    goes
+      (record {
+        who = who;
+        is_thread = grind only is_one;
+        goes_on = not_the_end o callers plain;
+        instruction = or_trap o;
+        is_next = is_there_so o callers plain;
+        unknown = fresh;
+        sees = _;
+        is_done = refl;
+        has_room = plain_goes_on (doubles_grid.globals who) o callers _ plain;
+        is_after = refl;
+      })
+      (goes_plainly turns (next who now) later rest)
+
+-- Ten rounds of all four, after which thread 3 has ended, and seven of the three others. Then each calls the kernel, and thirteen rounds more.
+abbrev rounds : ℕ → List ℕ → List ℕ
+rounds zero _ = []
+rounds (suc n) turns = turns ++ rounds n turns
+
+abbrev early : State
+early = after (rounds 10 [ 0, 1, 2, 3 ] ++ rounds 7 [ 0, 1, 2 ]) second
+
+abbrev called : State
+called = after [ 0, 1, 2 ] early
+
+abbrev last : State
+last = after (rounds 13 [ 0, 1, 2 ]) called
+
+-- Each of the three calls finds room: the frame has no bytes, and it is on the thread's stack.
+room : (who : ℕ) (callers : List Window) → HasRoom (doubles_grid.globals who) double_code fresh.window callers
+room _ _ = (omega, omega, refl, refl, λ address inside. grind only inside)
+
+calls : (who : ℕ) (now : State) → who < 4
+    → (now.registers who).callers ≡ []
+    → fetched the_file (now.registers who).now ≡ some (call "f_double__double_0" 2 true)
+    → Step the_file doubles_grid now (next who now)
+calls who now small nobody is_call =
+    let o = fetched the_file (now.registers who).now in
+    record {
+      who = who;
+      is_thread = small;
+      goes_on = λ ended. absurd (cc only (ended.1, is_call));
+      instruction = or_trap o;
+      is_next = subst⁻¹ (λ it. it ≡ some (or_trap it)) is_call refl;
+      unknown = fresh;
+      sees = _;
+      is_done = refl;
+      has_room =
+          subst⁻¹
+            (λ it. GoesOn (doubles_grid.globals who) the_file (or_trap it)
+                (execute (doubles_grid.globals who) the_file fresh (or_trap it) (seen_by the_file doubles_grid now who)).registers)
+            is_call (double_code, refl, room who ((called_from who now) ∷ (now.registers who).callers));
+      is_after = refl;
+    }
+  where
+    called_from : (who : ℕ) (now : State) → Window
+    called_from who now = record (now.registers who).now { pc = suc (now.registers who).now.pc }
+
+doubles_run : RunsTo the_file doubles_grid second last
+doubles_run =
+    goes_plainly (rounds 10 [ 0, 1, 2, 3 ] ++ rounds 7 [ 0, 1, 2 ]) second refl (
+      goes (calls 0 early omega refl refl) (
+        goes (calls 1 (next 0 early) omega refl refl) (
+          goes (calls 2 (next 1 (next 0 early)) omega refl refl) (goes_plainly (rounds 13 [ 0, 1, 2 ]) called refl is_there))))
+
+all_have_ended : AllHaveEnded the_file doubles_grid last
+all_have_ended = elim [
+  | zero ↦ λ _. (refl, refl)
+  | suc zero ↦ λ _. (refl, refl)
+  | suc (suc zero) ↦ λ _. (refl, refl)
+  | suc (suc (suc zero)) ↦ λ _. (refl, refl)
+  | suc (suc (suc (suc _))) ↦ λ less. absurd omega
+]
+
+
+-- ## The two together
+
+abbrev outers : Stage
+outers = record { file = with_entry kernel.parts kernel.entry; entry = length kernel.parts; grid = Outer.grid; it = Outer.it }
+
+-- **Both launches, one after the other,** from the memory of `Outer.first` to that of `last`
+both_ran : Chain owned [ outers, stage doubles_grid doubles ] Outer.first.shared last.shared
+both_ran =
+    runs (λ _ _. refl) (is_started kernel asked placement statics Outer.grid Outer.it Outer.first Outer.is_a_launch 0)
+      (λ _ _ address used. grind only used) Outer.runs Outer.all_have_ended (
+        runs (λ _ _. refl) second_is_started (λ _ _ address used. grind only used) doubles_run all_have_ended (is_done λ _ _. refl))
+
+-- ## What the theorem says of them
+
+nowhere : Block
+nowhere = new_block (static 0) (range 0 0) λ _. uninit
+
+-- What holds of the two statics holds of whichever is found.
+each_block : (P : Block → Type 0) → P (get_or statics 0 nowhere) → P (get_or statics 1 nowhere)
+    → (id : ℕ) (block : Block) → get_elem? statics id ≡ some block → P block
+each_block P one _ zero block same = subst P (some-injective _ block same) one
+each_block P _ two (suc zero) block same = subst P (some-injective _ block same) two
+each_block _ _ _ (suc (suc _)) block never = absurd (none-ne-some block never)
+
+-- Whatever contract Rattle proves of `outer` for its first index, and what it proves of `double`
+mod _ (Allowed : (index answer : ℕ) → Type 0) (outer_is_proved : (index : ℕ) → index < 3 → IsProved' asked index (Allowed index))
+    (double_is_proved : (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → IsProved c i) where
+  -- What is there before the first launch, between the two, and after the second
+  abbrev Found : (ended : ℕ) → Shared → Type 0
+  Found zero memory = (address : ℕ) → owned address ≡ true → memory address ≡ Outer.first.shared address
+  Found (suc zero) memory = (answer : ℕ) × Allowed 0 answer × (number_at 4 memory 20480 ≡ answer % 2 ^ 32)
+  Found (suc (suc _)) memory =
+      (answer : ℕ) × Allowed 0 answer × ((index : ℕ) → index < 3 → number_at 8 memory (24576 + index * 8) ≡ answer % 2 ^ 32 * index)
+
+  outer_leads : (first : State) → Found 0 first.shared → Leads owned kernel Outer.grid Outer.it (Found 0) (Found 1) first
+  outer_leads first same = record {
+    q = asked;
+    placement = placement;
+    statics = statics;
+    Allowed = Allowed;
+    is_ready = record {
+      holds = record {
+        loads = λ _ _. refl;
+        has_bytes = λ id block address found there.
+            subst⁻¹ (Encodes (λ _. Unit {0}) statics (block.contents address)) (same address (are_owned id block address found (grind only there)))
+              (subst (λ b. Encodes (λ _. Unit {0}) statics (block.contents address) (cond b (Outer.first.stacks 0 address) (Outer.first.shared address)))
+                (its.holds.are_apart id block address found (grind only there)) (its.holds.has_bytes id block address found there));
+        are_mapped = its.holds.are_mapped;
+        are_owned = are_owned;
+        has_tables = λ who is_thread. (Outer.is_a_launch.starts who is_thread 0).holds.has_tables;
+        is_context = refl;
+        results_are_aligned = refl;
+        results_end = omega;
+        results_are_owned = λ address inside. grind only inside;
+        is_apart = Outer.is_a_launch.statics_are_apart;
+      };
+      reads = λ one other at same. same_number 8 one other at same;
+      has_all = λ who _ bytes are_bytes at _. asks_it scene.initial statics refl (Outer.grid.globals who) bytes are_bytes at;
+      proved = outer_is_proved;
+    };
+    gives = λ last each _ bytes. (number_at 8 last 20480, each 0 omega, low_half last 20480 λ i less. bytes omega (20480 + i) (grind only less));
+  }
+    where
+      its : IsLaunched kernel (asks asked 0 0) placement (Outer.grid.globals 0) Outer.it statics (seen_by Outer.the_file Outer.grid Outer.first 0)
+      its = Outer.is_a_launch.starts 0 omega 0
+
+      are_owned : (id : ℕ) (block : Block) (address : ℕ) → get_elem? statics id ≡ some block → in_range block.addresses address ≡ true → owned address ≡ true
+      are_owned id block address found = each_block (λ block. in_range block.addresses address ≡ true → owned address ≡ true)
+          (λ inside. grind only inside) (λ inside. grind only inside) id block found
+
+  has_place : HasPlace owned doubles
+  has_place = record {
+    context_is_aligned = refl;
+    context_is_mapped = (omega, omega);
+    results_are_aligned = refl;
+    results_end = omega;
+    is_apart = λ at less. grind only less;
+    owns_context = λ at less. grind only less;
+    owns_results = λ address inside. grind only inside;
+  }
+
+  -- `double` finds the low half of what `outer` left.
+  double_does : Does owned (stage doubles_grid doubles) (Found 1) (Found 2)
+  double_does first last started apart (answer, allowed, holds) run ended =
+      (answer, allowed, one_does owned double_is_proved doubles_grid doubles (answer % 2 ^ 32) (mod-lt answer omega) has_place first last started apart holds run ended)
+
+  each : (n : ℕ) (s : Stage) → get_elem? [ outers, stage doubles_grid doubles ] n ≡ some s → Does owned s (Found n) (Found (suc n))
+  each zero s found = subst (λ s. Does owned s (Found 0) (Found 1)) (some-injective _ s found)
+      (does owned kernel Outer.grid Outer.it (Found 0) (Found 1) has_proof is_kernel refl outer_leads)
+  each (suc zero) s found = subst (λ s. Does owned s (Found 1) (Found 2)) (some-injective _ s found) double_does
+  each (suc (suc _)) s never = absurd (none-ne-some s never)
+
+  about : (n : ℕ) → IsAboutOwned owned (Found n)
+  about zero before after kept same = λ address used. kept address used ∙ same address used
+  about (suc zero) before after kept (answer, allowed, holds) =
+      (answer, allowed, same_number 4 after before 20480 (λ i less. kept (20480 + i) (grind only less)) ∙ holds)
+  about (suc (suc _)) before after kept (answer, allowed, holds) =
+      (answer, allowed, λ index less.
+        same_number 8 after before (24576 + index * 8) (λ i small. kept (24576 + index * 8 + i) (grind only (less, small))) ∙ holds index less)
+
+  -- **For any chain of the two launches from that memory,** in whatever order the threads of each went: what `double` leaves is made from a number that `outer`'s contract allows.
+  pub what_they_leave : {after : Shared} → Chain owned [ outers, stage doubles_grid doubles ] Outer.first.shared after
+      → (answer : ℕ) × Allowed 0 answer × ((index : ℕ) → index < 3 → number_at 8 after (24576 + index * 8) ≡ answer % 2 ^ 32 * index)
+  what_they_leave chain = composes owned Found [ outers, stage doubles_grid doubles ] about each chain λ _ _. refl
+
+  -- And there is one: the chain above, which leaves 0, 49 and 98.
+  pub what_these_left : (answer : ℕ) × Allowed 0 answer × ((index : ℕ) → index < 3 → number_at 8 last.shared (24576 + index * 8) ≡ answer % 2 ^ 32 * index)
+  what_these_left = what_they_leave both_ran
+
+these_left : (number_at 8 last.shared 24576 ≡ 0) × (number_at 8 last.shared 24584 ≡ 49) × (number_at 8 last.shared 24592 ≡ 98)
+these_left = (refl, refl, refl)
