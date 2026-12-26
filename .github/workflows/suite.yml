@@ -13,6 +13,10 @@ on:
         description: "scripts/check.sh --full"
         type: boolean
         default: true
+      fresh:
+        description: "Make the toolchain anew, whatever cache there is"
+        type: boolean
+        default: false
     outputs:
       verified:
         description: "The commit that passed, `full` or `quick`, and the group. Nothing if a check failed, didn't run or has no result"
@@ -22,7 +26,7 @@ permissions:
   contents: read
 
 jobs:
-  # Without a cache the toolchain takes 17 minutes, so one job makes it for all of them.
+  # Without a cache the toolchain takes 17 minutes, so one job makes it for all of them. A fresh one has a key of its own, which only this run reads.
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -42,7 +46,7 @@ jobs:
             ~/.rattle
             ~/.antt
             ~/rattle-gpu-env
-          key: &toolchain-key toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+          key: &toolchain-key toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}${{ inputs.fresh && format('-run-{0}', github.run_id) || '' }}
           lookup-only: true
 
       - name: Make one

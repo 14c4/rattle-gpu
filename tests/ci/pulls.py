@@ -32,7 +32,7 @@ def workflows(say, texts):
     say("the matrix has the two halves of refinement", re.findall(r'"([\w-]+)"', re.search(r"'refinement' && '\[(.*?)\]'", suite)[1]) == gate.TOGETHER["refinement"])
     say("a run by hand can have each group", sorted(re.search(r"options: \[(.*?)\]", push)[1].split(", ")) == sorted(["all", *gate.TOGETHER, *groups]))
     say("a pull request asks for nothing less than all", "uses: ./.github/workflows/suite.yml\n\n" in pull and re.findall(r"with:\n +(.*)", pull) == ["fetch-depth: 2"]
-        and inputs.count("        default: all\n") == 1 and inputs.count("        default: true\n") == 1)
+        and inputs.count("        default: all\n") == 1 and inputs.count("        default: true\n") == 1 and "      fresh:" in inputs and inputs.count("        default: false\n") == 1)
     say("one group's failure doesn't stop the others", "fail-fast: false" in suite)
     last, job = suite.split("\n  gate:\n")[1], pull.split("\n  check:\n")[1]
     say("the gate always runs, after all jobs", last.startswith("    needs: [prepare, checks]\n    if: always()\n"))
@@ -40,7 +40,32 @@ def workflows(say, texts):
     say("`check` always runs, after all jobs", job.startswith("    needs: [changes, docs, suite]\n    if: always()\n"))
     say("the suite runs unless the answer is a clear `docs`", "    if: ${{ !cancelled() && needs.changes.outputs.kind != 'docs' }}\n    uses: ./.github/workflows/suite.yml" in pull)
 
-    say("no test in the deciding scripts is one that `bash -e` goes on after", not any(re.search(r"^\s*\[ .*(&&|\|\|)", script(part), re.M) for part in (last, job)))
+    say("no test in the deciding scripts is one that `bash -e` goes on after", not any(re.search(r"^\s*\[ .*(&&|\|\|)", script(part), re.M) for part in (last, job, texts["weekly.yml"].split("\n  all:\n")[1])))
+
+    weekly = texts["weekly.yml"]
+    with open(f"{gate.root}/scripts/weekly.sh") as file:
+        known = re.findall(r"1(\w+)", re.search(r"^  (1.*)\) ;;$", file.read(), re.M)[1])
+    say("the weekly run has every part of weekly.sh", known == re.search(r"part: \[(.*)\]", weekly)[1].split(", ") and len(known) > 1)
+    with tempfile.TemporaryDirectory() as place:
+        # What is downloaded for the launch's proof is another file than it should be, and git and cp do nothing.
+        for tool, text in {"curl": "#!/bin/sh\necho something else > bazel\n", "git": "#!/bin/sh\nmkdir -p source\n", "cp": "#!/bin/sh\n", "bash": '#!/bin/sh\nexec /bin/bash "$@"\n'}.items():
+            stand_in.write(f"{place}/bin/{tool}", text)
+        with open(f"{gate.root}/scripts/weekly.sh") as file:
+            text = re.sub(r"(?s)\npart=\$\{1:-\}.*", "\nif strictly library; then echo WENT ON; else echo STOPPED; fi\n", file.read())
+        done = subprocess.run(["bash", "-c", text, f"{place}/scripts/weekly.sh"], cwd=place, capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{place}/bin:{os.environ['PATH']}", "WEEKLY_WORK": f"{place}/work", "HOME": place})
+        say("the weekly run stops at a download with another checksum", "bazel: FAILED" in done.stdout and "STOPPED" in done.stdout and not os.path.isdir(f"{place}/work/link/source/rattle/gpu/plain_gpu"))
+    all_of_it = weekly.split("\n  all:\n")[1]
+    say("the weekly run's last job always runs", "    needs: [clean, parts]\n    if: always()\n" in all_of_it)
+
+    def weekly_passes(clean="success", parts="success", verified=f"{COMMIT} full all"):
+        given = {"CLEAN": clean, "PARTS": parts, "VERIFIED": verified, "GITHUB_SHA": COMMIT}
+        return subprocess.run(["bash", "-e", "-c", script(all_of_it)], env={**os.environ, **given}, capture_output=True).returncode == 0
+
+    say("the weekly run is green if all passed", weekly_passes())
+    for end in ENDS:
+        say(f"the weekly run is red if a part or check.sh is `{end}`", not weekly_passes(parts=end) and not weekly_passes(clean=end))
+    say("the weekly run is red if check.sh ran for another commit, or quick", not weekly_passes(verified="") and not weekly_passes(verified=f"{COMMIT} quick all"))
 
     def is_green(changed="success", kind="code", docs="skipped", suite="success", verified=f"{COMMIT} full all"):
         given = {"CHANGES": changed, "KIND": kind, "DOCS": docs, "SUITE": suite, "VERIFIED": verified, "GITHUB_SHA": COMMIT, "GITHUB_STEP_SUMMARY": "/dev/null"}

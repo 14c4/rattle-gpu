@@ -99,6 +99,7 @@ CLAIMS.md.
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
+- [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
 
 **The optimized kernel, for M10**
 
@@ -4553,3 +4554,20 @@ The `.ptx` file of the proof that `antt-core` took has the hash of E151. `launch
 It is about the `f64` kernel. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/ray_tracer/unfinished/README.md`
+
+## E153. The launch's proof made again on GitHub's machines
+
+`scripts/weekly.sh link` does what `launch/ray_tracer/unfinished/README.md` says, on a machine that had none of the project's files but the toolchain. At commit `6a0c14a`, in run 51907574681 of `.github/workflows/weekly.yml`, 22 minutes in all:
+
+| | |
+|---|---|
+| The library and the crates of `gpu/`, proved from source with one job | pass, 11 minutes |
+| `antt-core`, built from upstream's source | 1 minute |
+| `link.sh` | **accepted**, 4 minutes. Excluded middle (`Prim.Axiom.lem`) for `Final.launch_pixels`, and no axiom for the ten others, as in E152 |
+| `accepted.txt`, which `link.sh` writes again | as committed, so the proof is of the files that are here |
+
+The same run made the toolchain anew with `scripts/setup.sh`, and all of `scripts/check.sh --full` passed with it. The other parts of `scripts/weekly.sh` passed too: the rest of `launch/`'s checks, the counts of P18, the PTX of the speed test's trees, `tests/upstream` with the results that it has, and upstream's proofs about its optimizer, whose four wrong versions were refused.
+
+**This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
+
+Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
