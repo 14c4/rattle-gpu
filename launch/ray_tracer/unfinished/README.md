@@ -1,6 +1,6 @@
 # The link
 
-`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). So does it `Final.threads`, the same for a thread of `pixel.ptx` (E78), `Final.pictures`, for a whole launch (E79), and `Final.launch_pixels`, for the axiom in `gpu/` (E82). It is run by hand, by `link.sh`, since the library has to be proved from source for it.
+`antt-core` accepts the program with the crates below it, and the theorem about its runs: `Final.alone` (E69). So does it `Final.threads`, the same for a thread of `pixel.ptx` (E78), `Final.pictures`, for a whole launch (E79), and `Final.launch_pixels`, for the axiom in `gpu/` (E82). `link.sh` runs it, by hand or by way of `scripts/weekly.sh link`, since the library has to be proved from source for it.
 
 | File | What it is |
 |---|---|

@@ -99,6 +99,7 @@ CLAIMS.md.
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
+- [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
 
 **Several launches, for M13 and M12**
 
@@ -4558,13 +4559,30 @@ It is about the `f64` kernel. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/ray_tracer/unfinished/README.md`
 
+## E153. The launch's proof made again on GitHub's machines
+
+`scripts/weekly.sh link` does what `launch/ray_tracer/unfinished/README.md` says, on a machine that had none of the project's files but the toolchain. At commit `6a0c14a`, in run 51907574681 of `.github/workflows/weekly.yml`, 22 minutes in all:
+
+| | |
+|---|---|
+| The library and the crates of `gpu/`, proved from source with one job | pass, 11 minutes |
+| `antt-core`, built from upstream's source | 1 minute |
+| `link.sh` | **accepted**, 4 minutes. Excluded middle (`Prim.Axiom.lem`) for `Final.launch_pixels`, and no axiom for the ten others, as in E152 |
+| `accepted.txt`, which `link.sh` writes again | as committed, so the proof is of the files that are here |
+
+The same run made the toolchain anew with `scripts/setup.sh`, and all of `scripts/check.sh --full` passed with it. The other parts of `scripts/weekly.sh` passed too: the rest of `launch/`'s checks, the counts of P18, the PTX of the speed test's trees, `tests/upstream` with the results that it has, and upstream's proofs about its optimizer, whose four wrong versions were refused.
+
+**This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
+
+Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
 ## E161. Launches one after another, for any kernels (M13)
 
 M6 has a theorem about one launch, and it takes for granted that memory holds the kernel's input when the launch starts. For a second launch that reads what the first one wrote this has to be proved. `launch/chain` does that.
 
 **If each launch leaves what the next one asks for, all of them together leave what the last one does.** `composes` in `launch/chain/Composes.antt` says it for a list of launches of any length and of any kernels, and AnTT accepts it with no axioms. Nothing in it is about a sum or a picture.
 
-**There is one new trusted file,** `launch/chain/Chain.antt`, which the project's owner looked at first. It says what it means that launches ran one after another. No other trusted file changed, and neither did M6's theorem or its files. [The README](../launch/chain/README.md#what-is-trusted) has each assumption, and whether M6 has it too.
+**There is one new trusted file,** `launch/chain/Chain.antt`, which the project's owner read and approved before it was committed. It says what it means that launches ran one after another. No other trusted file changed, and neither did M6's theorem or its files. [The README](../launch/chain/README.md#what-is-trusted) has each assumption, and whether M6 has it too.
 
 - **`does` in `One.antt`** makes one launch of any kernel a part of a chain, by M6's `launches_right`. `HoldsInput` is what the launch asks of memory. It is a fact to prove, where M6 has an assumption.
 - **`Elements.antt`:** an array of `u8`, `u32` or `u64` that a launch left has, byte for byte, what upstream's layout gives a static array of those numbers. That is how the program for one call has its input (E68), so the next launch can take the array as it is.
