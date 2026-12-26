@@ -1,0 +1,148 @@
+-- One launch of any kernel, as a stage of a chain: from what the driver sees to and what memory holds, by M6's theorem about a launch, to what it leaves. Nothing here is trusted.
+--
+-- `IsALaunch` is M6's own, unchanged. It takes for granted that memory holds the kernel's input. Here that is `HoldsInput`, which has to be proved.
+
+mod One where
+from LaunchChain.Bytes use is_byte, still_bytes
+from LaunchChain.Chain use IsStarted, Shared, Stage, StacksAreApart
+from LaunchChain.Composes use Does
+from LaunchThread.Launched use launches_right
+from LaunchThread.Launching use IsALaunch, ReadsItsBytes, array, file, may_read, may_write
+from LaunchThread.Model use AllHaveEnded, Grid, HasEnded, RunsTo, State, seen_by, threads_in
+from LaunchThread.Resting use ends_at_ret
+from LaunchThread.Starting use IsKernel, IsLaunched, Kernel
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use AreBytes, Asks, HasProof, IsProved, Question, asks
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Agree, Encodes
+from RattleFunction.Processor use plain
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Value use BlockId
+from RattleMachine.Statics use Placement, initial_memory
+from RattleMemory.Memory use Block, Memory
+from RattleMemory.Result use done
+from RattlePtx.Machine use Runs, generic_address
+from RattlePtx.Statement use Table
+from RattlePtx.Thread use index_of, with_entry
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst⁻¹, ◌≡◌
+
+mod _ (owned : (address : ℕ) → Bool) (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch) where
+  abbrev pub stage : Stage
+  stage = record { file = with_entry k.parts k.entry; entry = length k.parts; grid = grid; it = it }
+
+  -- **What a launch asks of memory:** the kernel's input is there, byte for byte as Rattle lays it out, and the array is apart from it. In M6 this is assumed of the driver. Here
+  -- it is a fact about the program's own memory, and somebody has to prove it: from what the host put there, or from what an earlier launch left.
+  pub record HoldsInput (shared : Shared) : Type 0 where
+    pub loads : (index : ℕ) (answer : q.Answer) → initial_memory (asks q index answer) placement ≡ done statics
+    pub has_bytes : Agree (λ _. Unit {0}) statics shared
+    pub are_mapped : (id : BlockId) (block : Block) → get_elem? statics id ≡ some block
+        → (4096 ≤ block.addresses.start) × (end_of block.addresses + 4096 ≤ 2 ^ 47)
+    pub are_owned : (id : BlockId) (block : Block) (address : ℕ) → get_elem? statics id ≡ some block
+        → in_range block.addresses address ≡ true → owned address ≡ true
+    -- Each table of constants is where its name leads, in each thread. A program whose kernels have tables has to ask that of the driver, with where it put them. The tables' bytes
+    -- are the driver's too, and have to be `owned`.
+    pub has_tables : (who : ℕ) → who < threads_in grid → (index : ℕ) (table : Table) → get_elem? k.tables index ≡ some table
+        → generic_address (grid.globals who) table.name ≡ placement.of_static table.id
+    pub is_context : it.context ≡ placement.of_static k.context
+    pub results_are_aligned : it.results % k.layout.align ≡ 0
+    pub results_end : it.results + it.count * k.layout.size < 2 ^ 64
+    pub results_are_owned : (address : ℕ) → in_range (array k q placement statics grid it) address ≡ true → owned address ≡ true
+    pub is_apart : (id : BlockId) (block : Block) (address : ℕ) → get_elem? statics id ≡ some block
+        → in_range block.addresses address ≡ true → in_range (array k q placement statics grid it) address ≡ false
+
+  pub is_a_launch : (first : State) → IsStarted stage first → StacksAreApart owned stage → HoldsInput first.shared
+      → IsALaunch k q placement statics grid it first
+  is_a_launch first started apart holds = record {
+    has_thread = started.has_thread;
+    has_block = started.has_block;
+    has_block_size = started.has_block_size;
+    are_enough = started.are_enough;
+    are_few = started.are_few;
+    starts = λ who is_thread answer. record {
+      is_at_entry = started.is_at_entry who is_thread;
+      is_at_first = started.is_at_first who is_thread;
+      has_no_caller = started.has_no_caller who is_thread;
+      has_no_frame = started.has_no_frame who is_thread;
+      has_context = started.has_context who is_thread;
+      has_results = started.has_results who is_thread;
+      has_count = started.has_count who is_thread;
+      few = started.few;
+      is_context = holds.is_context;
+      are_bytes = started.are_bytes who is_thread;
+      holds = record {
+        loads = holds.loads (index_of (grid.globals who)) answer;
+        has_bytes = λ id block address found there.
+            let off : in_range (grid.globals who).stack address ≡ false =
+              apart who is_thread address (holds.are_owned id block address found (grind only there)) in
+            subst⁻¹ (Encodes (λ _. Unit {0}) statics (block.contents address))
+              (ap (λ b. cond b (first.stacks who address) (first.shared address)) off)
+              (holds.has_bytes id block address found there);
+        are_mapped = holds.are_mapped;
+        are_apart = λ id block address found inside. apart who is_thread address (holds.are_owned id block address found inside);
+        has_tables = holds.has_tables who is_thread;
+      };
+      stack_is_mapped = started.stack_is_mapped who is_thread;
+      results_are_aligned = holds.results_are_aligned;
+      results_end = holds.results_end;
+    };
+    statics_are_apart = holds.is_apart;
+    stacks_are_apart = λ who is_thread address inside. apart who is_thread address (holds.results_are_owned address inside);
+  }
+
+  -- What M6's theorem asks of a kernel, for any launch of it that starts so. `Allowed` is what its contract allows for each index.
+  pub record IsReady {ℓ} (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) : Type (ℓ ⊔ 1) where
+    pub holds : HoldsInput first.shared
+    pub reads : ReadsItsBytes k q placement statics grid it Allowed first
+    pub has_all : (who : ℕ) → who < threads_in grid → (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (at : ℕ)
+        → ((answer : q.Answer) → IsLaunched k (asks q (index_of (grid.globals who)) answer) placement (grid.globals who) it statics
+            (seen_by (file k q placement statics grid it) grid first who))
+        → Asks k q placement (grid.globals who) statics bytes at
+    pub proved : (index : ℕ) → index < it.count → IsProved q index (Allowed index)
+
+  mod _ {ℓ} (Allowed : (index : ℕ) → q.Answer → Type ℓ) (first : State) (has_proof : HasProof k) (is_kernel : IsKernel k)
+      (ends : ends_at_ret k.entry.body ≡ true) (started : IsStarted stage first) (apart : StacksAreApart owned stage) (ready : IsReady Allowed first) where
+    -- **What one launch of any kernel leaves:** in each element an answer that the contract allows, and all else as it was.
+    pub leaves : (last : State) → RunsTo stage.file grid first last → AllHaveEnded stage.file grid last
+        → ((index : ℕ) → index < it.count → Allowed index (q.read last.shared (it.results + index * k.layout.size)))
+          × ((address : ℕ) → in_range (array k q placement statics grid it) address ≡ false → last.shared address ≡ first.shared address)
+    leaves =
+        (launches_right k q placement statics grid it Allowed first has_proof is_kernel ends ready.reads ready.has_all).0 ready.proved
+          (is_a_launch first started apart ready.holds)
+
+    -- And on the way no thread traps, or touches what another writes. So M6's assumption about a GPU, which is only for such launches, is met in each launch of a chain.
+    pub goes_well : (now : State) → RunsTo stage.file grid first now → (who : ℕ) → who < threads_in grid
+        → HasEnded stage.file grid (seen_by stage.file grid now who)
+          ⊎ Runs stage.file (plain (may_read k q placement statics grid it who) (may_write k q placement statics grid it who)) (seen_by stage.file grid now who)
+    goes_well =
+        (launches_right k q placement statics grid it Allowed first has_proof is_kernel ends ready.reads ready.has_all).1 ready.proved
+          (is_a_launch first started apart ready.holds)
+
+-- **From a kernel to a stage of a chain.** `Before` may leave open what the input is, so the program, its statics and the contract are chosen when it is known: `k`'s proof is one
+-- for all inputs, and what Rattle has is for each. This is all that a program of several launches has to bring for each of them, and `composes` does the rest.
+mod _ {ℓ} (owned : (address : ℕ) → Bool) (k : Kernel) (grid : Grid) (it : Launch) (Before After : Shared → Type ℓ) where
+  pub record Leads (first : State) : Type (ℓ + 1) where
+    pub q : Question
+    pub placement : Placement q.declarations.target
+    pub statics : Memory
+    pub Allowed : (index : ℕ) → q.Answer → Type ℓ
+    pub is_ready : IsReady owned k q placement statics grid it Allowed first
+    -- What the contract says of each element, that all else is as it was, and that the program's memory holds bytes, give what the next launch asks for.
+    pub gives : (last : Shared)
+        → ((index : ℕ) → index < it.count → Allowed index (q.read last (it.results + index * k.layout.size)))
+        → ((address : ℕ) → in_range (range it.results (it.count * k.layout.size)) address ≡ false → last address ≡ first.shared address)
+        → (0 < threads_in grid → (address : ℕ) → owned address ≡ true → last address < 256)
+        → After last
+
+  pub does : HasProof k → IsKernel k → ends_at_ret k.entry.body ≡ true
+      → ((first : State) → Before first.shared → Leads first)
+      → Does owned (record { file = with_entry k.parts k.entry; entry = length k.parts; grid = grid; it = it }) Before After
+  does has_proof is_kernel ends leads first last started apart before run ended =
+      let its = leads first before in
+      let left = leaves owned k its.q its.placement its.statics grid it its.Allowed first has_proof is_kernel ends started apart its.is_ready last run ended in
+      let bytes = still_bytes (with_entry k.parts k.entry) grid run started.are_bytes in
+      its.gives last.shared left.0 left.1
+        λ somebody address used. is_byte (with_entry k.parts k.entry) grid last bytes 0 somebody address (apart 0 somebody address used)

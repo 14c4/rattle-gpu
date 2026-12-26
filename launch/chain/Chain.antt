@@ -1,0 +1,81 @@
+-- Several launches of any kernels, one after another: what it means that they ran. **All of this file is trusted,** with `Model` of launch/thread, which says what one launch does.
+--
+-- A program that launches kernels has to see to a `Chain`, by its launcher and the driver. Nothing here says what a kernel computes, or what is in memory. That a launch finds the
+-- right input is never assumed: for the first one the program has to say what it put there, and for each later one it has to be proved from what the launches before it left.
+-- `Composes` has the theorem, which isn't trusted. launch/chain/README.md says where each assumption comes from.
+
+mod Chain where
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State, seen_by, threads_in
+from LaunchThread.Statement use Launch
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleLanguage.Bytes use end_of, in_range
+from RattleLanguage.Syntax use u32, u64
+from RattlePtx.Machine use File
+from RattlePtx.Syntax use integer
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The memory that all threads and the host see
+abbrev pub Shared : Type 0
+Shared = (address : ℕ) → ℕ
+
+-- One launch, as the launcher asks for it
+pub record Stage : Type 0 where
+  pub file : File  -- the functions of the .ptx file
+  pub entry : ℕ  -- which of them is the `.entry`
+  pub grid : Grid  -- how many blocks and threads, and what the driver fixes for each thread, such as where its stack is
+  pub it : Launch  -- the three parameters: the addresses of the context and of the array for the results, and how many results there are
+
+-- **How a launch starts.** The driver sees to this. It is what M6 assumes of a start (`IsALaunch` of launch/thread/Launching.antt), but for all that is about what memory holds.
+pub record IsStarted (s : Stage) (first : State) : Type 0 where
+  -- Each thread has its own numbers, `%tid.x`, `%ctaid.x` and `%ntid.x`.
+  pub has_thread : (who : ℕ) → who < threads_in s.grid → (s.grid.globals who).thread ≡ who % s.grid.block_size
+  pub has_block : (who : ℕ) → who < threads_in s.grid → (s.grid.globals who).block ≡ who / s.grid.block_size
+  pub has_block_size : (who : ℕ) → who < threads_in s.grid → (s.grid.globals who).block_size ≡ s.grid.block_size
+  -- There are enough threads, and not so many that two get one index in 32 bits.
+  pub are_enough : s.it.count ≤ threads_in s.grid
+  pub are_few : threads_in s.grid ≤ 2 ^ 32
+  pub few : s.it.count < 2 ^ 32
+  -- Each is at the entry's first instruction. Nobody has called it, and it has nothing on its stack.
+  pub is_at_entry : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.own ≡ s.entry
+  pub is_at_first : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.pc ≡ 0
+  pub has_no_caller : (who : ℕ) → who < threads_in s.grid → (first.registers who).callers ≡ []
+  pub has_no_frame : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.frame.size ≡ 0
+  -- Its parameters are the launch's.
+  pub has_context : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.parameters 0 0 ≡ some (integer u64, s.it.context)
+  pub has_results : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.parameters 1 0 ≡ some (integer u64, s.it.results)
+  pub has_count : (who : ℕ) → who < threads_in s.grid → (first.registers who).now.parameters 2 0 ≡ some (integer u32, s.it.count)
+  -- Its stack lies where upstream's model of memory has room.
+  pub stack_is_mapped : (who : ℕ) → who < threads_in s.grid
+      → (4096 ≤ (s.grid.globals who).stack.start) × (end_of (s.grid.globals who).stack + 4096 ≤ 2 ^ 47)
+  -- What it finds at an address is a byte.
+  pub are_bytes : (who : ℕ) → who < threads_in s.grid → (address : ℕ) → (seen_by s.file s.grid first who).bytes address < 256
+
+-- **The program's own memory:** its inputs, contexts and arrays, which it got from the driver and gives back only after the last launch. `owned` says which addresses that is.
+mod _ (owned : (address : ℕ) → Bool) where
+  -- **It stays, and everybody sees it.** What was there is what is there. Of other memory nothing is said, since the driver has its own.
+  abbrev pub IsKept : (before after : Shared) → Type 0
+  IsKept before after = (address : ℕ) → owned address ≡ true → after address ≡ before address
+
+  -- **No thread's stack lies on it.**
+  abbrev pub StacksAreApart : Stage → Type 0
+  StacksAreApart s = (who : ℕ) → who < threads_in s.grid → (address : ℕ) → owned address ≡ true → in_range (s.grid.globals who).stack address ≡ false
+
+  -- **These launches ran, in this order, each after the one before had ended.** `before` is what the program's memory held when the host was done with it, and `after` what the host
+  -- finds there when the last one has ended.
+  pub data Chain : (stages : List Stage) → (before after : Shared) → Type 0 where
+    -- There is none left. The host sees what the last one left.
+    is_done : {before after : Shared} → IsKept before after → Chain [] before after
+    runs : {s : Stage} {rest : List Stage} {before after : Shared} {first last : State}
+        -- The launch finds what the one before it left, or the host. In between nobody has written there, the host neither.
+        → IsKept before first.shared
+        → IsStarted s first
+        → StacksAreApart s
+        -- It ran, its threads in any order, and all of them have ended. **That a launch ends isn't claimed anywhere.** A launcher that can't say so has no `Chain`.
+        → RunsTo s.file s.grid first last
+        → AllHaveEnded s.file s.grid last
+        -- Only then the next one starts, from the memory that this one left.
+        → Chain rest last.shared after
+        → Chain (s ∷ rest) before after

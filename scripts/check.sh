@@ -34,6 +34,7 @@
 #  12. render_gpu is proved but for its axiom, and its launcher behaves on a fake driver (gpu/test.py)
 #  13. what the optimizer wrote for `walk` of kernels/calls is derived from the verdict's MIR, and a launch's proof carries over
 #      to it (launch/optimized, for M10). That is about `walk` alone
+#  14. AnTT accepts the theorem that puts several launches together, and refuses changed versions (launch/chain/check.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -284,6 +285,7 @@ if [ -n "$proofs" ]; then
 fi
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
 check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
+check launch-chain 'launches in a chain' python3.13 launch/chain/check.py out/refinement out/launch_chain
 if [ -n "$model" ]; then
   wait "$model"
   result model $?

@@ -104,6 +104,10 @@ CLAIMS.md.
 - [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
 - [E181](#e181-the-ptx-of-the-blurs-two-kernels-m12). The PTX of the blur's two kernels (M12)
 
+**Several launches, for M13 and M12**
+
+- [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
+
 **The optimized kernel, for M10**
 
 - [E140](#e140-from-the-verdicts-mir-to-the-optimized-mir-step-by-step-m10a). From the verdict's MIR to the optimized MIR, step by step (M10a)
@@ -4574,6 +4578,39 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E161. Launches one after another, for any kernels (M13)
+
+M6 has a theorem about one launch, and it takes for granted that memory holds the kernel's input when the launch starts. For a second launch that reads what the first one wrote this has to be proved. `launch/chain` does that.
+
+**If each launch leaves what the next one asks for, all of them together leave what the last one does.** `composes` in `launch/chain/Composes.antt` says it for a list of launches of any length and of any kernels, and AnTT accepts it with no axioms. Nothing in it is about a sum or a picture.
+
+**There is one new trusted file,** `launch/chain/Chain.antt`, which the project's owner read and approved before it was committed. It says what it means that launches ran one after another. No other trusted file changed, and neither did M6's theorem or its files. [The README](../launch/chain/README.md#what-is-trusted) has each assumption, and whether M6 has it too.
+
+- **`does` in `One.antt`** makes one launch of any kernel a part of a chain, by M6's `launches_right`. `HoldsInput` is what the launch asks of memory. It is a fact to prove, where M6 has an assumption.
+- **`Elements.antt`:** an array of `u8`, `u32` or `u64` that a launch left has, byte for byte, what upstream's layout gives a static array of those numbers. That is how the program for one call has its input (E68), so the next launch can take the array as it is.
+- **`NoMore.antt`:** M6's `IsALaunch` gives all that `Chain` asks of a launch's start, for the memory that M6 speaks of. So `Chain` assumes nothing more there. With one bound made tighter in `Chain`, AnTT refuses this.
+
+| What | Result |
+|---|---|
+| All 92 declarations, from an empty cache | accepted, no axioms, in 15 s |
+| `double` launched twice, where the second launch's context is any one element that the first one left | each result is the element's low 32 bits times the index |
+| Two kernels with all their runs: `outer` of `launch/thread`, which calls and reads a table, for 3 results, and then `double` on the first of those | a `Chain`. It leaves 49, 50 and 51, and then 0, 49 and 98. By the theorem these are made from a number that `outer`'s contract allows, whatever that contract is. Rattle's proofs of the two kernels are the only premises left |
+| 23 changed versions | refused, each where what was changed is needed |
+
+**The changed versions.** Each of these leaves the theorem without a proof: memory needn't stay between two launches, a launch may begin before the last one has ended, it finds what the last one found and not what that left, the host needn't see the end, a stack may lie on the program's memory, memory may hold numbers that are no bytes, the array may lie on the input, the
+input needn't be there, or may be in memory that isn't the program's, or a table may be elsewhere. For `double` twice: another buffer, the next element, one past the last, and the launches in the other order. For the two kernels: `double` starts from what was there before `outer` ran, or stops too early.
+
+**A mistake of the first draft.** It left out kernels with tables of constants, and then none of the kernels with an example of their own met its premises, so nothing showed that they can be met. Now where the tables are is a premise, as in M6.
+
+**What this doesn't show.**
+
+- That any launcher sees to a `Chain`. None here makes more than one launch.
+- That a launch ends. It is a premise, as in M6.
+- Anything of `kernels/sums` or of a blur. For the kernels of a sum it is still to be proved what one launch leaves.
+- Anything on a GPU. That a GPU keeps memory between launches, and shows it to the next one, is assumed.
+
+Rerun: `python3.13 launch/chain/check.py out/refinement out/launch_chain`, after `scripts/check.sh`, half a minute
 
 ## E170. The CPU's results, made again (M11b)
 
