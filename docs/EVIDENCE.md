@@ -4616,9 +4616,8 @@ A refusal says that the proof fails there. For some of them AnTT also prints num
 
 - That the PTX does what the MIR says. The simulator's runs are tests, one thread after another.
 - That a launch leaves what the contracts say, or that the second finds what the first left.
-- `scripts/check.sh` doesn't run `kernels/blur/check.py` yet.
 
-Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
+Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
 
 ## E181. The PTX of the blur's two kernels (M12)
 
@@ -4645,6 +4644,6 @@ Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
 
 **Asked of somebody else, too.** `kernels/blur/changed_mir.py` runs these 14 in upstream's interpreter, which knows nothing of PTX, on every pixel of six pictures from 1 × 1 to 6 × 7. All give the 132 results of the right program and end as it does. Of 506 other changes 489 show there, so the test can tell.
 
-**What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here. `scripts/check.sh` doesn't run these two scripts yet.
+**What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here.
 
-Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
+Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
