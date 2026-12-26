@@ -72,6 +72,9 @@ assumption about ptxas, the driver and the GPU.
 
 ## The launch, as Rattle sees it
 
+Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel. AnTT also has a slower kernel whose rules its authors proved sound.
+**These rows don't rest on that one:** no run with it is recorded.
+
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | P1 | An `extern "C"` launch contract becomes a printed axiom, and a caller's contract is proven from it in a proved build | shown | E4, `experiments/axioms.sh` |
@@ -290,7 +293,7 @@ Evidence: E32, E33, E109, `scripts/gpu_test.sh`.
 
 A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it.
 
-**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. No integer multiplication in `golden/` has the same register twice.
+**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. In the committed PTX the only integer multiplications of a register by itself are in the zero of C31, the last bit of n * n + n for the thread's number n: 53 in `golden/` and 5 in the PTX of the `f32` kernels. That bit is 0 for every n, so there the fault would give the right number.
 
 **Status:** **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one.
 
