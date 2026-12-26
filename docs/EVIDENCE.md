@@ -4792,6 +4792,8 @@ Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/READM
 | 14 changed launchers: it doesn't wait, or not each time, a launch reads the wrong array or too few numbers, a last chunk that isn't full is dropped, it stops too early, the wrong kernel, order or result, no thread for no bytes, the host writes in between, and too few threads | each found |
 | 5 changed versions of `Promises.antt` | refused by AnTT |
 
+**With the compiler's half, checked as one.** `launch/sums/link.py`, run once by hand as for E164: `antt-core` accepts `Final.launch_sum : GivesTheSum`, with no premise about the kernels and `axioms: none`, and `Final.sum` again. It refuses the same two wrong joins. The run before it failed: a changed version of `Promises.antt` that is accepted by itself had stayed in the cache in the right one's place. `launch/sums/check.py` checks the right version again after the changed ones since then. No check repeats `link.py`.
+
 What it has in common with `launcher/pixel_launch.c`, the driver's functions and the SHA-256, is that file's text, which the test compares. It loads only the two files of `golden/proved` whose hashes it knows.
 
 **Not shown:** that a driver keeps the program's memory as it was between two launches, that its blocks don't overlap, and that no stack lies on them. That is `Chain`'s part of the promise, and a fake driver says nothing of it.
