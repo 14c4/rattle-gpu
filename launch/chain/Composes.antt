@@ -1,0 +1,35 @@
+-- **If each launch leaves what the next one asks for, all of them together leave what the last one does.** For any number of launches of any kernels. Nothing here is trusted.
+
+mod Composes where
+from LaunchThread.Model use AllHaveEnded, RunsTo, State
+from LaunchChain.Chain use Chain, IsKept, IsStarted, Shared, Stage, StacksAreApart, is_done, runs
+from Prim.Native.Nat use suc, ℕ
+from native.List use get_elem?, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+mod _ (owned : (address : ℕ) → Bool) where
+  -- What is proved of one launch: from memory that is as it asks, it leaves memory so. `One` makes this from M6's theorem, for any kernel.
+  abbrev pub Does {ℓ} : Stage → (Before After : Shared → Type ℓ) → Type ℓ
+  Does s Before After =
+      (first last : State) → IsStarted s first → StacksAreApart owned s
+      → Before first.shared
+      → RunsTo s.file s.grid first last → AllHaveEnded s.file s.grid last
+      → After last.shared
+
+  -- A claim about the program's own memory, and about no other. Only such a claim outlasts the time between two launches.
+  abbrev pub IsAboutOwned {ℓ} : (Shared → Type ℓ) → Type ℓ
+  IsAboutOwned Holds = (before after : Shared) → IsKept owned before after → Holds before → Holds after
+
+  -- `Holds n` is what is claimed of memory when `n` launches have ended.
+  pub composes {ℓ} : (Holds : (ended : ℕ) → Shared → Type ℓ) (stages : List Stage)
+      → ((n : ℕ) → IsAboutOwned (Holds n))
+      → ((n : ℕ) (s : Stage) → get_elem? stages n ≡ some s → Does s (Holds n) (Holds (suc n)))
+      → {before after : Shared} → Chain owned stages before after
+      → Holds 0 before → Holds (length stages) after
+  composes Holds [] about _ (is_done kept) holds = about 0 _ _ kept holds
+  composes Holds (s ∷ rest) about each (runs kept started apart run ended more) holds =
+      composes (λ n. Holds (suc n)) rest (λ n. about (suc n)) (λ n t found. each (suc n) t found) more
+        (each 0 s refl _ _ started apart (about 0 _ _ kept holds) run ended)

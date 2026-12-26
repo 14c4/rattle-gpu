@@ -30,6 +30,7 @@
 #  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
 #      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
 #  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
+#   And AnTT accepts the theorem that puts several launches together, and refuses changed versions (launch/chain/check.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -263,6 +264,7 @@ if [ -n "$proofs" ]; then
 fi
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
 check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
+check launch-chain 'launches in a chain' python3.13 launch/chain/check.py out/refinement out/launch_chain
 if [ -n "$model" ]; then
   wait "$model"
   result model $?

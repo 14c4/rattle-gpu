@@ -91,6 +91,10 @@ python3 launch/thread/check.py out/refinement out/launch_thread
 
 It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leaves.
 
+## Several launches
+
+[`chain/`](chain/README.md) puts launches of any kernels together, one after another (E161). Each finds what the ones before it left, and that is proved. Its `Chain.antt` is trusted, and says what has to be true of the time between two launches.
+
 ## After an optimizer
 
 [`optimized/`](optimized/README.md) asks whether the same proof can be had for a kernel that upstream's MIR optimizer has changed (E141). It can, if the new functions are what upstream's theorem calls derived from the old ones. For `walk` of `kernels/calls` AnTT checks that, from the bytes that the optimizer wrote (E143). For the ray tracer nothing shows it yet, and for the two `f32` kernels it is shown of their small functions only (E146).

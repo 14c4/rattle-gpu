@@ -1,0 +1,121 @@
+-- An array that a launch has left is, byte for byte, what Rattle has for a static array of those elements. So the next launch finds its input, as `HoldsInput` asks. Nothing here is
+-- trusted.
+
+mod Elements where
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from RattleFunction.Agreement use Encodes
+from RattleIntegers.Integer use modulo, pos
+from RattleLanguage.Bytes use Bytes, in_range, range
+from RattleLanguage.Layout.Scalars use Layout, int_layout
+from RattleLanguage.Layout.Shapes use elements, encode_fields
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use IntTy, Ty, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Value, fits, int, to_values, width
+from RattleMemory.Memory use Memory
+from RattlePtx.Abi use an_integer, scalar_of
+from RattlePtx.Machine use number_at
+from RattlePtx.Storing use number_below, number_within, scalar_encodes
+from native.List use get_elem?, length
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], map, ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+found_first : {A B : Type 0} (o : Option A) (f : A → Option B) (b : B) → bind o f ≡ some b → (a : A) × (o ≡ some a) × (f a ≡ some b)
+found_first (some a) f b same = (a, refl, same)
+found_first none f b never = absurd (none-ne-some b never)
+
+by_test : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+by_test true yes_ _ = yes_ refl
+by_test false _ no_ = no_ refl
+
+mod _ (memory : Memory) (layout : Layout) (value_of : ℕ → Value) (bytes : (address : ℕ) → ℕ) where
+  -- Memory holds this element at this place, however MIR's own bytes of it are written.
+  abbrev pub IsThere : (x place : ℕ) → Type 0
+  IsThere x place = (nans : ℕ) (new : Bytes) → layout.encode nans (value_of x) ≡ some new
+      → (i : ℕ) → i < layout.size → Encodes (λ _. Unit {0}) memory (new i) (bytes (place + i))
+
+  pub are_there : (xs : List ℕ) (start place nans : ℕ) (new : Bytes)
+      → ((k x : ℕ) → get_elem? xs k ≡ some x → IsThere x (place + start + k * layout.size))
+      → encode_fields nans (elements layout start (length xs)) (to_values (map value_of xs)) ≡ some new
+      → (i : ℕ) → Encodes (λ _. Unit {0}) memory (new i) (bytes (place + i))
+  are_there [] _ place _ new _ is_new i =
+      subst (λ (it : Bytes). Encodes (λ _. Unit {0}) memory (it i) (bytes (place + i))) (some-injective _ new is_new) tt
+  are_there (x ∷ xs) start place nans new each is_new i =
+      let (here, is_here, more) = found_first (layout.encode (nans / 256 ^ start) (value_of x)) _ new is_new in
+      let (others, are_others, all) = found_first (encode_fields nans (elements layout (start + layout.size) (length xs)) (to_values (map value_of xs))) _ new more in
+      let rest = are_there xs (start + layout.size) place nans others
+        (λ k y found. subst (IsThere y) (grind only tt) (each (suc k) y found)) are_others i in
+      subst (λ (it : Bytes). Encodes (λ _. Unit {0}) memory (it i) (bytes (place + i))) (some-injective _ new all) (
+          by_test (in_range (range start layout.size) i)
+            (λ inside. rw inside (
+              subst (λ at. Encodes (λ _. Unit {0}) memory (here (i - start)) (bytes at)) (grind only inside)
+                (each 0 x refl (nans / 256 ^ start) here is_here (i - start) (grind only inside))))
+            (λ outside. rw outside rest))
+
+-- ## Unsigned integers
+
+-- A byte of a number, from the number that memory has
+digit_at : (size : ℕ) (bytes : (address : ℕ) → ℕ) (place : ℕ) → ((i : ℕ) → i < size → bytes (place + i) < 256)
+    → (i : ℕ) → i < size → bytes (place + i) ≡ number_at size bytes place / 256 ^ i % 256
+digit_at size bytes place small i less =
+    let clean : (address : ℕ) → ℕ = λ address. bytes address % 256 in
+    let same : (i : ℕ) → i < size → bytes (place + i) ≡ clean (place + i) = λ i less. sym (mod-eq_of_lt (small i less)) in
+    let one : number_at size clean place / 256 ^ i % 256 ^ 1 ≡ clean (place + i) + 256 * 0 =
+      number_within size i 1 clean place (λ address. mod-lt (bytes address) omega) omega in
+    same i less ∙ sym (one ∙ omega) ∙ ap (λ n. n / 256 ^ i % 256) (sym (same_number size bytes clean place same))
+
+local_below : (size : ℕ) (bytes : (address : ℕ) → ℕ) (place : ℕ) → ((i : ℕ) → i < size → bytes (place + i) < 256) → number_at size bytes place < 256 ^ size
+local_below size bytes place small =
+    let clean : (address : ℕ) → ℕ = λ address. bytes address % 256 in
+    subst (λ n. n < 256 ^ size) (sym (same_number size bytes clean place λ i less. sym (mod-eq_of_lt (small i less))))
+      (number_below size clean place λ address. mod-lt (bytes address) omega)
+
+abbrev pub number : IntTy → ℕ → Value
+number kind n = int kind (pos n)
+
+mod _ (memory : Memory) (kind : IntTy) (bytes : (address : ℕ) → ℕ)
+    (is_own : scalar_of (scalar (Ty.int kind)) ≡ some (an_integer kind)) where
+  integer_there : (x place : ℕ) → fits kind (pos x) ≡ true → x ≡ modulo (pos x) (2 ^ width kind) → x < 2 ^ width kind
+      → ((i : ℕ) → i < width kind / 8 → bytes (place + i) < 256)
+      → number_at (width kind / 8) bytes place ≡ x
+      → IsThere memory (int_layout x86_64 kind) (number kind) bytes x place
+  integer_there x place fitting is_modulo small are_bytes holds nans new is_new =
+      scalar_encodes memory (an_integer kind) (scalar (Ty.int kind)) (number kind x) x nans (int_layout x86_64 kind) new place bytes
+        is_own refl (pos x, refl, fitting, is_modulo) small (λ never. absurd (false≢true never))
+        (λ i less. digit_at (width kind / 8) bytes place are_bytes i less ∙ ap (λ n. n / 256 ^ i % 256) holds) is_new
+
+-- **An array of such numbers:** if memory has each of them where it belongs, it has the bytes that Rattle gives a static array of them.
+mod _ (memory : Memory) (bytes : (address : ℕ) → ℕ) (xs : List ℕ) (place nans : ℕ) (new : Bytes) where
+  abbrev pub AreNumbers : (size : ℕ) → Type 0
+  AreNumbers size = (k x : ℕ) → get_elem? xs k ≡ some x
+      → (number_at size bytes (place + k * size) ≡ x) × ((i : ℕ) → i < size → bytes (place + k * size + i) < 256)
+
+  abbrev pub AreEncoded : (kind : IntTy) → Type 0
+  AreEncoded kind = encode_fields nans (elements (int_layout x86_64 kind) 0 (length xs)) (to_values (map (number kind) xs)) ≡ some new
+      → (i : ℕ) → Encodes (λ _. Unit {0}) memory (new i) (bytes (place + i))
+
+  pub u8s_are_there : AreNumbers 1 → AreEncoded u8
+  u8s_are_there has = are_there memory (int_layout x86_64 u8) (number u8) bytes xs 0 place nans new λ k x found.
+      let (holds, small) = has k x found in
+      let below : x < 2 ^ 8 = subst (λ n. n < 2 ^ 8) holds (local_below 1 bytes (place + k * 1) small) in
+      integer_there memory u8 bytes refl x (place + 0 + k * 1) (grind only below) (grind only below) below
+        (λ i less. subst (λ at. bytes at < 256) omega (small i less)) (ap (number_at 1 bytes) omega ∙ holds)
+
+  pub u32s_are_there : AreNumbers 4 → AreEncoded u32
+  u32s_are_there has = are_there memory (int_layout x86_64 u32) (number u32) bytes xs 0 place nans new λ k x found.
+      let (holds, small) = has k x found in
+      let below : x < 2 ^ 32 = subst (λ n. n < 2 ^ 32) holds (local_below 4 bytes (place + k * 4) small) in
+      integer_there memory u32 bytes refl x (place + 0 + k * 4) (grind only below) (grind only below) below
+        (λ i less. subst (λ at. bytes at < 256) omega (small i less)) (ap (number_at 4 bytes) omega ∙ holds)
+
+  pub u64s_are_there : AreNumbers 8 → AreEncoded u64
+  u64s_are_there has = are_there memory (int_layout x86_64 u64) (number u64) bytes xs 0 place nans new λ k x found.
+      let (holds, small) = has k x found in
+      let below : x < 2 ^ 64 = subst (λ n. n < 2 ^ 64) holds (local_below 8 bytes (place + k * 8) small) in
+      integer_there memory u64 bytes refl x (place + 0 + k * 8) (grind only below) (grind only below) below
+        (λ i less. subst (λ at. bytes at < 256) omega (small i less)) (ap (number_at 8 bytes) omega ∙ holds)
