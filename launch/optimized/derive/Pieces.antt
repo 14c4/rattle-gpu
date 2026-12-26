@@ -1,0 +1,184 @@
+-- **A function's way through the optimizer in pieces,** each a test and a declaration of its own. AnTT gives one declaration 50,000,000 steps, and the way of a large function
+-- can take more. `Stories.is_told` is all of it in one test.
+--
+-- What one piece hands to the next is `Reached`: the version with these bytes is derived. So the pieces join without a loss: together they give the same `Derived` as `told_so`.
+-- The proofs are by `Derives`, whose lemma `chain` takes any part of the versions.
+
+mod Pieces where
+from Derive.Derives use chain, renamed_copies, true_so, version_starts
+from Derive.Heads use which
+from Derive.Stories use Renames, Story, Version, in_terms, in_version, is_renamed, is_step, is_true, last_version, local_in
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Denotation use can_start
+from RattleDenotation.Program use Program
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use Body, Function, FunctionId, TermIndex, Ty, local_types
+from RattleLanguage.Types use Declarations, Environment, instantiate
+from RattleLanguage.Value use Callee
+from RattleMirOptimizer.Copying use Instances
+from RattleMirOptimizer.Inlined use Functions, origin, plain_callee
+from RattleMirOptimizer.Optimized use Derived, after_copying, from_source, offering
+from RattlePtx.Code use both
+from RattlePtx.Statement use decode
+from native.Bool use leb, leb-eq-true_iff
+from native.List use length
+from std.Bool use Bool, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A version, by how many locals it has and its bytes
+abbrev pub Point : Type 0
+Point = ℕ × List ℕ
+
+abbrev pub point_of : Version → Point
+point_of it = (it.count, it.bytes)
+
+abbrev pub first_point : Story → Point
+first_point story = (story.first_count, story.first_bytes)
+
+-- Where these versions end
+abbrev pub end_of : Point → List Version → Point
+end_of from [] = from
+end_of _ (next ∷ rest) = end_of (point_of next) rest
+
+-- ## The tests
+
+mod _ (declarations : Declarations) where
+  -- All locals of the function have layouts, and its terms have values. This is asked once for all pieces.
+  abbrev pub can_begin : (header : List ℕ) → Bool
+  can_begin header = is_true (bind (decode header) λ header. bind (instantiate declarations header.generics []) λ terms. some (can_start (in_terms declarations terms) header))
+
+  -- From the source to the first version
+  abbrev pub is_begun : (header : List ℕ) → Renames → Point → (source : Option Function) → Bool
+  is_begun header names to source = is_true (
+      bind source λ old. bind (decode header) λ header.
+        bind (decode to.1) λ first.
+          bind (instantiate declarations old.generics []) λ old_terms.
+            bind (instantiate declarations header.generics []) λ terms.
+              some (
+                  can_start (in_terms declarations old_terms) old
+                  && leb (length header.parameters) to.0 && leb to.0 (length (local_types header))
+                  && is_renamed declarations old_terms terms names old (in_version header to.0 first.body)))
+
+  -- From one version over these to the last of them
+  abbrev pub goes_on : (closed : Functions) → (header : List ℕ) → List (FunctionId × List (TermIndex × Ty)) → Point → List Version → Bool
+  goes_on closed header inlined from versions = is_true (
+      bind (decode header) λ header.
+        bind (decode from.1) λ f.
+          bind (instantiate declarations header.generics []) λ terms.
+            some (is_some (last_version declarations closed terms (local_in (local_types header)) (length (local_types header)) inlined versions from.0 f.body)))
+
+  -- From the last version to what the optimizer wrote
+  abbrev pub is_ended : (header : List ℕ) → Renames → Point → (made : Option Function) → Bool
+  is_ended header names from made = is_true (
+      bind made λ new. bind (decode header) λ header.
+        bind (decode from.1) λ f.
+          bind (instantiate declarations header.generics []) λ terms.
+            bind (instantiate declarations new.generics []) λ new_terms.
+              some (can_start (in_terms declarations new_terms) new && is_renamed declarations terms new_terms names (in_version header from.0 f.body) new))
+
+-- ## What they give
+
+-- The end of the versions is what the last one's bytes decode to, and it has no fewer locals.
+ends_so : (declarations : Declarations) (closed : Functions) (terms : Environment) (all_types : ℕ → Option Ty) (total : ℕ) (inlined : List (FunctionId × List (TermIndex × Ty)))
+    → (versions : List Version) (from : Point) (f : Function) → decode from.1 ≡ some f
+    → (last : ℕ × Body) → last_version declarations closed terms all_types total inlined versions from.0 f.body ≡ some last
+    → (from.0 ≤ last.0) × (last.0 ≡ (end_of from versions).0) × ((g : Function) → decode (end_of from versions).1 ≡ some g → last.1 ≡ g.body)
+ends_so _ _ _ _ _ _ [] from f is_f last found =
+    let same = some-injective (from.0, f.body) last found in
+    let counts : from.0 ≡ last.0 = ap (λ (it : ℕ × Body). it.0) same in
+    (omega only counts, sym counts, λ g is_g. sym (ap (λ (it : ℕ × Body). it.1) same) ∙ ap (λ (it : Function). it.body) (some-injective f g (sym is_f ∙ is_g)))
+ends_so declarations closed terms all_types total inlined (next ∷ rest) from f _ last found =
+    let (g, is_g, found) = bind_found (decode next.bytes) _ found in
+    elim (which _ found) [
+      | inr bad ↦ absurd (none-ne-some last bad)
+      | inl (passes, found) ↦
+          let (two, _) = both _ (is_step declarations closed terms all_types inlined next.step from.0 next.count f.body g.body) passes in
+          let (first, _) = both (leb from.0 next.count) _ two in
+          let (more, same, body) = ends_so declarations closed terms all_types total inlined rest (point_of next) g is_g last found in
+          let grows : from.0 ≤ next.count = (leb-eq-true_iff from.0 next.count).0 first in
+          (omega only (grows, more), same, body)
+    ]
+
+mod _ (program : Program) (instances : Instances) where
+  -- The version with these bytes is derived from the callee.
+  abbrev pub Reached : (header : List ℕ) → Callee → Point → Type 0
+  Reached header callee at = (it f : Function) → decode header ≡ some it → decode at.1 ≡ some f
+      → (length it.parameters ≤ at.0) × Derived program instances callee (in_version it at.0 f.body)
+
+  -- What `can_begin` says of the terms
+  begin_so : (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (it : Function) (terms : Environment) → decode header ≡ some it → instantiate program.declarations it.generics [] ≡ some terms
+      → can_start (in_terms program.declarations terms) it ≡ true
+  begin_so header passes it terms is_it has_terms =
+      let (it', is_it', found) = bind_found (decode header) _ (true_so _ passes) in
+      let (terms', has_terms', found) = bind_found (instantiate program.declarations it'.generics []) _ found in
+      let same = some-injective it' it (sym is_it' ∙ is_it) in
+      let same_terms = some-injective terms' terms (sym has_terms' ∙ ap (λ (f : Function). instantiate program.declarations f.generics []) same ∙ has_terms) in
+      (λ i. can_start (in_terms program.declarations (sym same_terms i)) (sym same i)) ∙ some-injective _ true found
+
+  pub begun_so : (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (names : Renames) (to : Point) (id : FunctionId) (source : Option Function) → ((old : Function) → source ≡ some old → program.functions id ≡ some old)
+      → is_begun program.declarations header names to source ≡ true
+      → Reached header (plain_callee id) to
+  begun_so header begins names to id source is_source passes it f is_it is_f =
+      let (old, is_old, found) = bind_found source _ (true_so _ passes) in
+      let (it', is_it', found) = bind_found (decode header) _ found in
+      let (f', is_f', found) = bind_found (decode to.1) _ found in
+      let (old_terms, has_old, found) = bind_found (instantiate program.declarations old.generics []) _ found in
+      let (terms, has_terms, found) = bind_found (instantiate program.declarations it'.generics []) _ found in
+      let (three, renamed) = both _ (is_renamed program.declarations old_terms terms names old (in_version it' to.0 f'.body)) (some-injective _ true found) in
+      let (two, _) = both _ (leb to.0 (length (local_types it'))) three in
+      let (old_can, enough) = both (can_start (in_terms program.declarations old_terms) old) _ two in
+      let can = begin_so header begins it' terms is_it' has_terms in
+      let same = some-injective it' it (sym is_it' ∙ is_it) in
+      let same_f = some-injective f' f (sym is_f' ∙ is_f) in
+      subst (λ (it : Function). (length it.parameters ≤ to.0) × Derived program instances (plain_callee id) (in_version it to.0 f.body)) same
+        (subst (λ (f : Function). (length it'.parameters ≤ to.0) × Derived program instances (plain_callee id) (in_version it' to.0 f.body)) same_f
+          ((leb-eq-true_iff (length it'.parameters) to.0).0 enough,
+            from_source (plain_callee id) old (in_version it' to.0 f'.body) (is_source old is_old)
+              (renamed_copies program instances old_terms terms names old _ (record { has_terms = has_old; has_layouts = old_can })
+                (version_starts program.declarations it' terms to.0 f'.body has_terms can) renamed)))
+
+  pub on_so : (closed : Functions) → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f)
+      → (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (inlined : List (FunctionId × List (TermIndex × Ty))) (from : Point) (versions : List Version) (callee : Callee)
+      → goes_on program.declarations closed header inlined from versions ≡ true
+      → Reached header callee from → Reached header callee (end_of from versions)
+  on_so closed closed_so header begins inlined from versions callee passes reached it g is_it is_g =
+      let (it', is_it', found) = bind_found (decode header) _ (true_so _ passes) in
+      let (f, is_f, found) = bind_found (decode from.1) _ found in
+      let (terms, has_terms, found) = bind_found (instantiate program.declarations it'.generics []) _ found in
+      let (last, is_last) = there (last_version program.declarations closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from.0 f.body)
+        (some-injective _ true found) in
+      let can = begin_so header begins it' terms is_it' has_terms in
+      let (parameters, derived) = reached it' f is_it' is_f in
+      let (more, same_count, same_body) = ends_so program.declarations closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from f is_f last is_last in
+      let made = chain program instances closed closed_so it' terms has_terms can inlined versions from.0 f.body last parameters is_last derived in
+      subst (λ (it : Function). (length it.parameters ≤ (end_of from versions).0) × Derived program instances callee (in_version it (end_of from versions).0 g.body))
+        (some-injective it' it (sym is_it' ∙ is_it))
+        (omega only (parameters, more, same_count),
+          subst (λ (at : ℕ × Body). Derived program instances callee (in_version it' at.0 at.1)) (λ i. (same_count i, same_body g is_g i)) made)
+    where
+      there : {A : Type 0} (it : Option A) → is_some it ≡ true → (a : A) × (it ≡ some a)
+      there (some a) _ = (a, refl)
+      there none bad = absurd (false≢true bad)
+
+  pub ended_so : (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (names : Renames) (from : Point) (callee : Callee) (made : Option Function)
+      → is_ended program.declarations header names from made ≡ true
+      → Reached header callee from → (new : Function) → made ≡ some new → Derived program instances callee new
+  ended_so header begins names from callee made passes reached wanted is_wanted =
+      let (new, is_new, found) = bind_found made _ (true_so _ passes) in
+      let (it, is_it, found) = bind_found (decode header) _ found in
+      let (f, is_f, found) = bind_found (decode from.1) _ found in
+      let (terms, has_terms, found) = bind_found (instantiate program.declarations it.generics []) _ found in
+      let (new_terms, has_new, found) = bind_found (instantiate program.declarations new.generics []) _ found in
+      let (new_can, renamed) = both (can_start (in_terms program.declarations new_terms) new) _ (some-injective _ true found) in
+      let can = begin_so header begins it terms is_it has_terms in
+      subst (Derived program instances callee) (some-injective new wanted (sym is_new ∙ is_wanted)) (after_copying (λ _. none) (λ _. none) (reached it f is_it is_f).1 (λ _ f bad. absurd (none-ne-some f bad)) (λ _ f bad. absurd (none-ne-some f bad))
+        (renamed_copies (offering program (λ _. none) λ _. none) instances terms new_terms names (in_version it from.0 f.body) new
+          (version_starts program.declarations it terms from.0 f.body has_terms can) (record { has_terms = has_new; has_layouts = new_can }) renamed))

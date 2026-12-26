@@ -75,7 +75,7 @@ one_of_three list first second third is_list id it found =
     by_tests false false false _ _ _ bad = absurd (none-ne-some it bad)
 
 mod _ (c index answer : ℕ) where
-  are_given : (id : FunctionId) (f : Function) → given id ≡ some f → (program c index answer).functions id ≡ some f
+  pub are_given : (id : FunctionId) (f : Function) → given id ≡ some f → (program c index answer).functions id ≡ some f
   are_given id f found = elim (one_of_three given (given walk_id) (given begin_id) (given step_id) (λ _. refl) id f found) [
     | inl same ↦ at_id walk_id walk-mir same are_theirs.0 refl
     | inr (inl same) ↦ at_id begin_id begin-mir same are_theirs.1 refl

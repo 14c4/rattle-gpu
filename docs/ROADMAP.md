@@ -38,7 +38,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M7. Fast | done. The `f32` kernel is proved (C35), and so is one with a BVH (C37, C38). It takes 3.5 to 3.9 times as long as a CUDA baseline (C39, E125) |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
-| M10. The optimized kernel, from the verdict to the launch | planned |
+| M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E147), then M10b |
 | M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
 | M12. A two-pass image blur | planned |
 | M13. Reductions over several launches | planned |
@@ -152,8 +152,8 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   gave the CPU's answer on a GPU.
 
 ### M10. The optimized kernel, from the verdict to the launch
-- C36 is about the MIR that upstream's optimizer writes, and the verdict covers the MIR before it. That the optimized MIR does only what the verdict's allows rests on upstream's theorem, which was read and not checked
-  here, and on an unproved build of the optimizer (E106, E108). Nothing is proved of a launch of the `f32` kernel (E110).
+- C36 is about the MIR that upstream's optimizer writes, and the verdict covers the MIR before it. That the optimized MIR does only what the verdict's allows rests on upstream's theorem, which passes
+  here (E140), and on an unproved build of the optimizer (E106, E108), so on nothing that speaks of the file. Nothing is proved of a launch of the `f32` kernel (E110).
 - **M10a. Investigate.** Follow one small kernel with a call, such as `walk`, through `tools/mir_optimize`. List each step from the verdict's MIR to the optimized one, with what upstream's theorem covers and what is
   only trusted. The tool also folds loads from statics after the optimizer has run, so that belongs on the list. M10a ends with the list in EVIDENCE.md. It doesn't connect the two by itself.
 - **Close the gap,** if M10a finds one. This is a step of its own, before M10b, and the list says what it has to prove. If it needs a change upstream, that goes to the fork.
@@ -249,5 +249,5 @@ M6 covers one launch, whose threads work independently. M12 and M13 run several 
 | HMM needs native Linux with NVIDIA's open kernel modules | Managed memory fallback (in `gpu_run`); explicit copies later |
 | The stack overflows with recursion | `cuCtxSetLimit`, measured with `ptxas -v`; M3; removing recursion in M7 |
 | f64 is slow on consumer GPUs | M7 |
-| The fast kernel rests on an optimizer whose theorem nobody checked here | M10a lists what is only trusted, and M10 isn't done until that is proved or accepted |
+| The fast kernel rests on an unproved build of an optimizer | Its theorem passes here, and M10a lists what is only trusted (E140). M10 isn't done until that is proved or accepted |
 | Threads that work together may need more than Rattle's contracts and MIR can say | M14 begins with that question, and nothing before it depends on the answer |

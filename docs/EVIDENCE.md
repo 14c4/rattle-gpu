@@ -107,6 +107,9 @@ CLAIMS.md.
 - [E142](#e142-the-optimizer-on-a-kernel-without-its-main-m10). The optimizer on a kernel without its `main` (M10)
 - [E143](#e143-what-the-optimizer-wrote-for-walk-is-derived-checked-in-antt-m10). What the optimizer wrote for `walk` is derived, checked in AnTT (M10)
 - [E144](#e144-what-that-costs-for-the-f32-kernel-m10). What that costs for the `f32` kernel (M10)
+- [E145](#e145-any-kernels-functions-one-by-one-and-in-pieces-m10). Any kernel's functions, one by one and in pieces (M10)
+- [E146](#e146-how-far-the-checkers-get-with-both-renderers-m10). How far the checkers get with both renderers (M10)
+- [E147](#e147-a-gate-for-ispromotion-m10). A gate for `IsPromotion` (M10)
 
 **Proofs from MIR to PTX**
 
@@ -4325,7 +4328,7 @@ Rerun, after `scripts/check.sh` and `tools/mir_optimize/build.py`: `python3.13 l
 
 ## E144. What that costs for the `f32` kernel (M10)
 
-The checkers of E143 on the steps of E108's run, each step by itself (`launch/optimized/derive/measure.py`). **This proves nothing of the kernel.** It says which steps the checkers take, and how long.
+The checkers of E143 on the steps of E108's run, each step by itself (`measure.py`, whose place `coverage.py` has taken, E146). **This proves nothing of the kernel.** It says which steps the checkers take, and how long.
 
 **The largest steps** are those of `pixel_kernel` itself, on one core:
 
@@ -4367,7 +4370,95 @@ The 35 that aren't taken: 13 with a `switch`, 11 instances of generic functions 
 
 **So the computation isn't what decides about C.** Its cost grows in proportion to the statements, and the kernel's largest function is far below the limit. What decides is the work for the three other relations.
 
-Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 launch/optimized/derive/measure.py out/launch_derive out/f32_pixel out/f32_steps`
+Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 launch/optimized/derive/coverage.py f32_pixel out/coverage_f32`
+
+## E145. Any kernel's functions, one by one and in pieces (M10)
+
+What E143 did for `walk` in one test and a proof by hand for its three functions, for any list of functions of any program. **The claim for `walk` is the same,** word for word, and has no axioms. No trusted file changed, and neither did a statement that was there: three lemmas of
+`Derives.antt` and one of `Walked.antt` are now visible to other files.
+
+- **`launch/optimized/derive/Assembled.antt`:** if each changed function is `Derived` and nothing else changed, the functions are `AreDerived`. What it takes of the program is in its signature: that the ids of generic functions' instances are new to it, and that its foreign code is tame.
+- **`Pieces.antt`:** a function's way in several declarations. AnTT gives one declaration 50 million steps. One piece hands the next that the version with these bytes is derived. The proof is E143's lemma `chain`, unchanged, which takes any part of a function's versions.
+- **`WalkedInPieces.antt`:** `walk` by these two.
+
+| What | Result |
+|---|---|
+| `walk`, `begin` and `step`, for every context, index and answer, in one test and in pieces | accepted, no axioms, from an empty cache |
+| 29 wrong versions, 13 of them new: a premise of the new lemmas left out in turn, a step left out between two pieces, `begin` before `step` | refused. For each the types don't fit in the lemma that needs what is left out |
+| A way of 57,939 statements, twice as long as the longest of the two renderers: `pixel_kernel`'s own steps and 28 that each drop a label, on versions of 1,869 statements that all differ | past the limit in one declaration. **Accepted in 8 pieces,** with at most 9 million steps in one |
+
+**The estimate of E144 was high for steps like these.** Half of that way, 29,904 statements, takes 33 million steps in one declaration. Steps that inline or propagate cost more for a statement.
+
+**Two tests tested nothing at first.** One wrong version was refused because it had an argument too few, and not for what was wrong in it, so `check.py` now takes only a refusal where the types don't fit. And a long way of equal versions fitted in one declaration, since AnTT computes equal text once.
+
+**Function extensionality is no axiom in AnTT.** `fun_ext` is defined in its library in one line, `λ i x. h x i`, and upstream's proofs about its optimizer use it.
+
+Rerun: E143's check. The long way: `launch/optimized/derive/coverage.py f32_pixel out/coverage_f32 --long`
+
+## E146. How far the checkers get with both renderers (M10)
+
+On the MIR of both verdicts, made again here with no axioms. `launch/optimized/derive/coverage.py` gives AnTT each function's own way as declarations. **Nothing is proved of either renderer as a whole.** Four things, none of which stands for another:
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| **1. Steps** that a checker takes, by AnTT | 706 of 803 | 753 of 929 |
+| **2. Functions** that are `Derived` from the verdict's bytes to the optimizer's, with all that they inline, by AnTT | 100 of 159 | 102 of 179 |
+| Functions of which all steps are taken, and that inline others which aren't done | 13 | 13 |
+| Of the functions that are left after the optimizer, done | 0 of 5 | 0 of 6 |
+| **3. The verdict:** the bytes in AnTT are its file's | yes, a script compares them | yes, likewise |
+| **4. The PTX:** rattle-ptx makes the committed file of this output | yes, byte for byte | yes, byte for byte |
+
+**What 2 says exactly:** in each program that has the kernel's functions as the verdict's file has them, and just the file's types, the function that the optimizer wrote is `Derived` from the source's. That a program has them is a premise. Open between that and a launch: that the linked program has
+these functions, that it may have more types, the impls, the source of the 11 and 24 instances of generic functions, and one theorem that has the same bytes as the proof of the PTX.
+
+**The steps that aren't taken:**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| `IsSplit` | 35 | 43 |
+| `Rearranges` | 17 | 24 |
+| `IsPromotion` | 10 | 12 |
+| Instances of generic functions | 11 | 24 |
+| A `switch` in the step, or in what it inlines, also beside something else | 13 | 59 |
+| Other steps of the two relations | 11 | 14 |
+
+The last two rows, besides a `switch`: calls with generic arguments or by a trait, computations on constants, and only with the tree the intrinsics `Repeat`, `Addr` and `WithAddr`, the size of a type and generic constants. Each refused step has a line with its reason. `fold_loads` changes nothing in either kernel, and no
+loop is unrolled.
+
+**The committed PTX files can stay.** `gpu/optimized_f32.ptx`, whose entry is `pixel_f32`, and `gpu/tree_proved.ptx` are what check.py's of both kernels made here of the verdicts, byte for byte. E142 has the optimizer run without `main`, which gives other functions (E140). That is for
+using what upstream promises of a run. The checkers don't ask what the run read, and all sources of these steps are the kernel's own functions.
+
+**Wrong versions:** of the largest step taken of each of four kinds, for each kernel: 12 with a byte changed, of which 6 to 10 are still MIR, 8 without a statement and 8 with two statements exchanged. And the step told as another relation, left out, with nothing done that it inlines, and with another function as the
+output. AnTT computes that the checker says no, for all of them.
+
+**`trace.py --alone` was wrong for the kernel with a tree.** The optimizer refused its program, since it also looks up the other methods of an impl of which the kernel calls one. `apply` names what is missing, and the script now adds it: four functions there, and none for `f32_pixel` and `walk`.
+
+Rerun, after E143's check and both kernels' `check.py`: `launch/optimized/derive/coverage.py f32_pixel out/coverage_f32 --changed`, and the same with `bvh_pixel`. One to two minutes each
+
+## E147. A gate for `IsPromotion` (M10)
+
+Of the three relations without a checker this one looked the hardest: it follows a variable's address through the whole body. **One promotion that the optimizer really made is proved to be `IsPromotion`,** by hand, for `single::mean::develop` of the `f32` kernel. It isn't a checker, and E146 doesn't count the step.
+
+**The way is upstream's own theorem.** `compiler/backend/passes/optimize/plans` has a plan as a table of parts, and `body_promotes` and `is_laid_out`: if the plan is ready, the old body passes its checks and the new one is the code for the plan, it is a promotion. AnTT accepts that library here: 296 declarations,
+no axioms, 2 s. So a checker has to decide those three, and the hard part, what a store does to what is known of memory, is proved already.
+
+| What | Result |
+|---|---|
+| `develop`'s step, from the verdict's bytes: a struct stored whole, and its field loaded | `IsPromotion`, accepted with no axioms |
+| Seven wrong versions: another field, another local, no store, the address used elsewhere, a scratch local that isn't new, no test for fresh storage, another type in the plan | refused, each where the proof needs it |
+
+**What both renderers ask for** (22 promotions, by their text): structs alone, stored whole or by a field and loaded so. There is no test of an enum's variant, no array that stays in memory and no `MaybeUninit`. So what is known of variants, half of the relation's rules, stays empty.
+
+**No blocker found. Not tried:**
+
+- a load of a whole value whose fields have locals of their own (`Gathers`), which the text suggests for some of these steps
+- storage in loops and blocks, and more than one variable
+- the time for a large body: `develop` has 19 statements, and the largest step 2,172
+- the plan as a hint: the optimizer has it, and a hook has to print it
+
+**For all three checkers to come:** a launch's program has more types than the kernel's file. The proof that a checker is right should therefore speak of a program with more declarations than those that it computes with, by the lemmas of `refinement/src/Types.antt`. That is less work before they are written than after.
+
+Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 experiments/promotion_gate/check.py out/launch_derive out/f32_pixel out/gate`, 6 s
 
 ## E150. A proof held of files without the proved code (M11a)
 

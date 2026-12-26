@@ -164,6 +164,11 @@ impl<'a> Terms<'a> {
          "    let folded = static_loads::fold_loads(&applied, &pool);\n    show_all(\"after `apply`\", &applied);\n    show_all(\"after `fold_loads`\", &folded);\n"
          "    let before: MirFile = ((limits, main), (IdVec::from_vec(applied), Rope::from_vec(Vec::new())));\n"
          "    if std::fs::write(format!(\"{}.applied\", words[2]).as_str(), encoding::to_bytes(&before)).is_err() {\n        return Err(\"can't write\");\n    }\n"),
+        # The usual tool says only that something doesn't fit.
+        ("    let Ok(applied) = apply::apply(crates.as_slice(), &rewrites, limits) else {\n        return Err(\"the optimizer's functions don't fit the program\");\n    };\n",
+         "    let applied = match apply::apply(crates.as_slice(), &rewrites, limits) {\n        Ok(applied) => applied,\n        Err(misfit) => {\n"
+         "            if let apply::Misfit::Stale(id) = misfit {\n                eprintln!(\"it read {:?}, which isn't there\", id);\n            }\n"
+         "            return Err(\"the optimizer's functions don't fit the program\");\n        }\n    };\n"),
     ])
     with open(f"{out}/source/main/main.rs", "a") as file:
         file.write("""
@@ -224,6 +229,29 @@ fn show_all(what: &str, crates: &[Unit]) {
                     f"mir_optimize={out}/source/main/main.rs,core,std,hooks,{build.USES}"], check=True)
 
 
+def optimize_alone(trace, given, out):
+    """Optimizes a program that has only the functions that the kernel leads to. The optimizer also looks up functions that no call leads to, such as the other methods of an impl
+    of which the kernel calls one, and `apply` refuses a program without them. It names the first that is missing, so they are added one by one. Gives all of them, and those added."""
+    needed, read = trace.needed(), []
+    while True:
+        with open(f"{out}/needed.txt", "w") as file:
+            file.write("\n".join(needed))
+        with open(f"{out}/alone.txt", "w") as file:
+            done = subprocess.run([f"{out}/traced", given, f"{out}/alone.mir", f"{out}/needed.txt"], stdout=file, stderr=subprocess.PIPE, text=True)
+        if done.returncode == 0:
+            return needed, read
+        missing = re.search(r"^it read ItemId \{ hash: (\d+) \}, which isn't there$", done.stderr, re.M)
+        if missing is None or missing[1] in needed or missing[1] not in trace.given:
+            sys.exit(f"the kernel by itself: {done.stderr}")
+        read.append(missing[1])
+        needed = sorted([*needed, missing[1]])
+
+
+def only(one, other, where):
+    names = sorted({one.applied[id][0] for id in one.now} - {other.applied[id][0] for id in other.now})
+    return f"; {where}: {', '.join(names)}" if names else ""
+
+
 def main():
     options = [word for word in sys.argv[1:] if word.startswith("--")]
     words = [word for word in sys.argv[1:] if not word.startswith("--")]
@@ -242,15 +270,13 @@ def main():
     trace = Trace(f"{out}/trace.txt", words[2])
     report(trace, words[2], "--show" in options)
     if "--alone" in options:
-        needed = trace.needed()
-        with open(f"{out}/needed.txt", "w") as file:
-            file.write("\n".join(needed))
-        with open(f"{out}/alone.txt", "w") as file:
-            subprocess.run([f"{out}/traced", given, f"{out}/alone.mir", f"{out}/needed.txt"], check=True, stdout=file)
+        needed, read = optimize_alone(trace, given, out)
+        if read:
+            print("the optimizer also read these, which the kernel doesn't lead to: " + ", ".join(trace.given[id][0] for id in read))
         alone = Trace(f"{out}/alone.txt", words[2])
         same = {id: trace.applied[id][1] for id in trace.now} == {id: alone.applied[id][1] for id in alone.now}
         print(f"by itself, in a program of {len(needed)} functions and not {len(trace.given)}, the kernel comes out " +
-              ("the same" if same else f"otherwise: with {len(alone.now)} functions and not {len(trace.now)}"))
+              ("the same" if same else f"otherwise: with {len(alone.now)} functions and not {len(trace.now)}" + only(alone, trace, "only there") + only(trace, alone, "only in the whole program")))
 
 
 if __name__ == "__main__":
