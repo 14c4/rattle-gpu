@@ -67,6 +67,8 @@ It says nothing of PTX, or of a launch of `walk`. For that, C36's kind of proof 
 
 ## What the optimizer has to run on
 
+This is about using what upstream promises of a run. `derive/` doesn't: it checks the steps, whatever the run read. There the output of any run will do whose steps start from functions that the launch's program has, so also that of a run on the whole verdict.
+
 The theorem speaks of one program at a time, and a launch's proof needs it for the programs of all answers, since `main` has the answer as a constant. What upstream promises of one run (`IsRewrite`) holds in each program that has all the functions **that the run read**, as they
 were, and all the statics (`Suits`). So a run that has read one `main` promises nothing about the others. **The run has to be given the kernel's functions without `main`, and without the static that holds the context.** Then one run serves for all of them. For `walk` that works (E142).
 
@@ -79,6 +81,6 @@ were, and all the statics (`Suits`). So a run that has read one `main` promises 
 3. **`is_a_claim`** holds: the contract is `∥ … ∥₁`. No system calls: as in M6.
 4. **The optimizer's run on that program,** without `main` and the scene's statics, as above. Its result can differ from C36's five functions, since the optimizer weighs all that it gets (E140), and then the PTX proof has to be made again for it.
 5. **What M6 checks of the functions** (`Checks`: what they call, and that they only read statics), for the new ones.
-6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has checkers for two of them, which take 706 of the 741 steps that use these (E144).
+6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has checkers for two of them, which take 706 of the 741 steps that use these (E144). For the kernel with a tree they take 753 of 929 (E146).
 7. **`fold_loads`** has another theorem (`folding_composes`). It has the same form, so the same join should fit, but that isn't written. It changes nothing in this kernel today, so the tool can leave it out.
 8. Enough stack for the frames of the new functions.

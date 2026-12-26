@@ -1,0 +1,262 @@
+-- **The result of `Walked` again, by the general way:** each function in pieces (`Pieces`), and all together by `Assembled`. `are_derived` here has the type of `Walked.are_derived`,
+-- which `same_claim` checks. Of `Walked` its proof uses only `are_given`, that the program has
+-- the verdict's functions.
+--
+-- `walk` is small, so it needs no pieces. This shows that the way in pieces proves no less, on a kernel for which all is known.
+
+mod WalkedInPieces where
+use Derive.Given
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from Derive.Assembled use IsDone, all_made, among_so, assembled, only, only_so
+from Derive.Derives use no_instances
+from Derive.Pieces use Point, begun_so, can_begin, end_of, ended_so, first_point, goes_on, is_begun, is_ended, on_so
+from Derive.Stories use Story, Version
+use Derive.Walked
+from Derive.Walked use are_given, kernel
+from LaunchThread.Stored use IsProved
+from OptimizedLaunch.AllRuns use byte, fine, right
+from OptimizedLaunch.Code use GivesAByte, GivesTheContract, NeverFaults, begin_id, program, step_id, walk_id
+from OptimizedLaunch.Join use with_these
+from OptimizedLaunch.Walk use Allowed, around, question, walk_keeps_proof
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleLanguage.Proofs.Options use All
+from RattleLanguage.Syntax use Function, FunctionId
+from RattleLanguage.Types use Declarations
+from RattleMirOptimizer.Foreign use no_code_is_tame
+from RattleMirOptimizer.Inlined use plain_callee
+from RattleMirOptimizer.Optimized use AreDerived
+from RattlePtx.Machine use number_at
+from RattlePtx.Statement use decode_function
+from native.Bool use eqb
+from native.List use drop, get_elem?, take
+from std.Bool use Bool, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, none-ne-some, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The stories in the order of their proofs: `step`, `begin` and `walk`
+abbrev no_story : Story
+no_story = record {
+  id = 0;
+  header = [];
+  names = record { locals = []; types = [] };
+  first_count = 0;
+  first_bytes = [];
+  versions = [];
+  last_names = record { locals = []; types = [] };
+  inlined = [];
+}
+
+abbrev story : ℕ → Story
+story number = elim (get_elem? Given.stories number) [ some it ↦ it | none ↦ no_story ]
+
+-- The versions after the first, and where each of the two pieces starts. `step` has none, `begin` and `walk` have three.
+abbrev early : ℕ → List Version
+early number = take 1 (story number).versions
+
+abbrev late : ℕ → List Version
+late number = drop 1 (story number).versions
+
+abbrev middle : ℕ → Point
+middle number = end_of (first_point (story number)) (early number)
+
+mod _ (c index answer : ℕ) where
+  abbrev its : Declarations
+  its = (program c index answer).declarations
+
+  abbrev Done : FunctionId → Type 0
+  Done = IsDone (program c index answer) no_instances kernel
+
+  -- The functions that the stories before this one are about
+  abbrev before : ℕ → List FunctionId
+  before zero = []
+  before (suc zero) = [ step_id ]
+  before _ = [ step_id, begin_id ]
+
+  -- **The checkers run here,** each piece in a declaration of its own.
+  abbrev Begins : ℕ → Type 0
+  Begins number = can_begin its (story number).header ≡ true
+
+  abbrev Begun : ℕ → Type 0
+  Begun number = is_begun its (story number).header (story number).names (first_point (story number)) (decode_function Given.functions (story number).id) ≡ true
+
+  abbrev Early : ℕ → Type 0
+  Early number = goes_on its (only kernel (before number)) (story number).header (story number).inlined (first_point (story number)) (early number) ≡ true
+
+  abbrev Late : ℕ → Type 0
+  Late number = goes_on its (only kernel (before number)) (story number).header (story number).inlined (middle number) (late number) ≡ true
+
+  abbrev Ended : ℕ → Type 0
+  Ended number = is_ended its (story number).header (story number).last_names (end_of (middle number) (late number)) (kernel (story number).id) ≡ true
+
+  begins : Begins 0 × Begins 1 × Begins 2
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  begins = (refl, refl, refl)
+
+  begun : Begun 0 × Begun 1 × Begun 2
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  begun = (refl, refl, refl)
+
+  early_on : Early 0 × Early 1 × Early 2
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  early_on = (refl, refl, refl)
+
+  late_on : Late 0 × Late 1 × Late 2
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  late_on = (refl, refl, refl)
+
+  ended : Ended 0 × Ended 1 × Ended 2
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  ended = (refl, refl, refl)
+
+  -- One function, from its pieces
+  in_pieces : (number : ℕ) → ((old : Function) → decode_function Given.functions (story number).id ≡ some old → (program c index answer).functions (story number).id ≡ some old)
+      → All Done (before number) → Begins number → Begun number → Early number → Late number → Ended number → Done (story number).id
+  in_pieces number is_source done begins begun early_on late_on ended new is_new =
+      let it = story number in
+      let known = only_so (program c index answer) no_instances kernel (before number) done in
+      let first = begun_so (program c index answer) no_instances it.header begins it.names (first_point it) it.id _ is_source begun in
+      let second = on_so (program c index answer) no_instances (only kernel (before number)) known it.header begins it.inlined (first_point it) (early number) (plain_callee it.id) early_on first in
+      let third = on_so (program c index answer) no_instances (only kernel (before number)) known it.header begins it.inlined (middle number) (late number) (plain_callee it.id) late_on second in
+      ended_so (program c index answer) no_instances it.header begins it.last_names (end_of (middle number) (late number)) (plain_callee it.id) _ ended third new is_new
+
+  all_done : All Done [ step_id, begin_id, walk_id ]
+  all_done =
+      let given = are_given c index answer in
+      let step = in_pieces 0 (given step_id) tt begins.0 begun.0 early_on.0 late_on.0 ended.0 in
+      let begin = in_pieces 1 (given begin_id) (step, tt) begins.1 begun.1 early_on.1 late_on.1 ended.1 in
+      let walk = in_pieces 2 (given walk_id) (step, (begin, tt)) begins.2 begun.2 early_on.2 late_on.2 ended.2 in
+      (step, (begin, (walk, tt)))
+
+  all_there : all_made (program c index answer) no_instances kernel [ step_id, begin_id, walk_id ] ≡ true
+  unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+      Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+      Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+      Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+      Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+      Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+      Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+      Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+      Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+      Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+      Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+      Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+      Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+      Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+      Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+  all_there = refl
+
+  -- **The same claim as `Walked.are_derived`**
+  pub are_derived : AreDerived (program c index answer) (around kernel index answer)
+  are_derived =
+      assembled (program c index answer) no_instances kernel [ step_id, begin_id, walk_id ] all_done all_there (around kernel index answer)
+        (λ id there. elim (among_so [ step_id, begin_id, walk_id ] id there) [
+          | inl same ↦ at_known id step_id same refl
+          | inr (inl same) ↦ at_known id begin_id same refl
+          | inr (inr (inl same)) ↦ at_known id walk_id same refl
+          | inr (inr (inr never)) ↦ absurd never
+        ])
+        (λ id not_there. (refl, elsewhere id (eqb 104 id) (eqb step_id id) (eqb begin_id id) (eqb walk_id id) refl refl refl refl not_there))
+        (λ _ callee never. absurd (none-ne-some callee never))
+        no_code_is_tame
+    where
+      at_known : (id known : FunctionId) → id ≡ known → around kernel index answer known ≡ kernel known → around kernel index answer id ≡ kernel id
+      at_known id known same there = ap (around kernel index answer) same ∙ there ∙ ap kernel (sym same)
+
+      elsewhere : (id : FunctionId) (m s b a : Bool) → eqb 104 id ≡ m → eqb step_id id ≡ s → eqb begin_id id ≡ b → eqb walk_id id ≡ a → s || (b || (a || false)) ≡ false
+          → around kernel index answer id ≡ (program c index answer).functions id
+      elsewhere id true false false false is_m _ _ _ _ = rw is_m refl
+      elsewhere id false false false false is_m is_s is_b is_a _ = rw (is_m, is_s, is_b, is_a) refl
+      elsewhere _ _ true _ _ _ _ _ _ bad = absurd (false≢true (sym bad))
+      elsewhere _ _ false true _ _ _ _ _ bad = absurd (false≢true (sym bad))
+      elsewhere _ _ false false true _ _ _ _ bad = absurd (false≢true (sym bad))
+
+-- Both proofs are of one type.
+same_claim : (c index answer : ℕ) → List (AreDerived (program c index answer) (around kernel index answer))
+same_claim c index answer = [ are_derived c index answer, Walked.are_derived c index answer ]
+
+-- And so what a launch's proof asks for, as `Walked.optimized_is_proved`
+pub optimized_is_proved : (c index : ℕ) → GivesTheContract c index → NeverFaults c index → GivesAByte c index
+    → IsProved (with_these (question c) (around kernel)) index (Allowed c index)
+optimized_is_proved c index right fine byte = walk_keeps_proof c index right fine byte kernel λ bytes _ at. are_derived c index (number_at 8 bytes at)
+
+pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)
+optimized_example = optimized_is_proved 40 21 right fine byte

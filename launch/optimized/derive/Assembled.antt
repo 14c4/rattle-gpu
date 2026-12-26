@@ -1,0 +1,121 @@
+-- **From functions that are derived one by one to upstream's `AreDerived`,** which its theorem and `Join` ask for: for any program, any list of functions, and however each one's proof
+-- was made (`Stories`, in one test, or `Pieces`, in several).
+--
+-- What stays open is in the signature of `assembled`: that nothing else changed, what the program's ids stand for, and that its foreign code is tame. Nothing here says where a
+-- program comes from. That its functions are those of the verdict's file is a premise wherever `Derived` is proved (`are_given`, `is_source`).
+
+mod Assembled where
+from RattleDenotation.Program use Program, no_foreign_code
+from RattleLanguage.Proofs.Options use All
+from RattleLanguage.Syntax use Function, FunctionId
+from RattleLanguage.Value use Callee
+from RattleMirOptimizer.Copying use Instances
+from RattleMirOptimizer.Foreign use IsTame
+from RattleMirOptimizer.Inlined use Functions, origin
+from RattleMirOptimizer.Optimized use AreDerived, Derived
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_among : List FunctionId → FunctionId → Bool
+is_among [] _ = false
+is_among (first ∷ rest) id = eqb first id || is_among rest id
+
+pub among_so : (ids : List FunctionId) (id : FunctionId) → is_among ids id ≡ true → IsIn id ids
+among_so [] _ bad = absurd (false≢true bad)
+among_so (first ∷ rest) id there = by_test (among_so rest id) (eqb first id) refl there
+  where
+    by_test : (is_among rest id ≡ true → IsIn id rest) → (b : Bool) → eqb first id ≡ b → b || is_among rest id ≡ true → (id ≡ first) ⊎ IsIn id rest
+    by_test _ true same _ = inl (sym ((eqb-eq-true_iff first id).0 same))
+    by_test again false _ later = inr (again later)
+
+pub is_in_so : (ids : List FunctionId) (id : FunctionId) → IsIn id ids → is_among ids id ≡ true
+is_in_so [] _ never = absurd never
+is_in_so (first ∷ rest) id there = elim there [
+  | inl same ↦ λ i. (eqb-eq-true_iff first id).1 (sym same) i || is_among rest id
+  | inr later ↦ by_test (eqb first id) (is_in_so rest id later)
+]
+  where
+    by_test : (b : Bool) → is_among rest id ≡ true → b || is_among rest id ≡ true
+    by_test true _ = refl
+    by_test false later = later
+
+-- Only these of the optimizer's functions. So a proof about one function names just those that it inlines.
+abbrev pub only : Functions → List FunctionId → Functions
+only made ids id = cond (is_among ids id) (made id) none
+
+-- The program's functions, with the optimizer's in place of these
+abbrev pub replaced : (own made : Functions) → List FunctionId → Functions
+replaced own made ids id = cond (is_among ids id) (made id) (own id)
+
+mod _ (program : Program) (instances : Instances) (made : Functions) where
+  -- What the optimizer wrote for this function is derived.
+  abbrev pub IsDone : FunctionId → Type 0
+  IsDone id = (f : Function) → made id ≡ some f → Derived program instances (origin (instances id) id) f
+
+  pub done_at : (ids : List FunctionId) → All IsDone ids → (id : FunctionId) → IsIn id ids → IsDone id
+  done_at [] _ _ never = absurd never
+  done_at (first ∷ rest) done id there = elim there [
+    | inl same ↦ subst IsDone (sym same) done.0
+    | inr later ↦ done_at rest done.1 id later
+  ]
+
+  -- What a proof about another function takes: these are done, so it may inline them.
+  pub only_so : (ids : List FunctionId) → All IsDone ids → (id : FunctionId) (f : Function) → only made ids id ≡ some f → Derived program instances (origin (instances id) id) f
+  only_so ids done id f = by_test (is_among ids id) refl
+    where
+      by_test : (b : Bool) → is_among ids id ≡ b → cond b (made id) none ≡ some f → Derived program instances (origin (instances id) id) f
+      by_test true there found = done_at ids done id (among_so ids id there) f found
+      by_test false _ bad = absurd (none-ne-some f bad)
+
+  abbrev pub is_made : Option Function → Bool
+  is_made (some _) = true
+  is_made none = false
+
+  abbrev pub all_made : List FunctionId → Bool
+  all_made [] = true
+  all_made (first ∷ rest) = cond (is_made (made first)) (all_made rest) false
+
+  made_at : (ids : List FunctionId) → all_made ids ≡ true → (id : FunctionId) → IsIn id ids → (f : Function) × (made id ≡ some f)
+  made_at [] _ _ never = absurd never
+  made_at (first ∷ rest) passes id there = by_first (made_at rest) (made first) refl passes
+    where
+      by_first : (all_made rest ≡ true → (id : FunctionId) → IsIn id rest → (f : Function) × (made id ≡ some f))
+          → (found : Option Function) → made first ≡ found → cond (is_made found) (all_made rest) false ≡ true → (f : Function) × (made id ≡ some f)
+      by_first _ none _ bad = absurd (false≢true bad)
+      by_first again (some f) is_f others = elim there [
+        | inl same ↦ (f, ap made same ∙ is_f)
+        | inr later ↦ again others id later
+      ]
+
+  -- **If each changed function is done, and nothing else changed, the functions are `AreDerived`.**
+  pub assembled : (changed : List FunctionId) → All IsDone changed → all_made changed ≡ true
+      → (functions : Functions)
+      → ((id : FunctionId) → is_among changed id ≡ true → functions id ≡ made id)
+      → ((id : FunctionId) → is_among changed id ≡ false → (instances id ≡ none) × (functions id ≡ program.functions id))
+      -- An instance of a generic function has an id that is new to the program.
+      → ((id : FunctionId) (callee : Callee) → instances id ≡ some callee → (program.functions id ≡ none) × (program.foreign id ≡ no_foreign_code id))
+      → IsTame program.foreign
+      → AreDerived program functions
+  assembled changed done there functions are_made are_kept are_new tame = record {
+    instances = instances;
+    are_new = λ id callee is_one. (are_new id callee is_one).0;
+    are_unused = λ id callee is_one. (are_new id callee is_one).1;
+    changed = changed;
+    shared = [];
+    others = λ id. by_test id (is_among changed id) refl;
+    derived = λ id listed.
+        let (f, is_f) = made_at changed there id listed in
+        (f, are_made id (is_in_so changed id listed) ∙ is_f, done_at changed done id listed f is_f);
+    still_shared = λ _ never. absurd never;
+    is_tame = tame;
+  }
+    where
+      by_test : (id : FunctionId) (b : Bool) → is_among changed id ≡ b
+          → IsIn id changed ⊎ ((instances id ≡ none) × (IsIn id [] ⊎ (functions id ≡ program.functions id)))
+      by_test id true there = inl (among_so changed id there)
+      by_test id false not_there = let (no_instance, same) = are_kept id not_there in inr (no_instance, inr same)
