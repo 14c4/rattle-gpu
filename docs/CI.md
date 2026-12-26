@@ -11,6 +11,7 @@ GitHub Actions runs `scripts/check.sh`, one group of checks on each machine: `ba
 | A push to `main`, whatever it changes, or of a tag | all groups with `--full`, and the demos | every check, for that commit |
 | A push to another branch, without a pull request | the `backend` group without `--full` | that rattle-ptx builds, gives the PTX in `golden/`, and agrees with the CPU on small kernels and two pixels. **No proof was checked** |
 | The same with an open pull request | nothing, if the pull request's own run for that commit is there | nothing. `check` of the pull request counts |
+| Each Saturday, on `main` (`weekly.yml`), and by hand | every check of `check.sh --full` with a toolchain made anew, and [the parts of `scripts/weekly.sh`](#the-weekly-run) | below |
 | By hand: `gh workflow run check.yml --ref BRANCH -f group=refinement -f full=true` | one group, both halves of `refinement`, or `all` | that group's checks |
 
 What the groups have besides what they are named for: `model` also has `gpu/test.py`, which proves `render_gpu` and tests its launcher on a fake driver. `f32` has both `f32` kernels. `refinement-2` has the launch's contract and M10's checks of `walk`.
@@ -25,12 +26,30 @@ What the groups have besides what they are named for: `model` also has `gpu/test
 
 If something isn't clear, more is run: a change that isn't plainly to docs gets every check, and a push is tested unless a run of its own pull request is there (`scripts/ci/changes.py`, `scripts/ci/duplicate.py`).
 
+## The weekly run
+
+It has what is too long, or needs too much disk, for each pull request. `scripts/weekly.sh PART` is the same locally.
+
+| Part | What a pass shows |
+|---|---|
+| `clean` | every check of `check.sh --full` passes with a toolchain that `setup.sh` has just made, and not one out of the cache |
+| `launch` | the checks of `launch/` for M6 that need no `antt-core` |
+| `link` | `antt-core` accepts `Final.launch_pixels` again, with the library proved from source, for the files that `accepted.txt` names |
+| `renderers` | as many functions of both `f32` kernels are derived as P18 says, and wrong versions are refused |
+| `trees` | rattle-ptx still gives the speed test's PTX, and proofs that AnTT takes for five of its kernels. No contract covers these kernels |
+| `programs` | upstream's programs give no wrong result, and `tests/upstream/results.tsv` is current |
+| `optimizer` | upstream's proofs about its MIR optimizer pass, and wrong versions of it don't |
+
+**`link` isn't M11b.** The compiler is still the unofficial build that `setup.sh` installs, the machine is GitHub's, and nobody has audited anything. It makes sure that `accepted.txt` is true, which nothing else does: `check.sh` only compares hashes, and anyone can write those.
+
+Nobody waits for this run. If it is red, GitHub tells whoever last changed its schedule. A pull request that changes `weekly.yml` or `weekly.sh` runs it too, beside `check`, which doesn't wait for it.
+
 ## What a pass doesn't show
 
 - What [CLAIMS.md](CLAIMS.md) says is trusted stays trusted. No machine here has a GPU, so `scripts/gpu_test.sh` is run by hand.
-- `antt-core` doesn't check the launch's proof here. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`).
+- In a pull request `antt-core` doesn't check the launch's proof. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`). The weekly run has it checked.
 - The machines are GitHub's, and the toolchain comes out of a cache. `setup.sh` compares the compiler with its SHA-256, but not the rest.
-- These have checks of their own that aren't part of `check.sh`: the rest of `launch/`, `launch/optimized/derive/coverage.py`, which counts how far the checkers for M10 get with the renderers, and `experiments/`. `tests/upstream` is a measurement.
+- The parts of the weekly run aren't in a pull request's. The other scripts in `experiments/` are measurements, and nothing runs them by itself.
 - M10's two checks are about `walk` of `kernels/calls` alone. They say nothing of a launch of the `f32` kernels.
 - **A pull request can change its own judge:** the workflows, `check.sh`, the tests, `golden/`, and the list of checks. Nothing here can rule that out. The job `what it changes` names such files in its summary, and each check or proof that is removed or renamed. Someone has to read those changes.
 

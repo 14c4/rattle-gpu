@@ -1,0 +1,100 @@
+# What is too long for each pull request, once a week on main: every check of check.sh with a toolchain made anew, and the parts of scripts/weekly.sh.
+#
+# By hand: gh workflow run weekly.yml. A pull request that changes this file or the script runs it too, to try it. No job here may be called `check`.
+name: weekly
+
+on:
+  schedule:
+    - cron: "37 21 * * 6"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/weekly.yml
+      - scripts/weekly.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  clean:
+    uses: ./.github/workflows/suite.yml
+    with:
+      fresh: true
+
+  parts:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [launch, link, renderers, trees, programs, optimizer]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.rattle
+            ~/.antt
+            ~/rattle-gpu-env
+          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+
+      # These two need 25 GB. GitHub's machines come with tools that nothing here uses.
+      - name: Make room
+        if: matrix.part == 'link' || matrix.part == 'optimizer'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up
+        run: bash scripts/setup.sh
+
+      - name: Check
+        env:
+          PART: ${{ matrix.part }}
+        run: scripts/weekly.sh "$PART"
+
+      - name: Room and memory
+        if: always()
+        run: |
+          df -h /
+          free -g
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            out/*.log
+            out/link/log
+            out/link/*.log
+            out/upstream/*.t*
+          if-no-files-found: ignore
+          retention-days: 30
+
+  all:
+    name: all of it
+    needs: [clean, parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part has passed
+        env:
+          CLEAN: ${{ needs.clean.result }}
+          VERIFIED: ${{ needs.clean.outputs.verified }}
+          PARTS: ${{ needs.parts.result }}
+        # Each test is a line of its own, as in pull_request.yml.
+        run: |
+          echo "check.sh with a new toolchain: $CLEAN, for ${VERIFIED:-nothing}. The parts: $PARTS. This commit: $GITHUB_SHA"
+          [ "$CLEAN" = success ]
+          [ "$VERIFIED" = "$GITHUB_SHA full all" ]
+          [ "$PARTS" = success ]
