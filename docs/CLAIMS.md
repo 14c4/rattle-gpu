@@ -39,6 +39,8 @@ full statement is the one that counts.
 | C37 | **An `f32` pixel kernel with a tree has the contract of C35,** word for word, for every scene, every pixel and whatever tree is proposed for it. A proved check takes a tree or rejects it, and without a tree each ray tries every thing | **proven** by Rattle, in a program whose verdict rests on no axioms. The builder is unproved, and nothing rests on it. That the trees of `stairs` and `town` are taken is shown on the CPU | E117, `kernels/bvh_pixel/check.py` |
 | C38 | **The optimized PTX of the kernel of C37 does what its optimized MIR says,** for its 6 functions, with all calls, and for the `.entry` around them. Its whole `.ptx` file is accounted for, as in C34 | **proven** in AnTT with no axioms, under the assumptions of C36. **No proof connects the optimized MIR to that of C37's verdict,** as C36 says of its own. On an RTX 4080 SUPER this PTX gives the CPU's bytes for `stairs` and `town` at 64×48 and 320×240 | E118, E119, E120, `kernels/bvh_pixel/prove_ptx.py`, `experiments/bvh_speed/run.sh` |
 | C39 | **The proved kernel with a tree takes 3.5 to 3.9 times as long as a CUDA baseline** that samples the same paths and isn't proved, and 2.7 to 2.9 times as long as its own algorithm in CUDA C++, which gives the same bytes. At 1280×720, for `stairs` and `town`: the kernel's time alone, by CUDA events | shown on one RTX 4080 SUPER with driver 621.47 under WSL2, in two runs of 10 rounds. `stairs` at 320×240 was inconclusive in both. The baseline's pictures are within limits that were set before, and that is a test. It says nothing of OptiX, of other scenes or GPUs, or of what a proof costs | E121 to E125, `experiments/cuda_baseline/run.py final` |
+| C45 | **The two kernels of a blur in integers meet their contracts:** `rows` gives the sum of 5 pixels along the row, with the weights 1 4 6 4 1 and the nearest pixel past an edge, and `columns` that along the column, divided by 256 to the nearest. For every picture whose slice has width × height elements, and every index in it. They end, don't panic, and no number overflows. `columns` asks that no sum is above 4,080 | **proven** by Rattle, in a program whose verdict rests on no axioms. rattle-ptx compiles that verdict's MIR, and is trusted for it. In the simulator both, one after the other, give the reference's bytes for 32 pictures, and for 45 pixels of four with up to 2^32 - 128. Not run on a GPU | E180, `kernels/blur/check.py` |
+| C46 | **The two passes together are the blur:** if `columns` gets a list with what `rows`'s contract says for each pixel, its contract gives the weighted mean over 5 × 5 pixels, rounded once. For every width, height and picture, empty ones too, and what it asks of the sums holds. Rounded after each pass it would be another picture, up to 1 off | **proven** by AnTT with no axioms, in the same step. It is about lists of numbers. That a launch leaves such a list, and that the next one finds it, is M12's own claim and **open** | E180, `kernels/blur/check.py` |
 | C23 | In the machine code that ptxas 12.9 writes for sm_89, no loop with a call in it changes a uniform register, for the pixel kernel, the filter and the small kernels | shown. A driver has its own compiler, which this doesn't cover | E27, `scripts/check.sh` |
 
 ## The proofs from MIR to PTX
@@ -71,6 +73,9 @@ assumption about ptxas, the driver and the GPU.
 | [C33](#c33-checks-for-the-stack) | Each check that a pointer leads to the stack says yes | shown for `filled`, else assumed | E51, E52 |
 
 ## The launch, as Rattle sees it
+
+Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel. AnTT also has a slower kernel whose rules its authors proved sound.
+**These rows don't rest on that one:** no run with it is recorded.
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
@@ -291,7 +296,7 @@ Evidence: E32, E33, E109, `scripts/gpu_test.sh`.
 
 A GPU's operations on integers of 8 to 64 bits are those of two's complement, and `f64` comparisons and conversions between integers and `f64` do what the PTX ISA says. The proofs of E34 rest on it.
 
-**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. No integer multiplication in `golden/` has the same register twice.
+**It isn't true of every program.** On the GPU of C9, driver 621.47 gives 0 for the last bit of an odd number's square, by three instructions that the proofs' model has (T7). A proof can't see such a fault of NVIDIA's compiler, so a proved kernel still needs its run on a GPU. In the committed PTX the only integer multiplications of a register by itself are in the zero of C31, the last bit of n * n + n for the thread's number n: 53 in `golden/` and 5 in the PTX of the `f32` kernels. That bit is 0 for every n, so there the fault would give the right number.
 
 **Status:** **Shown on one GPU** (C9) for the inputs of `unsigned_edges`, `signed_edges`, `rounded_edges`, `clamped_edges`, `ordered_edges` and `narrow_edges`, which run each operation by itself on edge values. **Assumed** for all other inputs and GPUs, from the PTX ISA 9.5. Nothing is assumed of a signed remainder, whose sign the ISA leaves to the machine, so no proof has one.
 
