@@ -16,7 +16,7 @@ The project's progress is measured on this ladder, not by features.
 Map kernels keep Level 2 within reach: each thread is sequential, so the PTX semantics needs no memory model.
 
 **Current level: 1, for the pixel kernel.** What the launch's axiom promises is the kernel's own contract by name, and AnTT proves it (P15). The work went to Level 2
-first: 45 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
+first: 47 small kernels and all 88 functions of the pixel kernel have a proof from MIR to PTX (CLAIMS.md, C20 and C24). So
 has the `.entry` around each of them (C34). The launch is proved for the pixel kernel and for `double` (P10, P14).
 
 ## Milestones
@@ -41,7 +41,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E147), then M10b |
 | M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
 | M12. A two-pass image blur | open. The two kernels and their PTX are proved, and that both passes together are the blur (E180, E181). Nothing is proved of a launch yet, which waits for M13 |
-| M13. Reductions over several launches | planned |
+| M13. Reductions over several launches | open. The two kernels of the sum are proved, and so is their PTX (E160). Nothing is proved of several launches yet |
 | M14. Shared memory and barriers | planned, to be decided after M12 |
 | M15. Atomics | planned, to be decided after M12 |
 | M16. Other GPUs | an idea to explore |
@@ -135,7 +135,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
   sequences on a GPU and comparing.
 - rattle-ptx emits, with each kernel, an AnTT proof that the PTX simulates the MIR, modeled on upstream's
   `Implements` (`compiler/backend/refinement/function/`).
-- So far: rattle-ptx writes the proof for the pixel kernel and for 45 small kernels, with their `.entry`.
+- So far: rattle-ptx writes the proof for the pixel kernel and for 47 small kernels, with their `.entry`.
   [refinement/README.md](../refinement/README.md) says what the proofs cover. The model agrees with
   an RTX 4080 SUPER on 314 random programs, compared step by step (C21).
 - **Done when** AnTT checks that proof for the pixel kernel, and the remaining axiom is "ptxas, the driver and the
@@ -197,6 +197,7 @@ M6 covers one launch, whose threads work independently. M12 and M13 run several 
 - **Done when** AnTT proves that the two launches leave the picture that the blur's contract asks for, for every picture that fits a launch, by M13's composition and not by a proof of its own.
 
 ### M13. Reductions over several launches
+- [The design](M13_DESIGN.md) has the program, the length up to which it is to be proved, and what will stay assumed.
 - First the sum of a slice of bytes, as a `u64`. In the first launch each thread sums its own part. Each later launch sums the results of the one before, until one is left. All are map kernels, so this needs no shared memory and no barrier.
 - **To prove:** each byte is in exactly one part. The rounds come to an end. No sum overflows, which holds up to 2^56 bytes. Each launch finds what the one before left, as a lemma for any two kernels.
 - M6's theorems speak of a launch that has ended, and don't say that it ends. The first step settles whether M13 can prove that too, or only that the number of launches is finite.

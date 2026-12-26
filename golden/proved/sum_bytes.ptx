@@ -1,0 +1,131 @@
+// Written by rattle-ptx from Rattle MIR. Proofs cover functions, not the whole file: see docs/CLAIMS.md.
+.version 8.5
+.target sm_75
+.address_size 64
+
+
+.func (.param .b64 retval) f_sums__sum_bytes_0(.param .b64 p0, .param .b32 p1);
+.func (.param .b64 retval) f_core__slice__impl_RefSlice_a_T_3__len_1(.param .align 8 .b8 p0[16]);
+
+// sums::sum_bytes
+.func (.param .b64 retval) f_sums__sum_bytes_0(.param .b64 p0, .param .b32 p1)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<32>;
+    .reg .pred %p<4>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b32 %r0, [p1];
+    ld.u64 %rd3, [%rd1];
+    ld.u64 %rd4, [%rd1+8];
+    {
+    .param .align 8 .b8 a0[16];
+    st.param.u64 [a0], %rd3;
+    st.param.u64 [a0+8], %rd4;
+    .param .b64 r;
+    call (r), f_core__slice__impl_RefSlice_a_T_3__len_1, (a0);
+    ld.param.b64 %rd5, [r];
+    }
+    cvt.u64.u32 %rd9, %r0;
+    mov.b64 %rd19, 0x0000000000000100;
+    mul.lo.u64 %rd20, %rd9, %rd19;
+    mov.b64 %rd6, %rd20;
+    mov.b64 %rd21, 0x0000000000000100;
+    add.u64 %rd22, %rd6, %rd21;
+    mov.b64 %rd7, %rd22;
+    mov.b64 %rd23, 0x0000000000000000;
+    mov.b64 %rd8, %rd23;
+$L2:
+    setp.lt.u64 %p0, %rd6, %rd7;
+    selp.b32 %r5, 1, 0, %p0;
+    mov.b32 %r1, %r5;
+    setp.ne.u32 %p1, %r1, 0;
+    @!%p1 bra $L5;
+    bra $L6;
+$L5:
+    bra $L4;
+$L6:
+    setp.lt.u64 %p2, %rd6, %rd5;
+    selp.b32 %r6, 1, 0, %p2;
+    mov.b32 %r2, %r6;
+    setp.ne.u32 %p3, %r2, 0;
+    @!%p3 bra $L7;
+    bra $L8;
+$L7:
+    bra $L4;
+$L8:
+    mov.b64 %rd10, %rd8;
+    mov.b64 %rd12, %rd6;
+    mov.b64 %rd15, %rd4;
+    mov.b64 %rd13, %rd3;
+    sub.u64 %rd24, %rd15, %rd12;
+    mov.b64 %rd15, %rd24;
+    mov.b64 %rd25, 0x0000000000000001;
+    sub.u64 %rd26, %rd15, %rd25;
+    mov.b64 %rd15, %rd26;
+    mad.lo.u64 %rd27, %rd12, 1, %rd13;
+    add.u64 %rd28, %rd27, 0;
+    mov.b64 %rd17, %rd28;
+    ld.u8 %r3, [%rd17];
+    cvt.u64.u32 %rd11, %r3;
+    add.u64 %rd29, %rd10, %rd11;
+    mov.b64 %rd8, %rd29;
+    mov.b64 %rd30, 0x0000000000000001;
+    add.u64 %rd31, %rd6, %rd30;
+    mov.b64 %rd6, %rd31;
+    bra $L3;
+$L4:
+    bra $L1;
+$L3:
+    bra $L2;
+$L1:
+    mov.b64 %rd2, %rd8;
+    st.param.b64 [retval], %rd2;
+    ret;
+    trap;
+    ret;
+}
+
+// core::slice::impl-RefSlice-a-T-3::len
+.func (.param .b64 retval) f_core__slice__impl_RefSlice_a_T_3__len_1(.param .align 8 .b8 p0[16])
+{
+    .reg .b32 %r<1>;
+    .reg .b64 %rd<10>;
+    ld.param.u64 %rd1, [p0];
+    ld.param.u64 %rd2, [p0+8];
+    mov.b64 %rd3, %rd2;
+    st.param.b64 [retval], %rd3;
+    ret;
+    trap;
+    ret;
+}
+
+// For the index of each thread that is below p2: the result for the context at p0 goes into the array at p1.
+.visible .entry sum_bytes(.param .b64 p0, .param .b64 p1, .param .b32 p2)
+{
+    .reg .b32 %r<7>;
+    .reg .b64 %rd<6>;
+    .reg .pred %p<2>;
+    ld.param.b64 %rd1, [p0];
+    ld.param.b64 %rd2, [p1];
+    ld.param.b32 %r1, [p2];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r5, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r5, %r1;
+    @%p1 bra $L0;
+    cvt.u64.u32 %rd3, %r5;
+    mad.lo.u64 %rd4, %rd3, 8, %rd2;
+    {
+    .param .b64 a0;
+    st.param.b64 [a0], %rd1;
+    .param .b32 a1;
+    st.param.b32 [a1], %r5;
+    .param .b64 r;
+    call (r), f_sums__sum_bytes_0, (a0, a1);
+    ld.param.b64 %rd5, [r];
+    st.u64 [%rd4], %rd5;
+    }
+$L0:
+    ret;
+}
