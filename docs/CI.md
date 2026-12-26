@@ -34,7 +34,7 @@ It has what is too long, or needs too much disk, for each pull request. `scripts
 |---|---|
 | `clean` | every check of `check.sh --full` passes with a toolchain that `setup.sh` has just made, and not one out of the cache |
 | `launch` | the checks of `launch/` for M6 that need no `antt-core` |
-| `link` | `antt-core` accepts `Final.launch_pixels` again, with the library proved from source, for the files that `accepted.txt` names |
+| `link` | `antt-core` accepts `Final.launch_pixels` again, with the library proved from source, for the files that `accepted.txt` names. So does AnTT's proved kernel, which also refuses seven wrong versions |
 | `renderers` | as many functions of both `f32` kernels are derived as P18 says, and wrong versions are refused |
 | `trees` | rattle-ptx still gives the speed test's PTX, and proofs that AnTT takes for five of its kernels. No contract covers these kernels |
 | `programs` | upstream's programs give no wrong result, and `tests/upstream/results.tsv` is current |
