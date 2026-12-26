@@ -53,7 +53,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | | Made again each time | Taken as it is |
 |---|---|---|
 | `scripts/check.sh` | the PTX, the verdicts of the kernels, the proofs from MIR to PTX, the simulator's results, the small kernels' CPU results | `accepted.txt` (hashes of what `antt-core` accepted), the library's proofs, the CPU's pixels in `golden/stairs_*.dump`, `tests/trig/cpu.txt` |
-| `scripts/weekly.sh link`, and `proved_kernel.sh` after it | the library's proofs and the launch's theorem, by each of AnTT's kernels | the compiler |
+| `scripts/weekly.sh link` | the library's proofs and the launch's theorem, by each of AnTT's kernels | the compiler |
 | `tests/scene_dump/check.py` | the CPU's pixels and `cpu.txt` | the compiler |
 | By hand, on a GPU | – | `report.txt` as quoted in EVIDENCE.md. No CI has a GPU |
 
