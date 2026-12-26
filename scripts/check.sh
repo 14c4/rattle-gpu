@@ -28,9 +28,12 @@
 #   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
 #      proof for these files (gpu/launch.py). The .ptx file in the pixel kernel's proof has the SHA-256 that the launcher
 #      asks for (gpu/ptx_hash.py)
-#  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
-#      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
+#  10. the f32 pixel kernel has a verdict with no axioms, its broken versions have none, and AnTT accepts the proof of its
+#      optimized PTX, and refuses changed ones (kernels/f32_pixel). The files for a GPU come out as committed
 #  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
+#  12. render_gpu is proved but for its axiom, and its launcher behaves on a fake driver (gpu/test.py)
+#  13. what the optimizer wrote for `walk` of kernels/calls is derived from the verdict's MIR, and a launch's proof carries over
+#      to it (launch/optimized, for M10). That is about `walk` alone
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -286,13 +289,19 @@ if [ -n "$model" ]; then
   result model $?
 fi
 # After the others, since AnTT takes several gigabytes here too.
+check render-gpu 'render_gpu without a GPU' python3.13 gpu/test.py out/gpu
 check mir-optimize 'build mir-optimize' python3.13 tools/mir_optimize/build.py
-check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py
+check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py --broken
 check f32-ptx 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py
+# After the proof, which compares the PTX with the committed file: this writes that file again.
+check f32-files 'f32 GPU files' python3.13 kernels/f32_pixel/make_gpu_files.py
+check f32-golden 'f32 files as committed' python3.13 scripts/same_files.py kernels/f32_pixel/gpu
 check tree-kernel 'tree kernel' python3.13 kernels/bvh_pixel/check.py --broken
 check tree-files 'tree GPU files' python3.13 kernels/bvh_pixel/make_gpu_files.py
 check tree-ptx 'tree PTX proof' python3.13 kernels/bvh_pixel/prove_ptx.py
 check tree-golden 'tree files as committed' git diff --quiet HEAD -- kernels/bvh_pixel/gpu
+check m10-join 'M10, the join' python3.13 launch/optimized/check.py out/refinement out/launch_optimized
+check m10-derived 'M10, walk is derived' python3.13 launch/optimized/derive/check.py out/refinement out/proved/calls/calls.mir out/launch_derive
 for log in out/proved.log out/model.log out/refinement.log; do [ ! -f $log ] || cat $log; done
 
 if [ $golden_changed = 1 ] && passed; then

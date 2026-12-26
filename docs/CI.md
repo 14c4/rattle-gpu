@@ -13,6 +13,8 @@ GitHub Actions runs `scripts/check.sh`, one group of checks on each machine: `ba
 | The same with an open pull request | nothing, if the pull request's own run for that commit is there | nothing. `check` of the pull request counts |
 | By hand: `gh workflow run check.yml --ref BRANCH -f group=refinement -f full=true` | one group, both halves of `refinement`, or `all` | that group's checks |
 
+What the groups have besides what they are named for: `model` also has `gpu/test.py`, which proves `render_gpu` and tests its launcher on a fake driver. `f32` has both `f32` kernels. `refinement-2` has the launch's contract and M10's checks of `walk`.
+
 **`check` is the job to require before a merge.** Only a pull request's run has it, and it is green only if all that the table says has passed for that commit. A newer push cancels the older run of a branch or pull request, and then its `check` is red. Runs of `main` are never cancelled.
 
 ## How a pass is decided
@@ -28,7 +30,8 @@ If something isn't clear, more is run: a change that isn't plainly to docs gets 
 - What [CLAIMS.md](CLAIMS.md) says is trusted stays trusted. No machine here has a GPU, so `scripts/gpu_test.sh` is run by hand.
 - `antt-core` doesn't check the launch's proof here. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`).
 - The machines are GitHub's, and the toolchain comes out of a cache. `setup.sh` compares the compiler with its SHA-256, but not the rest.
-- `experiments/` and `launch/` have checks of their own that aren't part of `check.sh`, and `tests/upstream` is a measurement.
+- These have checks of their own that aren't part of `check.sh`: the rest of `launch/`, `launch/optimized/derive/coverage.py`, which counts how far the checkers for M10 get with the renderers, and `experiments/`. `tests/upstream` is a measurement.
+- M10's two checks are about `walk` of `kernels/calls` alone. They say nothing of a launch of the `f32` kernels.
 - **A pull request can change its own judge:** the workflows, `check.sh`, the tests, `golden/`, and the list of checks. Nothing here can rule that out. The job `what it changes` names such files in its summary, and each check or proof that is removed or renamed. Someone has to read those changes.
 
 ## When it is red
