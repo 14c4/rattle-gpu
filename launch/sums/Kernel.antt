@@ -1,0 +1,196 @@
+-- `sum_bytes`, taken out of the proof that rattle-ptx wrote of it, so that `Launch` is about its PTX. check.py makes the same for `sum_words`. Nothing here is trusted.
+
+mod Kernel where
+use decoding
+use BytesFiles as Given'
+from BytesProof use claims, entry_names, entry_theorem, tables
+from LaunchChain.Chain use IsStarted, Stage, StacksAreApart
+from LaunchChain.Elements use u64s_are_there, u8s_are_there
+use LaunchChain.One as One
+from LaunchThread.Calling use IsQuietProgram, is_quiet
+use LaunchThread.Naming as Naming
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State
+from LaunchThread.Naming use is_so
+from LaunchThread.Resting use ends_at_ret
+from LaunchThread.Starting use IsKernel, Kernel, OneCall, setting_of
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use HasProof, asks
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from RattleLanguage.Bytes use in_range, range
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.Syntax use Function, FunctionId, IntTy, Static, Ty, TypeDefinition, TypeId, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use width
+from RattlePtx.Entry use Result, a_number
+from RattlePtx.Proved use parts_of
+from RattlePtx.Statement use callee_of, decode_function, decode_types
+from RattlePtx.Syntax use Function as Code, b64
+from RattlePtx.Machine use File, number_at
+from RattlePtx.Thread use result_type, with_entry
+from Sums.Asking use k, question
+from Sums.Finding use HoldsSlice
+from Sums.Launch use IsPlaced, is_ready
+from Sums.Mir use sum_bytes-id, sum_bytes-mir
+from Sums.Slice use Each, Fit, HasItsContract, IsPlain, Places, bytes_load, len-mir, len_id, main-mir, placement, pointer_type, program, slice_memory, slice_type, u64_is_plain, u8_is_plain, words_load, written
+from Sums.Spec use part, total
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub kind : IntTy
+kind = u8
+
+abbrev pub plain : IsPlain kind
+plain = u8_is_plain
+
+abbrev pub size : ℕ
+size = 1
+
+-- What the contract asks of the slice
+abbrev pub Asks : List ℕ → Type 0
+Asks _ = Unit {0}
+
+abbrev its_result : Result
+its_result = a_number b64
+
+is_it : is_so (parts_of Given'.functions claims) "f_sums__sum_bytes_0" sum_bytes-id ≡ true
+unfolding decoding
+is_it = refl
+
+is_mir : decode_function Given'.functions sum_bytes-id ≡ some sum_bytes-mir
+unfolding decoding
+is_mir = refl
+
+is_len : decode_function Given'.functions len_id ≡ some len-mir
+unfolding decoding
+is_len = refl
+
+is_slice : decode_types Given'.types 12759133523821173070 ≡ some slice_type
+unfolding decoding
+is_slice = refl
+
+is_pointer : decode_types Given'.types 1307246264623212651 ≡ some pointer_type
+unfolding decoding
+is_pointer = refl
+
+pub callee_is : callee_of entry_theorem.has_entry.kernel ≡ record { id = sum_bytes-id; generic_args = [] }
+callee_is =
+    Naming.is_callee entry_theorem tables claims "sum_bytes" "f_sums__sum_bytes_0" its_result entry_names sum_bytes-id is_it (scalar (Ty.int u64))
+      (int_layout x86_64 u64) 102
+
+abbrev pub it : Kernel
+it = k kind plain sum_bytes-id sum_bytes-mir entry_theorem.has_functions.parts entry_theorem.has_functions.tables (decode_types Given'.types)
+  entry_theorem.has_entry.entry entry_theorem.has_entry.kernel callee_is
+
+pub is_kernel : IsKernel it
+is_kernel =
+    Naming.is_kernel entry_theorem tables claims "sum_bytes" "f_sums__sum_bytes_0" its_result entry_names sum_bytes-id is_it (scalar (Ty.int u64))
+      (int_layout x86_64 u64) 102
+
+pub has_proof : HasProof it
+has_proof setting globals contains launch site is_site is_layout aligned ends start starts =
+    entry_theorem.has_entry.runs setting globals contains launch site it.layout is_site is_layout aligned ends start starts
+
+pub ends : ends_at_ret it.entry.body ≡ true
+ends = subst⁻¹ (λ (it : Code). ends_at_ret it.body ≡ true) entry_names.is_entry refl
+
+pub no_tables : it.tables ≡ []
+no_tables = entry_names.are_tables
+
+by_test : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+by_test true yes_ _ = yes_ refl
+by_test false _ no_ = no_ refl
+
+mod _ (xs : List ℕ) (index v : ℕ) where
+  abbrev functions : FunctionId → Option Function
+  functions = (program kind sum_bytes-id sum_bytes-mir xs index v).functions
+
+  -- The file's functions are the program's.
+  has_all : (id : FunctionId) (f : Function) → decode_function Given'.functions id ≡ some f → functions id ≡ some f
+  has_all id f found = by_test (eqb sum_bytes-id id)
+      (λ yes_. subst (λ id. decode_function Given'.functions id ≡ some f → functions id ≡ some f) {x = sum_bytes-id} {y = id} (grind only yes_)
+        (λ found. sym is_mir ∙ found) found)
+      λ no_. by_test (eqb len_id id)
+        (λ yes_. subst (λ id. decode_function Given'.functions id ≡ some f → functions id ≡ some f) {x = len_id} {y = id} (grind only yes_)
+          (λ found. sym is_len ∙ found) found)
+        λ nor. absurd (none-ne-some f (sym (rw no_ (rw nor refl)) ∙ found))
+
+  has_types : (id : TypeId) (definition : TypeDefinition) → decode_types Given'.types id ≡ some definition
+      → (program kind sum_bytes-id sum_bytes-mir xs index v).declarations.types id ≡ some definition
+  has_types id definition found =
+      let same : TypeId → Type 0 = λ id. decode_types Given'.types id ≡ some definition
+            → (program kind sum_bytes-id sum_bytes-mir xs index v).declarations.types id ≡ some definition in
+      by_test (eqb 12759133523821173070 id)
+        (λ yes_. subst same {x = 12759133523821173070} {y = id} (grind only yes_) (λ found. sym is_slice ∙ found) found)
+        λ no_. by_test (eqb 1307246264623212651 id)
+          (λ yes_. subst same {x = 1307246264623212651} {y = id} (grind only yes_) (λ found. sym is_pointer ∙ found) found)
+          λ nor. absurd (none-ne-some definition (sym (rw no_ (rw nor refl)) ∙ found))
+
+  all_quiet : IsQuietProgram (program kind sum_bytes-id sum_bytes-mir xs index v)
+  all_quiet = record {
+    are_all_quiet = λ id f same. by_test (eqb 104 id) (λ yes_. one id 104 _ f yes_ refl same refl)
+        λ no_. by_test (eqb sum_bytes-id id) (λ yes_. one id sum_bytes-id sum_bytes-mir f yes_ refl same refl)
+          λ nor. by_test (eqb len_id id) (λ yes_. one id len_id len-mir f yes_ refl same refl)
+            λ never. absurd (none-ne-some f (sym (rw no_ (rw nor (rw never refl))) ∙ same));
+    has_no_foreign_code = λ _ _ _. refl;
+  }
+    where
+      one : (id own : FunctionId) (its f : Function) → eqb own id ≡ true → functions own ≡ some its → functions id ≡ some f → is_quiet its.body ≡ true → is_quiet f.body ≡ true
+      one id own its f same is_its found quiet =
+          subst (λ (it : Function). is_quiet it.body ≡ true) (some-injective its f (sym is_its ∙ subst (λ id. functions id ≡ some f) {x = id} {y = own} (grind only same) found)) quiet
+
+-- What M6 asks of the program for one call
+pub one_call : (xs : List ℕ) (at : Places) (index v : ℕ)
+    → OneCall it (asks (question kind plain sum_bytes-id sum_bytes-mir entry_theorem.has_functions.parts entry_theorem.has_functions.tables (decode_types Given'.types)
+        entry_theorem.has_entry.entry entry_theorem.has_entry.kernel callee_is xs at) index v) 1
+one_call xs at index v = record {
+  has_functions =
+      Naming.has_functions entry_theorem tables claims "sum_bytes" "f_sums__sum_bytes_0" its_result entry_names sum_bytes-id is_it (scalar (Ty.int u64))
+        (int_layout x86_64 u64) 102 (functions xs index v) (has_all xs index v);
+  has_types = has_types xs index v;
+  has_depth = omega;
+  is_x86_64 = refl;
+  are_read_only = elim [
+    | zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc zero ↦ λ static same. subst (λ (it : Static). it.writable ≡ false) (some-injective _ static same) refl
+    | suc (suc _) ↦ λ static never. absurd (none-ne-some static never)
+  ];
+  is_quiet = all_quiet xs index v;
+  has_context = refl;
+  gives = λ placement globals.
+      ap (result_type (setting_of it (program kind sum_bytes-id sum_bytes-mir xs index v) placement globals)) callee_is ∙ refl;
+  has_layout = λ _ _. refl;
+}
+
+-- What Rattle proves of the kernel, for each run of the program that calls it once. proofs/Call.antt has it, from the compiler's own proof.
+abbrev pub IsProved : Type 0
+IsProved = HasItsContract kind Asks sum_bytes-id sum_bytes-mir λ xs i v. v ≡ part xs i
+
+abbrev pub its_file : File
+its_file = with_entry it.parts it.entry
+
+abbrev pub stage : Grid → Launch → Stage
+stage grid launch = record { file = its_file; entry = length it.parts; grid = grid; it = launch }
+
+-- **What a launch of `sum_bytes` leaves, for any slice:** element `i` of the array is the sum of the slice's chunk `i`, and all else is as it was. It has to have ended.
+pub leaves : IsProved → (owned : (address : ℕ) → Bool) (grid : Grid) (launch : Launch) (at : Places) (xs : List ℕ) (first last : State)
+    → IsPlaced owned size at (length xs) launch → Fit size at xs → HoldsSlice size at xs first.shared → Each (λ n. n < 2 ^ width kind) xs → Asks xs
+    → IsStarted (stage grid launch) first → StacksAreApart owned (stage grid launch) → RunsTo its_file grid first last → AllHaveEnded its_file grid last
+    → ((index : ℕ) → index < launch.count → number_at 8 last.shared (launch.results + index * 8) ≡ part xs index)
+      × ((address : ℕ) → in_range (range launch.results (launch.count * 8)) address ≡ false → last.shared address ≡ first.shared address)
+leaves proved owned grid launch at xs first last placed fit holds small asked started apart run ended =
+    One.leaves owned it (question kind plain sum_bytes-id sum_bytes-mir entry_theorem.has_functions.parts entry_theorem.has_functions.tables (decode_types Given'.types)
+        entry_theorem.has_entry.entry entry_theorem.has_entry.kernel callee_is xs at) (placement at) (slice_memory kind plain at xs) grid launch (λ index v. v ≡ part xs index) first
+      has_proof is_kernel ends started apart
+      (is_ready kind plain sum_bytes-id sum_bytes-mir entry_theorem.has_functions.parts entry_theorem.has_functions.tables (decode_types Given'.types)
+        entry_theorem.has_entry.entry entry_theorem.has_entry.kernel callee_is Asks (λ xs i v. v ≡ part xs i) one_call no_tables proved
+        (λ at xs small fit index v.
+          let P = program kind sum_bytes-id sum_bytes-mir xs index v in
+          let D = P.declarations in
+          bytes_load D.types D.impls D.any_trait D.thread_locals P.functions P.system_calls P.foreign refl at xs small fit) (λ memory bytes xs place. u8s_are_there memory bytes xs place 0 (written kind plain 0 xs))
+        owned grid launch at xs first placed fit holds small asked started.few)
+      last run ended
