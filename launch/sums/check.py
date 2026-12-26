@@ -33,7 +33,7 @@ import run as refinement
 KERNELS = [("sum_bytes", "Bytes"), ("sum_words", "Words")]
 # The types that the program for one call has: a slice's, and what it points with.
 TYPES = ("12759133523821173070", "1307246264623212651")
-MODULES = ["Spec", "Mir", "Slice", "Asking", "Finding", "Launch", "Kernel", "Words", "Example"]
+MODULES = ["Spec", "Mir", "Slice", "Asking", "Finding", "Launch", "Kernel", "Words", "Example", "Rounds", "Sum", "TwoLaunches"]
 # What the files for `sum_words` have in place of these lines for `sum_bytes`
 BOTH = [("sum_bytes", "sum_words"), ("kind = u8\n", "kind = u64\n"), ("plain = u8_is_plain\n", "plain = u64_is_plain\n"), ("size = 1\n", "size = 8\n"),
         ("Asks _ = Unit {0}\n", "Asks xs = total xs < 2 ^ 64\n")]
@@ -69,6 +69,26 @@ WRONG = [
     ("the slice may be past what upstream's memory has room for", "Slice", "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + count * size + 4096 ≤ 2 ^ 47)",
      "pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + count * size + 4096 ≤ 2 ^ 48)", "in `is_ready`"),
     ("the slice's place in `Example` is where nothing is", "Example", "(in_range (range 8193 1) address) 16 ", "(in_range (range 8193 1) address) 17 ", "in `holds`"),
+    # The mathematics of the rounds
+    ("two threads sum the same chunk", "Rounds", "parts_from xs from (suc count) = part xs from ∷ parts_from xs (suc from) count", "parts_from xs from (suc count) = part xs from ∷ parts_from xs from count", "in `covers`"),
+    ("a chunk leaves out its last element", "Spec", "total (take 256 (drop (index * 256) xs))", "total (take 255 (drop (index * 256) xs))", "in `covers`"),
+    ("a chunk begins one element late", "Spec", "total (take 256 (drop (index * 256) xs))", "total (take 256 (drop (suc index * 256) xs))", "in `covers`"),
+    ("the last chunk is left out if it isn't full", "Rounds", "chunks n = (n + 255) / 256", "chunks n = n / 256", "in `are_enough`"),
+    ("a round may leave as many as there were", "Rounds", "chunks n = (n + 255) / 256", "chunks n = (n + 255) / 256 + 1", "in `gets_smaller`"),
+    ("four launches are always enough", "Sum", "→ many < 2 ^ 32 → length rest ≤ 4", "→ many < 2 ^ 32 → length rest ≤ 3", "in `are_few`"),
+    ("the bound is one byte higher", "Rounds", "(n ≤ 2 ^ 40 - 2 ^ 15 → threads_for (first_chunks n) < 2 ^ 32)", "(n ≤ 2 ^ 40 - 2 ^ 15 + 1 → threads_for (first_chunks n) < 2 ^ 32)", "in `is_the_bound`"),
+    ("a byte may be 256", "Rounds", "Each (λ n. n < 2 ^ 8) xs → total xs ≤ 255 * length xs", "Each (λ n. n ≤ 2 ^ 8) xs → total xs ≤ 255 * length xs", "in `sum_of_bytes`"),
+    # All launches together
+    ("nothing says that a later launch's sums fit in 64 bits", "Sum", "AreLaidOut place (length xs) (r ∷ rest) → total xs < 2 ^ 64\n", "AreLaidOut place (length xs) (r ∷ rest) → total xs < 2 ^ 65\n", "in `one_more`"),
+    ("a launch reads the array that it writes, and not the one before it", "Sum", "(number_at 8 memory r.context ≡ place)", "(number_at 8 memory r.context ≡ r.results)", "in `one_more`"),
+    ("a launch reads as many numbers as it has results", "Sum", "(number_at 8 memory (r.context + 8) ≡ many)", "(number_at 8 memory (r.context + 8) ≡ chunks many)", "in `one_more`"),
+    ("the launcher forgets how many numbers are left", "Sum", "Words.stage r.grid (launch_of r (chunks many)) ∷ later_stages rest (chunks many)", "Words.stage r.grid (launch_of r (chunks many)) ∷ later_stages rest many", "in `is_there`"),
+    ("the first launch is one of the kernel for the later ones", "Sum", "stages first rest many = Bytes.stage", "stages first rest many = Words.stage", "in `each_does`"),
+    ("an array may lie on the context of a later launch", "Sum", "address ≡ true → in_range (range results (count * 8)) address ≡ false) × LeavesContexts", "address ≡ true → in_range (range r.context 16) address ≡ true) × LeavesContexts", "in `stay_there`"),
+    ("the launcher may stop with two numbers left", "Sum", "AreLaidOut _ many [] = many ≡ 1", "AreLaidOut _ many [] = (1 ≤ many) × (many ≤ 2)", "in `is_there`"),
+    ("the result is read from the first array", "Sum", "last_array _ (r ∷ rest) = last_array r.results rest", "last_array place (_ ∷ rest) = last_array place rest", "in `is_there`"),
+    ("no bytes need no launch", "Rounds", "first_chunks zero = 1", "first_chunks zero = 0", "in `first_is_never_none`"),
+    ("a byte of the 300 is missing", "TwoLaunches", "cond (in_range (range 4096 300) address) 1 (", "cond (in_range (range 4096 299) address) 1 (", "in `has_input`"),
 ]
 
 
@@ -177,7 +197,7 @@ def main():
 
     # What a launch leaves
     spec = "mod Spec where\n" + read(f"{root}/kernels/sums/specs/Lib.antt")
-    files = {"Spec": spec, "Mir": made, "Slice": slice_, **{module: read(f"{here}/{module}.antt") for module in ("Asking", "Finding", "Launch", "Kernel", "Example")}}
+    files = {"Spec": spec, "Mir": made, "Slice": slice_, **{module: read(f"{here}/{module}.antt") for module in ("Asking", "Finding", "Launch", "Kernel", "Example", "Rounds", "Sum", "TwoLaunches")}}
     files["Words"] = replaced(files["Kernel"], KERNEL)
     # `unfolding decoding` stands for all that opens a file of MIR.
     files = {module: text.replace("use decoding\n", modules).replace("unfolding decoding", unfolding) for module, text in files.items()}
@@ -200,7 +220,7 @@ def main():
         code, report = refinement.antt(f"{out}/{short}/proof/src", f"{chain}/cache")
         tell(f"rattle-ptx's proof of {name}, beside the program's types", refinement.accepted(code, report, f"{short}Proof"), report)
     code, report = left("right", files)
-    tell("a launch over any slice leaves the sum of each chunk, for both kernels", refinement.accepted(code, report, "Sums"), report)
+    tell("a launch over any slice leaves the sum of each chunk, for both kernels, and all launches together the sum of all bytes", refinement.accepted(code, report, "Sums"), report)
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for (what, *_, about), (code, report) in zip(WRONG, pool.map(lambda k: left(f"wrong_{k}", changed(files, *WRONG[k][1:4])), range(len(WRONG)))):
             errors = errors_in(report)

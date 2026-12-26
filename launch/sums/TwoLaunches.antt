@@ -1,0 +1,110 @@
+-- What the theorem about the sum asks of the launcher and the host can be met, with more than one launch: 300 bytes that are all 1, so two launches, and the second chunk isn't full.
+-- That the two launches run isn't shown here.
+
+mod TwoLaunches where
+from LaunchThread.Model use Grid
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from RattleLanguage.Bytes use in_range, range
+from Sums.Finding use HasNumbers
+from Sums.Rounds use chunks, first_chunks
+from Sums.Slice use Each
+from Sums.Spec use total
+from Sums.Sum use HasInput, IsReady, Round, stages
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, ◌||◌, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none-ne-some, some, some-injective
+from std.Path use refl, ◌≡◌
+
+abbrev ones : ℕ → List ℕ
+ones zero = []
+ones (suc n) = 1 ∷ ones n
+
+is_one : (n index x : ℕ) → get_elem? (ones n) index ≡ some x → (index < n) × (x ≡ 1)
+is_one zero _ x never = absurd (none-ne-some x never)
+is_one (suc _) zero x same = (omega, grind only (some-injective 1 x same))
+is_one (suc n) (suc index) x found = let it = is_one n index x found in (omega it.0, it.1)
+
+all_small : (n : ℕ) → Each (λ n. n < 2 ^ 8) (ones n)
+all_small zero = tt
+all_small (suc n) = (omega, all_small n)
+
+-- The bytes are at 4096, the two contexts at 8192 and 8208, and the arrays at 12288, for two sums, and at 16384.
+abbrev memory : ℕ → ℕ
+memory address =
+    cond (in_range (range 4096 300) address) 1 (
+      cond (in_range (range 8193 1) address) 16 (cond (in_range (range 8200 1) address) 44 (cond (in_range (range 8201 1) address) 1 (
+        cond (in_range (range 8209 1) address) 48 (cond (in_range (range 8216 1) address) 2 0)))))
+
+abbrev owned : ℕ → Bool
+owned address = in_range (range 4096 300) address || (in_range (range 8192 32) address || (in_range (range 12288 16) address || in_range (range 16384 8) address))
+
+mod _ (grid : Grid) where
+  abbrev first : Round
+  first = record { grid = grid; context = 8192; results = 12288 }
+
+  abbrev second : Round
+  second = record { grid = grid; context = 8208; results = 16384 }
+
+  two_launches : length (stages first [ second ] 300) ≡ 2
+  two_launches = refl
+
+  is_ready : IsReady owned first [ second ] 4096 300
+  is_ready = record {
+    is_placed = record {
+      is_context = refl;
+      owns_elements = λ address inside. grind only inside;
+      owns_context = λ address inside. grind only inside;
+      owns_results = λ address inside. grind only inside;
+      results_are_aligned = refl;
+      results_end = omega;
+      leaves_elements = λ address inside. grind only inside;
+      leaves_context = λ address inside. grind only inside;
+    };
+    fits = record {
+      few = omega;
+      few_numbers = omega;
+      elements_are_aligned = refl;
+      elements_are_mapped = (omega, omega);
+      context_is_aligned = refl;
+      context_is_mapped = (omega, omega);
+      are_apart = inl omega;
+    };
+    leaves_contexts = (λ address inside. grind only inside, tt);
+    later = (omega,
+        record {
+          is_context = refl;
+          owns_elements = λ address inside. grind only inside;
+          owns_context = λ address inside. grind only inside;
+          owns_results = λ address inside. grind only inside;
+          results_are_aligned = refl;
+          results_end = omega;
+          leaves_elements = λ address inside. grind only inside;
+          leaves_context = λ address inside. grind only inside;
+        },
+        record {
+          few = omega;
+          few_numbers = omega;
+          elements_are_aligned = refl;
+          elements_are_mapped = (omega, omega);
+          context_is_aligned = refl;
+          context_is_mapped = (omega, omega);
+          are_apart = inr omega;
+        },
+        tt, refl);
+  }
+
+  has_input : HasInput owned first [ second ] 4096 (ones 300) memory
+  has_input = record {
+    has_bytes = λ index x found.
+        let it = is_one 300 index x found in
+        let inside : in_range (range 4096 300) (4096 + index * 1) ≡ true = grind only it.0 in
+        rw inside (omega it.1);
+    has_place = refl;
+    has_length = refl;
+    has_contexts = (refl, refl, tt);
+  }
+
+is_300 : total (ones 300) ≡ 300
+is_300 = refl

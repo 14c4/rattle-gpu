@@ -109,6 +109,7 @@ CLAIMS.md.
 
 - [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
 - [E162](#e162-one-launch-of-each-kernel-of-the-sum-for-any-slice-m13). One launch of each kernel of the sum, for any slice (M13)
+- [E163](#e163-the-sum-of-a-slice-by-several-launches-m13). The sum of a slice, by several launches (M13)
 
 **The optimized kernel, for M10**
 
@@ -4720,3 +4721,33 @@ This is what `double` has in E68 and E76 for a context of four bytes, and the ra
 **Not shown:** a run of either kernel in AnTT. `Example.antt` has a slice that meets all that is asked of memory, and `launch/chain` has starts and whole runs, but of other kernels. `kernels/sums/check.py` runs these in the simulator.
 
 Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out/sums_launch`, a minute
+
+## E163. The sum of a slice, by several launches (M13)
+
+**When the last launch has ended, its one number is the sum of all bytes of the slice.** `leaves_the_sum` in `launch/sums/Sum.antt` says it for every slice that fits, with as many launches as it takes, and in whatever order the threads of each went. AnTT accepts it with no axioms. It uses `composes` (E161), which knows nothing of a sum, and what one launch leaves (E162).
+
+What is proved on the way, in `Rounds.antt` and `Sum.antt`:
+
+| | |
+|---|---|
+| Each element is in exactly one chunk | the chunks' sums add up to the slice's, whatever is in it (`keeps_total`). The last chunk may be partly full |
+| No sum overflows | bytes add up to at most 255 times their number, which is below 2^64 here, and no partial sum is above the whole |
+| Fewer numbers are left after each launch, until there is one | `gets_smaller`, and `it_ends` for any length |
+| At most five launches | `are_few`, for as many first results as a `u32` counts |
+| The bound | up to `2^40 - 2^15` bytes, and for no more, each chunk has a thread with an index of its own below 2^32, in whole blocks of 128 (`is_the_bound`) |
+| No bytes | one launch, whose one thread sums an empty chunk |
+| Each launch finds what the one before it left | from `composes`. No later launch's array lies on a context that is still to be read |
+
+**What the claim assumes:** that the launches ran one after another and each has ended (`Chain`), where the buffers lie (`IsReady`), and what the host wrote before the first (`HasInput`). And that each kernel meets its contract in the runs of the program for one call, which is E162's premise and is proved apart. **It doesn't say that a launch ends.** The number of launches is finite. Whether the driver and the GPU finish each is outside of any proof here.
+
+| What | Result |
+|---|---|
+| `launch/sums`, with the 20 changed versions of E162 | as expected |
+| 300 bytes, for which there are two launches (`TwoLaunches.antt`) | meet all that is asked of the buffers and of the host |
+| 18 more changed versions | refused, each where what was changed is needed |
+
+**The changed versions.** Of the arithmetic: two threads sum the same chunk, a chunk leaves out its last element or begins one late, the last chunk is dropped if it isn't full, a round may leave as many numbers as there were, four launches are always enough, the bound is a byte higher, a byte may be 256, and no bytes need no launch. Of the launches: a sum may be too large for 64 bits, a launch reads the array that it writes instead of the last one's, it reads too few numbers, the launcher forgets how many are left, the first launch is one of the other kernel, an array lies on the context of a later launch, the launcher stops with two numbers left, and the result is read from the first array. And of the example: one of the 300 bytes isn't there.
+
+**Not shown:** that these launches run, in AnTT. In the simulator they do, and give the CPU's sum (E160).
+
+Rerun: as in E162

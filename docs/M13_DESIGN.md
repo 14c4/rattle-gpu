@@ -7,11 +7,9 @@ The design of [M13](ROADMAP.md#m13-reductions-over-several-launches), as the pro
 | 1. The two kernels, with their contracts and the proof of their PTX | in this repository (C40, E160) |
 | 2. A theorem that puts launches of any kernels together | in this repository (P19, E161). `launch/chain/Chain.antt` is the new trusted file |
 | 3. What one launch of each kernel leaves, for any slice | in this repository (P20, E162), but for one premise that `antt-core` has to discharge in 4 |
-| 4. The sum: the mathematics of the rounds, and all launches together | the mathematics was tried outside of the repository. The rest isn't begun |
+| 4. The sum: the mathematics of the rounds, and all launches together | in this repository (P21, E163), but for the premise of 3. `antt-core` hasn't put the two halves together |
 | 5. The launcher, and runs on a GPU | not begun. The launcher and the file that says what it promises are trusted, and need the owner's OK |
 | 6. That each launch ends | open, see [below](#what-ends) |
-
-"Tried" is a result about feasibility, and no claim rests on it.
 
 ## The program
 
@@ -60,7 +58,7 @@ So an array of its own for each launch costs 0.39% **of the first array**, or 0.
 
 | | Status |
 |---|---|
-| **The number of launches** | Has to be proved for M13. Each launch but the last leaves fewer numbers than it read, and five are enough |
+| **The number of launches** | Proved (`it_ends` and `are_few` in `launch/sums`). Each launch but the last leaves fewer numbers than it read, and five are enough |
 | A kernel's MIR, for one index | Rattle proves it: both kernels are `#[total]` |
 | A thread of the PTX, alone | open. Rattle's proof and that of the PTX should give it, and nobody has put them together |
 | One launch | **assumed,** as in M6. The theorem is about launches that have ended. In the model nothing about the schedule should be needed for it, once each thread alone ends |

@@ -95,7 +95,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 
 [`chain/`](chain/README.md) puts launches of any kernels together, one after another (E161). Each finds what the ones before it left, and that is proved. Its `Chain.antt` is trusted, and says what has to be true of the time between two launches.
 
-[`sums/`](sums/README.md) has one launch of either kernel of the sum, for any slice (E162).
+[`sums/`](sums/README.md) has the sum of a slice over several launches, and one launch of either of its kernels (E162, E163).
 
 ## After an optimizer
 
