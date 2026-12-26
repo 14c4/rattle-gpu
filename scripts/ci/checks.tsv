@@ -1,4 +1,5 @@
 # What scripts/check.sh checks: a name, the group, what has to pass before it can run (- for nothing), and what a pass says. In the order of the report.
+# scripts/ci/proofs.py says which proofs are in which part.
 # check.sh reads this, and scripts/ci/gate.py wants a pass for each line. A check that has no result is never taken for a pass.
 build	backend	-	rattle-ptx builds
 pixel-kernel	backend	build	rattle-ptx compiles the pixel kernel with nothing refused
@@ -11,11 +12,12 @@ uniform	backend	pixel-kernel	no loop with a call keeps its counter in a register
 fake-driver	backend	launcher	gpu_run reads, runs and compares as expected, on a fake driver
 gpu-model	backend	-	the random programs for a GPU pass and fail as expected, on a fake driver
 pixels	backend	pixel-kernel	the simulated pixels equal the CPU's bytes
-proved	refinement	pixel-kernel	the pixel kernel is proved, and the verdict's MIR gives the same PTX
-refinement	refinement	proved	the PTX of the small kernels and of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
-survey	refinement	proved	the pixel kernel's functions with a proof are those of golden/pixel_proofs.txt
-launch-contract	refinement	proved	the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof
-ptx-hash	refinement	refinement	the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher
+proved	refinement-1	pixel-kernel	the pixel kernel is proved, and the verdict's MIR gives the same PTX
+refinement-1	refinement-1	proved	the PTX of the first part of the kernels and functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
+refinement-2	refinement-2	proved	the PTX of the second part of the kernels and functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
+survey	refinement-1	proved	the pixel kernel's functions with a proof are those of golden/pixel_proofs.txt
+launch-contract	refinement-2	proved	the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof
+ptx-hash	refinement-1	refinement-1	the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher
 model	model	-	the proof's model of PTX and the simulator agree on random functions, and broken models don't
 mir-optimize	f32	-	mir-optimize builds, with upstream's optimizer
 f32-kernel	f32	build,mir-optimize	the f32 pixel kernel is proved, and ptxas accepts its PTX
