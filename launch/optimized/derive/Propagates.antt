@@ -2,8 +2,9 @@
 
 mod Propagates where
 from Derive.Copier use callees_match, compare_kinds
-from Derive.Folds use arithmetic_so, as_bits, cast_so, comparison_so, computed, identity_so, is_constant, negated, scalar_in, truncation_so, unary_so
-from Derive.Forms use are_pairs, are_same, compare_operands, compare_types, each_by, exactly, is_same, match_is_covered, pairs_are, rvalues_by, rvalues_match, same_rvalues
+from Derive.Folds use
+    arithmetic_so, as_bits, cast_so, comparison_so, computed, identity_so, is_constant, is_word, negated, scalar_in, size_in, size_so, term_so, truncation_so, unary_so
+from Derive.Forms use are_pairs, are_same, compare_intrinsics, compare_operands, compare_types, each_by, exactly, is_same, match_is_covered, pairs_are, rvalues_by, rvalues_match, same_rvalues
 from Derive.Heads use
     append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_switch, as_unreachable, if_so, is_abort,
     is_assign, is_block, is_call, is_cond, is_empty, is_exit, is_loop, is_move, is_return, is_storage, is_store, is_switch, is_unreachable, keys_so, so, which
@@ -11,34 +12,35 @@ from Derive.Learning use
     Holds, IsFact, Keeps, Survives, after, all_forgotten, assigned_so, in_without_all, is_known, keeps_after, keeps_without_all, known_so, learnt_holds, told, told_holds,
     without_all
 from Derive.Propagator use
-    Known, Onward, as_constant, assigned, assigned_by, assigned_in, assigned_of, branched, by_a_local, by_fresh, compare_places, compare_reprs, constant_for, converted, facts_of, fields_from, first_propagated, forgetting_all,
-    in_arm, in_arm_for, is_aligned, is_base, is_place_for, is_replaced, is_simpler, is_simplified, is_struct, joined, joined_in, known_bits, learnt, left_out, operand_stands, propagated, some_fact,
-    stands, starts_with, switched, term_for, through_arms, value_in, whole, yielded
+    Known, Onward, address_in, as_constant, assigned, assigned_by, assigned_in, assigned_of, branched, by_a_local, by_fresh, compare_places, compare_reprs, constant_for, converted, facts_of, fields_from, first_propagated, forgetting_all,
+    in_arm, in_arm_for, is_aligned, is_array_of, is_base, is_place_for, is_replaced, is_simpler, is_simplified, is_step_to, is_struct, joined, joined_in, known_bits, learnt, left_out, news, operand_stands, propagated, same_bool, scaled, some_fact,
+    stands, starts_with, steps_from, steps_of, switched, term_for, through_arms, value_in, whole, yielded
 from Derive.Views use is_equal, is_same_value
-from Derive.Wider use Extends, is_laid, places_too, same_concrete
+from Derive.Wider use Extends, is_laid, places_too, same_concrete, type_layouts
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleDenotation.Context use Action, Context, as_pointer, concrete, gives, type_layout
 from RattleDenotation.Coroutine use append
 from RattleDenotation.Expressions use Locals, evaluate, needed_align, read
+from RattleLanguage.Layout use Layout
 from RattleLanguage.Options use bind, find, is_some
 from RattleLanguage.Proofs.Options use bind_found
 from RattleLanguage.Syntax use
-    Arms, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, arm, assign, binary, block, bool, call, cast, constant, construct, copy, default_repr, deref,
-    element_of, exit, extract, field_of, function, further, int, label, load, loop, operand, otherwise, return, skip, store,
-    switch, truncating_cast, u32, unaligned, unary, unreachable, usize, variant_at, variant_of, with_storage, ◌⨾◌
-from RattleLanguage.Types use Concrete, Declarations, Environment, compare_concrete, instance_of, variants_of
+    Arms, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, TypeDefinition, abort, add, addr, address_of, arm, assign, binary, block, bool, call, cast, const_value, constant, construct, copy, default_repr, deref,
+    element_of, exit, extract, field_of, function, further, int, intrinsic, label, load, loop, mul, operand, otherwise, return, size_of, skip, store, strict,
+    switch, truncating_cast, u32, unaligned, unary, unreachable, usize, variant_at, variant_of, with_addr, with_storage, wrapping, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, Environment, array_of, as_const, compare_concrete, instance_of, lookup, variants_of
 from RattleLanguage.Value use Value, ptr
 
 from RattleMirOptimizer.Folding use Scalar, compared, extended, is_identity, rank
 from RattleMirOptimizer.Operands use
-    DefinitionBy, PlaceBy, RvalueBy, arm_for, both_empty, in_address_of, in_binary, in_call, in_cast, in_deref, in_element, in_extract, in_field, in_function, in_further, in_load, in_truncating_cast, in_unaligned,
-    in_unary, in_variant_at, in_variant_of, written_cond, written_switch
+    DefinitionBy, PlaceBy, RvalueBy, arm_for, arms_leave, both_empty, both_next, in_address_of, in_binary, in_call, in_cast, in_const_value, in_deref, in_element, in_extract, in_field, in_function, in_further, in_intrinsic, in_load, in_size_of, in_truncating_cast, in_unaligned,
+    in_unary, in_variant_at, in_variant_of, leaves, statement_leaves, written_cond, written_switch
 from RattleMirOptimizer.Propagate use
-    Composed, Covers, Ending, Fact, Facts, FoldsTo, Implies, InArm, IsPlaceOf, IsPlainStruct, Knows, NothingNew, Propagated, Replaced, Simplifies, StartsWith, Yields, by_fact,
-    by_itself, can_branch_on, composed_address, composed_load, composed_variant, cut_short, equals, first_field_of, folded, forgetting, from_address, from_pointer, has_field, has_variant,
+    Composed, Covers, Ending, Fact, Facts, FoldsTo, Implies, InArm, IsArray, IsPlaceOf, IsPlainStruct, Knows, NothingNew, Propagated, Replaced, Simplifies, StartsWith, Yields, by_fact,
+    by_itself, can_branch_on, composed_address, composed_load, composed_variant, cut_short, equals, first_element_of, first_field_of, folded, forgetting, from_address, from_pointer, has_field, has_variant, counted_address, is_address, is_further, is_scaled, step_mode,
     in_turn, known_field, known_variant, nothing_left, of_abort, of_assign, of_block, of_cond, of_definition, of_exit, of_known_cond, of_known_switch, of_label, of_loop, of_no_change, of_return, of_storage,
     of_store, of_switch, of_unreachable, points_to, stays, then_element, then_field, then_further, then_known_element, then_unaligned, through_fresh, type_of_place, with_key,
-    without_key, yields_count, yields_equal, yields_field, yields_pointer, yields_variant
+    without_key, yields_address, yields_count, yields_further, yields_scaled, yields_equal, yields_field, yields_pointer, yields_variant
 from RattlePtx.Code use both
 from RattlePtx.Types use binds
 from RattleTables.Table use IsIn
@@ -53,6 +55,10 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 one_of : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
 one_of true _ _ = inl refl
 one_of false _ same = inr same
+
+neither : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+neither false _ same = (refl, same)
+neither true _ bad = absurd (false≢true (sym bad))
 
 same_value : (a b : Option Concrete) → is_same_value a b ≡ true → a ≡ b
 same_value (some a) (some b) same = ap some (are_same compare_concrete a b same)
@@ -208,6 +214,25 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
                 }
         by_outer _ _ bad = absurd (false≢true bad)
 
+    -- Its first element is where the array is.
+    array_so : (outer inner : Ty) → is_array_of near count type_of new_type_of known outer inner ≡ true
+        → (more : ℕ) × IsArray context outer inner (suc more) × (is_some (type_layout context outer) ≡ true)
+    array_so outer inner = by_outer (concrete near outer) refl
+      where
+        by_outer : (own : Option Concrete) → concrete near outer ≡ own
+            → (elim own [ | some (array_of element count) ↦ ltb 0 count && is_same_value (some element) (concrete near inner) && is_some (type_layout near outer) | _ ↦ false ]) ≡ true
+            → (more : ℕ) × IsArray context outer inner (suc more) × (is_some (type_layout context outer) ≡ true)
+        by_outer (some (array_of element zero)) _ bad = absurd (false≢true bad)
+        by_outer (some (array_of element (suc more))) is_outer passes =
+            let (two, laid_out) = both _ (is_some (type_layout near outer)) passes in
+            let (_, same) = both (ltb 0 (suc more)) _ two in
+            (more, record {
+                own = element;
+                of_element = sym (same_concrete wider terms inner) ∙ sym (same_value (some element) (concrete near inner) same);
+                of_array = sym (same_concrete wider terms outer) ∙ is_outer;
+              }, is_laid wider terms outer laid_out)
+        by_outer _ _ bad = absurd (false≢true bad)
+
     base_so : (fuel : ℕ) (a : Operand) (ty : Ty) (new : Place) → is_base near count type_of new_type_of known fuel a ty new ≡ true
         → (b : Operand) × Replaced old_types facts a b × Composed context facts (deref b ty) new
     base_so zero _ _ _ bad = absurd (false≢true bad)
@@ -242,19 +267,22 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
             → ((outer : Ty) (place : Place) → is_base near count type_of new_type_of known fuel a outer place ≡ true → (b : Operand) × Replaced old_types facts a b × Composed context facts (deref b outer) place)
             → (elim new [
               | field_of place zero zero ↦
-                elim (bind (type_of_place near place) (term_for 0 terms)) [ some outer ↦ starts_with near count type_of new_type_of known outer ty && is_base near count type_of new_type_of known fuel a outer place | none ↦ false ]
+                elim (bind (type_of_place near place) (term_for 0 terms)) [ some outer ↦ (starts_with near count type_of new_type_of known outer ty || is_array_of near count type_of new_type_of known outer ty) && is_base near count type_of new_type_of known fuel a outer place | none ↦ false ]
               | _ ↦ false
             ])
               ≡ true
             → (b : Operand) × Replaced old_types facts a b × Composed context facts (deref b ty) new
         by_field (field_of place zero zero) again passes = by_outer (bind (type_of_place near place) (term_for 0 terms)) passes
           where
-            by_outer : (found : Option Ty) → (elim found [ some outer ↦ starts_with near count type_of new_type_of known outer ty && is_base near count type_of new_type_of known fuel a outer place | none ↦ false ]) ≡ true
+            by_outer : (found : Option Ty) → (elim found [ some outer ↦ (starts_with near count type_of new_type_of known outer ty || is_array_of near count type_of new_type_of known outer ty) && is_base near count type_of new_type_of known fuel a outer place | none ↦ false ]) ≡ true
                 → (b : Operand) × Replaced old_types facts a b × Composed context facts (deref b ty) (field_of place 0 0)
             by_outer (some outer) passes =
-                let (starts, based) = both (starts_with near count type_of new_type_of known outer ty) _ passes in
+                let (first, based) = both (starts_with near count type_of new_type_of known outer ty || is_array_of near count type_of new_type_of known outer ty) _ passes in
                 let (b, replaced, composed) = again outer place based in
-                (b, replaced, first_field_of b ty outer (starts_so outer ty starts) composed)
+                (b, replaced, elim (one_of (starts_with near count type_of new_type_of known outer ty) _ first) [
+                  | inl starts ↦ first_field_of b ty outer (starts_so outer ty starts) composed
+                  | inr is_array ↦ let (more, array, laid_out) = array_so outer ty is_array in first_element_of b ty outer more array laid_out composed
+                ])
             by_outer none bad = absurd (false≢true bad)
         by_field _ _ bad = absurd (false≢true bad)
 
@@ -366,6 +394,34 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         by_kind _ _ bad _ = absurd (false≢true bad)
     simpler_so (address_of (deref a ty)) (operand b) passes =
         (address_of (deref b ty), in_address_of (in_deref ty (replaced_so a b passes)), folded _ b (address_folds b ty))
+    simpler_so (intrinsic with_addr [ a, b ]) (address_of q) passes =
+        let (y, replaced, found) = local_so _ b passes in
+        let (fact, is_it, there) = fact_so _ y found in
+        by_kind y replaced fact is_it there
+      where
+        by_kind : (y : Local) → Replaced old_types facts b (copy y) → (fact : Fact) → is_step_to near count type_of new_type_of known a q fact ≡ true → IsFact facts y fact
+            → Simplified (intrinsic with_addr [ a, b ]) (address_of q)
+        by_kind y replaced (is_further pointer number ty wraps) passes there =
+            let (same_pointer, same) = both (is_replaced near count type_of new_type_of known a pointer) _ passes in
+            (intrinsic with_addr [ pointer, copy y ], in_intrinsic with_addr (both_next (replaced_so a pointer same_pointer) (both_next replaced both_empty)),
+              counted_address y pointer number ty wraps (known_so facts y _ there)
+                (subst (Composed context facts (further (deref pointer ty) number)) (are_same compare_places (further (deref pointer ty) number) q same) (then_further number (from_pointer pointer ty))))
+        by_kind _ _ _ bad _ = absurd (false≢true bad)
+    simpler_so (const_value i) (const_value j) same = subst (λ j. Simplified (const_value i) (const_value j)) ((eqb-eq-true_iff i j).0 same) (const_value i, in_const_value i, stays (const_value i))
+    simpler_so (const_value i) (operand b) passes =
+        (const_value i, in_const_value i,
+          folded _ b (term_so context b i (subst (λ target. is_word target b (bind (lookup terms i) as_const) ≡ true) (sym wider.same_target) passes)))
+    simpler_so (size_of ty) (operand b) passes = (size_of ty, in_size_of ty, folded _ b (size_so context b ty (by_layout (type_layout near ty) refl passes)))
+      where
+        by_layout : (found : Option Layout) → type_layout near ty ≡ found → is_word its.target b (size_in found) ≡ true → is_word here.target b (size_in (type_layout context ty)) ≡ true
+        by_layout (some layout) is_there passes =
+            ap (λ (it : Option Layout). is_word here.target b (size_in it)) (type_layouts wider terms ty layout is_there)
+            ∙ subst (λ target. is_word target b (some layout.size) ≡ true) (sym wider.same_target) passes
+        by_layout none _ bad = absurd (false≢true bad)
+    simpler_so (intrinsic name olds) (intrinsic name' news) passes =
+        let (same, pairs) = both (is_same compare_intrinsics name name') _ passes in
+        subst (λ name'. Simplified (intrinsic name olds) (intrinsic name' news)) (are_same compare_intrinsics name name' same)
+          (intrinsic name news, in_intrinsic name (each_by (pairs_are (is_replaced near count type_of new_type_of known) replaced_so olds news pairs)), stays (intrinsic name news))
     simpler_so (variant_of a) (operand (constant ty variant)) passes =
         let (two, found) = both _ (by_a_local near count type_of new_type_of known (λ x. some_fact known (λ fact. elim fact [ has_variant variant' ↦ eqb variant variant' | _ ↦ false ]) (facts_of known x)) a) passes in
         let (is_u32, below) = both (is_equal ty (int u32)) _ two in
@@ -471,10 +527,10 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
 
     -- ### What an expression says of the local that gets it
 
-    yields_so : (f : Rvalue) (fact : Fact) → IsIn fact (yielded f) → Yields context facts f fact
-    yields_so (operand a) fact (inl same) = subst (Yields context facts (operand a)) (sym same) (yields_equal a)
-    yields_so (address_of p) fact (inl same) = subst (Yields context facts (address_of p)) (sym same) (yields_pointer p)
-    yields_so (construct ty variant fields) fact there = elim there [
+    plain_yields : (f : Rvalue) (fact : Fact) → IsIn fact (yielded f) → Yields context facts f fact
+    plain_yields (operand a) fact (inl same) = subst (Yields context facts (operand a)) (sym same) (yields_equal a)
+    plain_yields (address_of p) fact (inl same) = subst (Yields context facts (address_of p)) (sym same) (yields_pointer p)
+    plain_yields (construct ty variant fields) fact there = elim there [
       | inl same ↦ subst (Yields context facts (construct ty variant fields)) (sym same) (yields_variant ty variant fields)
       | inr (inl same) ↦ subst (Yields context facts (construct ty variant fields)) (sym same) (yields_count ty variant fields)
       | inr (inr later) ↦ of_field fields 0 (λ index _ found. ap (get_elem? fields) omega ∙ found) later
@@ -486,16 +542,99 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         of_field (a ∷ rest) at within (inl same) =
             subst (Yields context facts (construct ty variant fields)) (sym same) (yields_field ty variant at fields a (ap (get_elem? fields) omega ∙ within 0 a refl))
         of_field (a ∷ rest) at within (inr later) = of_field rest (suc at) (λ index b found. ap (get_elem? fields) omega ∙ within (suc index) b found) later
-    yields_so (operand _) _ (inr nowhere) = absurd nowhere
-    yields_so (address_of _) _ (inr nowhere) = absurd nowhere
-    yields_so _ _ nowhere = absurd nowhere
+    plain_yields (operand _) _ (inr nowhere) = absurd nowhere
+    plain_yields (address_of _) _ (inr nowhere) = absurd nowhere
+    plain_yields _ _ nowhere = absurd nowhere
+
+    scaled_so : (number : Operand) (size : ℕ) (wraps : Bool) (types : List Ty) (fact : Fact) → IsIn fact (scaled near count type_of new_type_of known number size wraps types)
+        → Yields context facts (binary (mul (step_mode wraps)) usize number (constant usize size)) fact
+    scaled_so _ _ _ [] _ nowhere = absurd nowhere
+    scaled_so number size wraps (ty ∷ rest) fact there = by_layout (scaled_so number size wraps rest fact) (type_layout near ty) refl there
+      where
+        by_layout : (IsIn fact (scaled near count type_of new_type_of known number size wraps rest) → Yields context facts (binary (mul (step_mode wraps)) usize number (constant usize size)) fact)
+            → (found : Option Layout) → type_layout near ty ≡ found
+            → IsIn fact (cond (elim found [ some layout ↦ eqb layout.size size | none ↦ false ]) (is_scaled number ty wraps ∷ scaled near count type_of new_type_of known number size wraps rest)
+              (scaled near count type_of new_type_of known number size wraps rest))
+            → Yields context facts (binary (mul (step_mode wraps)) usize number (constant usize size)) fact
+        by_layout others none _ there = others there
+        by_layout others (some layout) is_layout there = by_test (eqb layout.size size) refl there
+          where
+            by_test : (b : Bool) → eqb layout.size size ≡ b
+                → IsIn fact (cond b (is_scaled number ty wraps ∷ scaled near count type_of new_type_of known number size wraps rest) (scaled near count type_of new_type_of known number size wraps rest))
+                → Yields context facts (binary (mul (step_mode wraps)) usize number (constant usize size)) fact
+            by_test true same (inl is_it) =
+                subst (Yields context facts (binary (mul (step_mode wraps)) usize number (constant usize size))) (sym is_it)
+                  (yields_scaled number ty size wraps (record { layout = layout; of_type = type_layouts wider terms ty layout is_layout; of_layout = (eqb-eq-true_iff layout.size size).0 same }))
+            by_test true _ (inr later) = others later
+            by_test false _ later = others later
+
+    address_so : (x : Local) (pointer : Operand) → address_in near count type_of new_type_of known (facts_of known x) ≡ some pointer → IsFact facts x (is_address pointer)
+    address_so x pointer = search (facts_of known x) λ time fact there counts. it.on_the_list x time fact there counts
+      where
+        search : (list : List (ℕ × Fact)) → ((time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) list → stands known time fact ≡ true → IsFact facts x fact)
+            → address_in near count type_of new_type_of known list ≡ some pointer → IsFact facts x (is_address pointer)
+        search [] _ bad = absurd (none-ne-some _ bad)
+        search ((time, is_address other) ∷ rest) listed found = elim (which (operand_stands known time other) found) [
+          | inl (counts, same) ↦ subst (λ other. IsFact facts x (is_address other)) (some-injective other pointer same) (listed time (is_address other) (inl refl) counts)
+          | inr later ↦ search rest (λ time fact there. listed time fact (inr there)) later
+        ]
+        search (_ ∷ rest) listed found = search rest (λ time fact there. listed time fact (inr there)) found
+
+    same_bool_so : (a b : Bool) → same_bool a b ≡ true → b ≡ a
+    same_bool_so true true _ = refl
+    same_bool_so false false _ = refl
+    same_bool_so true false bad = absurd (false≢true bad)
+    same_bool_so false true bad = absurd (false≢true bad)
+
+    steps_so : (start bytes : Local) (wraps : Bool) (fact : Fact) → IsIn fact (steps_of near count type_of new_type_of known start bytes wraps)
+        → Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes)) fact
+    steps_so start bytes wraps fact = by_address (address_in near count type_of new_type_of known (facts_of known start)) refl
+      where
+        by_address : (found : Option Operand) → address_in near count type_of new_type_of known (facts_of known start) ≡ found
+            → IsIn fact (elim found [ some pointer ↦ steps_from near count type_of new_type_of known pointer wraps (facts_of known bytes) | none ↦ [] ])
+            → Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes)) fact
+        by_address none _ = λ nowhere. absurd nowhere
+        by_address (some pointer) is_there = search (facts_of known bytes) λ time fact there counts. it.on_the_list bytes time fact there counts
+          where
+            search : (list : List (ℕ × Fact)) → ((time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) list → stands known time fact ≡ true → IsFact facts bytes fact)
+                → IsIn fact (steps_from near count type_of new_type_of known pointer wraps list)
+                → Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes)) fact
+            search [] _ nowhere = absurd nowhere
+            search ((time, is_scaled number ty wraps') ∷ rest) listed there = by_test (search rest λ time fact there. listed time fact (inr there)) (operand_stands known time number && same_bool wraps wraps') refl there
+              where
+                by_test : (IsIn fact (steps_from near count type_of new_type_of known pointer wraps rest) → Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes)) fact)
+                    → (b : Bool) → (operand_stands known time number && same_bool wraps wraps') ≡ b
+                    → IsIn fact (cond b (is_further pointer number ty wraps ∷ steps_from near count type_of new_type_of known pointer wraps rest)
+                      (steps_from near count type_of new_type_of known pointer wraps rest))
+                    → Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes)) fact
+                by_test _ true passes (inl same) =
+                    let (counts, one) = both (operand_stands known time number) _ passes in
+                    subst (Yields context facts (binary (add (step_mode wraps)) usize (copy start) (copy bytes))) (sym same)
+                      (yields_further start bytes pointer number ty wraps (known_so facts start _ (address_so start pointer is_there))
+                        (known_so facts bytes _ (subst (λ wraps. IsFact facts bytes (is_scaled number ty wraps)) (same_bool_so wraps wraps' one) (listed time (is_scaled number ty wraps') (inl refl) counts))))
+                by_test others true _ (inr later) = others later
+                by_test others false _ later = others later
+            search (_ ∷ rest) listed there = search rest (λ time fact there. listed time fact (inr there)) there
+
+    yields_so : (f : Rvalue) (fact : Fact) → IsIn fact (news near count type_of new_type_of known f) → Yields context facts f fact
+    yields_so (intrinsic addr (pointer ∷ others)) fact (inl same) = subst (Yields context facts (intrinsic addr (pointer ∷ others))) (sym same) (yields_address pointer others)
+    yields_so (intrinsic addr (_ ∷ _)) _ (inr nowhere) = absurd nowhere
+    yields_so (binary (mul strict) usize count (constant usize size)) fact there = scaled_so count size false known.stepped fact there
+    yields_so (binary (mul wrapping) usize count (constant usize size)) fact there = scaled_so count size true known.stepped fact there
+    yields_so (binary (add strict) usize (copy start) (copy bytes)) fact there = steps_so start bytes false fact there
+    yields_so (binary (add wrapping) usize (copy start) (copy bytes)) fact there = steps_so start bytes true fact there
+    yields_so f fact there = plain_yields f fact there
 
   -- ## What a yes says
 
-  -- Which facts the blocks and loops around a statement wait for: some of those at hand, and none about a local that what is left assigns
+  -- Which facts a block or loop around a statement waits for: some of those at hand, and none about a local that what is left assigns. If control never goes on after it, nothing in what is
+  -- left may exit to there.
+  abbrev Waits : Facts → Body → (depth : ℕ) → Ending → Type 0
+  Waits facts new _ (some w) = (y : Local) (fact : Fact) → IsFact w y fact → IsFact facts y fact × Survives (assigned_in new []) y fact
+  Waits _ new depth none = leaves new depth ≡ false
+
   abbrev Awaits : List Ending → Facts → Body → Type 0
-  Awaits exits facts new = (depth : ℕ) (wanted : Ending) → get_elem? exits depth ≡ some wanted
-      → (w : Facts) × (wanted ≡ some w) × ((y : Local) (fact : Fact) → IsFact w y fact → IsFact facts y fact × Survives (assigned_in new []) y fact)
+  Awaits exits facts new = (depth : ℕ) (wanted : Ending) → get_elem? exits depth ≡ some wanted → Waits facts new depth wanted
 
   -- What the test knows at an end is what upstream's list has there, and that list still has all that nothing has changed.
   abbrev IsAfter : Facts → (changed : List Local) → Option Known → Ending → Type 0
@@ -566,14 +705,24 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
 
   -- ### One part after another
 
+  leaves_both : (a b : Body) (depth : ℕ) → leaves (append a b) depth ≡ (leaves a depth || leaves b depth)
+  leaves_both skip _ _ = refl
+  leaves_both (s ⨾ rest) b depth = ap (λ it. statement_leaves s depth || it) (leaves_both rest b depth) ∙ by_test (statement_leaves s depth)
+    where
+      by_test : (one : Bool) {other last : Bool} → (one || (other || last)) ≡ ((one || other) || last)
+      by_test true = refl
+      by_test false = refl
+
   -- What the blocks around it wait for holds after the first part too.
   still_awaits : (exits : List Ending) (facts later : Facts) (taken rest : Body) → Awaits exits facts (append taken rest) → Keeps (assigned_in taken []) facts later
       → Awaits exits later rest
-  still_awaits exits facts later taken rest awaits keeps depth wanted found =
-      let (w, same, each) = awaits depth wanted found in
-      (w, same, λ y fact there.
-        let (here, survives) = each y fact there in
-        (keeps y fact here (fewer_changes (in_first taken rest) y fact survives), fewer_changes (in_second taken rest) y fact survives))
+  still_awaits exits facts later taken rest awaits keeps depth wanted found = by_wanted wanted (awaits depth wanted found)
+    where
+      by_wanted : (wanted : Ending) → Waits facts (append taken rest) depth wanted → Waits later rest depth wanted
+      by_wanted (some w) each = λ y fact there.
+          let (here, survives) = each y fact there in
+          (keeps y fact here (fewer_changes (in_first taken rest) y fact survives), fewer_changes (in_second taken rest) y fact survives)
+      by_wanted none staying = (neither (leaves taken depth) _ (sym (leaves_both taken rest depth) ∙ staying)).1
 
   then_so : (exits : List Ending) (facts : Facts) (s : Statement) (old new : Body) (known : Known) (left : Body) (found : Onward)
       → (first : IsPropagated exits facts (s ⨾ skip) new (some known, left))
@@ -646,20 +795,20 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         let (two, above) = both _ (leb count y) three in
         let (same_y, same_x) = both (eqb y y') _ two in
         let (m, replaced, simpler) = simplified_so known facts it e f simplified in
-        let middle = after y (yielded f) facts in
+        let middle = after y (news near count type_of new_type_of known f) facts in
         let is_rest : rest ≡ (assign x (operand (copy y)) ⨾ left) =
           is_move rest is_moved ∙ λ i. assign (sym ((eqb-eq-true_iff x x').0 same_x) i) (operand (copy (sym ((eqb-eq-true_iff y y').0 same_y) i))) ⨾ left in
         subst (IsPropagated exits facts (assign x e ⨾ skip) new) (some-injective (some _, left) found same)
           (assign y f ⨾ assign x (operand (copy y)) ⨾ skip, is_new ∙ ap (λ rest. assign y f ⨾ rest) is_rest, some (after x [ equals (copy y) ] middle),
             through_fresh x y replaced simpler (subst (λ n. n ≤ y) is_count ((leb-eq-true_iff count y).0 above)) (types_match (type_of x) (new_type_of y) refl refl same_type)
-              (assigned_so y (Yields context facts f) (yielded f) facts (yields_so known facts it f))
+              (assigned_so y (Yields context facts f) (news near count type_of new_type_of known f) facts (yields_so known facts it f))
               (assigned_so x (Yields context middle (operand (copy y))) [ equals (copy y) ] middle λ fact there. elim there [
                 | inl same ↦ subst (Yields context middle (operand (copy y))) (sym same) (yields_equal (copy y))
                 | inr nowhere ↦ absurd nowhere
               ]),
-            (learnt_holds _ middle (learnt_holds known facts it y (yielded f)) x [ equals (copy y) ], λ z fact there survives.
+            (learnt_holds _ middle (learnt_holds known facts it y (news near count type_of new_type_of known f)) x [ equals (copy y) ], λ z fact there survives.
               keeps_after x [ equals (copy y) ] middle z fact
-                (keeps_after y (yielded f) facts z fact there λ v is_it. survives v (elim is_it [ inl same ↦ inl same | inr nowhere ↦ absurd nowhere ]))
+                (keeps_after y (news near count type_of new_type_of known f) facts z fact there λ v is_it. survives v (elim is_it [ inl same ↦ inl same | inr nowhere ↦ absurd nowhere ]))
                 λ v is_it. survives v (elim is_it [ inl same ↦ inr (inl same) | inr nowhere ↦ absurd nowhere ]))
           )
       where
@@ -675,7 +824,7 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         by_new : (there : Option (Local × Rvalue × Body)) → as_assign new ≡ there
             → (elim there [
               | some (y, f, rest) ↦
-                  cond (eqb x y && is_simplified near count type_of new_type_of known e f) (some (some (learnt known x (yielded f)), rest))
+                  cond (eqb x y && is_simplified near count type_of new_type_of known e f) (some (some (learnt known x (news near count type_of new_type_of known f)), rest))
                     (elim (by_fresh near count type_of new_type_of again known x e y f rest) [ some found ↦ some found | none ↦ left_out near count type_of new_type_of again known x e new ])
               | none ↦ left_out near count type_of new_type_of again known x e new
             ])
@@ -687,9 +836,9 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
               let (same_x, simplified) = both (eqb x y) _ passes in
               let (m, replaced, simpler) = simplified_so known facts it e f simplified in
               subst (IsPropagated exits facts (assign x e ⨾ skip) new) (some-injective (some _, rest) found same)
-                (assign x f ⨾ skip, is_assign new is_there ∙ λ i. assign (sym ((eqb-eq-true_iff x y).0 same_x) i) f ⨾ rest, some (after x (yielded f) facts),
-                  of_assign x replaced simpler (assigned_so x (Yields context facts f) (yielded f) facts (yields_so known facts it f)),
-                  (learnt_holds known facts it x (yielded f), keeps_after x (yielded f) facts))
+                (assign x f ⨾ skip, is_assign new is_there ∙ λ i. assign (sym ((eqb-eq-true_iff x y).0 same_x) i) f ⨾ rest, some (after x (news near count type_of new_type_of known f) facts),
+                  of_assign x replaced simpler (assigned_so x (Yields context facts f) (news near count type_of new_type_of known f) facts (yields_so known facts it f)),
+                  (learnt_holds known facts it x (news near count type_of new_type_of known f), keeps_after x (news near count type_of new_type_of known f) facts))
           | inr passes ↦ by_other y f rest is_there (by_fresh near count type_of new_type_of again known x e y f rest) refl passes
         ]
           where
@@ -734,11 +883,14 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
 
     -- What waits outside a statement waits inside too, if the inside changes no more.
     awaits_inside : (new inner : Body) (inside : Facts) → Awaits exits facts new → ((x : Local) → IsIn x (assigned_in inner []) → IsIn x (assigned_in new []))
+        → ((depth : ℕ) → leaves new depth ≡ false → leaves inner depth ≡ false)
         → Keeps [] facts inside → Awaits exits inside inner
-    awaits_inside new inner inside awaits within keeps depth wanted found =
-        let (w, same, each) = awaits depth wanted found in
-        (w, same, λ y fact there.
-          let (here, survives) = each y fact there in (keeps y fact here (λ _ nowhere. absurd nowhere), fewer_changes within y fact survives))
+    awaits_inside new inner inside awaits within staying keeps depth wanted found = by_wanted wanted (awaits depth wanted found)
+      where
+        by_wanted : (wanted : Ending) → Waits facts new depth wanted → Waits inside inner depth wanted
+        by_wanted (some w) each = λ y fact there.
+            let (here, survives) = each y fact there in (keeps y fact here (λ _ nowhere. absurd nowhere), fewer_changes within y fact survives)
+        by_wanted none out = staying depth out
 
     -- Where control goes on after two arms, of which each assigns some of the changed locals. Upstream's rule wants one list, which each arm that gets there implies.
     join : (first second changed : List Local) → ((x : Local) → IsIn x first → IsIn x changed) → ((x : Local) → IsIn x second → IsIn x changed)
@@ -813,11 +965,13 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
             let waits = subst (Awaits exits facts) is_new awaits in
             let (true_end, true_so, true_after) =
               whole_so (in_arm new_type_of known b 1) in_true true_holds exits on_true on_true' one
-                (awaits_inside (Statement.cond b on_true' on_false' ⨾ rest) on_true' in_true waits (own_first on_true' [] _ λ _ nowhere. absurd nowhere) true_keeps) first in
+                (awaits_inside (Statement.cond b on_true' on_false' ⨾ rest) on_true' in_true waits (own_first on_true' [] _ λ _ nowhere. absurd nowhere)
+                  (λ depth out. (neither (leaves on_true' depth) _ (neither (leaves on_true' depth || leaves on_false' depth) _ out).0).0) true_keeps) first in
             let (false_end, false_so, false_after) =
               whole_so (in_arm new_type_of known b 0) in_false false_holds exits on_false on_false' other
                 (awaits_inside (Statement.cond b on_true' on_false' ⨾ rest) on_false' in_false waits
-                  (λ x there. more_later on_true' _ x (own_first on_false' [] _ (λ _ nowhere. absurd nowhere) x there)) false_keeps) second in
+                  (λ x there. more_later on_true' _ x (own_first on_false' [] _ (λ _ nowhere. absurd nowhere) x there))
+                  (λ depth out. (neither (leaves on_true' depth) _ (neither (leaves on_true' depth || leaves on_false' depth) _ out).0).1) false_keeps) second in
             let (ending, true_covers, false_covers, is_after) = join (assigned_in on_true' []) (assigned_in on_false' []) (assigned_in on_true' (assigned_in on_false' []))
                 (own_first on_true' [] _ λ _ nowhere. absurd nowhere) (more_later on_true' _) one other true_end false_end in_true in_false true_keeps false_keeps true_after false_after in
             subst (IsPropagated exits facts (Statement.cond a on_true on_false ⨾ skip) new) (some-injective (joined near count type_of new_type_of again known on_true' on_false' one other, rest) found same)
@@ -847,9 +1001,10 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
     EachArm b olds news ending = (bits : ℕ) → (inside : Facts) × InArm new_types bits facts b inside × Propagated context old_types new_types exits inside (arm_for olds bits) (arm_for news bits) ending
 
     each_arm_so : (b : Operand) (new : Body) → Awaits exits facts new → (olds news : Arms) → ((x : Local) → IsIn x (assigned_of news []) → IsIn x (assigned_in new []))
+        → ((depth : ℕ) → leaves new depth ≡ false → arms_leave news depth ≡ false)
         → (after : Option Known) → through_arms near count type_of new_type_of again known b olds news ≡ some after
         → (ending : Ending) × EachArm b olds news ending × IsAfter facts (assigned_of news []) after ending
-    each_arm_so b whole_new waits (arm keys old olds) (arm keys' new news) within after passes =
+    each_arm_so b whole_new waits (arm keys old olds) (arm keys' new news) within staying after passes =
         let (same_keys, passes) = so _ _ passes in
         let (one, first, passes) = bind_found (whole near count type_of new_type_of again known (in_arm_for near count type_of new_type_of again known b keys) old new) _ passes in
         let (other, others, same) = bind_found (through_arms near count type_of new_type_of again known b olds news) _ passes in
@@ -859,8 +1014,8 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         let (inside, is_inside, holds, keeps) = keys_known b keys in
         let (first_end, first_so, first_after) =
           whole_so (in_arm_for near count type_of new_type_of again known b keys) inside holds exits old new one
-            (awaits_inside whole_new new inside waits (λ x there. within x (within_first x there)) keeps) first in
-        let (rest_end, rest_so, rest_after) = each_arm_so b whole_new waits olds news (λ x there. within x (within_rest x there)) other others in
+            (awaits_inside whole_new new inside waits (λ x there. within x (within_first x there)) (λ depth out. (neither (leaves new depth) _ (staying depth out)).0) keeps) first in
+        let (rest_end, rest_so, rest_after) = each_arm_so b whole_new waits olds news (λ x there. within x (within_rest x there)) (λ depth out. (neither (leaves new depth) _ (staying depth out)).1) other others in
         let (ending, first_covers, rest_covers, is_after) =
           join (assigned_in new []) (assigned_of news []) changed within_first within_rest one other first_end rest_end inside facts keeps nothing_changes first_after rest_after in
         (ending,
@@ -878,11 +1033,11 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
               × Propagated context old_types new_types exits inside (cond taken old (arm_for olds bits)) (cond taken new (arm_for news bits)) ending
         by_test _ inside is_inside here _ _ true taken = (inside, is_inside taken, here)
         by_test _ _ _ _ (inside, is_inside, later) covers false _ = (inside, is_inside, forgetting (same_facts inside) later covers)
-    each_arm_so b whole_new waits (otherwise old) (otherwise new) within after passes =
-        let (ending, propagated, is_after) = whole_so known facts it exits old new after (awaits_inside whole_new new facts waits within nothing_changes) passes in
+    each_arm_so b whole_new waits (otherwise old) (otherwise new) within staying after passes =
+        let (ending, propagated, is_after) = whole_so known facts it exits old new after (awaits_inside whole_new new facts waits within staying nothing_changes) passes in
         (ending, λ bits. (facts, without_key b, propagated), is_after)
-    each_arm_so _ _ _ (arm _ _ _) (otherwise _) _ _ bad = absurd (none-ne-some _ bad)
-    each_arm_so _ _ _ (otherwise _) (arm _ _ _) _ _ bad = absurd (none-ne-some _ bad)
+    each_arm_so _ _ _ (arm _ _ _) (otherwise _) _ _ _ bad = absurd (none-ne-some _ bad)
+    each_arm_so _ _ _ (otherwise _) (arm _ _ _) _ _ _ bad = absurd (none-ne-some _ bad)
 
     switched_so : (a : Operand) (arms : Arms) (new : Body) (found : Onward) → Awaits exits facts new
         → switched near count type_of new_type_of again known a arms new ≡ some found → IsPropagated exits facts (switch a arms ⨾ skip) new found
@@ -907,7 +1062,8 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
             let (after, through, same) = bind_found (through_arms near count type_of new_type_of again known b arms arms') _ passes in
             let is_new : new ≡ (switch b arms' ⨾ rest) = is_switch new is_there in
             let (ending, each, is_after) =
-              each_arm_so b (switch b arms' ⨾ rest) (subst (Awaits exits facts) is_new awaits) arms arms' (own_of arms' [] _ λ _ nowhere. absurd nowhere) after through in
+              each_arm_so b (switch b arms' ⨾ rest) (subst (Awaits exits facts) is_new awaits) arms arms' (own_of arms' [] _ λ _ nowhere. absurd nowhere)
+                (λ depth out. (neither (arms_leave arms' depth) _ out).0) after through in
             subst (IsPropagated exits facts (switch a arms ⨾ skip) new) (some-injective (after, rest) found same)
               (switch b arms' ⨾ skip, is_new, ending,
                 of_switch (λ bits. (each bits).0) (right_replaced a b replaced) (λ bits. (each bits).1) (λ bits. (each bits).2) written_switch, is_after)
@@ -916,15 +1072,22 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
     awaits_in_block : (new inner rest : Body) (inside : Facts) → Awaits exits facts new
         → ((x : Local) → IsIn x (assigned_in inner []) → IsIn x (assigned_in new []))
         → ((y : Local) (fact : Fact) → IsFact facts y fact → Survives (assigned_in inner []) y fact → IsFact inside y fact)
-        → Awaits (some (without_all (assigned_in inner []) facts) ∷ exits) inside inner
-    awaits_in_block new inner rest inside awaits within keeps zero wanted found =
-        (without_all (assigned_in inner []) facts, sym (some-injective _ wanted found), λ y fact there.
-          let (here, survives) = in_without_all (assigned_in inner []) facts y fact there in (keeps y fact here survives, survives))
-    awaits_in_block new inner rest inside awaits within keeps (suc depth) wanted found =
-        let (w, same, each) = awaits depth wanted found in
-        (w, same, λ y fact there.
-          let (here, survives) = each y fact there in
-          let inner_survives = fewer_changes within y fact survives in (keeps y fact here inner_survives, inner_survives))
+        → ((depth : ℕ) → leaves new depth ≡ false → leaves inner (suc depth) ≡ false)
+        → (own : Ending) → Waits inside inner 0 own
+        → Awaits (own ∷ exits) inside inner
+    awaits_in_block new inner rest inside awaits within keeps staying own own_waits zero wanted found = subst (Waits inside inner 0) (some-injective own wanted found) own_waits
+    awaits_in_block new inner rest inside awaits within keeps staying own _ (suc depth) wanted found = by_wanted wanted (awaits depth wanted found)
+      where
+        by_wanted : (wanted : Ending) → Waits facts new depth wanted → Waits inside inner (suc depth) wanted
+        by_wanted (some w) each = λ y fact there.
+            let (here, survives) = each y fact there in
+            let inner_survives = fewer_changes within y fact survives in (keeps y fact here inner_survives, inner_survives)
+        by_wanted none out = staying depth out
+
+    -- What a block or a loop waits for at its own exits: all that held before and nothing in it changes
+    own_waits : (inner : Body) (inside : Facts) → ((y : Local) (fact : Fact) → IsFact facts y fact → Survives (assigned_in inner []) y fact → IsFact inside y fact)
+        → Waits inside inner 0 (some (without_all (assigned_in inner []) facts))
+    own_waits inner inside keeps y fact there = let (here, survives) = in_without_all (assigned_in inner []) facts y fact there in (keeps y fact here survives, survives)
 
     covers_so : (changed : List Local) (inside : Facts) (after : Option Known) (ending : Ending)
         → ((y : Local) (fact : Fact) → IsFact (without_all changed facts) y fact → IsFact inside y fact × Survives changed y fact)
@@ -962,10 +1125,14 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         let (same_levels, same) = so _ _ passes in
         subst (IsPropagated exits facts (exit levels ⨾ skip) new) (some-injective (none, rest) found same)
           (exit levels ⨾ skip, is_exit new is_there ∙ λ i. exit (sym ((eqb-eq-true_iff levels levels').0 same_levels) i) ⨾ rest, none,
-            of_exit levels (λ wanted found.
-              let (w, is_w, each) = awaits levels wanted found in
-              subst (Covers (some facts)) (sym is_w) (record { has = λ y fact there. known_so facts y fact (each y fact (is_known w y fact there)).0 })),
+            of_exit levels (λ wanted found. by_wanted levels levels' rest (is_exit new is_there) ((eqb-eq-true_iff levels levels').0 same_levels) wanted (awaits levels wanted found)),
             tt)
+      where
+        by_wanted : (levels levels' : ℕ) (rest : Body) → new ≡ (exit levels' ⨾ rest) → levels ≡ levels' → (wanted : Ending) → Waits facts new levels wanted → Covers (some facts) wanted
+        by_wanted _ _ _ _ _ (some w) each = record { has = λ y fact there. known_so facts y fact (each y fact (is_known w y fact there)).0 }
+        by_wanted levels levels' rest is_new same none out =
+            let goes : eqb levels' levels ≡ true = (eqb-eq-true_iff levels' levels).1 (sym same) in
+            absurd (false≢true (sym (sym (ap (λ body. leaves body levels) is_new) ∙ out) ∙ λ i. goes i || leaves rest levels))
     first_so (abort kind) new found _ passes =
         let ((kind', rest), is_there, passes) = bind_found (as_abort new) _ passes in
         let (same_kind, same) = so _ _ passes in
@@ -988,16 +1155,18 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         let waits = subst (Awaits exits facts) is_new awaits in
         let (ending, propagated, is_after) =
           whole_so (learnt known x []) (after x [] facts) (learnt_holds known facts it x []) exits body body' end
-            (λ depth wanted found.
-              let (w, is_w, each) = waits depth wanted found in
-              (w, is_w, λ y fact there.
-                let (here, survives) = each y fact there in
-                (keeps_after x [] facts y fact here (λ z is_it. survives z (elim is_it [ inl same ↦ inl same | inr nowhere ↦ absurd nowhere ])),
-                  λ z inner. survives z (inr (own_first body' [] _ (λ _ nowhere. absurd nowhere) z inner)))))
+            (λ depth wanted found. stored x ty body' rest depth wanted (waits depth wanted found))
             inside in
         subst (IsPropagated exits facts (with_storage x ty body ⨾ skip) new) (some-injective (end, rest) found same)
           (with_storage x ty body' ⨾ skip, is_new, ending, of_storage x ty (assigned_so x NothingNew [] facts λ _ nowhere. nowhere) propagated, chain body' end ending is_after)
       where
+        stored : (x : Local) (ty : Ty) (body' rest : Body) (depth : ℕ) (wanted : Ending) → Waits facts (with_storage x ty body' ⨾ rest) depth wanted → Waits (after x [] facts) body' depth wanted
+        stored x ty body' rest depth (some w) each = λ y fact there.
+            let (here, survives) = each y fact there in
+            (keeps_after x [] facts y fact here (λ z is_it. survives z (elim is_it [ inl same ↦ inl same | inr nowhere ↦ absurd nowhere ])),
+              λ z inner. survives z (inr (own_first body' [] _ (λ _ nowhere. absurd nowhere) z inner)))
+        stored x ty body' rest depth none out = (neither (leaves body' depth) _ out).0
+
         chain : (body' : Body) (end : Option Known) (ending : Ending) → IsAfter (after x [] facts) (assigned_in body' []) end ending → IsAfter facts (x ∷ assigned_in body' []) end ending
         chain _ none none _ = tt
         chain body' (some _) (some _) (holds, keeps) = (holds, λ y fact there survives.
@@ -1006,16 +1175,37 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         chain _ (some _) none bad = absurd bad
     first_so (block body) new found awaits passes =
         let ((body', rest), is_there, passes) = bind_found (as_block new) _ passes in
-        let (end, inside, same) = bind_found (whole near count type_of new_type_of again known known body body') _ passes in
-        let changed = assigned_in body' [] in
-        let waits = subst (Awaits exits facts) (is_block new is_there) awaits in
-        let (ending, propagated, is_after) =
-          whole_so known facts it (some (without_all changed facts) ∷ exits) body body' end
-            (awaits_in_block (block body' ⨾ rest) body' rest facts waits (own_first body' [] _ λ _ nowhere. absurd nowhere) λ _ _ there _. there) inside in
-        subst (IsPropagated exits facts (block body ⨾ skip) new) (some-injective (some (forgetting_all changed known), rest) found same)
-          (block body' ⨾ skip, is_block new is_there, some (without_all changed facts),
-            of_block (forgetting (same_facts facts) propagated (covers_so changed facts end ending (in_without_all changed facts) is_after)),
-            (all_forgotten changed known facts it, keeps_without_all changed facts))
+        let (end, inside, passes) = bind_found (whole near count type_of new_type_of again known known body body') _ passes in
+        by_test body' rest is_there end inside (is_some end || leaves body' 0) refl passes
+      where
+        at_no_end : {changed : List Local} {exits : List Ending} {old new : Body} (ending : Ending) → IsAfter facts changed none ending
+            → Propagated context old_types new_types exits facts old new ending → Propagated context old_types new_types exits facts old new none
+        at_no_end none _ propagated = propagated
+        at_no_end (some _) bad _ = absurd bad
+
+        by_test : (body' rest : Body) → as_block new ≡ some (body', rest) → (end : Option Known) → whole near count type_of new_type_of again known known body body' ≡ some end
+            → (test : Bool) → (is_some end || leaves body' 0) ≡ test → cond test (some (some (forgetting_all (assigned_in body' []) known), rest)) (some (none, rest)) ≡ some found
+            → IsPropagated exits facts (block body ⨾ skip) new found
+        by_test body' rest is_there end inside true _ same =
+              let changed = assigned_in body' [] in
+              let waits = subst (Awaits exits facts) (is_block new is_there) awaits in
+              let (ending, propagated, is_after) =
+                whole_so known facts it (some (without_all changed facts) ∷ exits) body body' end
+                  (awaits_in_block (block body' ⨾ rest) body' rest facts waits (own_first body' [] _ λ _ nowhere. absurd nowhere) (λ _ _ there _. there)
+                    (λ depth out. (neither (leaves body' (suc depth)) _ out).0) (some (without_all changed facts)) (own_waits body' facts λ _ _ there _. there)) inside in
+              subst (IsPropagated exits facts (block body ⨾ skip) new) (some-injective (some (forgetting_all changed known), rest) found same)
+                (block body' ⨾ skip, is_block new is_there, some (without_all changed facts),
+                  of_block (forgetting (same_facts facts) propagated (covers_so changed facts end ending (in_without_all changed facts) is_after)),
+                  (all_forgotten changed known facts it, keeps_without_all changed facts))
+        by_test body' rest is_there (some _) _ false bad _ = absurd (false≢true (sym bad))
+        by_test body' rest is_there none inside false staying same =
+            let waits = subst (Awaits exits facts) (is_block new is_there) awaits in
+            let (ending, propagated, is_after) =
+              whole_so known facts it (none ∷ exits) body body' none
+                (awaits_in_block (block body' ⨾ rest) body' rest facts waits (own_first body' [] _ λ _ nowhere. absurd nowhere) (λ _ _ there _. there)
+                  (λ depth out. (neither (leaves body' (suc depth)) _ out).0) none staying) inside in
+            subst (IsPropagated exits facts (block body ⨾ skip) new) (some-injective (none, rest) found same)
+              (block body' ⨾ skip, is_block new is_there, none, of_block (at_no_end {changed = assigned_in body' []} ending is_after propagated), tt)
     first_so (loop body) new found awaits passes =
         let ((body', rest), is_there, passes) = bind_found (as_loop new) _ passes in
         let changed = assigned_in body' [] in
@@ -1023,7 +1213,8 @@ mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment)
         let waits = subst (Awaits exits facts) (is_loop new is_there) awaits in
         let (ending, propagated, is_after) =
           whole_so (forgetting_all changed known) (without_all changed facts) (all_forgotten changed known facts it) (some (without_all changed facts) ∷ exits) body body' end
-            (awaits_in_block (loop body' ⨾ rest) body' rest (without_all changed facts) waits (own_first body' [] _ λ _ nowhere. absurd nowhere) (keeps_without_all changed facts))
+            (awaits_in_block (loop body' ⨾ rest) body' rest (without_all changed facts) waits (own_first body' [] _ λ _ nowhere. absurd nowhere) (keeps_without_all changed facts)
+              (λ depth out. (neither (leaves body' (suc depth)) _ out).0) (some (without_all changed facts)) (own_waits body' (without_all changed facts) (keeps_without_all changed facts)))
             inside in
         subst (IsPropagated exits facts (loop body ⨾ skip) new) (some-injective (none, rest) found same)
           (loop body' ⨾ skip, is_loop new is_there, none,

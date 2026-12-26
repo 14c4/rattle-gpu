@@ -4,17 +4,26 @@
 mod Folds where
 from Derive.Forms use are_same, compare_operands, is_same
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
-from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Context use Context, concrete, gives, performs, type_layout, usize_value, with_layout
+from RattleDenotation.Expressions use scalar_value
+from RattleIntegers.Integer use difference, pos
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Options use bind
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use type_overflow
 from RattleLanguage.Syntax use
-    BinaryOp, Operand, Ty, UnaryOp, add, binary, bit_and, bit_or, bit_xor, bool, cast, constant, div, int, mul, neg, rem, shl, shr, strict, sub,
-    truncating_cast, unary
-from RattleLanguage.Types use Concrete, scalar
-from RattleLanguage.Value use bool, int, width
+    BinaryOp, Operand, TermIndex, Ty, UnaryOp, add, binary, bit_and, bit_or, bit_xor, bool, cast, const_value, constant, div, int, mul, neg, rem, shl, shr, size_of, strict, sub,
+    truncating_cast, unary, usize
+from RattleLanguage.Target use Target, unsigned_word
+from RattleLanguage.Types use Concrete, as_const, lookup, scalar
+from RattleLanguage.Value use Value, bool, fits, int, width
 from RattleMirOptimizer.Folding use
     Computes, IsScalar, Scalar, a_bool, an_int, compared, computes_add, computes_and, computes_div, computes_mul, computes_or, computes_rem, computes_shl, computes_shr,
     computes_sub, computes_xor, extended, is_identity, may_wrap, rank, scalar_of
 from RattleMirOptimizer.Proofs.Locals.Folding use arithmetic_folds, cast_folds, comparison_folds, complement_folds, identity_folds, negation_folds, truncation_folds
+from RattleMirOptimizer.Proofs.Locals.Numbers use int_constant
 from RattleMirOptimizer.Propagate use FoldsTo
+from RattleDenotation.Operations use abort
 from RattlePtx.Code use both
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
@@ -147,3 +156,52 @@ mod _ (context : Context) where
   pub identity_so : (ty : Ty) (it : Scalar) → scalar_in (concrete context ty) ≡ some it → (operator : BinaryOp) (a : Operand) (right : Ty) (c : ℕ)
       → is_identity operator c ≡ true → FoldsTo context (binary operator ty a (constant right c)) a
   identity_so ty it is_it operator a right c same = identity_folds context ty it (scalar_so (concrete context ty) it is_it) operator a right c same
+
+-- ## Numbers of the target's word: the value of a generic constant, and the size of a type
+
+abbrev pub fits_word : Target → ℕ → Bool
+fits_word target n = ltb n (2 ^ width (unsigned_word target)) && fits (unsigned_word target) (pos n)
+
+abbrev pub is_word : Target → Operand → Option ℕ → Bool
+is_word target b (some n) = is_same compare_operands b (constant usize n) && fits_word target n
+is_word _ _ none = false
+
+abbrev pub size_in : Option Layout → Option ℕ
+size_in (some layout) = some layout.size
+size_in none = none
+
+word_so : (context : Context) (n : ℕ) → fits_word context.declarations.target n ≡ true → scalar_value context usize n ≡ some (usize_value context n)
+word_so context n passes =
+    let own = unsigned_word context.declarations.target in
+    let (small, fitting) = both (ltb n (2 ^ width own)) _ passes in
+    int_constant context usize own refl n ((ltb-eq-true_iff n (2 ^ width own)).0 small)
+    ∙ ap (λ (b : Bool). some (Value.int own (cond b (pos n) (difference n (2 ^ width own))))) fitting
+
+mod _ (context : Context) (b : Operand) where
+  pub term_so : (index : TermIndex) → is_word context.declarations.target b (bind (lookup context.environment index) as_const) ≡ true → FoldsTo context (const_value index) b
+  term_so index = by_value (bind (lookup context.environment index) as_const) refl
+    where
+      by_value : (found : Option ℕ) → bind (lookup context.environment index) as_const ≡ found → is_word context.declarations.target b found ≡ true → FoldsTo context (const_value index) b
+      by_value (some n) is_there passes =
+          let (same, fits) = both (is_same compare_operands b (constant usize n)) _ passes in
+          subst (FoldsTo context (const_value index)) (sym (are_same compare_operands b (constant usize n) same)) (record {
+            always = λ locals action found.
+                ap (λ (it : Option Value). bind it gives) (word_so context n fits)
+                ∙ (λ i. bind (sym is_there i) λ n. gives (usize_value context n)) ∙ found;
+          })
+      by_value none _ bad = absurd (false≢true bad)
+
+  pub size_so : (ty : Ty) → is_word context.declarations.target b (size_in (type_layout context ty)) ≡ true → FoldsTo context (size_of ty) b
+  size_so ty = by_value (type_layout context ty) refl
+    where
+      by_value : (found : Option Layout) → type_layout context ty ≡ found → is_word context.declarations.target b (size_in found) ≡ true → FoldsTo context (size_of ty) b
+      by_value (some layout) is_there passes =
+          let (same, fits) = both (is_same compare_operands b (constant usize layout.size)) _ passes in
+          let (own, is_own, is_layout) = bind_found (concrete context ty) _ is_there in
+          subst (FoldsTo context (size_of ty)) (sym (are_same compare_operands b (constant usize layout.size) same)) (record {
+            always = λ locals action found.
+                ap (λ (it : Option Value). bind it gives) (word_so context layout.size fits)
+                ∙ (λ i. elim (sym is_layout i) [ some layout ↦ gives (usize_value context layout.size) | none ↦ performs (abort type_overflow) absurd ])
+                ∙ (λ i. bind (sym is_own i) λ own. with_layout context own λ layout. gives (usize_value context layout.size)) ∙ found;
+          })
+      by_value none _ bad = absurd (false≢true bad)

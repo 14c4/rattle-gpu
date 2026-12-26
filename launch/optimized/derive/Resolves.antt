@@ -1,0 +1,197 @@
+-- **What a source function's terms and calls come to, with the impls of the kernel's file.** A generic function's terms may name a part of an impl, such as an associated type, and a
+-- call may go by a trait. The optimizer resolves both when it makes an instance.
+--
+-- Only this step asks for impls. All others compute with the file's types alone (`Wider`). As there, what the file gives, any program gives that has the file's types and impls.
+
+mod Resolves where
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Shapes
+from Derive.Forms use are_same, is_same
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.mir.specs.Internal.Sound use loaded
+from Rattle.mir.specs.Items use impl_of
+from Rattle.mir.specs.Types.Items.ItemDeclaration use Declaration
+from Rattle.mir.types use item-Declaration as Declaration-variants
+from RattleDenotation.Expressions use method_of, read_known
+from RattleLanguage.Options use all, bind, is_some, traverse
+from RattleLanguage.Proofs.Options use bind_found, only_if_found
+from RattleLanguage.Syntax use FunctionId, FunctionRef, Generics, Impl, ImplId, Term, TypeDefinition, TypeId, function, known, method
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use
+    Concrete, Declarations, Environment, add_terms, as_const, compare_numbers, concrete_term, environment_by, from_args, instantiate, lookup, part_of, witness_of
+from RattleLanguage.Value use Callee
+from RattleMirOptimizer.Copying use Instances
+from RattleMirOptimizer.Renaming use known_callee
+from RattlePtx.Statement use declaring, depth
+from RattlePtx.Types use AreBelow, Below, binds, concretes, itself, same_environment, traverses
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, false≢true, true
+from std.HLevel use Discrete
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The file's types, and its impls
+abbrev pub resolving : (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) → Declarations
+resolving types impls = record (declaring types) { impls = impls }
+
+abbrev pub impl_in : Declaration → Option Impl
+impl_in (Declaration-variants.Impl it) = some (impl_of it)
+impl_in _ = none
+
+-- The impls that a file declares, by their ids, as `decode_types` has its types
+abbrev pub decode_impls : List (ℕ × List ℕ) → ImplId → Option Impl
+decode_impls [] _ = none
+decode_impls ((own, bytes) ∷ rest) id = cond (eqb own id) (bind (loaded Shapes.declaration Grammar.declaration bytes) impl_in) (decode_impls rest id)
+
+abbrev pub compare_callees : Discrete Callee
+compare_callees = hlevel compare_numbers
+
+-- Whether a call by this name is one of the function that has the id
+abbrev pub is_instance_in : Declarations → Instances → Environment → FunctionRef → FunctionId → Bool
+is_instance_in own instances terms name id = elim (known_callee (record { declarations = own; environment = terms }) name) [
+  | some callee ↦ elim (instances id) [ some other ↦ is_same compare_callees callee other | none ↦ false ]
+  | none ↦ false
+]
+
+-- ## Terms
+
+are_themselves : (all : Environment) → AreBelow all all
+are_themselves [] = tt
+are_themselves (first ∷ rest) = (itself first, are_themselves rest)
+
+looks_up : (one other : Environment) → AreBelow one other → (index : ℕ) → Below (lookup one index) (lookup other index)
+looks_up [] [] _ _ = itself none
+looks_up (_ ∷ _) (_ ∷ _) below zero = below.0
+looks_up (_ ∷ ones) (_ ∷ others) below (suc index) = looks_up ones others below.1 index
+looks_up [] (_ ∷ _) never _ = absurd never
+looks_up (_ ∷ _) [] never _ = absurd never
+
+appends : (one other : Environment) (a b : Option Concrete) → AreBelow one other → Below a b → AreBelow (one ++ [ a ]) (other ++ [ b ])
+appends [] [] a b _ last = (last, tt)
+appends (_ ∷ ones) (_ ∷ others) a b below last = (below.0, appends ones others a b below.1 last)
+appends [] (_ ∷ _) _ _ never _ = absurd never
+appends (_ ∷ _) [] _ _ never _ = absurd never
+
+abbrev Parts : Type 0
+Parts = (witness : Concrete) (index : ℕ) → Option Concrete
+
+mod _ (part more_parts : Parts) (parts_below : (witness : Concrete) (index : ℕ) → Below (part witness index) (more_parts witness index)) where
+  consts_so : (one other : Environment) → AreBelow one other → (count : ℕ) → Below (bind (lookup one count) as_const) (bind (lookup other count) as_const)
+  consts_so one other below count = binds (lookup one count) (lookup other count) _ _ (looks_up one other below count) λ _. itself _
+
+  indices_so : (one other : Environment) → AreBelow one other → (indices : List ℕ) → Below (traverse (lookup one) indices) (traverse (lookup other) indices)
+  indices_so one other below = traverses (lookup one) (lookup other) (looks_up one other below)
+
+  terms_so : (one other : Environment) → AreBelow one other → (term : Term) → Below (concrete_term x86_64 part one term) (concrete_term x86_64 more_parts other term)
+  terms_so one other below (Term.type_term type) = concretes one other below type
+  terms_so one other below (Term.named_term id indices) = binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _ (indices_so one other below indices) λ _. itself _
+  terms_so one other below (Term.const_term n) = itself _
+  terms_so one other below (Term.array_term element count) =
+      binds (lookup one element) (lookup other element) _ _ (looks_up one other below element) λ type.
+        binds (bind (lookup one count) as_const) (bind (lookup other count) as_const) _ _ (consts_so one other below count) λ _. itself _
+  terms_so one other below (Term.simd_term lane count) =
+      binds (lookup one lane) (lookup other lane) _ _ (looks_up one other below lane) λ type.
+        binds (bind (lookup one count) as_const) (bind (lookup other count) as_const) _ _ (consts_so one other below count) λ _. itself _
+  terms_so one other below (Term.impl_term id indices) = binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _ (indices_so one other below indices) λ _. itself _
+  terms_so one other below (Term.apply_term witness indices) =
+      binds (traverse (lookup one) indices) (traverse (lookup other) indices) _ _ (indices_so one other below indices) λ more.
+        binds (lookup one witness) (lookup other witness) _ _ (looks_up one other below witness) λ _. itself _
+  terms_so one other below (Term.part_term witness index) = binds (lookup one witness) (lookup other witness) _ _ (looks_up one other below witness) λ found. parts_below found index
+
+  adds_so : (terms : List Term) (one other : Environment) → AreBelow one other → AreBelow (add_terms x86_64 part terms one) (add_terms x86_64 more_parts terms other)
+  adds_so [] _ _ below = below
+  adds_so (term ∷ rest) one other below =
+      adds_so rest (one ++ [ concrete_term x86_64 part one term ]) (other ++ [ concrete_term x86_64 more_parts other term ])
+        (appends one other _ _ below (terms_so one other below term))
+
+  environments_so : (generics : Generics) (arguments : List Concrete) (one : Environment) → environment_by x86_64 part generics arguments ≡ some one
+      → (other : Environment) × (environment_by x86_64 more_parts generics arguments ≡ some other) × AreBelow one other
+  environments_so generics arguments one found =
+      let start = map some arguments in
+      let (fits, is_one) = only_if_found (eqb (length arguments) generics.parameter_count) (add_terms x86_64 part generics.terms start) found in
+      (add_terms x86_64 more_parts generics.terms start, rw fits refl,
+        subst (λ own. AreBelow own (add_terms x86_64 more_parts generics.terms start)) is_one (adds_so generics.terms start start (are_themselves start)))
+
+-- ## In a program that has the file's types and impls
+
+-- What this file's impls resolve, the program's resolve to the same.
+pub record Resolves (own here : Declarations) : Type 0 where
+  pub environments : (generics : Generics) (arguments : List Concrete) (one : Environment)
+      → instantiate own generics arguments ≡ some one → all is_some one ≡ true → instantiate here generics arguments ≡ some one
+  pub callees : (terms : Environment) (name : FunctionRef) (callee : Callee)
+      → known_callee (record { declarations = own; environment = terms }) name ≡ some callee → known_callee (record { declarations = here; environment = terms }) name ≡ some callee
+
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (given : Declarations) (knows : (id : ImplId) (impl : Impl) → impls id ≡ some impl → given.impls id ≡ some impl)
+    (is_deeper : depth ≤ given.limits.max_type_depth) where
+  abbrev own : Declarations
+  own = resolving types impls
+
+  abbrev here : Declarations
+  here = record given { target = x86_64 }
+
+  parts_so : (limit more : ℕ) → limit ≤ more → (witness : Concrete) (index : ℕ) → Below (part_of own limit witness index) (part_of here more witness index)
+  parts_so zero _ _ _ _ part never = absurd (none-ne-some part never)
+  parts_so (suc _) zero never _ _ _ _ = absurd omega
+  parts_so (suc limit) (suc more) less (witness_of id arguments) index part found =
+      let (impl, is_impl, found) = bind_found (impls id) _ found in
+      let (one, is_one, found) = bind_found (environment_by x86_64 (λ w i. part_of own limit w i) impl.generics (from_args arguments)) _ found in
+      let (other, is_other, below) =
+        environments_so (λ w i. part_of own limit w i) (λ w i. part_of here more w i) (parts_so limit more (omega less)) impl.generics (from_args arguments) one is_one in
+      rw (knows id impl is_impl, is_other)
+        (binds (get_elem? impl.parts index) (get_elem? impl.parts index) (lookup one) (lookup other) (itself (get_elem? impl.parts index)) (looks_up one other below) part found)
+  parts_so (suc _) (suc _) _ _ _ part never = absurd (none-ne-some part never)
+
+  instances_so : (generics : Generics) (arguments : List Concrete) (one : Environment) → instantiate own generics arguments ≡ some one
+      → (other : Environment) × (instantiate here generics arguments ≡ some other) × AreBelow one other
+  instances_so = environments_so (part_of own depth) (part_of here given.limits.max_type_depth) (parts_so depth given.limits.max_type_depth is_deeper)
+
+  methods_so : (witness : Concrete) (trait index : ℕ) (more : List Concrete) → Below (method_of own witness trait index more) (method_of here witness trait index more)
+  methods_so (witness_of id arguments) trait index more callee found =
+      let (impl, is_impl, found) = bind_found (impls id) _ found in
+      let (one, is_one, found) = bind_found (instantiate own impl.generics (from_args arguments)) _ found in
+      let (other, is_other, below) = instances_so impl.generics (from_args arguments) one is_one in
+      rw (knows id impl is_impl, is_other)
+        (binds (get_elem? impl.methods index) (get_elem? impl.methods index) _ _ (itself (get_elem? impl.methods index))
+          (λ entry. binds (traverse (lookup one) entry.1) (traverse (lookup other) entry.1) _ _ (traverses (lookup one) (lookup other) (looks_up one other below) entry.1) λ _. itself _)
+          callee found)
+  methods_so _ _ _ _ callee never = absurd (none-ne-some callee never)
+
+  callees_so : (terms : Environment) (name : FunctionRef)
+      → Below (known_callee (record { declarations = own; environment = terms }) name) (known_callee (record { declarations = here; environment = terms }) name)
+  callees_so terms (function id arguments) = itself _
+  callees_so terms (method (known witness) trait index arguments) =
+      binds (lookup terms witness) (lookup terms witness) _ _ (itself (lookup terms witness)) λ found.
+        binds (traverse (read_known (record { declarations = own; environment = terms }) (λ _. none)) arguments)
+          (traverse (read_known (record { declarations = here; environment = terms }) (λ _. none)) arguments) _ _ (itself _) (methods_so found trait index)
+  callees_so _ _ = λ callee never. absurd (none-ne-some callee never)
+
+  resolves_here : Resolves own here
+  resolves_here = record {
+    environments = λ generics arguments one found valued.
+        let (other, is_other, below) = instances_so generics arguments one found in is_other ∙ ap some (same_environment (λ _. none) given (λ _ definition never. absurd (none-ne-some definition never)) is_deeper one other below valued);
+    callees = callees_so;
+  }
+
+-- **For any program that has the file's impls,** for the same target
+pub of_impls : (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (here : Declarations) → here.target ≡ x86_64
+    → ((id : ImplId) (impl : Impl) → impls id ≡ some impl → here.impls id ≡ some impl) → depth ≤ here.limits.max_type_depth → Resolves (resolving types impls) here
+of_impls types impls here is_x86 knows deeper =
+    subst (λ target. Resolves (resolving types impls) (record here { target = target })) (sym is_x86) (resolves_here types impls here knows deeper)
+
+pub instance_so : {own here : Declarations} → Resolves own here → (instances : Instances) (terms : Environment) (name : FunctionRef) (id : FunctionId) → is_instance_in own instances terms name id ≡ true
+    → (callee : Callee) × (known_callee (record { declarations = here; environment = terms }) name ≡ some callee) × (instances id ≡ some callee)
+instance_so {own} {here} resolves instances terms name id = by_callee (known_callee (record { declarations = own; environment = terms }) name) refl
+  where
+    by_other : (callee : Callee) → known_callee (record { declarations = own; environment = terms }) name ≡ some callee → (other : Option Callee) → instances id ≡ other
+        → (elim other [ some other ↦ is_same compare_callees callee other | none ↦ false ]) ≡ true
+        → (callee : Callee) × (known_callee (record { declarations = here; environment = terms }) name ≡ some callee) × (instances id ≡ some callee)
+    by_other callee reaches (some other) is_other same = (callee, resolves.callees terms name callee reaches, is_other ∙ ap some (sym (are_same compare_callees callee other same)))
+    by_other _ _ none _ bad = absurd (false≢true bad)
+
+    by_callee : (found : Option Callee) → known_callee (record { declarations = own; environment = terms }) name ≡ found
+        → (elim found [ some callee ↦ elim (instances id) [ some other ↦ is_same compare_callees callee other | none ↦ false ] | none ↦ false ]) ≡ true
+        → (callee : Callee) × (known_callee (record { declarations = here; environment = terms }) name ≡ some callee) × (instances id ≡ some callee)
+    by_callee (some callee) reaches passes = by_other callee reaches (instances id) refl passes
+    by_callee none _ bad = absurd (false≢true bad)

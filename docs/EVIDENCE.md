@@ -118,6 +118,8 @@ CLAIMS.md.
 - [E147](#e147-a-gate-for-ispromotion-m10). A gate for `IsPromotion` (M10)
 - [E148](#e148-switch-known-variants-and-constants-in-any-program-with-the-kernels-types-m10). `switch`, known variants and constants, in any program with the kernel's types (M10)
 - [E149](#e149-both-renderers-since-then-m10). Both renderers since then (M10)
+- [E154](#e154-the-rest-of-the-optimizers-rules-instances-pointers-and-three-more-relations-m10). The rest of the optimizer's rules: instances, pointers, and three more relations (M10)
+- [E155](#e155-what-the-optimizer-wrote-for-both-renderers-is-arederived-m10). What the optimizer wrote for both renderers is `AreDerived` (M10)
 
 **Proofs from MIR to PTX**
 
@@ -4647,6 +4649,71 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E154. The rest of the optimizer's rules: instances, pointers, and three more relations (M10)
+
+E149 listed what the checkers lacked for the two `f32` renderers. This has all of it: more rules for the two checkers, and a checker for each of upstream's `Rearranges`, `IsSplit` and `IsPromotion`. As before a checker is a program in AnTT that says yes or no, and a yes is proved to give upstream's relation, for any
+functions. No axioms, and nothing outside `launch/optimized/derive/` and the trace in `experiments/mir_optimizer/` changed.
+
+| Relation | The test, and the proof | What it does | What it takes as a hint |
+|---|---|---|---|
+| `Rearranges`: the same statements in other blocks and branches | `Rearranger.antt`, `Rearranged.antt` | follows the new body, and keeps the place in the old one where each way through it stands. Storage has to be open and closed at the same places | nothing |
+| `IsSplit`: a struct or an enum in one local for each field, and one for the variant | `Splitter.antt`, `Splits.antt` | checks that the locals fit the type and are new and apart. Then it writes the code that takes a value apart or puts it together, and compares | which locals each value went to |
+| `IsPromotion`: a variable in locals | `Promoter.antt`, `Promoted.antt` | checks the same of the locals, and that nothing but loads and stores uses the variable's address. A value that may be read before it is written is refused | likewise |
+
+The hints are the optimizer's word (`record.py`, with two more prints in the traced copy), and nothing rests on them: a wrong one is refused.
+
+**More rules for the two that were there:** the value of a generic constant, the size of a type, `Repeat` and the other intrinsics, a pointer to an array as one to its first element, steps of a pointer through its address, and that nothing after a block runs if control never leaves the block at its end.
+**Instances of generic functions** are followed from their generic source, with calls to generic functions and calls by a trait (`Resolves.antt`). These are resolved with the impls of the verdict's file. What the file's impls give, those of a program that has them give too.
+
+**The gate of E147 asked for more than was needed.** It went by upstream's theorem about plans. The 22 promotions of the two renderers have no enum, no array and no value that is read before it is written, so the checker goes by the relation itself, and refuses these.
+
+| What | Result |
+|---|---|
+| `walk`'s two claims, by the files that had them | accepted, no axioms |
+| `MoreRules.antt`: each new rule on small bodies, 29 right steps and plans, and 70 wrong ones | AnTT computes yes for the first and no for the others |
+| 88 wrong versions of checkers and lemmas, 38 of them new: a premise left out in turn | refused, in the lemma that needs it. With 27 of the 38, tests of that premise in `MoreRules.antt` come out otherwise. The other 11 have no small test of their own |
+| The gate of E147 | passes as before |
+
+**What changed in statements that were there:** the test in `chain` takes one argument more, the number of the function's parameters, since a split parameter is taken apart at the start. The theorems that the claims for `walk` rest on read as before.
+
+**Not covered,** and in neither renderer: an enum or an array in promoted locals, a variable that keeps its array in storage, tests of a promoted enum's variant, `IsDevirtualized`, and what E143's README lists for the first two.
+
+Rerun: E143's check, 40 s
+
+## E155. What the optimizer wrote for both renderers is `AreDerived` (M10)
+
+E149 again with the rules of E154. **Every step of both runs is taken, every function is derived, and so is the whole output.**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| **1. Steps** that a checker takes, by AnTT | 803 of 803 (was 724) | 929 of 929 (was 799) |
+| **2. Functions** that are `Derived` from the verdict's bytes to the optimizer's, with all that they inline, by AnTT | 159 of 159 (was 107) | 179 of 179 (was 109) |
+| **3. Of the functions that are left after the optimizer, done** | 5 of 5 (was 0) | 6 of 6 (was 0) |
+| **`AreDerived`** for the program with all of them in place of its own, by AnTT | yes | yes |
+| **4. The verdict:** the bytes in AnTT are its file's | yes, a script compares them | yes, likewise |
+| **5. The PTX:** rattle-ptx makes the committed file of this output | yes, byte for byte | yes, byte for byte |
+| **6. Both proofs:** the functions that the PTX's proof is about are those of that program, by AnTT | yes | yes |
+| Work for AnTT, all steps together | 334 million steps | 552 million steps |
+
+By relation, `f32_pixel` and `bvh_pixel`: `CopiesAt` 571 and 647, `IsPropagation` 170 and 203, `IsSplit` 35 and 43, `Rearranges` 17 and 24, `IsPromotion` 10 and 12.
+
+**What it says** (`Whole` in the output folder): for any program that has the verdict's functions, types and impls, whatever else it has, for x86-64 and with a limit of at least 32 on how deep types nest. In it the ids that the optimizer gave the 11 and 24 instances of generic functions must be no function's and have no foreign code, and
+its foreign code must be tame. Then the program with the optimizer's functions in place of its own is `AreDerived`, which is what upstream's theorem and the join of E141 ask for. The premises can be met: AnTT has it for the program with just the verdict's functions, types and impls.
+
+**The proof of the PTX is about the same functions** (`Joined`, by `Shared.antt`). `coverage.py` has rattle-ptx write its proof of this output's PTX, which is the committed file, and AnTT checks that beside the rest. The theorem `Refines` there decodes its functions from bytes of its own, by the same `decode_function`. AnTT finds these
+bytes among the optimizer's, so each part of the proof, for the functions and the `.entry`, is the function that stands under its id in the program that is `AreDerived`. The types that the PTX's proof asks a program for are among the verdict's. Until now a script compared the two.
+
+**What it doesn't say:**
+
+- **Nothing of a launch.** The join of E141 also needs a program that asks about a color, with Rattle's proof of it, and that this program meets the premises above. There is none yet. That is M10b.
+- That the bytes in AnTT are those of the verdict's file is compared by the script.
+- `fold_loads` changes nothing in either kernel: the last step of each function ends at the bytes that the whole tool wrote, after it.
+
+**Wrong versions,** now for all eight kinds of steps, the largest of each, in both kernels: a byte changed, a statement left out, two exchanged, told as another relation, inlining what isn't done, a part in the next local, no part in the plan, the step left out, another function's output. All refused.
+The way of E145 that is too long for one declaration is accepted in 8 pieces as before.
+
+Rerun as in E146. Each takes two to four minutes on 4 cores
 
 ## E170. The CPU's results, made again (M11b)
 

@@ -1,0 +1,100 @@
+-- **One optimized MIR in two proofs.** The proof of a `.ptx` file (`Refines` in refinement/src/Statement.antt) is about functions that it decodes from bytes of its own, and so is what this
+-- folder proves of the optimizer. Here is what it takes for both to speak of the same functions: that AnTT finds the first bytes among the second. Nothing is said about files.
+
+mod Shared where
+from Derive.Assembled use is_among, replaced
+from Derive.Heads use keys_so, same_keys, which
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleLanguage.Syntax use Function, FunctionId, TypeDefinition, TypeId
+from RattleMirOptimizer.Inlined use Functions
+from RattlePtx.Code use both
+from RattlePtx.Statement use Part, Refines, decode, decode_function, decode_types
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Files : Type 0
+Files = List (ℕ × List ℕ)
+
+-- The first list has these bytes under this id.
+abbrev pub has_bytes : Files → ℕ → List ℕ → Bool
+has_bytes [] _ _ = false
+has_bytes ((own, bytes) ∷ rest) id wanted = cond (eqb own id) (same_keys bytes wanted) (has_bytes rest id wanted)
+
+-- All that the first list has, the second has too.
+abbrev pub all_in : (few many : Files) → Bool
+all_in [] _ = true
+all_in ((id, bytes) ∷ rest) many = has_bytes many id bytes && all_in rest many
+
+abbrev pub all_among : Files → List FunctionId → Bool
+all_among [] _ = true
+all_among ((id, _) ∷ rest) ids = is_among ids id && all_among rest ids
+
+mod _ {A : Type 0} (read : List ℕ → Option A) where
+  first_of : Files → ℕ → Option A
+  first_of [] _ = none
+  first_of ((own, bytes) ∷ rest) id = cond (eqb own id) (read bytes) (first_of rest id)
+
+  found : (files : Files) (id : ℕ) (bytes : List ℕ) → has_bytes files id bytes ≡ true → first_of files id ≡ read bytes
+  unfolding first_of
+  found [] _ _ bad = absurd (false≢true bad)
+  found ((own, mine) ∷ rest) id bytes there = by_test (found rest id bytes) (eqb own id) there
+    where
+      by_test : (has_bytes rest id bytes ≡ true → first_of rest id ≡ read bytes) → (b : Bool) → cond b (same_keys mine bytes) (has_bytes rest id bytes) ≡ true
+          → cond b (read mine) (first_of rest id) ≡ read bytes
+      by_test _ true same = ap read (keys_so mine bytes same)
+      by_test later false there = later there
+
+  there_too : (few many : Files) → all_in few many ≡ true → (id : ℕ) (it : A) → first_of few id ≡ some it → first_of many id ≡ some it
+  unfolding first_of
+  there_too [] _ _ _ it bad = absurd (none-ne-some it bad)
+  there_too ((first, bytes) ∷ rest) many passes id it is_it =
+      let (here, others) = both (has_bytes many first bytes) _ passes in
+      elim (which (eqb first id) is_it) [
+        | inl (same, is_it) ↦ ap (first_of many) (sym ((eqb-eq-true_iff first id).0 same)) ∙ found many first bytes here ∙ is_it
+        | inr later ↦ there_too rest many others id it later
+      ]
+
+function_so : (files : Files) (id : FunctionId) → decode_function files id ≡ first_of decode files id
+unfolding first_of
+function_so [] _ = refl
+function_so ((own, bytes) ∷ rest) id = ap (cond (eqb own id) (decode bytes)) (function_so rest id)
+
+-- What `decode_types` makes of one declaration
+abbrev type_in : List ℕ → Option TypeDefinition
+type_in bytes = decode_types [ (0, bytes) ] 0
+
+type_so : (files : Files) (id : TypeId) → decode_types files id ≡ first_of type_in files id
+unfolding first_of
+type_so [] _ = refl
+type_so ((own, bytes) ∷ rest) id = ap (cond (eqb own id) (type_in bytes)) (type_so rest id)
+
+listed : (files : Files) (ids : List FunctionId) → all_among files ids ≡ true → (id : FunctionId) (f : Function) → decode_function files id ≡ some f → is_among ids id ≡ true
+listed [] _ _ _ f bad = absurd (none-ne-some f bad)
+listed ((first, _) ∷ rest) ids passes id f is_f =
+    let (here, others) = both (is_among ids first) _ passes in
+    elim (which (eqb first id) is_f) [
+      | inl (same, _) ↦ ap (is_among ids) (sym ((eqb-eq-true_iff first id).0 same)) ∙ here
+      | inr later ↦ listed rest ids others id f later
+    ]
+
+-- **The functions that a `.ptx` file's proof is about are the ones in a program with the optimizer's functions in place of its own.**
+pub same_functions : {ptx_file : String} {functions types : Files} (proof : Refines ptx_file functions types) (made : Files) → all_in functions made ≡ true
+    → (changed : List FunctionId) → all_among functions changed ≡ true
+    → (own : Functions) (index : ℕ) (part : Part) → get_elem? proof.parts index ≡ some part → replaced own (decode_function made) changed part.id ≡ some part.mir
+same_functions {functions = functions} proof made same changed all_listed own index part there =
+    let is_mir : decode_function functions part.id ≡ some part.mir = proof.has_mir index part there in
+    (λ i. cond (listed functions changed all_listed part.id part.mir is_mir i) (decode_function made part.id) (own part.id))
+      ∙ function_so made part.id ∙ there_too decode functions made same part.id part.mir (sym (function_so functions part.id) ∙ is_mir)
+
+-- And a program with the verdict's types has those that the proof asks for.
+pub same_types : (few many : Files) → all_in few many ≡ true → (here : TypeId → Option TypeDefinition)
+    → ((id : TypeId) (definition : TypeDefinition) → decode_types many id ≡ some definition → here id ≡ some definition)
+    → (id : TypeId) (definition : TypeDefinition) → decode_types few id ≡ some definition → here id ≡ some definition
+same_types few many same here knows id definition there =
+    knows id definition (type_so many id ∙ there_too type_in few many same id definition (sym (type_so few id) ∙ there))

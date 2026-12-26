@@ -48,6 +48,20 @@ pub fn locals(count: u32) {
     }
 }
 
+/// What each generic parameter and each term of the source's function is, as numbers of the terms that `header` prints.
+pub fn environment(terms: &[u32]) {
+    if std::env::var("RECORD").is_ok() {
+        println!("@@ environment {:?}", terms);
+    }
+}
+
+/// What the version that comes next keeps in new locals, each with its type and what it becomes, and the first local after all of these: locals of their fields, or variables of locals.
+pub fn plan(parts: &str, first_temporary: u32) {
+    if std::env::var("RECORD").is_ok() {
+        println!("@@ parts {} {}", first_temporary, parts);
+    }
+}
+
 /// What all the versions between the first and the last have but for their bodies. Those that come earlier have the first of these locals.
 pub fn header(terms: &TermBuf, locals: &[Ty], parameter_count: u32, result: Ty) {
     let count = parameter_count as usize;

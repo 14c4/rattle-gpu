@@ -40,7 +40,7 @@ is_equal = is_same compare_types
 abbrev pub kept_view : Environment → (type_of : Local → Option Ty) → (count : ℕ) → (dead : List Local) → View
 kept_view terms type_of count dead =
     let table = all_listed dead empty in
-    record { terms = terms; new_name = some; is_dead = is_listed table; type_of = type_of; are_same_types = is_equal; bound = some count }
+    record { terms = terms; new_name = some; is_dead = is_listed table; type_of = type_of; are_same_types = is_equal; bound = some count; is_instance = λ _ _. false }
 
 -- ## Other names
 
@@ -92,4 +92,5 @@ renamed_view target old_terms new_terms type_of new_type_of names types dead =
       type_of = type_of;
       are_same_types = same;
       bound = none;
+      is_instance = λ _ _. false;
     }

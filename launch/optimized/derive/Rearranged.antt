@@ -1,0 +1,593 @@
+-- **A yes of the test in `Rearranger` is right:** the new body is related to the old one by upstream's `Rearranges`.
+
+mod Rearranged where
+from Derive.Copier use compare_kinds
+from Derive.Forms use are_same, compare_operands, compare_rvalues, compare_types, is_same
+from Derive.Heads use if_so, is_empty, keys_so, same_keys, so, which
+from Derive.Propagator use compare_places
+from Derive.Rearranger use
+    Arrival, Spot, Spots, Ways, all_arrive, all_lead, arms_in, around_body, arrivals, at, behind, by_first, compare_lists, compare_names_of, each_way, first_of, first_way, further_out,
+    goes_on_at, inside, is_branch, is_rearranged, leads, leads_on, meeting, no_more, nth_body, nth_exit, or_further, outside, same_arms, same_branch, same_ending, same_plain, same_spot,
+    settled, start_at, straight_on, to_this, top, top_here, ways
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from RattleLanguage.Options use bind
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    Arms, Body, Statement, abort, arm, assign, block, call, exit, label, loop, otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
+from RattleMirOptimizer.Control use
+    Implements, IsAt, IsBranch, Point, Rearranges, adds_block, again, allocates, at_end, at_exit, at_start, bodies_of, branches, copies, drops_block, drops_branch, ends, ends_function, falls,
+    is_cond, is_straight, is_switch, joins, jumps, loops, moves_on, nowhere, push, start_of, takes_first, with_bodies
+from RattlePtx.Code use both
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+one_of : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+one_of true _ _ = inl refl
+one_of false _ same = inr same
+
+-- ## Places as upstream has them
+
+abbrev mutual
+  pub point : Spot → Point
+  point (at _ n body next exits) = start_of n body (point next) (points exits)
+  point (top _ n body next exits) = again (start_of n body (point next) (points exits))
+  point outside = nowhere
+
+  pub points : Spots → ℕ → Point
+  points no_more = λ _. nowhere
+  points (first_of spot rest) = push (point spot) (points rest)
+
+nth_point : (exits : Spots) (depth : ℕ) → points exits depth ≡ point (nth_exit exits depth)
+nth_point no_more _ = refl
+nth_point (first_of _ _) zero = refl
+nth_point (first_of _ rest) (suc depth) = nth_point rest depth
+
+-- ## Two places with one key are the same
+
+abbrev act : ℕ → Spot → Spot
+act zero (at key n (_ ⨾ rest) next exits) = at (0 ∷ key) n rest next exits
+act zero _ = outside
+act (suc zero) spot = top_here spot
+act (suc (suc i)) spot = inside i spot
+
+mod _ (root : Spot) where
+  abbrev by_key : List ℕ → Spot
+  by_key [] = root
+  by_key (move ∷ key) = act move (by_key key)
+
+  -- The place is the one that its key leads to, and so are those that it leads to.
+  abbrev mutual
+    Good : Spot → Type 0
+    Good (at key n body next exits) = (by_key key ≡ at key n body next exits) × Good next × AllGood exits
+    Good (top key n body next exits) = (by_key key ≡ top key n body next exits) × Good next × AllGood exits
+    Good outside = Unit
+
+    AllGood : Spots → Type 0
+    AllGood no_more = Unit
+    AllGood (first_of spot rest) = Good spot × AllGood rest
+
+  same_so : (one other : Spot) → Good one → Good other → same_spot one other ≡ true → one ≡ other
+  same_so (at key _ _ _ _) (at key' _ _ _ _) (one, _, _) (other, _, _) same = sym one ∙ ap by_key (keys_so key key' same) ∙ other
+  same_so (top key _ _ _ _) (top key' _ _ _ _) (one, _, _) (other, _, _) same = sym one ∙ ap by_key (keys_so key key' same) ∙ other
+  same_so outside outside _ _ _ = refl
+  same_so (at _ _ _ _ _) (top _ _ _ _ _) _ _ bad = absurd (false≢true bad)
+  same_so (at _ _ _ _ _) outside _ _ bad = absurd (false≢true bad)
+  same_so (top _ _ _ _ _) (at _ _ _ _ _) _ _ bad = absurd (false≢true bad)
+  same_so (top _ _ _ _ _) outside _ _ bad = absurd (false≢true bad)
+  same_so outside (at _ _ _ _ _) _ _ bad = absurd (false≢true bad)
+  same_so outside (top _ _ _ _ _) _ _ bad = absurd (false≢true bad)
+
+  good_exit : (exits : Spots) (depth : ℕ) → AllGood exits → Good (nth_exit exits depth)
+  good_exit no_more _ _ = tt
+  good_exit (first_of _ _) zero good = good.0
+  good_exit (first_of _ rest) (suc depth) good = good_exit rest depth good.1
+
+  good_behind : (spot : Spot) → Good spot → Good (behind spot)
+  good_behind (at _ _ (_ ⨾ skip) next _) good = good.1
+  good_behind (at _ _ (_ ⨾ exit depth ⨾ _) _ exits) good = good_exit exits depth good.2
+  good_behind (at key n (_ ⨾ _ ⨾ _) next exits) good = (ap (act 0) good.0, good.1, good.2)
+  good_behind (at _ _ skip _ _) _ = tt
+  good_behind (top _ _ _ _ _) _ = tt
+  good_behind outside _ = tt
+
+  good_top : (spot : Spot) → Good spot → Good (top_here spot)
+  good_top (at key n (loop body ⨾ rest) next exits) good = (ap (act 1) good.0, good_behind (at key n (loop body ⨾ rest) next exits) good, good.2)
+  good_top (at _ _ skip _ _) _ = tt
+  good_top (top _ _ _ _ _) _ = tt
+  good_top outside _ = tt
+  good_top (at _ _ (_ ⨾ _) _ _) _ = tt
+
+  good_inside : (i : ℕ) (spot : Spot) → Good spot → Good (inside i spot)
+  good_inside i (at key n (block body ⨾ rest) next exits) good =
+      let after = good_behind (at key n (block body ⨾ rest) next exits) good in (ap (act (suc (suc i))) good.0, after, (after, good.2))
+  good_inside i (at key n (loop body ⨾ rest) next exits) good =
+      let start = good_top (at key n (loop body ⨾ rest) next exits) good in (ap (act (suc (suc i))) good.0, start, (start, good.2))
+  good_inside i (at key n (with_storage x ty body ⨾ rest) next exits) good =
+      (ap (act (suc (suc i))) good.0, good_behind (at key n (with_storage x ty body ⨾ rest) next exits) good, good.2)
+  good_inside i (at key n (Statement.cond a one other ⨾ rest) next exits) good =
+      (ap (act (suc (suc i))) good.0, good_behind (at key n (Statement.cond a one other ⨾ rest) next exits) good, good.2)
+  good_inside i (at key n (switch a arms ⨾ rest) next exits) good = (ap (act (suc (suc i))) good.0, good_behind (at key n (switch a arms ⨾ rest) next exits) good, good.2)
+  good_inside _ (at _ _ skip _ _) _ = tt
+  good_inside _ (top _ _ _ _ _) _ = tt
+  good_inside _ outside _ = tt
+  good_inside _ (at _ _ (_ ⨾ _) _ _) _ = tt
+
+  one_or : (b : Bool) {one other : Spot} → Good one → Good other → Good (cond b one other)
+  one_or true good _ = good
+  one_or false _ good = good
+
+  good_straight : (fuel n : ℕ) (spot : Spot) → Good spot → Good (straight_on fuel n spot)
+  good_straight zero _ _ good = good
+  good_straight (suc fuel) n (at key m skip next exits) good = one_or (eqb m n) (good_straight fuel n next good.1) good
+  good_straight (suc fuel) n (at key m (exit depth ⨾ rest) next exits) good = one_or (eqb m n) (good_straight fuel n (nth_exit exits depth) (good_exit exits depth good.2)) good
+  good_straight (suc fuel) n (at key m (block body ⨾ rest) next exits) good = one_or (eqb m n) (good_straight fuel n (inside 0 (at key m (block body ⨾ rest) next exits)) (good_inside 0 (at key m (block body ⨾ rest) next exits) good)) good
+  good_straight (suc _) _ (top _ _ _ _ _) good = good
+  good_straight (suc _) _ outside good = good
+  good_straight (suc _) _ (at _ _ (_ ⨾ _) _ _) good = good
+
+  good_first : (settle : Spot → Spot) (lead : Spot → Spot → Bool) → ((spot : Spot) → Good spot → Good (settle spot)) → (spot : Spot) → Good spot → Good (by_first settle lead spot)
+  good_first settle lead settles (at key m (first ⨾ rest) next exits) good = by_branch (is_branch first)
+    where
+      by_lead : (b : Bool) → Good (cond b (settle (inside 0 (at key m (first ⨾ rest) next exits))) (at key m (first ⨾ rest) next exits))
+      by_lead true = settles (inside 0 (at key m (first ⨾ rest) next exits)) (good_inside 0 (at key m (first ⨾ rest) next exits) good)
+      by_lead false = good
+
+      by_branch : (b : Bool)
+          → Good (cond b (cond (lead (at key m (first ⨾ rest) next exits) (settle (inside 0 (at key m (first ⨾ rest) next exits)))) (settle (inside 0 (at key m (first ⨾ rest) next exits)))
+            (at key m (first ⨾ rest) next exits)) (at key m (first ⨾ rest) next exits))
+      by_branch true = by_lead (lead (at key m (first ⨾ rest) next exits) (settle (inside 0 (at key m (first ⨾ rest) next exits))))
+      by_branch false = good
+  good_first _ _ _ (at _ _ skip _ _) good = good
+  good_first _ _ _ (top _ _ _ _ _) good = good
+  good_first _ _ _ outside good = good
+
+  good_settled : (fuel n : ℕ) (spot : Spot) → Good spot → Good (settled fuel n spot)
+  good_settled zero _ _ good = good
+  good_settled (suc fuel) n spot good = good_first (settled fuel n) (leads (suc fuel) n) (good_settled fuel n) (straight_on 1000 n spot) (good_straight 1000 n spot good)
+
+  -- ## From one place to another
+
+  -- What does as the old body from the second place does so from the first.
+  abbrev Reaches : (n : ℕ) → Spot → Point → Type 0
+  Reaches n spot target = (fall : Point) (blocks : ℕ → Point) (new : Body) → Implements n fall blocks target new → Implements n fall blocks (point spot) new
+
+  behind_so : (key : List ℕ) (n : ℕ) (first : Statement) (rest : Body) (next : Spot) (exits : Spots) → IsAt n (point next) (points exits) rest (point (behind (at key n (first ⨾ rest) next exits)))
+  behind_so _ _ _ skip _ _ = at_end
+  behind_so _ n _ (exit depth ⨾ rest) next exits = subst (IsAt n (point next) (points exits) (exit depth ⨾ rest)) (nth_point exits depth) (at_exit depth rest)
+  behind_so _ _ _ (second ⨾ rest) _ _ = at_start (second ⨾ rest)
+
+  nth_so : (list : List Body) (i : ℕ) (body : Body) → get_elem? list i ≡ some body → nth_body list i ≡ body
+  nth_so list i body found = λ j. elim (found j) [ some body ↦ body | none ↦ skip ]
+
+  -- A branch with its arms, as upstream has it
+  branch_of : (first : Statement) → is_branch first ≡ true → (rebuild : (ℕ → Body) → Statement) × IsBranch first (arms_in first) rebuild
+  branch_of (Statement.cond a one other) _ = (_, is_cond a one other)
+  branch_of (switch a arms) _ = (_, is_switch a arms)
+  branch_of _ bad = absurd (false≢true bad)
+
+  inside_so : (key : List ℕ) (n : ℕ) (first : Statement) (rest : Body) (next : Spot) (exits : Spots) → is_branch first ≡ true → (i : ℕ)
+      → point (inside i (at key n (first ⨾ rest) next exits)) ≡ start_of n (nth_body (arms_in first) i) (point (behind (at key n (first ⨾ rest) next exits))) (points exits)
+  inside_so _ _ (Statement.cond _ _ _) _ _ _ _ _ = refl
+  inside_so _ _ (switch _ _) _ _ _ _ _ = refl
+  inside_so _ _ _ _ _ _ bad _ = absurd (false≢true bad)
+
+  mod _ (n : ℕ) (fall : Point) (blocks : ℕ → Point) (new : Body) where
+    abbrev Does : Spot → Type 0
+    Does spot = Implements n fall blocks (point spot) new
+
+    all_so : (lead : Spot → Bool) (spot : Spot) → Good spot → ((spot : Spot) → Good spot → lead spot ≡ true → Does spot)
+        → (i : ℕ) (list : List Body) → all_lead lead spot i list ≡ true → (j : ℕ) (body : Body) → get_elem? list j ≡ some body → Does (inside (i + j) spot)
+    all_so _ _ _ _ _ [] _ _ body bad = absurd (none-ne-some body bad)
+    all_so lead spot good each i (_ ∷ rest) passes zero _ _ =
+        subst (λ k. Does (inside k spot)) omega (each (inside i spot) (good_inside i spot good) (both (lead (inside i spot)) _ passes).0)
+    all_so lead spot good each i (_ ∷ rest) passes (suc j) body found =
+        subst (λ k. Does (inside k spot)) omega (all_so lead spot good each (suc i) rest (both (lead (inside i spot)) _ passes).1 j body found)
+
+    branch_so : (lead : Spot → Bool) → ((spot : Spot) → Good spot → lead spot ≡ true → Does spot)
+        → (key : List ℕ) (first : Statement) (rest : Body) (next : Spot) (exits : Spots) → Good (at key n (first ⨾ rest) next exits) → is_branch first ≡ true
+        → all_lead lead (at key n (first ⨾ rest) next exits) 0 (arms_in first) ≡ true → Does (at key n (first ⨾ rest) next exits)
+    branch_so lead each key first rest next exits good is_one passes =
+        let here = at key n (first ⨾ rest) next exits in
+        let (rebuild, is_so) = branch_of first is_one in
+        takes_first (behind_so key n first rest next exits) (drops_branch is_so λ i old found.
+          subst (λ from. Implements n fall blocks from new)
+            (inside_so key n first rest next exits is_one i ∙ λ j. start_of n (nth_so (arms_in first) i old found j) (point (behind here)) (points exits))
+            (subst (λ k. Does (inside k here)) omega (all_so lead here good each 0 (arms_in first) passes i old found)))
+
+    on_so : (lead : Spot → Bool) → ((spot : Spot) → Good spot → lead spot ≡ true → Does spot)
+        → (key : List ℕ) (body : Body) (next : Spot) (exits : Spots) → Good (at key n body next exits) → leads_on lead (at key n body next exits) ≡ true → Does (at key n body next exits)
+    on_so _ each key skip next _ good passes = moves_on at_end (each next good.1 passes)
+    on_so _ each key (exit depth ⨾ rest) next exits good passes =
+        moves_on (at_exit depth rest)
+          (subst (λ to. Implements n fall blocks to new) (sym (nth_point exits depth)) (each (nth_exit exits depth) (good_exit exits depth good.2) passes))
+    on_so _ each key (block body ⨾ rest) next exits good passes =
+        takes_first (behind_so key n (block body) rest next exits)
+          (drops_block (each (inside 0 (at key n (block body ⨾ rest) next exits)) (good_inside 0 (at key n (block body ⨾ rest) next exits) good) passes))
+    on_so lead each key (Statement.cond a one other ⨾ rest) next exits good passes = branch_so lead each key (Statement.cond a one other) rest next exits good refl passes
+    on_so lead each key (switch a arms ⨾ rest) next exits good passes = branch_so lead each key (switch a arms) rest next exits good refl passes
+    on_so _ _ _ (_ ⨾ _) _ _ _ bad = absurd (false≢true bad)
+
+    leads_so : (fuel : ℕ) (spot target : Spot) → Good spot → Good target → Does target → leads fuel n spot target ≡ true → Does spot
+    leads_so zero spot target good good' does same = subst Does (sym (same_so spot target good good' same)) does
+    leads_so (suc fuel) (at key m body next exits) target good good' does passes = elim (one_of (same_spot (at key m body next exits) target) _ passes) [
+      | inl same ↦ subst Does (sym (same_so (at key m body next exits) target good good' same)) does
+      | inr further ↦
+          let (same, passes) = both (eqb m n) _ further in
+          subst (λ m. Good (at key m body next exits) → leads_on (λ spot. leads fuel n spot target) (at key m body next exits) ≡ true → Does (at key m body next exits))
+            (sym ((eqb-eq-true_iff m n).0 same))
+            (λ good passes. on_so (λ spot. leads fuel n spot target) (λ spot good. leads_so fuel spot target good good' does) key body next exits good passes) good passes
+    ]
+    leads_so (suc _) (top key m body next exits) target good good' does same = subst Does (sym (same_so (top key m body next exits) target good good' same)) does
+    leads_so (suc _) outside target good good' does same = subst Does (sym (same_so outside target good good' same)) does
+
+    straight_so : (fuel : ℕ) (spot : Spot) → Good spot → Does (straight_on fuel n spot) → Does spot
+    straight_so zero _ _ does = does
+    straight_so (suc fuel) (at key m skip next exits) good does = by_test (eqb m n) refl (straight_so fuel next good.1) does
+      where
+        by_test : (b : Bool) → eqb m n ≡ b → (Does (straight_on fuel n next) → Does next) → Does (cond b (straight_on fuel n next) (at key m skip next exits)) → Does (at key m skip next exits)
+        by_test true same further does = subst (λ m. Does (at key m skip next exits)) (sym ((eqb-eq-true_iff m n).0 same)) (moves_on at_end (further does))
+        by_test false _ _ does = does
+    straight_so (suc fuel) (at key m (exit depth ⨾ rest) next exits) good does = by_test (eqb m n) refl (straight_so fuel (nth_exit exits depth) (good_exit exits depth good.2)) does
+      where
+        by_test : (b : Bool) → eqb m n ≡ b → (Does (straight_on fuel n (nth_exit exits depth)) → Does (nth_exit exits depth))
+            → Does (cond b (straight_on fuel n (nth_exit exits depth)) (at key m (exit depth ⨾ rest) next exits)) → Does (at key m (exit depth ⨾ rest) next exits)
+        by_test true same further does =
+            subst (λ m. Does (at key m (exit depth ⨾ rest) next exits)) (sym ((eqb-eq-true_iff m n).0 same))
+              (moves_on (at_exit depth rest) (subst (λ to. Implements n fall blocks to new) (sym (nth_point exits depth)) (further does)))
+        by_test false _ _ does = does
+    straight_so (suc fuel) (at key m (block body ⨾ rest) next exits) good does =
+        by_test (eqb m n) refl (straight_so fuel (inside 0 (at key m (block body ⨾ rest) next exits)) (good_inside 0 (at key m (block body ⨾ rest) next exits) good)) does
+      where
+        by_test : (b : Bool) → eqb m n ≡ b
+            → (Does (straight_on fuel n (inside 0 (at key m (block body ⨾ rest) next exits))) → Does (inside 0 (at key m (block body ⨾ rest) next exits)))
+            → Does (cond b (straight_on fuel n (inside 0 (at key m (block body ⨾ rest) next exits))) (at key m (block body ⨾ rest) next exits)) → Does (at key m (block body ⨾ rest) next exits)
+        by_test true same further does =
+            subst (λ m. Does (inside 0 (at key m (block body ⨾ rest) next exits)) → Does (at key m (block body ⨾ rest) next exits)) (sym ((eqb-eq-true_iff m n).0 same))
+              (λ does. takes_first (behind_so key n (block body) rest next exits) (drops_block does)) (further does)
+        by_test false _ _ does = does
+    straight_so (suc _) (top _ _ _ _ _) _ does = does
+    straight_so (suc _) outside _ does = does
+    straight_so (suc _) (at _ _ (_ ⨾ _) _ _) _ does = does
+
+  -- ## Arrivals
+
+  abbrev AreGood : List Arrival → Type 0
+  AreGood list = (one : Arrival) → IsIn one list → Good one.1
+
+  abbrev GoodWays : Ways → Type 0
+  GoodWays found = AreGood found.0 × ((depth : ℕ) (one : Arrival) → IsIn {A = ℕ × Arrival} (depth, one) found.1 → Good one.1)
+
+  -- Each arrival is at a place from which the end, or the exit's block, does what the old body does.
+  abbrev Fits : Ways → Point → (ℕ → Point) → Type 0
+  Fits found fall blocks = ((one : Arrival) → IsIn one found.0 → Reaches one.0 one.1 fall) × ((depth : ℕ) (one : Arrival) → IsIn {A = ℕ × Arrival} (depth, one) found.1 → Reaches one.0 one.1 (blocks depth))
+
+  in_first : {A : Type 0} (one other : List A) (a : A) → IsIn a one → IsIn a (one ++ other)
+  in_first [] _ _ never = absurd never
+  in_first (_ ∷ _) _ _ (inl same) = inl same
+  in_first (_ ∷ rest) other a (inr there) = inr (in_first rest other a there)
+
+  in_second : {A : Type 0} (one other : List A) (a : A) → IsIn a other → IsIn a (one ++ other)
+  in_second [] _ _ there = there
+  in_second (_ ∷ rest) other a there = inr (in_second rest other a there)
+
+  in_either : {A : Type 0} (one other : List A) (a : A) → IsIn a (one ++ other) → IsIn a one ⊎ IsIn a other
+  in_either [] _ _ there = inr there
+  in_either (_ ∷ _) _ _ (inl same) = inl (inl same)
+  in_either (_ ∷ rest) other a (inr there) = elim (in_either rest other a there) [ inl there ↦ inl (inr there) | inr there ↦ inr there ]
+
+  this_in : (list : List (ℕ × Arrival)) (one : Arrival) → IsIn {A = ℕ × Arrival} (0, one) list → IsIn one (to_this list)
+  this_in [] _ never = absurd never
+  this_in ((zero, other) ∷ rest) one (inl same) = inl (ap (λ (it : ℕ × Arrival). it.1) same)
+  this_in ((suc _, _) ∷ rest) one (inl same) = absurd (omega only (ap (λ (it : ℕ × Arrival). it.0) same))
+  this_in ((zero, _) ∷ rest) one (inr there) = inr (this_in rest one there)
+  this_in ((suc _, _) ∷ rest) one (inr there) = this_in rest one there
+
+  in_this : (list : List (ℕ × Arrival)) (one : Arrival) → IsIn one (to_this list) → IsIn {A = ℕ × Arrival} (0, one) list
+  in_this [] _ never = absurd never
+  in_this ((zero, _) ∷ _) _ (inl same) = inl λ i. (0, same i)
+  in_this ((zero, _) ∷ rest) one (inr there) = inr (in_this rest one there)
+  in_this ((suc _, _) ∷ rest) one there = inr (in_this rest one there)
+
+  out_in : (list : List (ℕ × Arrival)) (depth : ℕ) (one : Arrival) → IsIn {A = ℕ × Arrival} (suc depth, one) list → IsIn {A = ℕ × Arrival} (depth, one) (further_out list)
+  out_in [] _ _ never = absurd never
+  out_in ((suc other, _) ∷ _) depth _ (inl same) =
+      let same_depth : depth ≡ other = omega only (ap (λ (it : ℕ × Arrival). it.0) same) in inl λ i. (same_depth i, (same i).1)
+  out_in ((zero, _) ∷ _) _ _ (inl same) = absurd (omega only (ap (λ (it : ℕ × Arrival). it.0) same))
+  out_in ((zero, _) ∷ rest) depth one (inr there) = out_in rest depth one there
+  out_in ((suc _, _) ∷ rest) depth one (inr there) = inr (out_in rest depth one there)
+
+  in_out : (list : List (ℕ × Arrival)) (depth : ℕ) (one : Arrival) → IsIn {A = ℕ × Arrival} (depth, one) (further_out list) → IsIn {A = ℕ × Arrival} (suc depth, one) list
+  in_out [] _ _ never = absurd never
+  in_out ((zero, _) ∷ rest) depth one there = inr (in_out rest depth one there)
+  in_out ((suc _, _) ∷ _) _ _ (inl same) = inl λ i. (suc (same i).0, (same i).1)
+  in_out ((suc _, _) ∷ rest) depth one (inr there) = inr (in_out rest depth one there)
+
+  arrive_so : (list : List Arrival) (target : Spot) → AreGood list → Good target → all_arrive list target ≡ true → (one : Arrival) → IsIn one list → Reaches one.0 one.1 (point target)
+  arrive_so [] _ _ _ _ _ never = absurd never
+  arrive_so ((n, spot) ∷ rest) target good good' passes one (inl same) =
+      subst (λ (it : Arrival). Reaches it.0 it.1 (point target)) (sym same)
+        (λ fall blocks new does. leads_so n fall blocks new 100 spot target (good (n, spot) (inl refl)) good' does (both (leads 100 n spot target) _ passes).0)
+  arrive_so ((n, spot) ∷ rest) target good good' passes one (inr there) =
+      arrive_so rest target (λ one there. good one (inr there)) good' (both (leads 100 n spot target) _ passes).1 one there
+
+  good_meeting : (n : ℕ) (list : List Arrival) (other : Spot) → AreGood list → Good other → Good (meeting n list other)
+  good_meeting _ [] _ _ good = good
+  good_meeting n ((m, spot) ∷ rest) other all_good good =
+      one_or (eqb m n) (good_meeting n rest other (λ one there. all_good one (inr there)) good) (good_settled 100 m spot (all_good (m, spot) (inl refl)))
+
+  -- ## What one statement of the new body does
+
+  abbrev Test : Type 0
+  Test = (n : ℕ) → Spot → Body → Option Ways
+
+  -- A yes says where the new body's ends and exits are, and that it does what the old one does from the place, if these lead where they should.
+  abbrev IsRight : Test → Type 0
+  IsRight test = (n : ℕ) (spot : Spot) (new : Body) (found : Ways) → Good spot → test n spot new ≡ some found
+      → GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks → Implements n fall blocks (point spot) new)
+
+  plain_so : (first new : Statement) → same_plain first new ≡ true → (first ≡ new) × (is_straight new ≡ true)
+  plain_so (assign x e) (assign y f) passes = let (one, other) = both (eqb x y) _ passes in ((λ i. assign ((eqb-eq-true_iff x y).0 one i) (are_same compare_rvalues e f other i)), refl)
+  plain_so (store p a) (store q b) passes =
+      let (one, other) = both (is_same compare_places p q) _ passes in ((λ i. store (are_same compare_places p q one i) (are_same compare_operands a b other i)), refl)
+  plain_so (call x name olds) (call y name' news) passes =
+      let (two, third) = both _ (is_same compare_lists olds news) passes in
+      let (one, other) = both (eqb x y) _ two in
+      ((λ i. call ((eqb-eq-true_iff x y).0 one i) (are_same compare_names_of name name' other i) (are_same compare_lists olds news third i)), refl)
+  plain_so (label n) (label m) same = (ap label ((eqb-eq-true_iff n m).0 same), refl)
+  plain_so _ _ bad = absurd (false≢true bad)
+
+  ending_so : (first new : Statement) → same_ending first new ≡ true → (first ≡ new) × (ends_function new ≡ true)
+  ending_so (return a) (return b) same = (ap return (are_same compare_operands a b same), refl)
+  ending_so (abort kind) (abort kind') same = (ap abort (are_same compare_kinds kind kind' same), refl)
+  ending_so unreachable unreachable _ = (refl, refl)
+  ending_so _ _ bad = absurd (false≢true bad)
+
+  with_arms : (arms arms' : Arms) → same_arms arms arms' ≡ true → with_bodies arms (nth_body (bodies_of arms')) ≡ arms'
+  with_arms (arm keys _ rest) (arm keys' body rest') passes =
+      let (one, other) = both (same_keys keys keys') _ passes in λ i. arm (keys_so keys keys' one i) body (with_arms rest rest' other i)
+  with_arms (otherwise _) (otherwise _) _ = refl
+  with_arms (arm _ _ _) (otherwise _) bad = absurd (false≢true bad)
+  with_arms (otherwise _) (arm _ _ _) bad = absurd (false≢true bad)
+
+  -- The old branch with the new one's arms is the new branch.
+  rebuilt : (first new : Statement) → same_branch first new ≡ true
+      → (is_branch first ≡ true) × (rebuild : (ℕ → Body) → Statement) × IsBranch first (arms_in first) rebuild × (rebuild (nth_body (arms_in new)) ≡ new)
+  rebuilt (Statement.cond a one other) (Statement.cond b one' other') same = (refl, _, is_cond a one other, λ i. Statement.cond (are_same compare_operands a b same i) one' other')
+  rebuilt (switch a arms) (switch b arms') passes =
+      let (one, other) = both (is_same compare_operands a b) _ passes in
+      (refl, _, is_switch a arms, λ i. switch (are_same compare_operands a b one i) (with_arms arms arms' other i))
+  rebuilt _ _ bad = absurd (false≢true bad)
+
+  abbrev put_together : Ways → Ways → Ways
+  put_together one other = (one.0 ++ other.0, one.1 ++ other.1)
+
+  both_good : (one other : Ways) → GoodWays one → GoodWays other → GoodWays (put_together one other)
+  both_good one other (finish, exits) (finish', exits') =
+      (λ a there. elim (in_either one.0 other.0 a there) [ inl there ↦ finish a there | inr there ↦ finish' a there ],
+        λ depth a there. elim (in_either one.1 other.1 (depth, a) there) [ inl there ↦ exits depth a there | inr there ↦ exits' depth a there ])
+
+  fits_one : (one other : Ways) (fall : Point) (blocks : ℕ → Point) → Fits (put_together one other) fall blocks → Fits one fall blocks
+  fits_one one other _ _ (finish, exits) = (λ a there. finish a (in_first one.0 other.0 a there), λ depth a there. exits depth a (in_first one.1 other.1 (depth, a) there))
+
+  fits_other : (one other : Ways) (fall : Point) (blocks : ℕ → Point) → Fits (put_together one other) fall blocks → Fits other fall blocks
+  fits_other one other _ _ (finish, exits) = (λ a there. finish a (in_second one.0 other.0 a there), λ depth a there. exits depth a (in_second one.1 other.1 (depth, a) there))
+
+  mod _ (test : Test) (right : IsRight test) (n : ℕ) where
+    -- Each arm of the new branch does what the old one's does.
+    each_so : (spot : Spot) → Good spot → (i : ℕ) (olds news : List Body) (found : Ways) → each_way test n spot i olds news ≡ some found
+        → GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks
+          → (j : ℕ) (old : Body) → get_elem? olds j ≡ some old → Implements n fall blocks (point (inside (i + j) spot)) (nth_body news j))
+    each_so _ _ _ [] [] found same =
+        (subst GoodWays (some-injective ([], []) found same) (λ _ never. absurd never, λ _ _ never. absurd never), λ _ _ _ _ old bad. absurd (none-ne-some old bad))
+    each_so spot good i (first ∷ olds) (new ∷ news) found passes =
+        let (one, is_one, passes) = bind_found (test n (inside i spot) new) _ passes in
+        let (other, is_other, same) = bind_found (each_way test n spot (suc i) olds news) _ passes in
+        let (good_one, does_one) = right n (inside i spot) new one (good_inside i spot good) is_one in
+        let (good_other, does_other) = each_so spot good (suc i) olds news other is_other in
+        let is_found : put_together one other ≡ found = some-injective (put_together one other) found same in
+        (subst GoodWays is_found (both_good one other good_one good_other), λ fall blocks fits.
+          let fits = subst (λ found. Fits found fall blocks) (sym is_found) fits in
+          λ j. by_place fall blocks (does_one fall blocks (fits_one one other fall blocks fits)) (does_other fall blocks (fits_other one other fall blocks fits)) j)
+      where
+        by_place : (fall : Point) (blocks : ℕ → Point) → Implements n fall blocks (point (inside i spot)) new
+            → ((j : ℕ) (old : Body) → get_elem? olds j ≡ some old → Implements n fall blocks (point (inside (suc i + j) spot)) (nth_body news j))
+            → (j : ℕ) (old : Body) → get_elem? (first ∷ olds) j ≡ some old → Implements n fall blocks (point (inside (i + j) spot)) (nth_body (new ∷ news) j)
+        by_place fall blocks here _ zero _ _ = subst (λ k. Implements n fall blocks (point (inside k spot)) new) omega here
+        by_place fall blocks _ later (suc j) old there = subst (λ k. Implements n fall blocks (point (inside k spot)) (nth_body news j)) omega (later j old there)
+    each_so _ _ _ [] (_ ∷ _) _ bad = absurd (none-ne-some _ bad)
+    each_so _ _ _ (_ ∷ _) [] _ bad = absurd (none-ne-some _ bad)
+
+    abbrev DoesFirst : Spot → Statement → Ways → Type 0
+    DoesFirst spot new found = GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks → Implements n fall blocks (point spot) (new ⨾ skip))
+
+    around_so : (key : List ℕ) (first : Statement) (rest : Body) (next : Spot) (exits : Spots) (new : Statement) (found : Ways) → Good (at key n (first ⨾ rest) next exits)
+        → around_body test n (at key n (first ⨾ rest) next exits) first new ≡ some found → DoesFirst (at key n (first ⨾ rest) next exits) new found
+    around_so key (loop old) rest next exits (loop new) found good passes =
+        let here = at key n (loop old ⨾ rest) next exits in
+        let start = top_here here in
+        let (inner, is_inner, passes) = bind_found (test n (inside 0 here) new) _ passes in
+        let (arrive, same) = so _ _ passes in
+        let (finish, tops) = both (all_arrive inner.0 start) _ arrive in
+        let ((good_ends, good_exits), does) = right n (inside 0 here) new inner (good_inside 0 here good) is_inner in
+        let is_found : ([], further_out inner.1) ≡ found = some-injective ([], further_out inner.1) found same in
+        (subst GoodWays is_found (λ _ never. absurd never, λ depth a there. good_exits (suc depth) a (in_out inner.1 depth a there)), λ fall blocks fits.
+          let (_, exits_fit) = subst (λ found. Fits found fall blocks) (sym is_found) fits in
+          takes_first (behind_so key n (loop old) rest next exits)
+            (loops (does (point start) (push (point start) blocks)
+              (arrive_so inner.0 start good_ends (good_top here good) finish,
+                by_depth inner start (arrive_so (to_this inner.1) start (λ a there. good_exits 0 a (in_this inner.1 a there)) (good_top here good) tops) blocks
+                  λ depth a there. exits_fit depth a (out_in inner.1 depth a there)))))
+      where
+        by_depth : (inner : Ways) (start : Spot) → ((a : Arrival) → IsIn a (to_this inner.1) → Reaches a.0 a.1 (point start)) → (blocks : ℕ → Point)
+            → ((depth : ℕ) (a : Arrival) → IsIn {A = ℕ × Arrival} (suc depth, a) inner.1 → Reaches a.0 a.1 (blocks depth))
+            → (depth : ℕ) (a : Arrival) → IsIn {A = ℕ × Arrival} (depth, a) inner.1 → Reaches a.0 a.1 (push (point start) blocks depth)
+        by_depth inner _ tops _ _ zero a there = tops a (this_in inner.1 a there)
+        by_depth _ _ _ _ others (suc depth) a there = others depth a there
+    around_so key (with_storage x s old) rest next exits (with_storage y t new) found good passes =
+        let here = at key n (with_storage x s old ⨾ rest) next exits in
+        let (same, is_found) = so _ _ passes in
+        let (same_x, same_type) = both (eqb x y) _ same in
+        let (good_found, does) = right (suc n) (inside 0 here) new found (good_inside 0 here good) is_found in
+        (good_found, λ fall blocks fits.
+          subst (λ (it : Statement). Implements n fall blocks (point here) (it ⨾ skip)) (λ i. with_storage ((eqb-eq-true_iff x y).0 same_x i) (are_same compare_types s t same_type i) new)
+            (takes_first (behind_so key n (with_storage x s old) rest next exits) (allocates x s (does fall blocks fits))))
+    around_so _ _ _ _ _ _ _ _ bad = absurd (none-ne-some _ bad)
+
+    abbrev from_here : Spot → Statement → Statement → Option Ways
+    from_here here first new =
+        cond (same_plain first new) (some ([ (n, behind here) ], []))
+          (cond (same_ending first new) (some ([], [])) (cond (same_branch first new) (each_way test n here 0 (arms_in first) (arms_in new)) (around_body test n here first new)))
+
+    here_so : (key : List ℕ) (first : Statement) (rest : Body) (next : Spot) (exits : Spots) (new : Statement) (found : Ways) → Good (at key n (first ⨾ rest) next exits)
+        → from_here (at key n (first ⨾ rest) next exits) first new ≡ some found → DoesFirst (at key n (first ⨾ rest) next exits) new found
+    here_so key first rest next exits new found good passes =
+        let here = at key n (first ⨾ rest) next exits in
+        let step = behind_so key n first rest next exits in
+        elim (which (same_plain first new) passes) [
+          | inl (is_same, same) ↦
+              let (is_first, straight) = plain_so first new is_same in
+              let is_found : ([ (n, behind here) ], []) ≡ found = some-injective ([ (n, behind here) ], []) found same in
+              (subst GoodWays is_found ((λ a there. elim there [ inl same ↦ subst (λ (a : Arrival). Good a.1) (sym same) (good_behind here good) | inr never ↦ absurd never ]), λ _ _ never. absurd never),
+                λ fall blocks fits.
+                  let (reaches, _) = subst (λ found. Fits found fall blocks) (sym is_found) fits in
+                  joins (point (behind here)) (new ⨾ skip) skip
+                    (takes_first step
+                      (subst (λ first. Implements n (point (behind here)) blocks (start_of n (first ⨾ skip) (point (behind here)) (points exits)) (new ⨾ skip)) (sym is_first) (copies new straight)))
+                    (reaches (n, behind here) (inl refl) fall blocks skip falls))
+          | inr passes ↦ elim (which (same_ending first new) passes) [
+            | inl (is_same, same) ↦
+                let (is_first, stops) = ending_so first new is_same in
+                (subst GoodWays (some-injective ([], []) found same) (λ _ never. absurd never, λ _ _ never. absurd never), λ fall blocks _.
+                  takes_first step
+                    (subst (λ first. Implements n fall blocks (start_of n (first ⨾ skip) (point (behind here)) (points exits)) (new ⨾ skip)) (sym is_first) (ends new stops)))
+            | inr passes ↦ elim (which (same_branch first new) passes) [
+              | inl (is_same, passes) ↦
+                  let (is_one, rebuild, is_so, is_new) = rebuilt first new is_same in
+                  let (good_found, does) = each_so here good 0 (arms_in first) (arms_in new) found passes in
+                  (good_found, λ fall blocks fits.
+                    subst (λ new. Implements n fall blocks (point here) (new ⨾ skip)) is_new
+                      (takes_first step (branches is_so (nth_body (arms_in new)) λ i old there.
+                        subst (λ from. Implements n fall blocks from (nth_body (arms_in new) i))
+                          (inside_so key n first rest next exits is_one i ∙ λ j. start_of n (nth_so (arms_in first) i old there j) (point (behind here)) (points exits))
+                          (subst (λ k. Implements n fall blocks (point (inside k here)) (nth_body (arms_in new) i)) omega (does fall blocks fits i old there)))))
+              | inr passes ↦ around_so key first rest next exits new found good passes
+            ]
+          ]
+        ]
+
+    first_so : (spot : Spot) (new : Statement) (found : Ways) → Good spot → first_way test n spot new ≡ some found → DoesFirst spot new found
+    first_so spot (block new) found good passes =
+        let (inner, is_inner, same) = bind_found (test n spot new) _ passes in
+        let ((good_ends, good_exits), does) = right n spot new inner good is_inner in
+        let is_found : (inner.0 ++ to_this inner.1, further_out inner.1) ≡ found = some-injective (inner.0 ++ to_this inner.1, further_out inner.1) found same in
+        (subst GoodWays is_found
+            (λ a there. elim (in_either inner.0 (to_this inner.1) a there) [ inl there ↦ good_ends a there | inr there ↦ good_exits 0 a (in_this inner.1 a there) ],
+              λ depth a there. good_exits (suc depth) a (in_out inner.1 depth a there)),
+          λ fall blocks fits.
+            let (ends_fit, exits_fit) = subst (λ found. Fits found fall blocks) (sym is_found) fits in
+            adds_block (does fall (push fall blocks)
+              (λ a there. ends_fit a (in_first inner.0 (to_this inner.1) a there),
+                by_depth inner fall blocks (λ a there. ends_fit a (in_second inner.0 (to_this inner.1) a (this_in inner.1 a there))) λ depth a there. exits_fit depth a (out_in inner.1 depth a there))))
+      where
+        by_depth : (inner : Ways) (fall : Point) (blocks : ℕ → Point) → ((a : Arrival) → IsIn {A = ℕ × Arrival} (0, a) inner.1 → Reaches a.0 a.1 fall)
+            → ((depth : ℕ) (a : Arrival) → IsIn {A = ℕ × Arrival} (suc depth, a) inner.1 → Reaches a.0 a.1 (blocks depth))
+            → (depth : ℕ) (a : Arrival) → IsIn {A = ℕ × Arrival} (depth, a) inner.1 → Reaches a.0 a.1 (push fall blocks depth)
+        by_depth _ _ _ here _ zero a there = here a there
+        by_depth _ _ _ _ others (suc depth) a there = others depth a there
+    first_so (at key m (first ⨾ rest) next exits) new found good passes =
+        let (same, passes) = so _ _ passes in
+        subst (λ m. Good (at key m (first ⨾ rest) next exits) → from_here (at key m (first ⨾ rest) next exits) first new ≡ some found → DoesFirst (at key m (first ⨾ rest) next exits) new found)
+          (sym ((eqb-eq-true_iff m n).0 same)) (here_so key first rest next exits new found) good passes
+    first_so _ _ _ _ bad = absurd (none-ne-some _ bad)
+
+    further_so : (spot : Spot) (new : Statement) (found : Ways) → Good spot → or_further (λ spot. first_way test n spot new) n spot ≡ some found → DoesFirst spot new found
+    further_so spot new found good = by_first (first_way test n spot new) refl
+      where
+        by_first : (first : Option Ways) → first_way test n spot new ≡ first
+            → (elim first [ some found ↦ some found | none ↦ if_so (leads 100 n spot (settled 100 n spot)) (first_way test n (settled 100 n spot) new) ]) ≡ some found → DoesFirst spot new found
+        by_first (some _) is_first same = first_so spot new found good (is_first ∙ same)
+        by_first none _ passes =
+            let (reaches, passes) = so _ _ passes in
+            let good_further = good_settled 100 n spot good in
+            let (good_found, does) = first_so (settled 100 n spot) new found good_further passes in
+            (good_found, λ fall blocks fits. leads_so n fall blocks (new ⨾ skip) 100 spot (settled 100 n spot) good good_further (does fall blocks fits) reaches)
+
+  meets_so : (n : ℕ) (list : List Arrival) (after : Spot) → AreGood list → goes_on_at n list ≡ some after → Good after × ((a : Arrival) → IsIn a list → Reaches a.0 a.1 (point after))
+  meets_so _ [] after _ bad = absurd (none-ne-some after bad)
+  meets_so n ((m, spot) ∷ rest) after good passes =
+      let target = meeting n ((m, spot) ∷ rest) (settled 100 m spot) in
+      let (arrive, same) = so _ _ passes in
+      let good_target = good_meeting n ((m, spot) ∷ rest) (settled 100 m spot) good (good_settled 100 m spot (good (m, spot) (inl refl))) in
+      subst (λ after. Good after × ((a : Arrival) → IsIn a ((m, spot) ∷ rest) → Reaches a.0 a.1 (point after))) (some-injective target after same)
+        (good_target, arrive_so ((m, spot) ∷ rest) target good good_target arrive)
+
+  then_so : (test : Test) → IsRight test → (n : ℕ) (spot : Spot) (new : Statement) (rest : Body) (found : Ways) → Good spot
+      → bind (or_further (λ spot. first_way test n spot new) n (straight_on 1000 n spot)) (λ one.
+          cond (is_empty rest) (some one) (bind (goes_on_at n one.0) λ after. bind (test n after rest) λ other. some (other.0, one.1 ++ other.1)))
+        ≡ some found
+      → GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks → Implements n fall blocks (point spot) (new ⨾ rest))
+  then_so test right n spot new rest found good passes =
+      let (one, is_one, passes) = bind_found (or_further (λ spot. first_way test n spot new) n (straight_on 1000 n spot)) _ passes in
+      let (good_one, does_one) = further_so test right n (straight_on 1000 n spot) new one (good_straight 1000 n spot good) is_one in
+      by_rest one good_one (λ fall blocks fits. straight_so n fall blocks (new ⨾ skip) 1000 spot good (does_one fall blocks fits)) rest passes
+    where
+      by_rest : (one : Ways) → GoodWays one → ((fall : Point) (blocks : ℕ → Point) → Fits one fall blocks → Implements n fall blocks (point spot) (new ⨾ skip)) → (rest : Body)
+          → cond (is_empty rest) (some one) (bind (goes_on_at n one.0) λ after. bind (test n after rest) λ other. some (other.0, one.1 ++ other.1)) ≡ some found
+          → GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks → Implements n fall blocks (point spot) (new ⨾ rest))
+      by_rest one good_one does skip same =
+          subst (λ found. GoodWays found × ((fall : Point) (blocks : ℕ → Point) → Fits found fall blocks → Implements n fall blocks (point spot) (new ⨾ skip))) (some-injective one found same) (good_one, does)
+      by_rest one good_one does (second ⨾ rest) passes =
+          let (after, is_after, passes) = bind_found (goes_on_at n one.0) _ passes in
+          let (other, is_other, same) = bind_found (test n after (second ⨾ rest)) _ passes in
+          let (good_after, meet) = meets_so n one.0 after good_one.0 is_after in
+          let (good_other, does_other) = right n after (second ⨾ rest) other good_after is_other in
+          let is_found : (other.0, one.1 ++ other.1) ≡ found = some-injective (other.0, one.1 ++ other.1) found same in
+          (subst GoodWays is_found (good_other.0, (both_good ([], one.1) other (λ _ never. absurd never, good_one.1) good_other).1), λ fall blocks fits.
+            let (finish, exits_fit) = subst (λ found. Fits found fall blocks) (sym is_found) fits in
+            joins (point after) (new ⨾ skip) (second ⨾ rest)
+              (does (point after) blocks (meet, λ depth a there. exits_fit depth a (in_first one.1 other.1 (depth, a) there)))
+              (does_other fall blocks (finish, λ depth a there. exits_fit depth a (in_second one.1 other.1 (depth, a) there))))
+
+  -- **The test is right.**
+  ways_so : (fuel : ℕ) → IsRight (ways fuel)
+  ways_so zero _ _ _ _ _ bad = absurd (none-ne-some _ bad)
+  ways_so (suc _) n spot skip found good same =
+      let is_found : ([ (n, spot) ], []) ≡ found = some-injective ([ (n, spot) ], []) found same in
+      (subst GoodWays is_found ((λ a there. elim there [ inl same ↦ subst (λ (a : Arrival). Good a.1) (sym same) good | inr never ↦ absurd never ]), λ _ _ never. absurd never),
+        λ fall blocks fits. (subst (λ found. Fits found fall blocks) (sym is_found) fits).0 (n, spot) (inl refl) fall blocks skip falls)
+  ways_so (suc _) n spot (exit depth ⨾ skip) found good same =
+      let is_found : ([], [ (depth, (n, spot)) ]) ≡ found = some-injective ([], [ (depth, (n, spot)) ]) found same in
+      (subst GoodWays is_found (λ _ never. absurd never, λ _ a there. elim there [ inl same ↦ subst (λ (it : ℕ × Arrival). Good it.1.1) (sym same) good | inr never ↦ absurd never ]),
+        λ fall blocks fits. (subst (λ found. Fits found fall blocks) (sym is_found) fits).1 depth (n, spot) (inl refl) fall blocks (exit depth ⨾ skip) (jumps depth))
+  ways_so (suc _) _ _ (exit _ ⨾ _ ⨾ _) _ _ bad = absurd (none-ne-some _ bad)
+  ways_so (suc fuel) n spot (new ⨾ rest) found good passes = then_so (ways fuel) (ways_so fuel) n spot new rest found good passes
+
+pub rearranged_so : (old new : Body) → is_rearranged old new ≡ true → Rearranges new old
+rearranged_so old new = by_found (ways 1000000 0 (start_at old) new) refl
+  where
+    in_arrivals : (list : List (ℕ × Arrival)) (depth : ℕ) (a : Arrival) → IsIn {A = ℕ × Arrival} (depth, a) list → IsIn a (arrivals list)
+    in_arrivals [] _ _ never = absurd never
+    in_arrivals (_ ∷ _) _ _ (inl same) = inl (ap (λ (it : ℕ × Arrival). it.1) same)
+    in_arrivals (_ ∷ rest) depth a (inr there) = inr (in_arrivals rest depth a there)
+
+    of_arrivals : (list : List (ℕ × Arrival)) (a : Arrival) → IsIn a (arrivals list) → (depth : ℕ) × IsIn {A = ℕ × Arrival} (depth, a) list
+    of_arrivals [] _ never = absurd never
+    of_arrivals ((depth, _) ∷ _) _ (inl same) = (depth, inl λ i. (depth, same i))
+    of_arrivals (_ ∷ rest) a (inr there) = let (depth, there) = of_arrivals rest a there in (depth, inr there)
+
+    by_found : (found : Option Ways) → ways 1000000 0 (start_at old) new ≡ found
+        → (elim found [ | some (finish, exits) ↦ all_arrive finish outside && all_arrive (arrivals exits) outside | none ↦ false ]) ≡ true → Rearranges new old
+    by_found (some (finish, exits)) is_found passes =
+        let root = start_at old in
+        let (first, second) = both (all_arrive finish outside) _ passes in
+        let ((good_finish, good_exits), does) = ways_so root 1000000 0 root new (finish, exits) (refl, tt, tt) is_found in
+        does nowhere (λ _. nowhere)
+          (arrive_so root finish outside good_finish tt first,
+            λ depth a there. arrive_so root (arrivals exits) outside (λ a there. let (depth, there) = of_arrivals exits a there in good_exits depth a there) tt second a (in_arrivals exits depth a there))
+    by_found none _ bad = absurd (false≢true bad)

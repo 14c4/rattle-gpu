@@ -6,8 +6,8 @@
 
 mod Propagator where
 from Derive.Copier use callees_match, compare_kinds
-from Derive.Folds use as_bits, computed, is_constant, negated, scalar_in
-from Derive.Forms use are_pairs, compare_operands, is_same, rvalues_match
+from Derive.Folds use as_bits, computed, is_constant, is_word, negated, scalar_in, size_in
+from Derive.Forms use are_pairs, compare_intrinsics, compare_operands, is_same, rvalues_match
 from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_loop, as_move, as_return, as_storage, as_store, as_switch, as_unreachable, if_so, is_empty, same_keys
 from Derive.Tables use Table, empty, get, put
 from Derive.Views use is_equal, is_same_value
@@ -15,16 +15,16 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
 from RattleDenotation.Context use Context, concrete, type_layout
 from RattleLanguage.Options use bind, is_some
 from RattleLanguage.Syntax use
-    Arms, Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, address_of, arm, assign, binary, block, bool, call, cast, constant, construct, copy, default_repr, deref,
-    element_of, exit, extract, field_of, further, generic, int, label, load, loop, operand, otherwise, return, skip, store,
-    switch, truncating_cast, u32, unaligned, unary, unreachable, usize, variant_at, variant_of, with_storage, ◌⨾◌
-from RattleLanguage.Types use Concrete, Environment, compare_numbers, instance_of, variants_of
+    Arms, Body, Local, Operand, Place, Repr, Rvalue, Statement, Ty, TypeDefinition, abort, add, addr, address_of, arm, assign, binary, block, bool, call, cast, const_value, constant, construct, copy, default_repr, deref,
+    element_of, exit, extract, field_of, further, generic, int, intrinsic, label, load, loop, mul, operand, otherwise, return, size_of, skip, store, strict,
+    switch, truncating_cast, u32, unaligned, unary, unreachable, usize, variant_at, variant_of, with_addr, with_storage, wrapping, ◌⨾◌
+from RattleLanguage.Types use Concrete, Environment, array_of, as_const, compare_numbers, instance_of, lookup, variants_of
 from RattleMirOptimizer.Folding use compared, extended, is_identity, rank
-from RattleMirOptimizer.Operands use arm_for
-from RattleMirOptimizer.Propagate use Fact, can_branch_on, equals, has_count, has_field, has_variant, points_to, type_of_place
+from RattleMirOptimizer.Operands use arm_for, leaves
+from RattleMirOptimizer.Propagate use Fact, can_branch_on, equals, has_count, has_field, has_variant, is_address, is_further, is_scaled, points_to, type_of_place
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], map, ◌∷◌
 from std.Option use Option, none, some
@@ -36,9 +36,13 @@ pub record Entry : Type 0 where
 pub record Known : Type 0 where
   pub now : ℕ
   pub table : Table Entry
+  pub stepped : List Ty  -- the types that a pointer may be stepped by. Only a hint: a type counts if its size is the one that the step has
 
 abbrev pub nothing_known : Known
-nothing_known = record { now = 0; table = empty }
+nothing_known = record { now = 0; table = empty; stepped = [] }
+
+abbrev pub starting : List Ty → Known
+starting types = record nothing_known { stepped = types }
 
 mod _ (known : Known) where
   abbrev pub changed_at : Local → ℕ
@@ -67,6 +71,9 @@ mod _ (known : Known) where
     stands (has_variant _) = true
     stands (has_count _) = true
     stands (has_field _ _ a) = operand_stands a
+    stands (is_address pointer) = operand_stands pointer
+    stands (is_scaled count _ _) = operand_stands count
+    stands (is_further pointer count _ _) = operand_stands pointer && operand_stands count
     stands _ = false
 
   -- Whether something of this kind is known of a local
@@ -81,7 +88,7 @@ mod _ (known : Known) where
 
 -- Assigning a local, of which only this is known from then on. If a fact mentions the local itself, it is about the value before, and is too old at once.
 abbrev pub learnt : Known → Local → List Fact → Known
-learnt known x facts = record {
+learnt known x facts = record known {
   now = suc known.now;
   table = put known.table x (some (record { changed = suc known.now; facts = map (λ fact. (known.now, fact)) facts }));
 }
@@ -159,6 +166,10 @@ abbrev pub is_number : Operand → ℕ → Bool
 is_number (constant usize bits) index = eqb bits index
 is_number _ _ = false
 
+abbrev pub same_bool : Bool → Bool → Bool
+same_bool true b = b
+same_bool false b = not b
+
 abbrev pub as_constant : Option Operand → Option (Ty × ℕ)
 as_constant (some (constant ty bits)) = some (ty, bits)
 as_constant _ = none
@@ -198,6 +209,13 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
       | _ ↦ false
     ]
 
+    -- Whether the first type is an array of the second that has an element. Then a pointer to it is one to its first element.
+    abbrev pub is_array_of : (outer inner : Ty) → Bool
+    is_array_of outer inner = elim (concrete context outer) [
+      | some (array_of element count) ↦ ltb 0 count && is_same_value (some element) (concrete context inner) && is_some (type_layout context outer)
+      | _ ↦ false
+    ]
+
     -- Whether the new place is where the old one leads
     abbrev pub is_base : (fuel : ℕ) → Operand → Ty → Place → Bool
     is_base zero _ _ _ = false
@@ -207,8 +225,8 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
           && is_aligned new && is_same_value (type_of_place context new) (concrete context ty)
         || elim new [
           | field_of place zero zero ↦
-            -- The struct whose first field this is
-            elim (bind (type_of_place context place) (term_for 0 context.environment)) [ some outer ↦ starts_with outer ty && is_base fuel a outer place | none ↦ false ]
+            -- The struct whose first field this is, or the array whose first element
+            elim (bind (type_of_place context place) (term_for 0 context.environment)) [ some outer ↦ (starts_with outer ty || is_array_of outer ty) && is_base fuel a outer place | none ↦ false ]
           | _ ↦ false
         ]
 
@@ -234,7 +252,47 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
     ]
     converted _ _ none _ = false
 
+    -- ### Steps of a pointer: `with_addr(pointer, addr(pointer) + count * size)`
+
+    -- The hinted types of this size
+    abbrev pub scaled : (count : Operand) (size : ℕ) (wraps : Bool) → List Ty → List Fact
+    scaled _ _ _ [] = []
+    scaled count size wraps (ty ∷ rest) =
+        cond (elim (type_layout context ty) [ some layout ↦ eqb layout.size size | none ↦ false ]) (is_scaled count ty wraps ∷ scaled count size wraps rest) (scaled count size wraps rest)
+
+    abbrev pub steps_from : (pointer : Operand) (wraps : Bool) → List (ℕ × Fact) → List Fact
+    steps_from _ _ [] = []
+    steps_from pointer wraps ((time, is_scaled count ty wraps') ∷ rest) =
+        cond (stands known time (is_scaled count ty wraps') && same_bool wraps wraps') (is_further pointer count ty wraps ∷ steps_from pointer wraps rest) (steps_from pointer wraps rest)
+    steps_from pointer wraps (_ ∷ rest) = steps_from pointer wraps rest
+
+    abbrev pub address_in : List (ℕ × Fact) → Option Operand
+    address_in [] = none
+    address_in ((time, is_address pointer) ∷ rest) = cond (stands known time (is_address pointer)) (some pointer) (address_in rest)
+    address_in (_ ∷ rest) = address_in rest
+
+    abbrev pub steps_of : (start bytes : Local) (wraps : Bool) → List Fact
+    steps_of start bytes wraps = elim (address_in (facts_of known start)) [ some pointer ↦ steps_from pointer wraps (facts_of known bytes) | none ↦ [] ]
+
+    -- What an expression gives, with these steps
+    abbrev pub news : Rvalue → List Fact
+    news (intrinsic addr (pointer ∷ _)) = [ is_address pointer ]
+    news (binary (mul strict) usize count (constant usize size)) = scaled count size false known.stepped
+    news (binary (mul wrapping) usize count (constant usize size)) = scaled count size true known.stepped
+    news (binary (add strict) usize (copy start) (copy bytes)) = steps_of start bytes false
+    news (binary (add wrapping) usize (copy start) (copy bytes)) = steps_of start bytes true
+    news f = yielded f
+
+    abbrev pub is_step_to : Operand → Place → Fact → Bool
+    is_step_to a q (is_further pointer count ty _) = is_replaced a pointer && is_same compare_places (further (deref pointer ty) count) q
+    is_step_to _ _ _ = false
+
     abbrev pub is_simpler : Rvalue → Rvalue → Bool
+    is_simpler (intrinsic with_addr [ a, b ]) (address_of q) = by_a_local (λ x. some_fact known (is_step_to a q) (facts_of known x)) b
+    is_simpler (const_value i) (const_value j) = eqb i j
+    is_simpler (const_value i) (operand b) = is_word context.declarations.target b (bind (lookup context.environment i) as_const)
+    is_simpler (size_of ty) (operand b) = is_word context.declarations.target b (size_in (type_layout context ty))
+    is_simpler (intrinsic name olds) (intrinsic name' news) = is_same compare_intrinsics name name' && are_pairs is_replaced olds news
     is_simpler (load p) (load q) = is_place_for p q
     is_simpler (address_of p) (address_of q) = is_place_for p q
     is_simpler (variant_at p) (variant_at q) = is_place_for p q
@@ -297,12 +355,12 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
         if_so
           (eqb y moved.1 && eqb x moved.0 && leb count y && is_simplified known e f
             && elim (type_of x) [ some s ↦ elim (new_type_of y) [ some t ↦ is_equal s t | none ↦ false ] | none ↦ false ])
-          (goes_on (learnt (learnt known y (yielded f)) x [ equals (copy y) ]) moved.2)
+          (goes_on (learnt (learnt known y (news known f)) x [ equals (copy y) ]) moved.2)
 
     abbrev pub assigned : Local → Rvalue → Body → Option Onward
     assigned x e new = elim (as_assign new) [
       | some (y, f, rest) ↦
-          cond (eqb x y && is_simplified known e f) (goes_on (learnt known x (yielded f)) rest)
+          cond (eqb x y && is_simplified known e f) (goes_on (learnt known x (news known f)) rest)
             (elim (by_fresh x e y f rest) [ some found ↦ some found | none ↦ left_out x e new ])
       | none ↦ left_out x e new
     ]
@@ -360,9 +418,11 @@ mod _ (context : Context) (count : ℕ) (type_of new_type_of : Local → Option 
     first_propagated (switch a arms) new = switched a arms new
     first_propagated (with_storage x ty body) new = bind (as_storage new) λ found.
         if_so (eqb x found.0 && is_equal ty found.1) (bind (whole (learnt known x []) body found.2) λ after. some (after, found.3))
-    -- What holds after a block is what held before it and nothing in it has changed. So it holds at each of its exits.
+    -- What holds after a block is what held before it and nothing in it has changed. So it holds at each of its exits. If control never comes to its end and nothing in it exits to
+    -- there, it doesn't go on after it.
     first_propagated (block body) new = bind (as_block new) λ found.
-        bind (whole known body found.0) λ _. goes_on (forgetting_all (assigned_in found.0 []) known) found.1
+        bind (whole known body found.0) λ after.
+          cond (is_some after || leaves found.0 0) (goes_on (forgetting_all (assigned_in found.0 []) known) found.1) (stops found.1)
     -- The same goes for the top of a loop.
     first_propagated (loop body) new = bind (as_loop new) λ found.
         bind (whole (forgetting_all (assigned_in found.0 []) known) body found.0) λ _. stops found.1

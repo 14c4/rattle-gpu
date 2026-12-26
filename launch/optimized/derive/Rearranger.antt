@@ -1,0 +1,245 @@
+-- Whether one body runs the same statements in the same order as another, in the sense of upstream's `Rearranges`, as a test that a computer can run. `Rearranged` proves that a yes is
+-- right, so nothing here has to be trusted.
+--
+-- The new body may have other blocks, and the code of one place any number of times. So the test walks through the new body and keeps where it is in the old one. Where ways of the new
+-- body meet, they have to come from one place of the old. It works out by itself where that is, and needs no hints.
+
+mod Rearranger where
+from Derive.Copier use compare_kinds
+from Derive.Forms use compare_operands, compare_rvalues, compare_types, is_same
+from Derive.Heads use if_so, is_empty, same_keys
+from Derive.Propagator use compare_places
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleLanguage.Options use bind
+from RattleLanguage.Syntax use
+    Arms, Body, FunctionRef, Operand, Statement, abort, arm, assign, block, call, exit, label, loop, otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use compare_numbers
+from RattleMirOptimizer.Control use bodies_of
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.HLevel use Discrete
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ## Places in the old body
+
+mutual
+  pub data Spot : Type 0 where
+    -- Before this body, inside so many `with_storage`s, with where its end and its exits lead. The key is the way to it from the start, and two places with one key are the same.
+    at : (key : List ℕ) (storages : ℕ) → Body → (next : Spot) (exits : Spots) → Spot
+    top : (key : List ℕ) (storages : ℕ) → Body → (next : Spot) (exits : Spots) → Spot  -- where a loop starts again
+    outside : Spot
+
+  pub data Spots : Type 0 where
+    no_more : Spots
+    first_of : Spot → Spots → Spots
+
+abbrev pub nth_exit : Spots → ℕ → Spot
+nth_exit no_more _ = outside
+nth_exit (first_of spot _) zero = spot
+nth_exit (first_of _ rest) (suc depth) = nth_exit rest depth
+
+abbrev pub nth_body : List Body → ℕ → Body
+nth_body list i = elim (get_elem? list i) [ some body ↦ body | none ↦ skip ]
+
+abbrev pub arms_in : Statement → List Body
+arms_in (Statement.cond _ on_true on_false) = [ on_true, on_false ]
+arms_in (switch _ arms) = bodies_of arms
+arms_in _ = []
+
+-- Behind the first statement. If there is nothing more, or an exit, that is where these lead.
+abbrev pub behind : Spot → Spot
+behind (at _ _ (_ ⨾ skip) next _) = next
+behind (at _ _ (_ ⨾ exit depth ⨾ _) _ exits) = nth_exit exits depth
+behind (at key n (_ ⨾ second ⨾ rest) next exits) = at (0 ∷ key) n (second ⨾ rest) next exits
+behind _ = outside
+
+-- The top of the loop that is here
+abbrev pub top_here : Spot → Spot
+top_here (at key n (loop body ⨾ rest) next exits) = top (1 ∷ key) n (loop body ⨾ skip) (behind (at key n (loop body ⨾ rest) next exits)) exits
+top_here _ = outside
+
+-- Inside the first statement: in its body, or in this one of its arms
+abbrev pub inside : ℕ → Spot → Spot
+inside i (at key n (block body ⨾ rest) next exits) =
+    let after = behind (at key n (block body ⨾ rest) next exits) in at (suc (suc i) ∷ key) n body after (first_of after exits)
+inside i (at key n (loop body ⨾ rest) next exits) =
+    let start = top_here (at key n (loop body ⨾ rest) next exits) in at (suc (suc i) ∷ key) n body start (first_of start exits)
+inside i (at key n (with_storage x ty body ⨾ rest) next exits) = at (suc (suc i) ∷ key) (suc n) body (behind (at key n (with_storage x ty body ⨾ rest) next exits)) exits
+inside i (at key n (Statement.cond a one other ⨾ rest) next exits) =
+    at (suc (suc i) ∷ key) n (nth_body [ one, other ] i) (behind (at key n (Statement.cond a one other ⨾ rest) next exits)) exits
+inside i (at key n (switch a arms ⨾ rest) next exits) = at (suc (suc i) ∷ key) n (nth_body (bodies_of arms) i) (behind (at key n (switch a arms ⨾ rest) next exits)) exits
+inside _ _ = outside
+
+abbrev pub same_spot : Spot → Spot → Bool
+same_spot (at key _ _ _ _) (at key' _ _ _ _) = same_keys key key'
+same_spot (top key _ _ _ _) (top key' _ _ _ _) = same_keys key key'
+same_spot outside outside = true
+same_spot _ _ = false
+
+-- Goes on over ends, exits and the starts of blocks, which do nothing, as long as this is inside the same storages.
+abbrev pub straight_on : (fuel n : ℕ) → Spot → Spot
+straight_on zero _ spot = spot
+straight_on (suc fuel) n (at key m skip next exits) = cond (eqb m n) (straight_on fuel n next) (at key m skip next exits)
+straight_on (suc fuel) n (at key m (exit depth ⨾ rest) next exits) = cond (eqb m n) (straight_on fuel n (nth_exit exits depth)) (at key m (exit depth ⨾ rest) next exits)
+straight_on (suc fuel) n (at key m (block body ⨾ rest) next exits) =
+    cond (eqb m n) (straight_on fuel n (inside 0 (at key m (block body ⨾ rest) next exits))) (at key m (block body ⨾ rest) next exits)
+straight_on (suc _) _ spot = spot
+
+abbrev pub is_branch : Statement → Bool
+is_branch (Statement.cond _ _ _) = true
+is_branch (switch _ _) = true
+is_branch _ = false
+
+-- Whether it is the same to be at the first place as at the second, for code inside `n` storages. Between them are only ends, exits, starts of blocks, and branches of which each arm leads
+-- there. All of these are inside `n` storages too: other code can't be run from here.
+abbrev pub all_lead : (leads : Spot → Bool) → Spot → (i : ℕ) → List Body → Bool
+all_lead _ _ _ [] = true
+all_lead leads spot i (_ ∷ rest) = leads (inside i spot) && all_lead leads spot (suc i) rest
+
+abbrev pub leads_on : (leads : Spot → Bool) → Spot → Bool
+leads_on leads (at _ _ skip next _) = leads next
+leads_on leads (at _ _ (exit depth ⨾ _) _ exits) = leads (nth_exit exits depth)
+leads_on leads (at key m (block body ⨾ rest) next exits) = leads (inside 0 (at key m (block body ⨾ rest) next exits))
+leads_on leads (at key m (first ⨾ rest) next exits) = is_branch first && all_lead leads (at key m (first ⨾ rest) next exits) 0 (arms_in first)
+leads_on _ _ = false
+
+abbrev pub leads : (fuel n : ℕ) → Spot → (target : Spot) → Bool
+leads zero _ spot target = same_spot spot target
+leads (suc fuel) n (at key m body next exits) target =
+    same_spot (at key m body next exits) target || (eqb m n && leads_on (λ spot. leads fuel n spot target) (at key m body next exits))
+leads (suc _) _ spot target = same_spot spot target
+
+-- As far on as that goes. This only finds a place to ask about.
+abbrev pub by_first : (Spot → Spot) → (Spot → Spot → Bool) → Spot → Spot
+by_first settle lead (at key m (first ⨾ rest) next exits) =
+    let here = at key m (first ⨾ rest) next exits in
+    cond (is_branch first) (let target = settle (inside 0 here) in cond (lead here target) target here) here
+by_first _ _ other = other
+
+abbrev pub settled : (fuel n : ℕ) → Spot → Spot
+settled zero _ spot = spot
+settled (suc fuel) n spot = by_first (settled fuel n) (leads (suc fuel) n) (straight_on 1000 n spot)
+
+-- ## Where the new body goes
+
+-- Where control comes to an end or an exit of the new body: inside so many storages, and at this place of the old one
+abbrev pub Arrival : Type 0
+Arrival = ℕ × Spot
+
+-- The arrivals at its end, and at its exits
+abbrev pub Ways : Type 0
+Ways = List Arrival × List (ℕ × Arrival)
+
+abbrev pub all_arrive : List Arrival → (target : Spot) → Bool
+all_arrive [] _ = true
+all_arrive ((n, spot) ∷ rest) target = leads 100 n spot target && all_arrive rest target
+
+-- A place that all of these may lead to. What comes out of more storages can't go on from where it gets out, so that is the place then.
+abbrev pub meeting : (n : ℕ) → List Arrival → (otherwise_at : Spot) → Spot
+meeting _ [] otherwise_at = otherwise_at
+meeting n ((m, spot) ∷ rest) otherwise_at = cond (eqb m n) (meeting n rest otherwise_at) (settled 100 m spot)
+
+-- Where control goes on after these: nowhere if there are none
+abbrev pub goes_on_at : (n : ℕ) → List Arrival → Option Spot
+goes_on_at _ [] = none
+goes_on_at n ((m, spot) ∷ rest) = let target = meeting n ((m, spot) ∷ rest) (settled 100 m spot) in if_so (all_arrive ((m, spot) ∷ rest) target) (some target)
+
+-- Of the exits: those to the block or loop itself, and the others as seen from around it
+abbrev pub to_this : List (ℕ × Arrival) → List Arrival
+to_this [] = []
+to_this ((zero, one) ∷ rest) = one ∷ to_this rest
+to_this ((suc _, _) ∷ rest) = to_this rest
+
+abbrev pub further_out : List (ℕ × Arrival) → List (ℕ × Arrival)
+further_out [] = []
+further_out ((zero, _) ∷ rest) = further_out rest
+further_out ((suc depth, one) ∷ rest) = (depth, one) ∷ further_out rest
+
+abbrev pub compare_names_of : Discrete FunctionRef
+compare_names_of = hlevel compare_numbers
+
+abbrev pub compare_lists : Discrete (List Operand)
+compare_lists = hlevel compare_numbers
+
+-- A statement that runs, and then control goes on
+abbrev pub same_plain : Statement → Statement → Bool
+same_plain (assign x e) (assign y f) = eqb x y && is_same compare_rvalues e f
+same_plain (store p a) (store q b) = is_same compare_places p q && is_same compare_operands a b
+same_plain (call x name olds) (call y name' news) = eqb x y && is_same compare_names_of name name' && is_same compare_lists olds news
+same_plain (label n) (label m) = eqb n m
+same_plain _ _ = false
+
+-- One that ends the function
+abbrev pub same_ending : Statement → Statement → Bool
+same_ending (return a) (return b) = is_same compare_operands a b
+same_ending (abort kind) (abort kind') = is_same compare_kinds kind kind'
+same_ending unreachable unreachable = true
+same_ending _ _ = false
+
+abbrev pub same_arms : Arms → Arms → Bool
+same_arms (arm keys _ rest) (arm keys' _ rest') = same_keys keys keys' && same_arms rest rest'
+same_arms (otherwise _) (otherwise _) = true
+same_arms _ _ = false
+
+-- The same branch, whatever is in its arms
+abbrev pub same_branch : Statement → Statement → Bool
+same_branch (Statement.cond a _ _) (Statement.cond b _ _) = is_same compare_operands a b
+same_branch (switch a arms) (switch b arms') = is_same compare_operands a b && same_arms arms arms'
+same_branch _ _ = false
+
+mod _ (again : (n : ℕ) → Spot → Body → Option Ways) (n : ℕ) where
+  -- Each new arm from the old one, one after another
+  abbrev pub each_way : Spot → (i : ℕ) → (olds news : List Body) → Option Ways
+  each_way _ _ [] [] = some ([], [])
+  each_way spot i (_ ∷ olds) (new ∷ news) = bind (again n (inside i spot) new) λ one.
+      bind (each_way spot (suc i) olds news) λ other. some (one.0 ++ other.0, one.1 ++ other.1)
+  each_way _ _ _ _ = none
+
+  abbrev pub around_body : Spot → Statement → Statement → Option Ways
+  around_body here (loop _) (loop new) = bind (again n (inside 0 here) new) λ found.
+      if_so (all_arrive found.0 (top_here here) && all_arrive (to_this found.1) (top_here here)) (some ([], further_out found.1))
+  around_body here (with_storage x s _) (with_storage y t new) = if_so (eqb x y && is_same compare_types s t) (again (suc n) (inside 0 here) new)
+  around_body _ _ _ = none
+
+  -- What one statement of the new body does from here
+  abbrev pub first_way : Spot → Statement → Option Ways
+  -- A block of the new body has nothing to do with the old one's.
+  first_way spot (block new) = bind (again n spot new) λ found. some (found.0 ++ to_this found.1, further_out found.1)
+  first_way (at key m (first ⨾ rest) next exits) new =
+      let here = at key m (first ⨾ rest) next exits in
+      if_so (eqb m n)
+        (cond (same_plain first new) (some ([ (n, behind here) ], []))
+          (cond (same_ending first new) (some ([], []))
+            (cond (same_branch first new) (each_way here 0 (arms_in first) (arms_in new)) (around_body here first new))))
+  first_way _ _ = none
+
+abbrev pub or_further : (Spot → Option Ways) → (n : ℕ) → (from : Spot) → Option Ways
+or_further first n from = elim (first from) [
+  | some found ↦ some found
+  -- If this isn't the old statement here, that may be a branch that does nothing.
+  | none ↦ let further = settled 100 n from in if_so (leads 100 n from further) (first further)
+]
+
+abbrev pub ways : (fuel n : ℕ) → Spot → Body → Option Ways
+ways zero _ _ _ = none
+ways (suc _) n spot skip = some ([ (n, spot) ], [])
+ways (suc _) n spot (exit depth ⨾ rest) = if_so (is_empty rest) (some ([], [ (depth, (n, spot)) ]))
+ways (suc fuel) n spot (new ⨾ rest) = bind (or_further (λ spot. first_way (ways fuel) n spot new) n (straight_on 1000 n spot)) λ one.
+    cond (is_empty rest) (some one)
+      (bind (goes_on_at n one.0) λ after. bind (ways fuel n after rest) λ other. some (other.0, one.1 ++ other.1))
+
+abbrev pub start_at : Body → Spot
+start_at old = at [] 0 old outside no_more
+
+abbrev pub arrivals : List (ℕ × Arrival) → List Arrival
+arrivals [] = []
+arrivals ((_, one) ∷ rest) = one ∷ arrivals rest
+
+-- **The test.** Past the function's end there is nowhere to go, so only what leads there in the old body may do so in the new one.
+abbrev pub is_rearranged : (old new : Body) → Bool
+is_rearranged old new = elim (ways 1000000 0 (start_at old) new) [
+  | some (ends, exits) ↦ all_arrive ends outside && all_arrive (arrivals exits) outside
+  | none ↦ false
+]

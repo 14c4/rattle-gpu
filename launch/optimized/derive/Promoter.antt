@@ -1,0 +1,254 @@
+-- Whether one body is another with the values of some variables kept in locals, in the sense of upstream's `IsPromotion`, as a test that a computer can run. `Promoted` proves that a yes is
+-- right, so nothing here has to be trusted.
+--
+-- It gets, as a hint, what each such variable is kept in: one local for the whole value, or what each field of a struct is kept in. Upstream's relation allows more, which this test refuses:
+-- an enum with a local for each field of each variant, an array with one for each element, an array that stays in the storage, and a value that may be read before it is written.
+
+mod Promoter where
+from Derive.Copier use callees_match, compare_kinds
+from Derive.Forms use are_pairs, compare_operands, compare_rvalues, is_same
+from Derive.Heads use as_block, as_cond, as_loop, as_storage, as_switch, if_so, is_empty, same_keys
+from Derive.Propagator use compare_places
+from Derive.Tables use Table, empty, get
+from Derive.Views use is_equal, is_same_value, with_pairs
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Expressions use holds_of
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Options use all, any, bind, is_some
+from RattleLanguage.Syntax use
+    Arms, Body, Local, Operand, Place, Rvalue, Statement, Ty, abort, arm, assign, block, call, constant, construct, copy, deref, exit, extract, field_of, label, load, loop, operand,
+    otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, variants_of
+from RattleLanguage.Value use uninit
+from RattleMirOptimizer.Copying use are_empty, is_skip
+from RattleMirOptimizer.Promote use Steps
+from RattleMirOptimizer.Promote.Parts use can_split
+from RattleMirOptimizer.Promote.Reads use callee_operands, operands_of, place_operands
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- What a value is kept in
+mutual
+  pub data Kept : Type 0 where
+    in_one : Local → Kept
+    by_field : KeptFields → Kept
+
+  pub data KeptFields : Type 0 where
+    no_more : KeptFields
+    then_kept : Kept → KeptFields → KeptFields
+
+abbrev pub nth_kept : KeptFields → ℕ → Option Kept
+nth_kept no_more _ = none
+nth_kept (then_kept part _) zero = some part
+nth_kept (then_kept _ rest) (suc index) = nth_kept rest index
+
+-- For each variable, by the local with its address: its type, and what it is kept in
+abbrev pub Variables : Type 0
+Variables = List (Local × (Concrete × Kept))
+
+-- What is known of a place in one of the variables
+pub record Found : Type 0 where
+  pub pointer : Local
+  pub steps : Steps
+  pub kept : Kept
+  pub type : Concrete
+
+-- ## Statements that stay as they are
+
+abbrev pub same_leaf : Statement → Statement → Bool
+same_leaf (assign x e) (assign y f) = eqb x y && is_same compare_rvalues e f
+same_leaf (store p a) (store q b) = is_same compare_places p q && is_same compare_operands a b
+same_leaf (call x name olds) (call y name' news) = eqb x y && callees_match name name' && are_pairs (is_same compare_operands) olds news
+same_leaf (label n) (label m) = eqb n m
+same_leaf (return a) (return b) = is_same compare_operands a b
+same_leaf (exit n) (exit m) = eqb n m
+same_leaf (abort kind) (abort kind') = is_same compare_kinds kind kind'
+same_leaf unreachable unreachable = true
+same_leaf _ _ = false
+
+abbrev pub same_first : Statement → (new : Body) → Option Body
+same_first s (t ⨾ new) = if_so (same_leaf s t) (some new)
+same_first _ skip = none
+
+-- ## Types
+
+mod _ (declarations : Declarations) where
+  -- The fields of a struct, which has one variant and may be taken apart
+  abbrev pub fields_of : Concrete → Option (List Concrete)
+  fields_of ty = elim (variants_of declarations ty) [
+    | some (types ∷ []) ↦ if_so (can_split declarations ty) (some types)
+    | _ ↦ none
+  ]
+
+  -- What fresh storage holds is no value of this type, so a load has a store before it.
+  abbrev pub has_no_blank : Concrete → Bool
+  has_no_blank ty = elim (layout_of declarations ty) [ some layout ↦ not (is_some (layout.decode λ _. uninit)) | none ↦ false ]
+
+mod _ (context : Context) (new_type_of : Local → Option Ty) where
+  abbrev pub has_type : Local → Concrete → Bool
+  has_type x ty = is_same_value (bind (new_type_of x) (concrete context)) (some ty)
+
+  -- The locals have the right types and come in order, each once: none is below `next`. This gives the first that is free after them.
+  abbrev mutual
+    pub kept_fits : Kept → Concrete → (next : Local) → Option Local
+    kept_fits (in_one x) ty next = if_so (leb next x && has_type x ty && has_no_blank context.declarations ty) (some (suc x))
+    kept_fits (by_field parts) ty next = bind (fields_of context.declarations ty) λ types. fields_fit parts types next
+
+    pub fields_fit : KeptFields → List Concrete → (next : Local) → Option Local
+    fields_fit no_more [] next = some next
+    fields_fit (then_kept part parts) (ty ∷ types) next = bind (kept_fits part ty next) (fields_fit parts types)
+    fields_fit _ _ _ = none
+
+  abbrev pub variables_fit : Variables → (next : Local) → Option Local
+  variables_fit [] next = some next
+  variables_fit ((_, (ty, kept)) ∷ rest) next = bind (kept_fits kept ty next) (variables_fit rest)
+
+  -- ## Code for a value that is taken apart or put together. Each gives what is left of the new body.
+
+  abbrev mutual
+    pub taken_apart : Kept → Concrete → (floor : Local) → Operand → (new : Body) → Option Body
+    taken_apart (in_one x) _ _ source (assign y (operand b) ⨾ new) = if_so (eqb x y && is_same compare_operands source b) (some new)
+    taken_apart (in_one _) _ _ _ _ = none
+    taken_apart (by_field parts) ty floor source new = bind (fields_of context.declarations ty) λ types. fields_apart parts types floor source 0 new
+
+    pub fields_apart : KeptFields → List Concrete → (floor : Local) → Operand → (index : ℕ) → (new : Body) → Option Body
+    fields_apart no_more [] _ _ _ new = some new
+    fields_apart (then_kept part parts) (ty ∷ types) floor source index (assign x e ⨾ new) =
+        if_so (is_same compare_rvalues (extract source 0 index) e && leb floor x && has_type x ty)
+          (bind (taken_apart part ty (suc x) (copy x) new) (fields_apart parts types floor source (suc index)))
+    fields_apart _ _ _ _ _ _ = none
+
+  abbrev pub constructed : Concrete → List Operand → (new : Body) → Option (Local × Body)
+  constructed ty fields (assign y (construct name variant olds) ⨾ new) =
+      if_so (is_same compare_rvalues (construct name variant olds) (construct name 0 fields) && is_same_value (concrete context name) (some ty)) (some (y, new))
+  constructed _ _ _ = none
+
+  -- Also the local that the value is put in
+  abbrev mutual
+    pub put_together : Kept → Concrete → (floor : Local) → (new : Body) → Option (Local × Body)
+    put_together (in_one x) _ _ (assign y (operand b) ⨾ new) = if_so (is_same compare_operands (copy x) b) (some (y, new))
+    put_together (in_one _) _ _ _ = none
+    put_together (by_field parts) ty floor new = bind (fields_of context.declarations ty) λ types. bind (fields_together parts types floor new) λ found. constructed ty found.0 found.1
+
+    pub fields_together : KeptFields → List Concrete → (floor : Local) → (new : Body) → Option (List Operand × Body)
+    fields_together no_more [] _ new = some ([], new)
+    fields_together (then_kept part parts) (ty ∷ types) floor new = bind (put_together part ty floor new) λ found.
+        if_so (leb floor found.0 && has_type found.0 ty) (bind (fields_together parts types (suc found.0) found.1) λ others. some (copy found.0 ∷ others.0, others.1))
+    fields_together _ _ _ _ = none
+
+  -- ## Places
+
+  mod _ (scratch : Local) (variable_at : Local → Option (Concrete × Kept)) (kept : Local → Bool) where
+    abbrev pub into_field : (variant index : ℕ) → Found → Option Found
+    into_field variant index found = elim found.kept [
+      | by_field parts ↦ bind (fields_of context.declarations found.type) λ types. bind (get_elem? types index) λ inner. bind (nth_kept parts index) λ part.
+          if_so (eqb variant 0) (some (record { pointer = found.pointer; steps = found.steps ++ [ (0, index) ]; kept = part; type = inner }))
+      | in_one _ ↦ none
+    ]
+
+    -- `pointers` has the variables that the code is inside of.
+    abbrev pub found_at : (pointers : List Local) → Place → Option Found
+    found_at pointers (deref (copy p) ty) = bind (variable_at p) λ own.
+        if_so (any (eqb p) pointers && is_same_value (concrete context ty) (some own.0)) (some (record { pointer = p; steps = []; kept = own.1; type = own.0 }))
+    found_at pointers (field_of place variant index) = bind (found_at pointers place) (into_field variant index)
+    found_at _ _ = none
+
+    -- A value that one local holds
+    abbrev pub held : Found → Option (Local × Concrete)
+    held found = elim found.kept [ in_one x ↦ some (x, found.type) | by_field _ ↦ none ]
+
+    abbrev pub copied_from : Local × Concrete → (new : Body) → Option (Local × Concrete × Body)
+    copied_from own (assign y (operand b) ⨾ new) = if_so (is_same compare_operands (copy own.0) b) (some (y, own.1, new))
+    copied_from _ _ = none
+
+    abbrev pub field_taken : (variant index : ℕ) → Local × Concrete × Body → Option (Local × Concrete × Body)
+    field_taken variant index (value, ty, assign y e ⨾ new) = bind (fields_of context.declarations ty) λ types. bind (get_elem? types index) λ inner.
+        if_so (eqb variant 0 && is_same compare_rvalues (extract (copy value) 0 index) e && leb scratch value && has_type value ty) (some (y, inner, new))
+    field_taken _ _ _ = none
+
+    -- The code that reads a place in a value that one local holds: a copy of the value, then a field of that, and so on. This gives the local with the result, its type and what is left.
+    abbrev pub seen_at : (pointers : List Local) → Place → (new : Body) → Option (Local × Concrete × Body)
+    seen_at pointers (field_of place variant index) new = elim (bind (found_at pointers (field_of place variant index)) held) [
+      | some own ↦ copied_from own new
+      | none ↦ bind (seen_at pointers place new) (field_taken variant index)
+    ]
+    seen_at pointers place new = bind (bind (found_at pointers place) held) λ own. copied_from own new
+
+    -- ## Statements
+
+    abbrev pub are_kept_in : List Operand → Bool
+    are_kept_in = all (elim [ copy x ↦ kept x | constant _ _ ↦ true ])
+
+    -- It has nothing to do with the variables.
+    abbrev pub is_apart : Statement → Bool
+    is_apart (assign x e) = kept x && are_kept_in (operands_of e)
+    is_apart (store place source) = are_kept_in (source ∷ place_operands place)
+    is_apart (call x callee arguments) = kept x && are_kept_in (callee_operands callee ++ arguments)
+    is_apart (label _) = true
+    is_apart _ = false
+
+    abbrev pub into : Local → Local × Body → Option Body
+    into x found = if_so (eqb x found.0 && kept x) (some found.1)
+
+    abbrev pub loaded : (pointers : List Local) → Local → Place → (new : Body) → Option Body
+    loaded pointers x place new = elim (found_at pointers place) [
+      | some found ↦ bind (put_together found.kept found.type scratch new) (into x)
+      | none ↦ bind (seen_at pointers place new) λ found. if_so (has_no_blank context.declarations found.1) (into x (found.0, found.2))
+    ]
+
+    abbrev pub leaf_promoted : (pointers : List Local) → Statement → (new : Body) → Option Body
+    leaf_promoted pointers (assign x (load place)) new = cond (is_apart (assign x (load place))) (same_first (assign x (load place)) new) (loaded pointers x place new)
+    leaf_promoted pointers (store place source) new = elim (found_at pointers place) [
+      | some found ↦ if_so (are_kept_in [ source ]) (taken_apart found.kept found.type scratch source new)
+      | none ↦ if_so (is_apart (store place source)) (same_first (store place source) new)
+    ]
+    leaf_promoted _ s new = if_so (is_apart s) (same_first s new)
+
+    -- After these nothing runs, in the old body and in the new one.
+    abbrev pub ends_here : Statement → Bool
+    ends_here (return a) = are_kept_in [ a ]
+    ends_here (abort _) = true
+    ends_here unreachable = true
+    ends_here (exit _) = true
+    ends_here _ = false
+
+    -- `again` is the test itself, for smaller bodies.
+    mod _ (again : (pointers : List Local) → (old new : Body) → Bool) where
+      abbrev pub each_arm : (pointers : List Local) → (olds news : Arms) → Bool
+      each_arm pointers (arm keys old olds) (arm keys' new news) = same_keys keys keys' && again pointers old new && each_arm pointers olds news
+      each_arm pointers (otherwise old) (otherwise new) = again pointers old new
+      each_arm _ _ _ = false
+
+      abbrev pub first_promoted : (pointers : List Local) → Statement → (new : Body) → Option Body
+      first_promoted pointers (block old) new = bind (as_block new) λ found. if_so (again pointers old found.0) (some found.1)
+      first_promoted pointers (loop old) new = bind (as_loop new) λ found. if_so (again pointers old found.0) (some found.1)
+      first_promoted pointers (with_storage x ty old) new = bind (as_storage new) λ found. if_so (eqb x found.0 && is_equal ty found.1) (elim (variable_at x) [
+        | some own ↦ if_so (is_same_value (concrete context ty) (some own.0) && not (any (eqb x) pointers) && again (x ∷ pointers) old found.2) (some found.3)
+        | none ↦ if_so (kept x && again pointers old found.2) (some found.3)
+      ])
+      first_promoted pointers (Statement.cond a one other) new = bind (as_cond new) λ found.
+          if_so (is_same compare_operands a found.0 && are_kept_in [ a ] && not (is_skip found.1 && is_skip found.2) && again pointers one found.1 && again pointers other found.2) (some found.3)
+      first_promoted pointers (switch a arms) new = bind (as_switch new) λ found.
+          if_so (is_same compare_operands a found.0 && are_kept_in [ a ] && not (are_empty found.1) && each_arm pointers arms found.1) (some found.2)
+      first_promoted pointers s new = leaf_promoted pointers s new
+
+    abbrev pub promoted : (fuel : ℕ) → (pointers : List Local) → (old new : Body) → Bool
+    promoted zero _ _ _ = false
+    promoted (suc _) _ skip new = is_empty new
+    promoted (suc fuel) pointers (s ⨾ old) new = cond (ends_here s) (is_some (same_first s new)) (elim (first_promoted (promoted fuel) pointers s new) [ some left ↦ promoted fuel pointers old left | none ↦ false ])
+
+abbrev pub is_kept_by : (count : ℕ) → (Local → Option (Concrete × Kept)) → Local → Bool
+is_kept_by count variable_at x = ltb x count && not (is_some (variable_at x))
+
+-- **The test**
+abbrev pub is_promoted : Context → (count scratch : ℕ) (new_type_of : Local → Option Ty) → Variables → (old new : Body) → Bool
+is_promoted context count scratch new_type_of variables old new =
+    let variable_at = get (with_pairs variables empty) in
+    elim (variables_fit context new_type_of variables count) [
+      | some next ↦ leb next scratch && promoted context new_type_of scratch variable_at (is_kept_by count variable_at) 1000000 [] old new
+      | none ↦ false
+    ]

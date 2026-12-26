@@ -1,0 +1,675 @@
+-- **A yes of the test in `Splitter` is right:** the new body is related to the old one by upstream's `Split`, and the parts fit the types.
+
+mod Splits where
+from Derive.Copier use callees_match, compare_kinds
+from Derive.Forms use
+    are_pairs, are_same, compare_intrinsics, compare_operands, compare_rvalues, compare_types, each_by, exactly, is_same, match_is_covered, pairs_are, places_by, places_match, rvalues_by,
+    rvalues_match, same_places, same_rvalues
+from Derive.Heads use append_append, append_skip, as_block, as_cond, as_loop, as_storage, as_switch, if_so, is_block, is_cond, is_empty, is_loop, is_storage, is_switch, keys_so, same_keys, so, which
+from Derive.Splitter use
+    Owners, Plan, Reads, all_fit, arms_for, built, by_fields, by_variant, code_for, defined, each_arm, fields_fit, first_split, gathered, gathering, is_slot, is_split, is_split_by, is_whole, is_whole_rvalue,
+    leaf, on_wholes, operands_in, owners_of, part_fits, parts_of, read_by, same_definition, same_line, same_lines, same_short, same_slot, same_table, scattering, setting, split_from, started,
+    target_of, temporary_for, variants_fit, whole, without_front
+from Derive.Tables use Table, empty, get, get_put, put
+from Derive.Views use is_equal, is_same_value, with_pairs
+from Derive.Wider use Extends, is_laid, large, same_concrete, small
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Context use Context, concrete, type_layout
+from RattleDenotation.Coroutine use append
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    Arms, Body, FunctionRef, Local, Operand, Rvalue, Statement, Ty, abort, arm, assign, block, call, const_value, constant, construct, copy, exit, extract, function, int, intrinsic, label,
+    loop, operand, otherwise, return, skip, store, switch, u32, unreachable, variant_of, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, Environment, compare_concrete, variants_of
+from RattleMirOptimizer.Operands use
+    DefinitionBy, EachBy, RvalueBy, arm_for, both_empty, both_next, in_assign, in_call, in_const_value, in_function, in_intrinsic, root_type, written_cond, written_switch
+from RattleMirOptimizer.Split use
+    ByVariant, Gathered, Gathers, HasType, IsPart, IsWellFormed, Part, ReadsFirst, Scatters, Sets, Slot, Split, SplitLeaf, Splitting, Starts, Whole, assign_each, by_construct, by_copy,
+    by_field, by_tag, copy_each, field_slot, for_enum, for_struct, gathered as in_temporary, has_parts, into_part, is_method, into_whole, local_in, no_label, no_parameters, none_gathered, not_split, one_more, same_abort,
+    same_exit, same_unreachable, scatters, set_tag, sets_part, sets_whole, split_block, split_both, split_cond, split_leaf, split_loop, split_parameter, split_skip, split_storage,
+    split_switch, tag_slot, to_call, to_construct, to_copy, to_intrinsic, to_return, to_store, variant_in, whole_constant, whole_parameter, whole_return, whole_store
+from RattlePtx.Code use both
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Nat use add-zero, zero-add
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Comparing code
+
+line_so : (one other : Statement) → same_line one other ≡ true → one ≡ other
+line_so (assign x e) (assign y f) same = let (names, values) = both (eqb x y) _ same in λ i. assign ((eqb-eq-true_iff x y).0 names i) (are_same compare_rvalues e f values i)
+line_so unreachable unreachable _ = refl
+line_so _ _ bad = absurd (false≢true bad)
+
+lines_so : (one other : Body) → same_lines one other ≡ true → one ≡ other
+lines_so skip skip _ = refl
+lines_so (s ⨾ rest) (t ⨾ rest') same = let (first, others) = both (same_line s t) _ same in λ i. line_so s t first i ⨾ lines_so rest rest' others i
+lines_so skip (_ ⨾ _) bad = absurd (false≢true bad)
+lines_so (_ ⨾ _) skip bad = absurd (false≢true bad)
+
+table_so : (one other : Arms) → same_table one other ≡ true → one ≡ other
+table_so (arm keys body rest) (arm keys' body' rest') same =
+    let (two, others) = both _ (same_table rest rest') same in
+    let (first, second) = both (same_keys keys keys') _ two in
+    λ i. arm (keys_so keys keys' first i) (lines_so body body' second i) (table_so rest rest' others i)
+table_so (otherwise body) (otherwise body') same = ap otherwise (lines_so body body' same)
+table_so (arm _ _ _) (otherwise _) bad = absurd (false≢true bad)
+table_so (otherwise _) (arm _ _ _) bad = absurd (false≢true bad)
+
+short_so : (one other : Statement) → same_short one other ≡ true → one ≡ other
+short_so (switch a arms) (switch b arms') same = let (tests, tables) = both (is_same compare_operands a b) _ same in λ i. switch (are_same compare_operands a b tests i) (table_so arms arms' tables i)
+short_so (assign x e) t same = line_so (assign x e) t same
+short_so unreachable t same = line_so unreachable t same
+short_so _ _ bad = absurd (false≢true bad)
+
+front_so : (front new : Body) {left : Body} → without_front front new ≡ some left → new ≡ append front left
+front_so skip new same = some-injective new _ same
+front_so (s ⨾ front) (t ⨾ new) {left = left} passes =
+    let (first, rest) = so (same_short s t) _ passes in λ i. sym (short_so s t first) i ⨾ front_so front new {left = left} rest i
+front_so (_ ⨾ _) skip bad = absurd (none-ne-some _ bad)
+
+pub nothing_left : (body : Body) → is_empty body ≡ true → body ≡ skip
+nothing_left skip _ = refl
+nothing_left (_ ⨾ _) bad = absurd (false≢true bad)
+
+-- ## The code for a part
+
+abbrev HasCode : Part → Type 0
+HasCode part = part.tag ≡ none → length part.fields ≡ 1
+
+arms_so : (body : (variant : ℕ) → List Local → Body) (first : ℕ) (rows : List (List Local)) (i : ℕ) (fields : List Local) → get_elem? rows i ≡ some fields
+    → arm_for (arms_for body first rows) (first + i) ≡ body (first + i) fields
+arms_so _ _ [] _ fields bad = absurd (none-ne-some fields bad)
+arms_so body first (row ∷ rest) zero fields same =
+    subst (λ n. arm_for (arms_for body first (row ∷ rest)) n ≡ body n fields) (sym (add-zero first))
+      (rw ((eqb-eq-true_iff first first).1 refl) (ap (body first) (some-injective row fields same)))
+arms_so body first (_ ∷ rest) (suc i) fields there =
+    let differ : eqb (first + suc i) first ≡ false = grind in
+    rw differ (subst (λ n. arm_for (arms_for body (suc first) rest) n ≡ body n fields) omega (arms_so body (suc first) rest i fields there))
+
+by_variant_so : (part : Part) → HasCode part → (body : (variant : ℕ) → List Local → Body) → ByVariant part body (by_variant part body)
+by_variant_so part has_code body = by_tag part.tag refl
+  where
+    by_rows : (rows : List (List Local)) → part.fields ≡ rows → length rows ≡ 1 → part.tag ≡ none
+        → ByVariant part body (elim rows [ fields ∷ _ ↦ body 0 fields | [] ↦ skip ])
+    by_rows [] _ bad _ = absurd (omega only bad)
+    by_rows (fields ∷ _) is_rows _ no_tag = for_struct fields no_tag (ap (λ rows. get_elem? rows 0) is_rows)
+
+    by_tag : (tag : Option Local) → part.tag ≡ tag
+        → ByVariant part body (elim tag [ some tag ↦ switch (copy tag) (arms_for body 0 part.fields) ⨾ skip | none ↦ elim part.fields [ fields ∷ _ ↦ body 0 fields | [] ↦ skip ] ])
+    by_tag none no_tag = by_rows part.fields refl (has_code no_tag) no_tag
+    by_tag (some tag) is_tag = for_enum tag (arms_for body 0 part.fields) is_tag λ variant fields there.
+        subst (λ n. arm_for (arms_for body 0 part.fields) n ≡ body n fields) (zero-add variant) (arms_so body 0 part.fields variant fields there)
+
+scattering_so : (part : Part) → HasCode part → (source : Operand) → Scatters part source (scattering part source)
+scattering_so part has_code source = scatters (by_variant_so part has_code λ variant fields. assign_each fields (extract source variant))
+
+gathering_so : (part : Part) → HasCode part → (target : Local) → Gathers part target (gathering part target)
+gathering_so part has_code target = by_variant_so part has_code _
+
+-- ## The parts fit the types
+
+slot_so : (one other : Slot) → same_slot one other ≡ true → one ≡ other
+slot_so tag_slot tag_slot _ = refl
+slot_so (field_slot variant index) (field_slot variant' index') same =
+    let (first, second) = both (eqb variant variant') _ same in λ i. field_slot ((eqb-eq-true_iff variant variant').0 first i) ((eqb-eq-true_iff index index').0 second i)
+slot_so tag_slot (field_slot _ _) bad = absurd (false≢true bad)
+slot_so (field_slot _ _) tag_slot bad = absurd (false≢true bad)
+
+pub value_there : (a : Option Concrete) (own : Concrete) → is_same_value a (some own) ≡ true → a ≡ some own
+value_there (some a) own same = ap some (are_same compare_concrete a own same)
+value_there none _ bad = absurd (false≢true bad)
+
+-- What a test found
+pub if_there : {A : Type 0} (it : Option A) (test : A → Bool) → (elim it [ some a ↦ test a | none ↦ false ]) ≡ true → (a : A) × (it ≡ some a) × (test a ≡ true)
+if_there (some a) _ passes = (a, refl, passes)
+if_there none _ bad = absurd (false≢true bad)
+
+pub in_plan : {A : Type 0} (plan : List (Local × A)) (table : Table A) (x : Local) (part : A) → get (with_pairs plan table) x ≡ some part → IsIn {A = Local × A} (x, part) plan ⊎ (get table x ≡ some part)
+in_plan [] _ _ _ there = inr there
+in_plan ((key, it) ∷ rest) table x part there = elim (in_plan rest (put table key (some it)) x part there) [
+  | inl later ↦ inl (inr later)
+  | inr here ↦ elim (which (eqb key x) (sym (get_put table key x (some it)) ∙ here)) [
+    | inl (same, is_it) ↦ inl (inl λ i. (sym ((eqb-eq-true_iff key x).0 same) i, sym (some-injective it part is_it) i))
+    | inr before ↦ inr before
+  ]
+]
+
+mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment) (old_types new_types : List Ty) (plan : Plan) (first_temporary : ℕ) (old_type_of new_type_of : Local → Option Ty)
+    (olds : (x : Local) (ty : Ty) → old_type_of x ≡ some ty → get_elem? old_types x ≡ some ty) (news : (x : Local) (ty : Ty) → new_type_of x ≡ some ty → get_elem? new_types x ≡ some ty) where
+  abbrev s : Splitting
+  s = record { context = large wider terms; old_types = old_types; new_types = new_types; parts = parts_of plan; first_temporary = first_temporary }
+
+  abbrev near : Context
+  near = small wider terms
+
+  abbrev count : ℕ
+  count = length old_types
+
+  mod _ (owners : Owners) where
+    abbrev has_slot : Local → Slot → Local → Bool
+    has_slot = is_slot near count first_temporary old_type_of new_type_of owners
+
+    fields_so : (x : Local) (variant index : ℕ) (fields : List Local) (types : List Concrete) → fields_fit near count first_temporary old_type_of new_type_of owners x variant index fields types ≡ true
+        → EachBy (HasType s) fields types × ((j : ℕ) (y : Local) → get_elem? fields j ≡ some y → has_slot x (field_slot variant (index + j)) y ≡ true)
+    fields_so _ _ _ [] [] _ = (both_empty, λ _ y bad. absurd (none-ne-some y bad))
+    fields_so x variant index (y ∷ rest) (own ∷ others) passes =
+        let (two, later) = both _ (fields_fit near count first_temporary old_type_of new_type_of owners x variant (suc index) rest others) passes in
+        let (slot, value) = both (has_slot x (field_slot variant index) y) _ two in
+        let (ty, is_ty, means) = bind_found (new_type_of y) (concrete near) (value_there _ own value) in
+        let (types, slots) = fields_so x variant (suc index) rest others later in
+        (both_next (record { written = ty; is_written = news y ty is_ty; means = sym (same_concrete wider terms ty) ∙ means }) types, by_place slot slots)
+      where
+        by_place : has_slot x (field_slot variant index) y ≡ true → ((j : ℕ) (z : Local) → get_elem? rest j ≡ some z → has_slot x (field_slot variant (suc index + j)) z ≡ true)
+            → (j : ℕ) (z : Local) → get_elem? (y ∷ rest) j ≡ some z → has_slot x (field_slot variant (index + j)) z ≡ true
+        by_place slot _ zero z same = subst (λ n. has_slot x (field_slot variant n) z ≡ true) omega (subst (λ z. has_slot x (field_slot variant index) z ≡ true) (some-injective y z same) slot)
+        by_place _ slots (suc j) z there = subst (λ n. has_slot x (field_slot variant n) z ≡ true) omega (slots j z there)
+    fields_so _ _ _ [] (_ ∷ _) bad = absurd (false≢true bad)
+    fields_so _ _ _ (_ ∷ _) [] bad = absurd (false≢true bad)
+
+    variants_so : (x : Local) (variant : ℕ) (rows : List (List Local)) (types : List (List Concrete)) → variants_fit near count first_temporary old_type_of new_type_of owners x variant rows types ≡ true
+        → EachBy (EachBy (HasType s)) rows types × ((i j : ℕ) (fields : List Local) (y : Local) → get_elem? rows i ≡ some fields → get_elem? fields j ≡ some y → has_slot x (field_slot (variant + i) j) y ≡ true)
+    variants_so _ _ [] [] _ = (both_empty, λ _ _ fields _ bad _. absurd (none-ne-some fields bad))
+    variants_so x variant (fields ∷ rest) (own ∷ others) passes =
+        let (first, later) = both (fields_fit near count first_temporary old_type_of new_type_of owners x variant 0 fields own) _ passes in
+        let (types, slots) = fields_so x variant 0 fields own first in
+        let (more, others_slots) = variants_so x (suc variant) rest others later in
+        (both_next types more, by_place slots others_slots)
+      where
+        by_place : ((j : ℕ) (y : Local) → get_elem? fields j ≡ some y → has_slot x (field_slot variant (0 + j)) y ≡ true)
+            → ((i j : ℕ) (row : List Local) (y : Local) → get_elem? rest i ≡ some row → get_elem? row j ≡ some y → has_slot x (field_slot (suc variant + i) j) y ≡ true)
+            → (i j : ℕ) (row : List Local) (y : Local) → get_elem? (fields ∷ rest) i ≡ some row → get_elem? row j ≡ some y → has_slot x (field_slot (variant + i) j) y ≡ true
+        by_place slots _ zero j row y same there =
+            let is_there : get_elem? fields j ≡ some y = subst (λ row. get_elem? row j ≡ some y) (sym (some-injective fields row same)) there in
+            subst (λ v. has_slot x (field_slot v j) y ≡ true) (sym (add-zero variant)) (subst (λ j. has_slot x (field_slot variant j) y ≡ true) (zero-add j) (slots j y is_there))
+        by_place _ others_slots (suc i) j row y is_row there = subst (λ n. has_slot x (field_slot n j) y ≡ true) omega (others_slots i j row y is_row there)
+    variants_so _ _ [] (_ ∷ _) bad = absurd (false≢true bad)
+    variants_so _ _ (_ ∷ _) [] bad = absurd (false≢true bad)
+
+    is_new_slot : (x : Local) (slot : Slot) (y : Local) → has_slot x slot y ≡ true → (count ≤ y) × (y < first_temporary) × (get owners y ≡ some (x, slot))
+    is_new_slot x slot y passes =
+        let (two, owned) = both _ (elim (get owners y) [ some (x', slot') ↦ eqb x x' && same_slot slot slot' | none ↦ false ]) passes in
+        let (first, second) = both (leb count y) _ two in
+        let (owner, is_owner, same) = if_there (get owners y) (λ (it : Local × Slot). eqb x it.0 && same_slot slot it.1) owned in
+        let (same_x, same_y) = both (eqb x owner.0) _ same in
+        ((leb-eq-true_iff count y).0 first, (ltb-eq-true_iff y first_temporary).0 second, is_owner ∙ λ i. some (sym ((eqb-eq-true_iff x owner.0).0 same_x) i, sym (slot_so slot owner.1 same_y) i))
+
+    part_so : (x : Local) (part : Part) → part_fits near count first_temporary old_type_of new_type_of owners x part ≡ true
+        → IsPart s x part × HasCode part × ((slot : Slot) (y : Local) → local_in part slot ≡ some y → has_slot x slot y ≡ true)
+    part_so x part passes =
+        let (own, is_own, passes) = if_there (concrete near part.ty) _ passes in
+        let (three, tag_passes) = both _ (is_tag_right part.tag) passes in
+        let (two, variants_pass) = both _ _ three in
+        let (parted, typed) = both (has_parts own) _ two in
+        let (ty, is_ty, same) = if_there (old_type_of x) (λ ty. is_equal ty part.ty) typed in
+        let (variants, are_variants, fit) = if_there (variants_of its own) (variants_fit near count first_temporary old_type_of new_type_of owners x 0 part.fields) variants_pass in
+        let (types, slots) = variants_so x 0 part.fields variants fit in
+        let (tags, has_tag, tag_fits, has_code) = tag_so part.tag tag_passes in
+        let all_slots = each_slot slots (λ y there. tags y there) in
+        (record {
+          own = own;
+          has_parts = parted;
+          of_local = olds x ty is_ty ∙ ap some (are_same compare_types ty part.ty same);
+          of_type = sym (same_concrete wider terms part.ty) ∙ is_own;
+          has_fields = λ others are_others. subst (EachBy (EachBy (HasType s)) part.fields) (some-injective variants others (sym (wider.variants own variants are_variants) ∙ are_others)) types;
+          has_tag = has_tag;
+          tag_fits = tag_fits;
+          is_new = λ slot y there. let (above, below, _) = is_new_slot x slot y (all_slots slot y there) in (above, below);
+        }, has_code, all_slots)
+      where
+        is_tag_right : Option Local → Bool
+        is_tag_right tag = elim tag [
+          | some tag ↦ has_slot x tag_slot tag && elim (new_type_of tag) [ some ty ↦ is_equal ty (int u32) | none ↦ false ] && leb (length part.fields) (2 ^ 32)
+          | none ↦ eqb (length part.fields) 1
+        ]
+
+        tag_so : (tag : Option Local) → is_tag_right tag ≡ true
+            → ((y : Local) → tag ≡ some y → has_slot x tag_slot y ≡ true) × ((y : Local) → tag ≡ some y → get_elem? new_types y ≡ some (int u32))
+              × (length part.fields ≤ cond (is_some tag) (2 ^ 32) 1) × (tag ≡ none → length part.fields ≡ 1)
+        tag_so none passes =
+            let one : length part.fields ≡ 1 = (eqb-eq-true_iff (length part.fields) 1).0 passes in
+            (λ y bad. absurd (none-ne-some y bad), λ y bad. absurd (none-ne-some y bad), omega only one, λ _. one)
+        tag_so (some tag) passes =
+            let (two, fits) = both _ (leb (length part.fields) (2 ^ 32)) passes in
+            let (slot, typed) = both (has_slot x tag_slot tag) _ two in
+            let (ty, is_ty, same) = if_there (new_type_of tag) (λ ty. is_equal ty (int u32)) typed in
+            (λ y is_y. subst (λ y. has_slot x tag_slot y ≡ true) (some-injective tag y is_y) slot,
+              λ y is_y. subst (λ y. get_elem? new_types y ≡ some (int u32)) (some-injective tag y is_y) (news tag ty is_ty ∙ ap some (are_same compare_types ty (int u32) same)),
+              (leb-eq-true_iff (length part.fields) (2 ^ 32)).0 fits, λ bad. absurd (none-ne-some tag (sym bad)))
+
+        each_slot : ((i j : ℕ) (fields : List Local) (y : Local) → get_elem? part.fields i ≡ some fields → get_elem? fields j ≡ some y → has_slot x (field_slot (0 + i) j) y ≡ true)
+            → ((y : Local) → part.tag ≡ some y → has_slot x tag_slot y ≡ true) → (slot : Slot) (y : Local) → local_in part slot ≡ some y → has_slot x slot y ≡ true
+        each_slot _ tags tag_slot y there = tags y there
+        each_slot slots _ (field_slot variant index) y there =
+            let (fields, is_row, is_field) = bind_found (get_elem? part.fields variant) (λ locals. get_elem? locals index) there in
+            subst (λ v. has_slot x (field_slot v index) y ≡ true) (zero-add variant) (slots variant index fields y is_row is_field)
+
+    each_fits : (list : Plan) (x : Local) (part : Part) → all_fit near count first_temporary old_type_of new_type_of owners list ≡ true → IsIn {A = Local × Part} (x, part) list
+        → part_fits near count first_temporary old_type_of new_type_of owners x part ≡ true
+    each_fits [] _ _ _ never = absurd never
+    each_fits ((x', part') ∷ rest) x part passes there =
+        let (first, later) = both (part_fits near count first_temporary old_type_of new_type_of owners x' part') _ passes in
+        elim there [
+          | inl same ↦ subst (λ (it : Local × Part). part_fits near count first_temporary old_type_of new_type_of owners it.0 it.1 ≡ true) (sym same) first
+          | inr there ↦ each_fits rest x part later there
+        ]
+
+    fits_so : all_fit near count first_temporary old_type_of new_type_of owners plan ≡ true → (x : Local) (part : Part) → parts_of plan x ≡ some part
+        → IsPart s x part × HasCode part × ((slot : Slot) (y : Local) → local_in part slot ≡ some y → has_slot x slot y ≡ true)
+    fits_so passes x part there = elim (in_plan plan empty x part there) [ inl there ↦ part_so x part (each_fits plan x part passes there) | inr bad ↦ absurd (none-ne-some part bad) ]
+
+    well_formed : count ≤ first_temporary → all_fit near count first_temporary old_type_of new_type_of owners plan ≡ true → IsWellFormed s
+    well_formed in_order passes = record {
+      in_order = in_order;
+      each = λ x part there. (fits_so passes x part there).0;
+      are_apart = λ x x' y part part' slot slot' is_x is_x' is_y is_y'.
+          let (_, _, one) = is_new_slot x slot y ((fits_so passes x part is_x).2 slot y is_y) in
+          let (_, _, other) = is_new_slot x' slot' y ((fits_so passes x' part' is_x').2 slot' y is_y') in
+          let same = some-injective (x, slot) (x', slot') (sym one ∙ other) in
+          (λ i. (same i).0, λ i. (same i).1);
+    }
+
+  -- ## Statements
+
+  mod _ (coded : (x : Local) (part : Part) → parts_of plan x ≡ some part → HasCode part) where
+    parts : Local → Option Part
+    parts = parts_of plan
+
+    typed_so : (x : Local) (ty : Ty) → (elim (new_type_of x) [ some own ↦ is_equal own ty | none ↦ false ]) ≡ true → get_elem? new_types x ≡ some ty
+    typed_so x ty passes = let (own, is_own, same) = if_there (new_type_of x) (λ own. is_equal own ty) passes in news x own is_own ∙ ap some (are_same compare_types own ty same)
+
+    temporary_so : (reads : Reads) (x temporary : Local) → temporary_for reads x ≡ some temporary → (i : ℕ) × (get_elem? reads i ≡ some (x, temporary))
+    temporary_so [] _ temporary bad = absurd (none-ne-some temporary bad)
+    temporary_so ((x', mine) ∷ earlier) x temporary there = by_earlier (temporary_so earlier x temporary) (temporary_for earlier x) refl there
+      where
+        by_earlier : (temporary_for earlier x ≡ some temporary → (i : ℕ) × (get_elem? earlier i ≡ some (x, temporary))) → (found : Option Local) → temporary_for earlier x ≡ found → (elim found [ some found ↦ some found | none ↦ cond (eqb x' x) (some mine) none ]) ≡ some temporary
+            → (i : ℕ) × (get_elem? ((x', mine) ∷ earlier) i ≡ some (x, temporary))
+        by_earlier before (some _) is_found same = let (i, there) = before (is_found ∙ same) in (suc i, there)
+        by_earlier _ none _ passes = elim (which (eqb x' x) passes) [
+          | inl (same, is_mine) ↦ (0, λ i. some ((eqb-eq-true_iff x' x).0 same i, some-injective mine temporary is_mine i))
+          | inr bad ↦ absurd (none-ne-some temporary bad)
+        ]
+
+    whole_so : (reads : Reads) (a b : Operand) → is_whole near count first_temporary (parts_of plan) new_type_of reads a b ≡ true → Whole s reads a b
+    whole_so reads (constant ty bits) b same = subst (Whole s reads (constant ty bits)) (are_same compare_operands (constant ty bits) b same) (whole_constant ty bits)
+    whole_so reads (copy x) (copy y) passes = by_part (parts_of plan x) refl passes
+      where
+        by_part : (part : Option Part) → parts_of plan x ≡ part
+            → (elim part [ some _ ↦ elim (temporary_for reads x) [ some temporary ↦ eqb temporary y | none ↦ false ] | none ↦ eqb x y && ltb x count ]) ≡ true → Whole s reads (copy x) (copy y)
+        by_part (some _) _ passes =
+            let (temporary, is_there, same) = if_there (temporary_for reads x) (λ temporary. eqb temporary y) passes in
+            let (i, there) = temporary_so reads x temporary is_there in
+            subst (λ y. Whole s reads (copy x) (copy y)) ((eqb-eq-true_iff temporary y).0 same) (in_temporary i x temporary there)
+        by_part none is_none passes =
+            let (same, below) = both (eqb x y) _ passes in
+            subst (λ y. Whole s reads (copy x) (copy y)) ((eqb-eq-true_iff x y).0 same) (not_split x ((ltb-eq-true_iff x count).0 below) is_none)
+    whole_so _ (copy _) (constant _ _) bad = absurd (false≢true bad)
+
+    reads_first : (statement : Statement) (i : ℕ) (x : Local) → get_elem? (read_by near count first_temporary (parts_of plan) new_type_of statement) i ≡ some (copy x) → ReadsFirst (large wider terms) x statement
+    reads_first (return a) zero x same = subst (λ a. ReadsFirst (large wider terms) x (return a)) (sym (some-injective a (copy x) same)) to_return
+    reads_first (return _) (suc _) x bad = absurd (none-ne-some (copy x) bad)
+    reads_first (store p a) i x there = by_layout (is_some (type_layout near (root_type p))) refl i there
+      where
+        by_layout : (b : Bool) → is_some (type_layout near (root_type p)) ≡ b → (i : ℕ) → get_elem? (cond b [ a ] []) i ≡ some (copy x) → ReadsFirst (large wider terms) x (store p a)
+        by_layout true laid zero same =
+            subst (λ a. ReadsFirst (large wider terms) x (store p a)) (sym (some-injective a (copy x) same)) (to_store p (λ i. is_laid wider terms (root_type p) laid i && true))
+        by_layout true _ (suc _) bad = absurd (none-ne-some (copy x) bad)
+        by_layout false _ _ bad = absurd (none-ne-some (copy x) bad)
+    reads_first (assign y (operand a)) zero x same = subst (λ a. ReadsFirst (large wider terms) x (assign y (operand a))) (sym (some-injective a (copy x) same)) (to_copy y)
+    reads_first (assign _ (operand _)) (suc _) x bad = absurd (none-ne-some (copy x) bad)
+    reads_first (assign y (construct ty variant fields)) i _ there = to_construct y ty variant i fields there
+    reads_first (assign y (intrinsic name operands)) i _ there = to_intrinsic y name i operands there
+    reads_first (call y name arguments) i x there = by_kind (is_method name) refl there
+      where
+        by_kind : (b : Bool) → is_method name ≡ b → get_elem? (cond b [] arguments) i ≡ some (copy x) → ReadsFirst (large wider terms) x (call y name arguments)
+        by_kind true _ bad = absurd (none-ne-some (copy x) bad)
+        by_kind false is_plain there = to_call y name i arguments is_plain there
+    reads_first _ _ x bad = absurd (none-ne-some (copy x) bad)
+
+    abbrev Taken : Statement → Reads → (next : Local) → (new : Body) → (Reads × Local × Body) → Type 0
+    Taken statement reads next new found =
+        (before : Body) (n : ℕ) → Gathered s statement reads n before → n ≤ next
+          → (after : Body) × (m : ℕ) × Gathered s statement found.0 m after × (m ≤ found.1) × (next ≤ found.1) × (append before new ≡ append after found.2)
+
+    gathered_so : (statement : Statement) (list : List Operand) → ((i : ℕ) (x : Local) → get_elem? list i ≡ some (copy x) → ReadsFirst (large wider terms) x statement)
+        → (reads : Reads) (next : Local) (new : Body) (found : Reads × Local × Body) → gathered near count first_temporary (parts_of plan) new_type_of list reads next new ≡ some found → Taken statement reads next new found
+    gathered_so _ [] _ reads next new found same = λ before n so_far below.
+        subst (λ (found : Reads × Local × Body). (after : Body) × (m : ℕ) × Gathered s _ found.0 m after × (m ≤ found.1) × (next ≤ found.1) × (append before new ≡ append after found.2))
+          (some-injective (reads, next, new) found same) (before, n, so_far, below, omega, refl)
+    gathered_so statement (constant _ _ ∷ rest) firsts reads next new found passes = gathered_so statement rest (λ i. firsts (suc i)) reads next new found passes
+    gathered_so statement (copy x ∷ rest) firsts reads next new found passes = by_part (gathered_so statement rest λ i. firsts (suc i)) (parts_of plan x) refl passes
+      where
+        by_part : ((reads : Reads) (next : Local) (new : Body) (found : Reads × Local × Body) → gathered near count first_temporary (parts_of plan) new_type_of rest reads next new ≡ some found
+              → Taken statement reads next new found)
+            → (part : Option Part) → parts_of plan x ≡ part
+            → (elim part [
+                | some part ↦ if_so (elim (new_type_of next) [ some ty ↦ is_equal ty part.ty | none ↦ false ])
+                    (bind (without_front (gathering part next) new) λ new. gathered near count first_temporary (parts_of plan) new_type_of rest ((x, next) ∷ reads) (suc next) new)
+                | none ↦ gathered near count first_temporary (parts_of plan) new_type_of rest reads next new
+              ]) ≡ some found
+            → Taken statement reads next new found
+        by_part others none _ passes = others reads next new found passes
+        by_part others (some part) is_part passes = λ before n so_far below.
+            let (typed, passes) = so _ _ passes in
+            let (left, is_left, passes) = bind_found (without_front (gathering part next) new) _ passes in
+            let (after, m, whole, fits, grows, same) =
+              others ((x, next) ∷ reads) (suc next) left found passes (append before (gathering part next)) (suc next)
+                (one_more x next part so_far is_part (firsts 0 x refl) below (typed_so next part.ty typed) (gathering_so part (coded x part is_part) next)) omega in
+            (after, m, whole, fits, omega only grows, ap (append before) (front_so (gathering part next) new is_left) ∙ sym (append_append before (gathering part next) left) ∙ same)
+
+    -- ## A statement with no body in it
+
+    are_apart : (x y : Local) → not (eqb x y) ≡ true → x ≢ y
+    are_apart x y differ same = false≢true (subst (λ b. not b ≡ true) ((eqb-eq-true_iff x y).1 same) differ)
+
+    setting_so : (x : Local) (source : Operand) → Sets s x source (setting near count first_temporary (parts_of plan) new_type_of x source)
+    setting_so x source = by_part (parts_of plan x) refl
+      where
+        by_part : (part : Option Part) → parts_of plan x ≡ part → Sets s x source (elim part [ some part ↦ scattering part source | none ↦ assign x (operand source) ⨾ skip ])
+        by_part (some part) is_part = sets_part part is_part (scattering_so part (coded x part is_part) source)
+        by_part none is_none = sets_whole is_none
+
+    fields_code : (x : Local) (e : Rvalue) (code : Body) → by_fields near count first_temporary (parts_of plan) new_type_of x e ≡ some code → SplitLeaf s [] (assign x e) code
+    fields_code x (operand (copy y)) code passes =
+        let (to, is_to, passes) = bind_found (parts_of plan x) _ passes in
+        let (from, is_from, passes) = bind_found (parts_of plan y) _ passes in
+        let (first, same) = so _ _ passes in
+        let (differ, types) = both (not (eqb x y)) _ first in
+        subst (SplitLeaf s [] (assign x (operand (copy y)))) (some-injective _ code same)
+          (by_copy x y to from (are_apart x y differ) is_to is_from (are_same compare_types to.ty from.ty types)
+            (by_variant_so from (coded y from is_from) λ variant fields. copy_each (get_or to.fields variant []) (map copy fields)))
+    fields_code x (variant_of (copy y)) code passes =
+        let (from, is_from, passes) = bind_found (parts_of plan y) _ passes in
+        let (differ, same) = so _ _ passes in
+        subst (SplitLeaf s [] (assign x (variant_of (copy y)))) (some-injective _ code same) (by_tag x y from (are_apart x y differ) is_from (setting_so x (variant_in from)))
+    fields_code x (extract (copy y) variant index) code passes =
+        let (from, is_from, passes) = bind_found (parts_of plan y) _ passes in
+        let (field, is_field, passes) = bind_found (local_in from (field_slot variant index)) _ passes in
+        let (differ, same) = so _ _ passes in
+        subst (SplitLeaf s [] (assign x (extract (copy y) variant index))) (some-injective _ code same) (by_field x y field from variant index (are_apart x y differ) is_from is_field (setting_so x (copy field)))
+    fields_code _ _ code bad = absurd (none-ne-some code bad)
+
+    abbrev Done : Statement → Reads → (next : Local) → (new : Body) → Local × Body → Type 0
+    Done statement reads next new found = (code : Body) × SplitLeaf s reads statement code × (next ≤ found.0) × (new ≡ append code found.1)
+
+    all_whole : (reads : Reads) (olds news : List Operand) → are_pairs (is_whole near count first_temporary (parts_of plan) new_type_of reads) olds news ≡ true → EachBy (Whole s reads) olds news
+    all_whole reads olds news passes = each_by (pairs_are (is_whole near count first_temporary (parts_of plan) new_type_of reads) (whole_so reads) olds news passes)
+
+    built_so : (x : Local) (part : Part) → parts_of plan x ≡ some part → (ty : Ty) (variant : ℕ) (olds : List Operand) (reads : Reads) (next : Local) (new : Body) (found : Local × Body)
+        → built near count first_temporary (parts_of plan) new_type_of part variant olds reads next new ≡ some found → Done (assign x (construct ty variant olds)) reads next new found
+    built_so x part is_part ty variant olds reads next new found passes =
+        let (fields, is_row, passes) = bind_found (get_elem? part.fields variant) _ passes in
+        let (operands, _, passes) = bind_found (operands_in fields olds new) _ passes in
+        let code = append (copy_each fields operands) (set_tag part (operand (constant (int u32) variant))) in
+        let (left, is_left, passes) = bind_found (without_front code new) _ passes in
+        let (pairs, same) = so _ _ passes in
+        subst (Done (assign x (construct ty variant olds)) reads next new) (some-injective (next, left) found same)
+          (code, by_construct x part ty variant fields is_part is_row (all_whole reads olds operands pairs), omega, front_so code new is_left)
+
+    abbrev Matches : Reads → (old : Local → Statement) → (same : Statement → Bool) → Type 0
+    Matches reads old same = (t : Statement) (y : Local) → target_of near count first_temporary (parts_of plan) new_type_of t ≡ some y → same t ≡ true
+        → (new : Local → Statement) × (t ≡ new y) × DefinitionBy (Whole s reads) old new
+
+    defined_so : (x : Local) (reads : Reads) (old : Local → Statement) (same : Statement → Bool) → Matches reads old same → (next : Local) (new : Body) (found : Local × Body) → first_temporary ≤ next
+        → defined near count first_temporary (parts_of plan) new_type_of x same (target_of near count first_temporary (parts_of plan) new_type_of) next new ≡ some found → Done (old x) reads next new found
+    defined_so _ _ _ _ _ _ skip found _ bad = absurd (none-ne-some found bad)
+    defined_so x reads old same matches next (t ⨾ new) found above passes =
+        let (y, is_y, passes) = bind_found (target_of near count first_temporary (parts_of plan) new_type_of t) _ passes in by_part y is_y (parts_of plan x) refl passes
+      where
+        by_part : (y : Local) → target_of near count first_temporary (parts_of plan) new_type_of t ≡ some y → (part : Option Part) → parts_of plan x ≡ part
+            → (elim part [
+                | none ↦ if_so (eqb x y && same t) (some (next, new))
+                | some part ↦
+                    if_so (eqb next y && same t && elim (new_type_of next) [ some ty ↦ is_equal ty part.ty | none ↦ false ])
+                      (bind (without_front (scattering part (copy next)) new) λ new. some (suc next, new))
+              ]) ≡ some found
+            → Done (old x) reads next (t ⨾ new) found
+        by_part y is_y none is_none passes =
+            let (first, is_found) = so _ _ passes in
+            let (names, right) = both (eqb x y) _ first in
+            let (new_one, is_new, matched) = matches t y is_y right in
+            subst (Done (old x) reads next (t ⨾ new)) (some-injective (next, new) found is_found)
+              (new_one x ⨾ skip, into_whole x is_none matched, omega, λ i. (is_new ∙ ap new_one (sym ((eqb-eq-true_iff x y).0 names))) i ⨾ new)
+        by_part y is_y (some part) is_part passes =
+            let (first, passes) = so _ _ passes in
+            let (two, typed) = both _ _ first in
+            let (names, right) = both (eqb next y) _ two in
+            let (new_one, is_new, matched) = matches t y is_y right in
+            let (left, is_left, is_found) = bind_found (without_front (scattering part (copy next)) new) _ passes in
+            subst (Done (old x) reads next (t ⨾ new)) (some-injective (suc next, left) found is_found)
+              (new_one next ⨾ scattering part (copy next),
+                into_part x next part is_part matched above (typed_so next part.ty typed) (scattering_so part (coded x part is_part) (copy next)), omega,
+                λ i. (is_new ∙ ap new_one (sym ((eqb-eq-true_iff next y).0 names))) i ⨾ front_so (scattering part (copy next)) new is_left i)
+
+    same_callees : (reads : Reads) (name name' : FunctionRef) (olds news : List Operand) → callees_match name name' ≡ true → EachBy (Whole s reads) olds news
+        → DefinitionBy (Whole s reads) (λ x. call x name olds) λ x. call x name' news
+    same_callees reads (function id []) (function id' []) olds news same operands =
+        subst (λ id'. DefinitionBy (Whole s reads) (λ x. call x (function id []) olds) λ x. call x (function id' []) news) ((eqb-eq-true_iff id id').0 same) (in_call (in_function id both_empty) operands)
+    same_callees _ _ _ _ _ bad _ = absurd (false≢true bad)
+
+    plain_values : (reads : Reads) (e f : Rvalue)
+        → rvalues_match (is_whole near count first_temporary (parts_of plan) new_type_of reads) is_equal (places_match (is_whole near count first_temporary (parts_of plan) new_type_of reads) is_equal) e f ≡ true
+        → RvalueBy (Whole s reads) e f
+    plain_values reads e f passes =
+        let test = is_whole near count first_temporary (parts_of plan) new_type_of reads in
+        let m = exactly (Whole s reads) in
+        rvalues_by (match_is_covered test is_equal (places_match test is_equal) e f passes)
+          (same_rvalues test is_equal (places_match test is_equal) m (whole_so reads) (are_same compare_types) (same_places test is_equal m (whole_so reads) (are_same compare_types)) e f passes)
+
+    values_so : (reads : Reads) (e f : Rvalue) → is_whole_rvalue near count first_temporary (parts_of plan) new_type_of reads e f ≡ true → RvalueBy (Whole s reads) e f
+    values_so reads (const_value i) (const_value j) same = subst (λ j. RvalueBy (Whole s reads) (const_value i) (const_value j)) ((eqb-eq-true_iff i j).0 same) (in_const_value i)
+    values_so reads (intrinsic name olds) (intrinsic name' news) passes =
+        let (names, operands) = both (is_same compare_intrinsics name name') _ passes in
+        subst (λ name'. RvalueBy (Whole s reads) (intrinsic name olds) (intrinsic name' news)) (are_same compare_intrinsics name name' names) (in_intrinsic name (all_whole reads olds news operands))
+    values_so reads e f passes = plain_values reads e f passes
+
+    assign_matches : (reads : Reads) (old : Local) (e : Rvalue) → Matches reads (λ x. assign x e) (same_definition near count first_temporary (parts_of plan) new_type_of reads (assign old e))
+    assign_matches reads _ e (assign y f) y' same passes =
+        (λ y. assign y f, ap (λ y. assign y f) (some-injective y y' same), in_assign (values_so reads e f passes))
+    assign_matches _ _ _ _ _ _ bad = absurd (false≢true bad)
+
+    call_matches : (reads : Reads) (old : Local) (name : FunctionRef) (olds : List Operand)
+        → Matches reads (λ x. call x name olds) (same_definition near count first_temporary (parts_of plan) new_type_of reads (call old name olds))
+    call_matches reads _ name olds (call y name' news) y' same passes =
+        let (names, operands) = both (callees_match name name') _ passes in
+        (λ y. call y name' news, ap (λ y. call y name' news) (some-injective y y' same), same_callees reads name name' olds news names (all_whole reads olds news operands))
+    call_matches _ _ _ _ _ _ _ bad = absurd (false≢true bad)
+
+    wholes_so : (statement : Statement) (reads : Reads) (next : Local) (new : Body) (found : Local × Body) → first_temporary ≤ next
+        → on_wholes near count first_temporary (parts_of plan) new_type_of statement reads next new ≡ some found → Done statement reads next new found
+    wholes_so (assign x (construct ty variant olds)) reads next new found above passes = by_part (parts_of plan x) refl passes
+      where
+        by_part : (part : Option Part) → parts_of plan x ≡ part
+            → (elim part [
+                | some part ↦ built near count first_temporary (parts_of plan) new_type_of part variant olds reads next new
+                | none ↦ defined near count first_temporary (parts_of plan) new_type_of x
+                    (same_definition near count first_temporary (parts_of plan) new_type_of reads (assign x (construct ty variant olds))) (target_of near count first_temporary (parts_of plan) new_type_of) next new
+              ]) ≡ some found
+            → Done (assign x (construct ty variant olds)) reads next new found
+        by_part (some part) is_part passes = built_so x part is_part ty variant olds reads next new found passes
+        by_part none is_none passes =
+            defined_so x reads (λ x. assign x (construct ty variant olds)) (same_definition near count first_temporary (parts_of plan) new_type_of reads (assign x (construct ty variant olds)))
+              (assign_matches reads x (construct ty variant olds)) next new found above passes
+    wholes_so (assign x e) reads next new found above passes =
+        defined_so x reads (λ x. assign x e) (same_definition near count first_temporary (parts_of plan) new_type_of reads (assign x e)) (assign_matches reads x e) next new found above passes
+    wholes_so (call x name olds) reads next new found above passes =
+        defined_so x reads (λ x. call x name olds) (same_definition near count first_temporary (parts_of plan) new_type_of reads (call x name olds)) (call_matches reads x name olds) next new found above passes
+    wholes_so (store p a) reads next (store q b ⨾ new) found _ passes =
+        let test = is_whole near count first_temporary (parts_of plan) new_type_of reads in
+        let (first, same) = so _ _ passes in
+        let (places, values) = both (places_match test is_equal p q) _ first in
+        subst (Done (store p a) reads next (store q b ⨾ new)) (some-injective (next, new) found same)
+          (store q b ⨾ skip, whole_store (places_by (same_places test is_equal (exactly (Whole s reads)) (whole_so reads) (are_same compare_types) p q places)) (whole_so reads a b values), omega, refl)
+    wholes_so (return a) reads next (return b ⨾ new) found _ passes =
+        let (first, same) = so _ _ passes in
+        subst (Done (return a) reads next (return b ⨾ new)) (some-injective (next, new) found same) (return b ⨾ skip, whole_return (whole_so reads a b first), omega, refl)
+    wholes_so (exit depth) reads next (exit depth' ⨾ new) found _ passes =
+        let (first, same) = so _ _ passes in
+        subst (Done (exit depth) reads next (exit depth' ⨾ new)) (some-injective (next, new) found same)
+          (exit depth ⨾ skip, same_exit depth, omega, λ i. exit (sym ((eqb-eq-true_iff depth depth').0 first) i) ⨾ new)
+    wholes_so (abort kind) reads next (abort kind' ⨾ new) found _ passes =
+        let (first, same) = so _ _ passes in
+        subst (Done (abort kind) reads next (abort kind' ⨾ new)) (some-injective (next, new) found same)
+          (abort kind ⨾ skip, same_abort kind, omega, λ i. abort (sym (are_same compare_kinds kind kind' first) i) ⨾ new)
+    wholes_so unreachable reads next (unreachable ⨾ new) found _ same = subst (Done unreachable reads next (unreachable ⨾ new)) (some-injective (next, new) found same) (unreachable ⨾ skip, same_unreachable, omega, refl)
+    wholes_so (label number) reads next new found _ same = subst (Done (label number) reads next new) (some-injective (next, new) found same) (skip, no_label number, omega, refl)
+    wholes_so _ _ _ _ found _ bad = absurd (none-ne-some found bad)
+
+    -- What it is for some of the new body to be some of the old one's, split
+    abbrev Is : Body → (next : Local) → (new : Body) → Local × Body → Type 0
+    Is old next new found = (taken : Body) × Split s old taken × (next ≤ found.0) × (new ≡ append taken found.1)
+
+    leaf_so : (statement : Statement) (next : Local) (new : Body) (found : Local × Body) → first_temporary ≤ next
+        → leaf near count first_temporary (parts_of plan) new_type_of statement next new ≡ some found → Is (statement ⨾ skip) next new found
+    leaf_so statement next new found above passes = by_code (code_for near count first_temporary (parts_of plan) new_type_of statement) refl passes
+      where
+        its_code : (statement : Statement) (code : Body) → code_for near count first_temporary (parts_of plan) new_type_of statement ≡ some code → SplitLeaf s [] statement code
+        its_code (assign x e) code passes = fields_code x e code passes
+        its_code _ code bad = absurd (none-ne-some code bad)
+
+        by_code : (code : Option Body) → code_for near count first_temporary (parts_of plan) new_type_of statement ≡ code
+            → (elim code [
+                | some code ↦ bind (without_front code new) λ new. some (next, new)
+                | none ↦ bind (gathered near count first_temporary (parts_of plan) new_type_of (read_by near count first_temporary (parts_of plan) new_type_of statement) [] next new) λ found.
+                    on_wholes near count first_temporary (parts_of plan) new_type_of statement found.0 found.1 found.2
+              ]) ≡ some found
+            → Is (statement ⨾ skip) next new found
+        by_code (some code) is_code passes =
+            let (left, is_left, same) = bind_found (without_front code new) _ passes in
+            subst (Is (statement ⨾ skip) next new) (some-injective (next, left) found same) (code, split_leaf none_gathered (its_code statement code is_code), omega, front_so code new is_left)
+        by_code none _ passes =
+            let (reads, are_reads, passes) = bind_found (gathered near count first_temporary (parts_of plan) new_type_of (read_by near count first_temporary (parts_of plan) new_type_of statement) [] next new) _ passes in
+            let (before, _, gathers, _, grows, same) =
+              gathered_so statement (read_by near count first_temporary (parts_of plan) new_type_of statement) (reads_first statement) [] next new reads are_reads skip first_temporary none_gathered above in
+            let (code, does, grows', same') = wholes_so statement reads.0 reads.1 reads.2 found (omega only (above, grows)) passes in
+            (append before code, split_leaf gathers does, omega only (grows, grows'), same ∙ ap (append before) same' ∙ sym (append_append before code found.1))
+
+    -- ## Statements with bodies
+
+    abbrev Test : Type 0
+    Test = (next : Local) → (old new : Body) → Option (Local × Body)
+
+    abbrev IsRight : Test → Type 0
+    IsRight test = (next : Local) (old new : Body) (found : Local × Body) → first_temporary ≤ next → test next old new ≡ some found → Is old next new found
+
+    mod _ (again : Test) (right : IsRight again) where
+      body_so : (next : Local) (old new : Body) (next' : Local) → first_temporary ≤ next → whole near count first_temporary (parts_of plan) new_type_of again next old new ≡ some next'
+          → Split s old new × (next ≤ next')
+      body_so next old new next' above passes =
+          let (found, is_found, passes) = bind_found (again next old new) _ passes in
+          let (nothing, same) = so _ _ passes in
+          let (taken, splits, grows, is_new) = right next old new found above is_found in
+          (subst (Split s old) (sym (is_new ∙ ap (append taken) (nothing_left found.1 nothing) ∙ append_skip taken)) splits, subst (λ n. next ≤ n) (some-injective found.0 next' same) grows)
+
+      arms_split : (next : Local) (olds news : Arms) (next' : Local) → first_temporary ≤ next → each_arm near count first_temporary (parts_of plan) new_type_of again next olds news ≡ some next'
+          → ((bits : ℕ) → Split s (arm_for olds bits) (arm_for news bits)) × (next ≤ next')
+      arms_split next (arm keys old olds) (arm keys' new news) next' above passes =
+          let (same, passes) = so _ _ passes in
+          let (middle, is_middle, passes) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again next old new) _ passes in
+          let (first, grows) = body_so next old new middle above is_middle in
+          let (others, grows') = arms_split middle olds news next' (omega only (above, grows)) passes in
+          (λ bits. subst (λ keys'. Split s (arm_for (arm keys old olds) bits) (arm_for (arm keys' new news) bits)) (keys_so keys keys' same)
+              (by_key (is_some (RattleLanguage.Options.find (eqb bits) keys)) first (others bits)),
+            omega only (grows, grows'))
+        where
+          by_key : (b : Bool) {one other one' other' : Body} → Split s one one' → Split s other other' → Split s (cond b one other) (cond b one' other')
+          by_key true first _ = first
+          by_key false _ second = second
+      arms_split next (otherwise old) (otherwise new) next' above passes = let (first, grows) = body_so next old new next' above passes in (λ _. first, grows)
+      arms_split _ (arm _ _ _) (otherwise _) next' _ bad = absurd (none-ne-some next' bad)
+      arms_split _ (otherwise _) (arm _ _ _) next' _ bad = absurd (none-ne-some next' bad)
+
+      first_so : (statement : Statement) (next : Local) (new : Body) (found : Local × Body) → first_temporary ≤ next
+          → first_split near count first_temporary (parts_of plan) new_type_of again statement next new ≡ some found → Is (statement ⨾ skip) next new found
+      first_so (block old) next new found above passes =
+          let (it, is_there, passes) = bind_found (as_block new) _ passes in
+          let (next', is_next, same) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again next old it.0) _ passes in
+          let (splits, grows) = body_so next old it.0 next' above is_next in
+          subst (Is (block old ⨾ skip) next new) (some-injective (next', it.1) found same) (block it.0 ⨾ skip, split_block splits, grows, is_block new is_there)
+      first_so (loop old) next new found above passes =
+          let (it, is_there, passes) = bind_found (as_loop new) _ passes in
+          let (next', is_next, same) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again next old it.0) _ passes in
+          let (splits, grows) = body_so next old it.0 next' above is_next in
+          subst (Is (loop old ⨾ skip) next new) (some-injective (next', it.1) found same) (loop it.0 ⨾ skip, split_loop splits, grows, is_loop new is_there)
+      first_so (with_storage x ty old) next new found above passes =
+          let ((y, ty', inner, rest), is_there, passes) = bind_found (as_storage new) _ passes in
+          let (tests, passes) = so _ _ passes in
+          let (two, is_whole) = both _ (not (is_split near count first_temporary (parts_of plan) new_type_of x)) tests in
+          let (names, types) = both (eqb x y) _ two in
+          let (next', is_next, same) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again next old inner) _ passes in
+          let (splits, grows) = body_so next old inner next' above is_next in
+          subst (Is (with_storage x ty old ⨾ skip) next new) (some-injective (next', rest) found same)
+            (with_storage x ty inner ⨾ skip, split_storage x ty (not_there (parts_of plan x) is_whole) splits, grows,
+              is_storage new is_there ∙ λ i. with_storage (sym ((eqb-eq-true_iff x y).0 names) i) (sym (are_same compare_types ty ty' types) i) inner ⨾ rest)
+        where
+          not_there : (part : Option Part) → not (is_some part) ≡ true → part ≡ none
+          not_there none _ = refl
+          not_there (some _) bad = absurd (false≢true bad)
+      first_so (Statement.cond a one other) next new found above passes =
+          let ((b, one', other', rest), is_there, passes) = bind_found (as_cond new) _ passes in
+          let (test, passes) = so _ _ passes in
+          let (middle, is_middle, passes) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again next one one') _ passes in
+          let (next', is_next, same) = bind_found (whole near count first_temporary (parts_of plan) new_type_of again middle other other') _ passes in
+          let (first, grows) = body_so next one one' middle above is_middle in
+          let (second, grows') = body_so middle other other' next' (omega only (above, grows)) is_next in
+          subst (Is (Statement.cond a one other ⨾ skip) next new) (some-injective (next', rest) found same)
+            (Statement.cond b one' other' ⨾ skip, split_cond (whole_so [] a b test) first second written_cond, omega only (grows, grows'), is_cond new is_there)
+      first_so (switch a arms) next new found above passes =
+          let ((b, arms', rest), is_there, passes) = bind_found (as_switch new) _ passes in
+          let (test, passes) = so _ _ passes in
+          let (next', is_next, same) = bind_found (each_arm near count first_temporary (parts_of plan) new_type_of again next arms arms') _ passes in
+          let (splits, grows) = arms_split next arms arms' next' above is_next in
+          subst (Is (switch a arms ⨾ skip) next new) (some-injective (next', rest) found same) (switch b arms' ⨾ skip, split_switch (whole_so [] a b test) splits written_switch, grows, is_switch new is_there)
+      first_so statement next new found above passes = leaf_so statement next new found above passes
+
+    split_so : (fuel : ℕ) → IsRight (split_from near count first_temporary (parts_of plan) new_type_of fuel)
+    split_so zero _ _ _ found _ bad = absurd (none-ne-some found bad)
+    split_so (suc _) next skip new found _ same = subst (Is skip next new) (some-injective (next, new) found same) (skip, split_skip, omega, refl)
+    split_so (suc fuel) next (statement ⨾ old) new found above passes =
+        let (middle, is_middle, passes) = bind_found (first_split near count first_temporary (parts_of plan) new_type_of (split_from near count first_temporary (parts_of plan) new_type_of fuel) statement next new) _ passes in
+        let (one, first, grows, same) = first_so (split_from near count first_temporary (parts_of plan) new_type_of fuel) (split_so fuel) statement next new middle above is_middle in
+        let (other, rest, grows', same') = split_so fuel middle.0 old middle.1 found (omega only (above, grows)) passes in
+        (append one other, split_both first rest, omega only (grows, grows'), same ∙ ap (append one) same' ∙ sym (append_append one other found.1))
+
+    started_so : (x left : ℕ) (new rest : Body) (before : Body) → Starts s x before → started near count first_temporary (parts_of plan) new_type_of x left new ≡ some rest
+        → (start : Body) × Starts s (x + left) start × (append before new ≡ append start rest)
+    started_so x zero new rest before starts same = (before, subst (λ n. Starts s n before) (sym (add-zero x)) starts, ap (append before) (some-injective new rest same))
+    started_so x (suc left) new rest before starts passes = by_part (started_so (suc x) left) (parts_of plan x) refl passes
+      where
+        by_part : ((new rest before : Body) → Starts s (suc x) before → started near count first_temporary (parts_of plan) new_type_of (suc x) left new ≡ some rest
+              → (start : Body) × Starts s (suc x + left) start × (append before new ≡ append start rest))
+            → (part : Option Part) → parts_of plan x ≡ part
+            → (elim part [
+                | some part ↦ bind (without_front (scattering part (copy x)) new) (started near count first_temporary (parts_of plan) new_type_of (suc x) left)
+                | none ↦ started near count first_temporary (parts_of plan) new_type_of (suc x) left new
+              ]) ≡ some rest
+            → (start : Body) × Starts s (x + suc left) start × (append before new ≡ append start rest)
+        by_part others none is_none passes =
+            let (start, begins, same) = others new rest before (whole_parameter starts is_none) passes in (start, subst (λ n. Starts s n start) omega begins, same)
+        by_part others (some part) is_part passes =
+            let (left', is_left, passes) = bind_found (without_front (scattering part (copy x)) new) _ passes in
+            let (start, begins, same) = others left' rest (append before (scattering part (copy x))) (split_parameter part starts is_part (scattering_so part (coded x part is_part) (copy x))) passes in
+            (start, subst (λ n. Starts s n start) omega begins,
+              ap (append before) (front_so (scattering part (copy x)) new is_left) ∙ sym (append_append before (scattering part (copy x)) left') ∙ same)
+
+  -- **The test is right.**
+  pub split_by_so : (parameter_count : ℕ) (old new : Body) → is_split_by near count first_temporary parameter_count old_type_of new_type_of plan old new ≡ true
+      → IsWellFormed s × ((start : Body) × (rest : Body) × Starts s parameter_count start × Split s old rest × (append start rest ≡ new))
+  split_by_so parameter_count old new passes =
+      let owners = owners_of plan empty in
+      let (two, passes) = both _ _ passes in
+      let (in_order, fits) = both (leb count first_temporary) (all_fit near count first_temporary old_type_of new_type_of owners plan) two in
+      let above : count ≤ first_temporary = (leb-eq-true_iff count first_temporary).0 in_order in
+      let coded : (x : Local) (part : Part) → parts_of plan x ≡ some part → HasCode part = λ x part there. (fits_so owners fits x part there).1 in
+      let (left, is_left, passes) = if_there (started near count first_temporary (parts_of plan) new_type_of 0 parameter_count new) _ passes in
+      let (found, is_found, nothing) = if_there (split_from near count first_temporary (parts_of plan) new_type_of 1000000 first_temporary old left) (λ found. is_empty found.1) passes in
+      let (start, begins, same) = started_so coded 0 parameter_count new left skip no_parameters is_left in
+      let (rest, splits, _, is_rest) = split_so coded 1000000 first_temporary old left found omega is_found in
+      (well_formed owners above fits, (start, rest, subst (λ n. Starts s n start) (zero-add parameter_count) begins, splits,
+        sym (same ∙ ap (append start) (is_rest ∙ ap (append rest) (nothing_left found.1 nothing) ∙ append_skip rest))))

@@ -2,10 +2,10 @@
 
 mod Copied where
 from Derive.Copier use
-    End, Offer, View, after_arguments, are_copied, assigned, at_a_return, at_its_end, branched, called, callee_of, callees_match, compare_kinds, copied, dropped, first_copied,
-    arms_gone, arms_whole, first_local, have_room, have_same_type, inlined as inlined_by, inside, is_early, is_free, is_name, is_whole, joined, left_by, operands_match, or_dropped, result_left,
+    End, Offer, View, after_arguments, are_copied, assigned, at_a_return, at_its_end, branched, called, called_or_instanced, callee_of, callees_match, compare_kinds, copied, dropped, first_copied,
+    arms_gone, arms_whole, first_local, have_room, have_same_type, inlined as inlined_by, inside, instanced, is_early, is_free, is_name, is_whole, joined, left_by, operands_match, or_dropped, result_left,
     returned, switched
-from Derive.Forms use are_pairs, are_same, compare_types, is_same, pairs_are, places_match, same_places, same_rvalues
+from Derive.Forms use are_pairs, are_same, compare_types, is_same, pairs_are, places_match, rvalues_match, same_others, same_places, same_rvalues
 from Derive.Heads use
     append_append, append_skip, as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_switch, as_unreachable,
     if_so, is_abort, is_assign, is_block, is_call, is_cond, is_empty, is_exit, is_label, is_loop, is_move, is_put, is_return, is_storage, is_store, is_switch, is_unreachable, keys_so, same_keys, so, which
@@ -21,24 +21,29 @@ from RattleLanguage.Syntax use
     otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
 from RattleLanguage.Types use Concrete, Declarations
 from RattleMirOptimizer.Copying use
-    AreEarly, Copies, CopiesArms, CopiesStatement, Ends, Guest, Host, Inlining, IsPlaced, Returning, Starts, by_exit, copy_abort, copy_assign, copy_block, copy_call, copy_cond, copy_exit,
+    AreEarly, Copies, CopiesArms, CopiesStatement, Ends, Guest, Host, Inlining, IsPlaced, Returning, Starts, by_exit, call_instance, copy_abort, copy_assign, copy_block, copy_call, copy_cond, copy_exit,
     copy_arm, copy_label, copy_loop, copy_next, copy_nothing, copy_otherwise, copy_return, copy_store, copy_switch, copy_unreachable, copy_with_storage, drop_assignment, drop_cond, drop_label, drop_switch, are_empty, falls_off, in_block,
     inline_body, inline_return, is_pure, join_assignment, join_call, last_return, names, never, passing, shifted, to_caller
 from RattleMirOptimizer.Matching use Pairs, SameCallee, SamePlace, SameRvalue, next_pair, no_pairs, same_function
-from RattleMirOptimizer.Renaming use SameOperand, SameType, matching, old_context, same_constant, same_copy
+from RattleLanguage.Value use Callee
+from RattleMirOptimizer.Renaming use SameOperand, SameType, known_callee, matching, old_context, same_constant, same_copy
 from RattlePtx.Code use both
 from RattlePtx.Integers use is_not
 from native.Bool use eqb, eqb-eq-true_iff, leb-eq-true_iff, ltb-eq-true_iff
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 is_so : (name : Option Local) (y : Local) → is_name name y ≡ true → name ≡ some y
 is_so (some x) y same = ap some ((eqb-eq-true_iff x y).0 same)
 is_so none _ bad = absurd (false≢true bad)
+
+one_of : (a b : Bool) → (a || b) ≡ true → (a ≡ true) ⊎ (b ≡ true)
+one_of true _ _ = inl refl
+one_of false _ same = inr same
 
 is_none : {A : Type 0} (it : Option A) → not (is_some it) ≡ true → it ≡ none
 is_none none _ = refl
@@ -52,6 +57,8 @@ mod _ (host : Host) where
     pub same_dead : (x : Local) → it.is_dead x ≡ g.is_dead x
     pub same_type_of : (x : Local) → it.type_of x ≡ get_elem? g.types x
     pub right_types : (s t : Ty) → it.are_same_types s t ≡ true → SameType (names host g) s t
+    pub right_instances : (name : FunctionRef) (id : FunctionId) → it.is_instance name id ≡ true
+        → (callee : Callee) × (known_callee (old_context (names host g)) name ≡ some callee) × (host.instances id ≡ some callee)
     pub is_bound : (bound : ℕ) → it.bound ≡ some bound → (g.first ≤ bound) × ((x y : Local) → x < length g.types → g.local x ≡ some y → y < bound)
 
   -- A function that the host's program has, with its types
@@ -98,9 +105,13 @@ mod _ (host : Host) where
     right_places = same_places (operands_match it) it.are_same_types (matching (names host g)) right_operands view.right_types
 
     right_rvalues : (e f : Rvalue) → are_copied it e f ≡ true → SameRvalue (matching (names host g)) e f
-    right_rvalues =
-        same_rvalues (operands_match it) it.are_same_types (places_match (operands_match it) it.are_same_types) (matching (names host g)) right_operands view.right_types
-          right_places
+    right_rvalues e f passes = elim (one_of (rvalues_match (operands_match it) it.are_same_types (places_match (operands_match it) it.are_same_types) e f) _ passes) [
+      | inl same ↦
+          same_rvalues (operands_match it) it.are_same_types (places_match (operands_match it) it.are_same_types) (matching (names host g)) right_operands view.right_types
+            right_places e f same
+      -- What a type `generic` comes to is the value of that term.
+      | inr same ↦ same_others (operands_match it) it.are_same_types (matching (names host g)) right_operands view.right_types (λ _ _ same. same) e f same
+    ]
 
     right_callees : (a b : FunctionRef) → callees_match a b ≡ true → SameCallee (matching (names host g)) a b
     right_callees (function id []) (function id' []) same = subst (λ id'. SameCallee (matching (names host g)) (function id []) (function id' [])) ((eqb-eq-true_iff id id').0 same) (same_function no_pairs)
@@ -181,6 +192,7 @@ mod _ (host : Host) where
       same_dead = λ _. refl;
       same_type_of = λ _. refl;
       right_types = is_offer.right_types;
+      right_instances = λ _ _ bad. absurd (false≢true bad);
       is_bound = λ bound same.
           let is_sum : first + length (local_types offer.f) ≡ bound = some-injective _ bound same in
           (omega only is_sum, λ x y below named. omega only (is_sum, below, some-injective (first + x) y named));
@@ -469,6 +481,26 @@ mod _ (host : Host) where
                   ]
             ]
 
+        instanced_so : (x : Local) (name : FunctionRef) (olds : List Operand) (old new : Body) (end : End)
+            → called_or_instanced its host_type library again it g.returning last depth x name olds old new ≡ some end → IsCopied g last depth (call x name olds ⨾ old) new end
+        instanced_so x name olds old new end = by_first (instanced its host_type library again it g.returning last depth x name olds new) refl
+          where
+            by_first : (first : Option Body) → instanced its host_type library again it g.returning last depth x name olds new ≡ first
+                → (elim first [ some rest ↦ again it g.returning last depth old rest | none ↦ called its host_type library again it g.returning last depth x name olds old new ]) ≡ some end
+                → IsCopied g last depth (call x name olds ⨾ old) new end
+            by_first none _ found = called_so x name olds old new end found
+            by_first (some left) is_first more =
+                let ((y, name', news, rest), is_there, found) = bind_found (as_call new) _ is_first in
+                let (id, is_id, found) = bind_found (callee_of name') _ found in
+                let (passes, same_rest) = so _ _ found in
+                let (three, early_old) = both _ (is_early (call x name olds)) passes in
+                let (two, arguments) = both _ (are_pairs (operands_match it) olds news) three in
+                let (named, is_one) = both (is_name (it.new_name x) y) _ two in
+                let (callee, reaches, is_callee) = view.right_instances name id is_one in
+                next (call x name olds) (call y (function id []) news) (is_none (late_method (call x name olds)) early_old, refl)
+                  (call_instance callee reaches is_callee (view.same_names x y (is_so _ y named)) (pairs_are (operands_match it) (right_operands view) olds news arguments))
+                  old new left (is_call new is_there ∙ λ i. call y (callee_so name' id is_id i) news ⨾ some-injective rest left same_rest i) end more
+
         -- ### The other statements
 
         result_so : (y : Local) (a : Operand) (old new : Body) (end : End)
@@ -594,7 +626,7 @@ mod _ (host : Host) where
             let (passes, more) = so _ _ found in
             let (first, second) = both (places_match (operands_match it) it.are_same_types p q) _ passes in
             next (store p a) (store q b) (refl, refl) (copy_store (right_places view p q first) (right_operands view a b second)) old new rest (is_store new is_there) end more
-        first_so (call x name olds) old new end found = called_so x name olds old new end found
+        first_so (call x name olds) old new end found = instanced_so x name olds old new end found
         first_so (return a) old new end found = returned_so g.returning refl a old new end found
         first_so (with_storage x ty body) old new end found =
             let ((y, ty', body', rest), is_there, found) = bind_found (as_storage new) _ found in

@@ -4,11 +4,11 @@
 -- counts in the table is on the list, and here is that this stays so.
 
 mod Learning where
-from Derive.Propagator use Entry, Known, changed_at, facts_of, forgetting_all, learnt, nothing_known, operand_stands, place_stands, stands
+from Derive.Propagator use Entry, Known, changed_at, facts_of, forgetting_all, learnt, nothing_known, operand_stands, place_stands, stands, starting
 from Derive.Tables use get, get_put, put
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from RattleLanguage.Syntax use Local, Operand, Place, Ty, constant, copy, deref, element_of, field_of, further, unaligned
-from RattleMirOptimizer.Propagate use Assigned, Fact, Facts, Knows, equals, has_count, has_field, has_variant, ignores, operand_ignores, place_ignores, points_to
+from RattleMirOptimizer.Propagate use Assigned, Fact, Facts, Knows, equals, has_count, has_field, has_variant, ignores, is_address, is_further, is_scaled, operand_ignores, place_ignores, points_to
 from RattlePtx.Code use both
 from RattleTables.Table use IsIn
 from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff
@@ -179,6 +179,9 @@ pub record Holds (known : Known) (facts : Facts) : Type 0 where
   pub was_learnt : (x : Local) (time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) (facts_of known x) → time ≤ known.now
   pub has_changed : (x : Local) → changed_at known x ≤ known.now
 
+pub starting_holds : (types : List Ty) → Holds (starting types) []
+starting_holds _ = record { on_the_list = λ _ _ _ nowhere _. absurd nowhere; was_learnt = λ _ _ _ nowhere. absurd nowhere; has_changed = λ _. omega }
+
 pub nothing_holds : Holds nothing_known []
 nothing_holds = record { on_the_list = λ _ _ _ nowhere _. absurd nowhere; was_learnt = λ _ _ _ nowhere. absurd nowhere; has_changed = λ _. omega }
 
@@ -227,6 +230,10 @@ mod _ (known : Known) (x : Local) (news : List Fact) (time : ℕ) (before : time
   stood (has_variant _) _ = (refl, refl)
   stood (has_count _) _ = (refl, refl)
   stood (has_field _ _ a) counts = operand_stood a counts
+  stood (is_address pointer) counts = operand_stood pointer counts
+  stood (is_scaled count _ _) counts = operand_stood count counts
+  stood (is_further pointer count _ _) counts =
+      let (one, other) = both (operand_stands (learnt known x news) time pointer) _ counts in two (operand_stood pointer one) (operand_stood count other)
   stood _ bad = absurd (false≢true bad)
 
 at_time : (now : ℕ) (news : List Fact) (time : ℕ) (fact : Fact) → IsIn {A = ℕ × Fact} (time, fact) (map (λ fact. (now, fact)) news) → (time ≡ now) × IsIn fact news
@@ -285,6 +292,9 @@ mod _ (known later : Known) (same : (y : Local) → changed_at later y ≡ chang
   fact_so (equals a) = operand_so a
   fact_so (points_to p) = place_so p
   fact_so (has_field _ _ a) = operand_so a
+  fact_so (is_address pointer) = operand_so pointer
+  fact_so (is_scaled count _ _) = operand_so count
+  fact_so (is_further pointer count _ _) = λ i. operand_so pointer i && operand_so count i
   fact_so _ = refl
 
 -- One more fact, which holds from now on, and mentions no local

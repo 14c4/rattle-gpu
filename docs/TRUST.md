@@ -14,7 +14,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **Rattle's verdict** (C10, C35, C37, C45, P4) | – | Wrong kernels get none (`tests/proved`) | The compiler's executable, which has no theorem, and AnTT inside it. P13 to P15 don't rest on its yes: `antt-core` checks the proofs again |
 | **The file of MIR** | How AnTT decodes the bytes is upstream's own definition of the format | The PTX from `rattle mir` and from the verdict is the same | That the file is the verdict's. P13 to P15 have the linked program itself, so there it is checked |
 | **MIR's semantics,** and upstream's x86-64 layout | – | Upstream's | All of it |
-| **The optimizer,** for both `f32` renderers | Upstream's theorem about its source. For `walk`, and some functions of the renderers, that these outputs are derived (P17, P18) | The PTX gives the CPU's bytes on one GPU | That the unproved build which wrote the MIR did what its source says |
+| **The optimizer,** for both `f32` renderers | Upstream's theorem about its source, and that these outputs are derived from the verdict's MIR, in any program that has its functions (P17, P18). So nothing rests on the build that wrote them | The PTX gives the CPU's bytes on one GPU | That the program of a launch is such a program. None exists yet for these two |
 | **rattle-ptx** | Each kernel's PTX does what its MIR says (C20, C24, C34, C36, C38, C47), so nothing is trusted for those | `tests/kernels`, `tests/upstream` | For every other kernel, all of it (C12) |
 | **PTX's semantics** (`refinement/src/Machine.antt`, `Syntax`, `Text`, `Abi`) | – | 400 random programs against the simulator, and 314 of them on one GPU with one driver | That ptxas or the driver and the GPU do this, for every input. **One program is known for which that driver doesn't** (T7), so a kernel still has to be run |
 | **The stack:** room for each call, frames apart, each `isspacep.local` says yes (C30, C33) | – | A few kernels on one GPU | The rest. Where it fails, the theorems say nothing |
@@ -81,9 +81,9 @@ What the row wants proven is proven (C24, C34), and so is what Level 1 adds (P14
 
 They don't meet what the row wants proven, by the plain reading of "the kernel's MIR":
 
-- Their PTX refines the MIR **after** upstream's optimizer (C36, C38). The verdict is about the MIR before it (C35, C37). Between the two, no proof covers either renderer (P18). That is M10.
+- Their PTX refines the MIR **after** upstream's optimizer (C36, C38). The verdict is about the MIR before it (C35, C37). P18 has the step between the two, for any program with the verdict's functions. It has too that the PTX's proofs are about the same functions. No theorem joins this to a launch's program. That is M10b.
 - **Nothing is proved of a launch of either,** and there is no host program with a contract for one. So they don't have what Level 1 adds.
-- The optimizer is trusted, and no level's row names it.
+- No level's row names the optimizer. P18 leaves no trust in its run, but there is no launch's program to use it for.
 
 ### Where the ladder is unclear
 
@@ -102,7 +102,6 @@ So the `f64` renderer stays at Level 1, as [ROADMAP.md](ROADMAP.md) says, until 
 | Step | Removes | Needs |
 |---|---|---|
 | A bootstrap by someone else | The word of this project for the compiler | A machine and hours. No code |
-| Proved checkers for the optimizer's last three relations | The optimizer, for both `f32` renderers | M10 |
 | A launch's proof for a `World` | The second gap of the `f32` renderers | M10b |
 | A launcher in Rattle | Most of the C, but not CUDA's functions | A contract for each function of CUDA that it calls |
 | The random programs on more GPUs and drivers | Nothing. It makes the assumption about PTX better tested | Hardware |

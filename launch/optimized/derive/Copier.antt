@@ -5,7 +5,7 @@
 -- So it always knows what is left of the new body, also after a function that was inlined.
 
 mod Copier where
-from Derive.Forms use are_pairs, compare_types, is_same, places_match, rvalues_match
+from Derive.Forms use are_pairs, compare_types, is_same, others_match, places_match, rvalues_match
 from Derive.Heads use as_abort, as_assign, as_block, as_call, as_cond, as_exit, as_label, as_loop, as_move, as_put, as_return, as_storage, as_store, as_switch, as_unreachable, if_so, is_empty, same_keys
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from RattleDenotation.Context use Context
@@ -18,7 +18,7 @@ from RattleLanguage.Types use Declarations, Environment
 from RattleMirOptimizer.Copying use Returning, by_exit, is_pure, never, to_caller
 from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, length
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.HLevel use Discrete
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some
@@ -31,6 +31,7 @@ pub record View : Type 0 where
   pub type_of : Local → Option Ty
   pub are_same_types : Ty → Ty → Bool  -- one of the old function, and one of the new
   pub bound : Option ℕ  -- its locals' new names are below this. Without it nothing can be inlined
+  pub is_instance : FunctionRef → FunctionId → Bool  -- whether a call by this name is one of the instance with this id
 
 -- A function that may be inlined
 pub record Offer : Type 0 where
@@ -65,7 +66,7 @@ mod _ (it : View) where
   operands_match _ _ = false
 
   abbrev pub are_copied : Rvalue → Rvalue → Bool
-  are_copied = rvalues_match operands_match it.are_same_types (places_match operands_match it.are_same_types)
+  are_copied e f = rvalues_match operands_match it.are_same_types (places_match operands_match it.are_same_types) e f || others_match operands_match it.are_same_types e f
 
   -- A type is some local's
   abbrev pub have_same_type : Local → Local → Bool
@@ -128,6 +129,7 @@ inside offer first = record {
   type_of = λ x. get_elem? (local_types offer.f) x;
   are_same_types = offer.are_same_types;
   bound = some (first + length (local_types offer.f));
+  is_instance = λ _ _. false;
 }
 
 -- ## The test
@@ -201,6 +203,15 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
         | none ↦ inlined x name olds old new
       ]
 
+      -- A call of a generic function, or by a trait, becomes one of the instance that it reaches.
+      abbrev pub instanced : Local → FunctionRef → List Operand → Body → Option Body
+      instanced x name olds new = bind (as_call new) λ found.
+          bind (callee_of found.1) λ id.
+            if_so (is_name (it.new_name x) found.0 && it.is_instance name id && are_pairs (operands_match it) olds found.2 && is_early (call x name olds)) (some found.3)
+
+      abbrev pub called_or_instanced : Local → FunctionRef → List Operand → Body → Body → Option End
+      called_or_instanced x name olds old new = elim (instanced x name olds new) [ some rest ↦ onward old rest | none ↦ called x name olds old new ]
+
       -- A `return` of an inlined body assigns the result, and leaves the block unless it is the last.
       abbrev pub result_left : Local → Operand → Body → Option End
       result_left y a new = bind (as_put new) λ found.
@@ -244,7 +255,7 @@ mod _ (declarations : Declarations) (host_type : Local → Option Ty) (library :
       first_copied (assign x e) old new = assigned x e old new
       first_copied (store p a) old new = bind (as_store new) λ found.
           if_so (places_match (operands_match it) it.are_same_types p found.0 && operands_match it a found.1) (onward old found.2)
-      first_copied (call x name olds) old new = called x name olds old new
+      first_copied (call x name olds) old new = called_or_instanced x name olds old new
       first_copied (return a) old new = returned how a old new
       first_copied (with_storage x ty body) old new = bind (as_storage new) λ found.
           if_so (is_name (it.new_name x) found.0 && it.are_same_types ty found.1 && is_whole depth body found.2) (onward old found.3)

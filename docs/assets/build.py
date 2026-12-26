@@ -190,7 +190,7 @@ def architecture(phone):
             rule("M186 60v12H84v13M186 72H288v13", "muted", 1.6),
             center(84, 106, "f64 · direct"),
             center(288, 106, "Both f32 · optimizer", size=16),
-            center(288, 127, "Derivation open", "open", 15, 500),
+            center(288, 127, "Derivation proven", "muted", 15, 400),
             rule("M84 116V144H288V134", "muted", 1.6),
             arrow("M186 144V178", "down"),
             box(78, 182, 216, 76),
@@ -223,7 +223,7 @@ def architecture(phone):
                  "M375 101H381Q391 101 391 91V75Q391 65 401 65", "muted", 1.6),
             center(294, 31, "f64 · direct"),
             center(294, 95, "Both f32 · optimizer", size=16),
-            center(294, 117, "Derivation open", "open", 16, 500),
+            center(294, 117, "Derivation proven", "muted", 16, 400),
             arrow("M401 65H417V41H449"),
             box(453, 17, 385, 96),
             center(645, 47, "rattle-ptx", size=18),
@@ -251,7 +251,7 @@ def architecture(phone):
 # Keep the README image alternative in sync when updating a result.
 MATRIX = [
     ("Source contract", "Proven", "Proven", "Proven"),
-    ("Optimizer derivation", "Unused", "Open", "Open"),
+    ("Optimizer derivation", "Unused", "Proven", "Proven"),
     ("PTX functions verified", "88 of 88", "5 of 5", "6 of 6"),
     ("PTX entry", "Proven", "Proven", "Proven"),
     ("Complete PTX file", "Proven", "Proven", "Proven"),

@@ -5,17 +5,22 @@
 -- program comes from. That its functions are those of the verdict's file is a premise wherever `Derived` is proved (`are_given`, `is_source`).
 
 mod Assembled where
+from Derive.Pieces use Point, is_ended
+from Derive.Stories use Renames, in_list
+from Prim.Native.Nat use ℕ
 from RattleDenotation.Program use Program, no_foreign_code
 from RattleLanguage.Proofs.Options use All
 from RattleLanguage.Syntax use Function, FunctionId
+from RattleLanguage.Types use Declarations
 from RattleLanguage.Value use Callee
 from RattleMirOptimizer.Copying use Instances
-from RattleMirOptimizer.Foreign use IsTame
+from RattleMirOptimizer.Foreign use IsTame, no_code_is_tame
 from RattleMirOptimizer.Inlined use Functions, origin
 from RattleMirOptimizer.Optimized use AreDerived, Derived
+from RattlePtx.Code use both
 from RattleTables.Table use IsIn
 from native.Bool use eqb, eqb-eq-true_iff
-from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some
@@ -119,3 +124,71 @@ mod _ (program : Program) (instances : Instances) (made : Functions) where
           → IsIn id changed ⊎ ((instances id ≡ none) × (IsIn id [] ⊎ (functions id ≡ program.functions id)))
       by_test id true there = inl (among_so changed id there)
       by_test id false not_there = let (no_instance, same) = are_kept id not_there in inr (no_instance, inr same)
+
+-- ## A program with all that the optimizer wrote
+
+-- The instances' ids are listed too.
+abbrev pub all_listed : List (FunctionId × Callee) → List FunctionId → Bool
+all_listed [] _ = true
+all_listed ((id, _) ∷ rest) ids = is_among ids id && all_listed rest ids
+
+no_instance : (list : List (FunctionId × Callee)) (ids : List FunctionId) → all_listed list ids ≡ true → (id : FunctionId) → is_among ids id ≡ false → in_list list id ≡ none
+no_instance [] _ _ _ _ = refl
+no_instance ((first, callee) ∷ rest) ids passes id not_there =
+    let (here, later) = both (is_among ids first) _ passes in by_test (no_instance rest ids later id not_there) here (eqb first id) refl
+  where
+    by_test : in_list rest id ≡ none → is_among ids first ≡ true → (b : Bool) → eqb first id ≡ b → cond b (some callee) (in_list rest id) ≡ none
+    by_test _ here true same = absurd (false≢true (sym not_there ∙ ap (is_among ids) (sym ((eqb-eq-true_iff first id).0 same)) ∙ here))
+    by_test others _ false _ = others
+
+all_made_so : (program : Program) (instances : Instances) (made : Functions) (ids : List FunctionId) → All (λ id. is_made program instances made (made id) ≡ true) ids → all_made program instances made ids ≡ true
+all_made_so _ _ _ [] _ = refl
+all_made_so program instances made (first ∷ rest) (here, others) = λ i. cond (here i) (all_made_so program instances made rest others i) false
+
+-- A function that a way ends at is there.
+pub ends_there : (program : Program) (instances : Instances) (made : Functions) (its : Declarations) (header : List ℕ) (names : Renames) (from : Point) (found : Option Function)
+    → is_ended its header names from found ≡ true → is_made program instances made found ≡ true
+ends_there _ _ _ _ _ _ _ (some _) _ = refl
+ends_there _ _ _ _ _ _ _ none bad = absurd (false≢true bad)
+
+-- What a program needs besides the functions and types that the optimizer was given: the ids of the instances of generic functions are new to it, and its foreign code is tame.
+pub record IsOpenFor (program : Program) (instances : Instances) : Type 0 where
+  pub are_new : (id : FunctionId) (callee : Callee) → instances id ≡ some callee → (program.functions id ≡ none) × (program.foreign id ≡ no_foreign_code id)
+  pub is_tame : IsTame program.foreign
+
+-- **The program with all these functions in place of its own is `AreDerived`.**
+pub replaced_so : (program : Program) (list : List (FunctionId × Callee)) (made : Functions) (ids : List FunctionId)
+    → All (IsDone program (in_list list) made) ids → All (λ id. is_made program (in_list list) made (made id) ≡ true) ids → all_listed list ids ≡ true → IsOpenFor program (in_list list)
+    → AreDerived program (replaced program.functions made ids)
+replaced_so program list made ids done there listed is_open =
+    assembled program (in_list list) made ids done (all_made_so program (in_list list) made ids there) (replaced program.functions made ids)
+      (λ id is_in. λ i. cond (is_in i) (made id) (program.functions id))
+      (λ id not_in. (no_instance list ids listed id not_in, λ i. cond (not_in i) (made id) (program.functions id)))
+      is_open.are_new is_open.is_tame
+
+-- ## That there is such a program
+
+-- None of the listed ids is a function's.
+abbrev pub are_free : List (FunctionId × Callee) → Functions → Bool
+are_free [] _ = true
+are_free ((id, _) ∷ rest) functions = elim (functions id) [ some _ ↦ false | none ↦ are_free rest functions ]
+
+free_so : (list : List (FunctionId × Callee)) (functions : Functions) → are_free list functions ≡ true → (id : FunctionId) (callee : Callee) → in_list list id ≡ some callee → functions id ≡ none
+free_so [] _ _ _ callee bad = absurd (none-ne-some callee bad)
+free_so ((first, own) ∷ rest) functions passes id callee there = by_first (free_so rest functions) (functions first) refl passes there
+  where
+    by_first : (are_free rest functions ≡ true → (id : FunctionId) (callee : Callee) → in_list rest id ≡ some callee → functions id ≡ none) → (found : Option Function) → functions first ≡ found
+        → (elim found [ some _ ↦ false | none ↦ are_free rest functions ]) ≡ true → cond (eqb first id) (some own) (in_list rest id) ≡ some callee → functions id ≡ none
+    by_first _ (some _) _ bad = absurd (false≢true bad)
+    by_first again none is_free others = by_test (eqb first id) refl
+      where
+        by_test : (b : Bool) → eqb first id ≡ b → cond b (some own) (in_list rest id) ≡ some callee → functions id ≡ none
+        by_test true same _ = ap functions (sym ((eqb-eq-true_iff first id).0 same)) ∙ is_free
+        by_test false _ there = again others id callee there
+
+-- Functions by themselves, with no `main`, no statics and no foreign code
+abbrev pub alone : Declarations → Functions → Program
+alone declarations functions = record { declarations = declarations; functions = functions; statics = []; system_calls = λ _. none; foreign = no_foreign_code }
+
+pub open_alone : (declarations : Declarations) (functions : Functions) (list : List (FunctionId × Callee)) → are_free list functions ≡ true → IsOpenFor (alone declarations functions) (in_list list)
+open_alone _ functions list passes = record { are_new = λ id callee there. (free_so list functions passes id callee there, refl); is_tame = no_code_is_tame }

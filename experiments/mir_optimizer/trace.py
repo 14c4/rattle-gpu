@@ -123,7 +123,8 @@ def build_traced(out):
     shutil.copytree(source, f"{out}/source/optimize", copy_function=shutil.copyfile)
     names = "".join(f'Pass::{name} => "{name.split("(")[0].lower()}", ' for name in PASSES)
     edited(f"{out}/source/optimize/worker.rt", [
-        ("        self.body = body;\n", '        self.body = body;\n        hooks::shown("specialize", &self.body);\n        hooks::locals(self.draft.locals.len());\n'),
+        ("        self.body = body;\n", '        self.body = body;\n        hooks::shown("specialize", &self.body);\n        hooks::locals(self.draft.locals.len());\n'
+         "        if let Some(environment) = self.draft.terms.instantiate(&function.generics, instance) {\n            hooks::environment(environment.as_slice());\n        }\n"),
         ("        match pass {\n            Pass::Separate => self.separate(),", f"        hooks::pass(match pass {{ {names}}});\n        let said = match pass {{\n            Pass::Separate => self.separate(),"),
         ("        advisor.has_news()\n    }\n", "        hooks::locals(self.draft.locals.len());\n        advisor.has_news()\n    }\n"),
         ("            Pass::Devirtualize => self.devirtualize(),\n        }\n    }\n",
@@ -132,6 +133,57 @@ def build_traced(out):
          "        let wanted = self.spares();\n        hooks::header(&self.draft.terms.write_all(), self.draft.locals.as_slice(), self.draft.parameter_count, self.draft.result);\n"),
         ("        self.body = direct;\n", '        self.body = direct;\n        hooks::shown("devirtualize", &self.body);\n'),
     ])
+
+    edited(f"{out}/source/optimize/passes/split.rt", [
+        ("    if plan.first_temporary == count {\n        return false;\n    }\n",
+         "    if plan.first_temporary == count {\n        return false;\n    }\n    let mut said = String::new();\n    for local in 0..count {\n"
+         "        if let Some(part) = plan.part(local) {\n            said.push_str(format!(\"{} {}; \", local, part.described()).as_str());\n        }\n    }\n"
+         "    hooks::plan(said.as_str(), plan.first_temporary);\n"),
+    ])
+    with open(f"{out}/source/optimize/passes/split/part.rt", "a") as file:
+        file.write("""
+impl Part {
+    /// The type, the tag and each variant's fields, to be printed.
+    pub fn described(&self) -> String {
+        let mut said = format!("{:?} {:?}", self.ty, self.tag);
+        for variant in 0..self.variants.len() {
+            said.push_str(format!(" {:?}", self.variants.at(variant).as_slice()).as_str());
+        }
+        said
+    }
+}
+""")
+
+    edited(f"{out}/source/optimize/passes/promote.rt", [
+        ("    add_locals(&plan, locals);\n    replace(plan,",
+         "    add_locals(&plan, locals);\n    let mut said = String::new();\n    for pointer in 0..plan.roots.len() {\n"
+         "        if let Some(id) = plan.root(pointer) {\n            said.push_str(format!(\"{} {:?} {}; \", pointer, plan.part(id).ty, plan.described(id)).as_str());\n        }\n    }\n"
+         "    hooks::plan(said.as_str(), locals.len());\n    replace(plan,"),
+    ])
+    with open(f"{out}/source/optimize/passes/promote/plan.rt", "a") as file:
+        file.write("""
+impl Plan {
+    /// The local that holds this part whole, or its fields in brackets, to be printed.
+    pub fn described(&self, id: PartId) -> String {
+        let part = self.part(id);
+        if part.stays {
+            return String::from("stays");
+        }
+        if self.piece_count(id) == 0 {
+            return format!("{}", self.local(id));
+        }
+        if self.piece_count(id) > 1 || part.is_array {
+            return String::from("variants");
+        }
+        let mut said = String::from("[");
+        for index in 0..self.field_count(id, 0) {
+            said.push_str(format!(" {}", self.described(self.field(id, 0, index))).as_str());
+        }
+        said.push_str(" ]");
+        said
+    }
+}
+""")
 
     with open(f"{out}/source/optimize/terms/output.rt", "a") as file:
         file.write("""

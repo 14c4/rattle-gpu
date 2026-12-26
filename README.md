@@ -59,7 +59,7 @@ Rattle verifies the source contract over MIR. The original `f64` renderer passes
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/architecture-mobile-dark.svg">
   <source media="(max-width: 640px)" srcset="docs/assets/architecture-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-  <img src="docs/assets/architecture-light.svg" width="100%" alt="Rattle proves the MIR contract. The f64 path is direct. Both f32 paths use the optimizer, whose derivation remains open. AnTT checks the proof from rattle-ptx against its input MIR and generated PTX. The NVIDIA driver compiles the PTX for execution on the GPU. Both are trusted.">
+  <img src="docs/assets/architecture-light.svg" width="100%" alt="Rattle proves the MIR contract. The f64 path is direct. Both f32 paths use the optimizer, and AnTT checks that what it wrote is derived from the proven MIR. AnTT checks the proof from rattle-ptx against its input MIR and generated PTX. The NVIDIA driver compiles the PTX for execution on the GPU. Both are trusted.">
 </picture>
 </p>
 
@@ -73,7 +73,7 @@ The [verification record](docs/CLAIMS.md) separates proofs about each translatio
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/verification-mobile-dark.svg">
   <source media="(max-width: 640px)" srcset="docs/assets/verification-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/verification-dark.svg">
-  <img src="docs/assets/verification-light.svg" width="100%" alt="All three renderers have proofs for their source contract, PTX entry and complete file. Original f64 has 88 proven functions, no optimizer and a conditional launch proof. The f32 loop has 5 proven functions and f32 BVH has 6. Both f32 optimizer and launch proofs remain open. GPU tests cover stairs for all three and town for BVH.">
+  <img src="docs/assets/verification-light.svg" width="100%" alt="All three renderers have proofs for their source contract, PTX entry and complete file. Original f64 has 88 proven functions, no optimizer and a conditional launch proof. The f32 loop has 5 proven functions and f32 BVH has 6. What the optimizer wrote for both is proved to be derived from the proven MIR. Both f32 launch proofs remain open. GPU tests cover stairs for all three and town for BVH.">
 </picture>
 </p>
 
@@ -99,7 +99,8 @@ The [trust inventory](docs/TRUST.md) goes through every part.
   The strengthened theorem accounts for the entire file ([E150](docs/EVIDENCE.md#e150-a-proof-held-of-files-without-the-proved-code-m11a), [E151](docs/EVIDENCE.md#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a)). For each optimized `f32` renderer,
   AnTT rejected 13 altered files and 74 single-instruction mutations ([E120](docs/EVIDENCE.md#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a)).
 - **Optimizer output.** AnTT verified all 12 steps deriving the optimized MIR for `walk` and its callees
-  ([E143](docs/EVIDENCE.md#e143-what-the-optimizer-wrote-for-walk-is-derived-checked-in-antt-m10)). The `f32` loop experiment measured individual steps in isolation ([E144](docs/EVIDENCE.md#e144-what-that-costs-for-the-f32-kernel-m10)).
+  ([E143](docs/EVIDENCE.md#e143-what-the-optimizer-wrote-for-walk-is-derived-checked-in-antt-m10)). For both `f32` renderers it verified all 803 and 929 steps, in any program with their verdict's functions
+  ([E155](docs/EVIDENCE.md#e155-what-the-optimizer-wrote-for-both-renderers-is-arederived-m10)). No launch proof uses this yet.
 - **Driver optimization.** On the RTX 4080 SUPER, driver 621.47 gave the wrong result for a NaN comparison
   and the low bit of an odd square in two hand-written PTX tests. Both passed with optimization disabled
   and in the forms emitted by `rattle-ptx` ([E101](docs/EVIDENCE.md#e101-two-reported-faults-of-nvidias-compiler), [E102](docs/EVIDENCE.md#e102-the-speed-test-on-a-gpu-the-unproven-f32-kernel-is-62-times-as-fast-m7)).

@@ -35,8 +35,8 @@ spec.loader.exec_module(optimized)
 refinement = optimized.refinement
 
 FUNCTIONS, TYPES, KERNEL = ["calls::walk", "calls::begin", "calls::step"], ["calls::Place"], "calls::walk"
-MODULES = ["Tables", "Forms", "Heads", "Wider", "Copier", "Copied", "Views", "Folds", "Propagator", "Learning", "Propagates", "Stories", "Derives", "Walked", "Refusals", "Pieces", "Assembled", "WalkedInPieces", "InAnyProgram", "Rules"]
-# What is left out, the file, the text and what takes its place, what an error has to be about, and the tests of Rules.antt that have to come out otherwise.
+MODULES = ["Tables", "Forms", "Heads", "Wider", "Copier", "Copied", "Views", "Folds", "Propagator", "Learning", "Propagates", "Rearranger", "Rearranged", "Splitter", "Splits", "Promoter", "Promoted", "Stories", "Derives", "Walked", "Refusals", "Resolves", "Pieces", "Assembled", "Shared", "WalkedInPieces", "InAnyProgram", "Rules", "MoreRules"]
+# What is left out, the file, the text and what takes its place, what an error has to be about, and the tests of Rules.antt and MoreRules.antt that have to come out otherwise.
 WRONG = [
     ("an assignment may go though something reads its local", "Copier", "if_so (it.is_dead x && is_pure (context_of it) e) (onward old new)", "if_so (is_pure (context_of it) e) (onward old new)", "in `dropped_so`", ["drops_an_arm_that_is_read"]),
     ("a copy may have another constant", "Copier", "eqb bits bits' && it.are_same_types s t", "it.are_same_types s t", "in `right_operands`", ["copies_with_arms_exchanged"]),
@@ -44,7 +44,7 @@ WRONG = [
     ("an inlined function's locals may have other types", "Copier", "is_free it.bound first && have_room host_type offer.are_same_types (local_types offer.f) first", "is_free it.bound first", "in `inlined_so`"),
     ("an `exit` may leave more than the blocks that were copied", "Copier", "if_so (eqb levels found.0 && ltb levels depth)", "if_so (eqb levels found.0)", "in `first_so`", ["copies_an_exit_from_no_block"]),
     ("two locals may get one name", "Views", "cond (eqb x x' && same s t) (some y) none", "cond (same s t) (some y) none", "in `renamed_so`"),
-    ("a fact holds for ever", "Propagator", "operand_stands (copy y) = leb (changed_at y) time", "operand_stands (copy y) = true", "in `operand_stood`"),
+    ("a fact holds for ever", "Propagator", "operand_stands (copy y) = leb (changed_at y) time", "operand_stands (copy y) = true", "in `operand_stood`", ["steps_another_way"]),
     ("a field may come from another place in the struct", "Propagator", "eqb variant variant' && eqb index index' && is_same compare_operands b c", "eqb variant variant' && is_same compare_operands b c", "in `simpler_so`"),
     ("a new local may be one of the old ones", "Propagator", "eqb x moved.0 && leb count y && is_simplified", "eqb x moved.0 && is_simplified", "in `fresh_so`"),
     ("what held before a block holds after it, whatever the block did", "Propagator", "goes_on (forgetting_all (assigned_in found.0 []) known) found.1", "goes_on known found.1", "in `first_so`"),
@@ -62,7 +62,7 @@ WRONG = [
     ("a function that isn't listed may have changed", "Assembled", "(instances id ≡ none) × (functions id ≡ program.functions id))\n", "(instances id ≡ none) × (functions id ≡ functions id))\n", "in `assembled`"),
     ("a listed function may be another than the optimizer's", "Assembled", "is_among changed id ≡ true → functions id ≡ made id)", "is_among changed id ≡ true → functions id ≡ functions id)", "in `assembled`"),
     ("a listed function may be missing", "Assembled", "all_made (first ∷ rest) = cond (is_made (made first)) (all_made rest) false", "all_made (first ∷ rest) = all_made rest", "in `made_at`"),
-    ("an instance may take the id of one of the program's functions", "Assembled", "(program.functions id ≡ none) × (program.foreign", "(program.functions id ≡ program.functions id) × (program.foreign", "in `assembled`"),
+    ("an instance may take the id of one of the program's functions", "Assembled", "(program.functions id ≡ none) × (program.foreign id ≡ no_foreign_code id))\n      → IsTame", "(program.functions id ≡ program.functions id) × (program.foreign id ≡ no_foreign_code id))\n      → IsTame", "in `assembled`"),
     ("`walk`'s second piece leaves a step out", "WalkedInPieces", "late number = drop 1 (story number).versions", "late number = drop 2 (story number).versions", "in `late_on`"),
     ("`walk`'s first piece isn't followed by the rest", "WalkedInPieces", "late number = drop 1 (story number).versions", "late number = []", "in `ended`"),
     ("`begin` is told before `step` is done", "WalkedInPieces", "  before (suc zero) = [ step_id ]", "  before (suc zero) = []", "in `early_on`"),
@@ -89,6 +89,45 @@ WRONG = [
     ("a program may allow types to nest less deep", "Wider", "→ depth ≤ here.limits.max_type_depth", "→ depth ≤ depth", "in `of_file`"),
     ("a program may be for another target", "Wider", "    → here.target ≡ x86_64 →", "    → here.target ≡ here.target →", "in `of_file`"),
     ("a term without a value in the file has none in the program", "Wider", "≡ some one → all is_some one ≡ true → instantiate here", "≡ some one → one ≡ one → instantiate here", "in `of_file`"),
+    # Generic constants, sizes, steps of a pointer, instances, and upstream's last three relations. The tests are in MoreRules.antt.
+    ("a place may be reached from inside another storage", "Rearranger", "(eqb m n && leads_on", "(true && leads_on", "in `leads_so`"),
+    ("a branch may be on another test", "Rearranger", "same_branch (Statement.cond a _ _) (Statement.cond b _ _) = is_same compare_operands a b", "same_branch (Statement.cond a _ _) (Statement.cond b _ _) = true", "in `rebuilt`", ["rearranges_wrongly"]),
+    ("a loop's round may end elsewhere than at its top", "Rearranger", "if_so (all_arrive found.0 (top_here here) && all_arrive", "if_so (true && all_arrive", "in `around_so`", ["rearranges_wrongly"]),
+    ("the new body may end where the old one goes on", "Rearranger", "↦ all_arrive ends outside && all_arrive", "↦ true && all_arrive", "in `rearranged_so`", ["rearranges_wrongly"]),
+    ("rearranged storage may have another type", "Rearranger", "if_so (eqb x y && is_same compare_types s t) (again (suc n)", "if_so (eqb x y && true) (again (suc n)", "in `around_so`", ["rearranges_wrongly"]),
+    ("a rearranged assignment may have another value", "Rearranger", "same_plain (assign x e) (assign y f) = eqb x y && is_same compare_rvalues e f", "same_plain (assign x e) (assign y f) = eqb x y && true", "in `plain_so`", ["rearranges_wrongly"]),
+    ("a part may be in one of the old locals", "Splitter", "is_slot x slot y = leb count y && ltb", "is_slot x slot y = true && ltb", "in `is_new_slot`", ["wrong_plans"]),
+    ("two split locals may share a part's local", "Splitter", "↦ eqb x x' && same_slot slot slot' | none", "↦ true && same_slot slot slot' | none", "in `is_new_slot`", ["wrong_plans"]),
+    ("an enum's parts need no local for the variant", "Splitter", "| none ↦ eqb (length part.fields) 1\n", "| none ↦ true\n", "in `part_so`", ["wrong_plans"]),
+    ("a part may have another type than its field", "Splitter", "is_same_value (bind (new_type_of y) (concrete context)) (some own) && fields_fit", "true && fields_fit", "in `fields_so`", ["wrong_plans"]),
+    ("a split local may be read though it has no value any more", "Splitter", "some temporary ↦ eqb temporary y | none ↦ false ] | none", "some temporary ↦ eqb temporary y | none ↦ eqb x y ] | none", "in `whole_so`"),
+    ("a value may be put together in any way", "Splitter", "if_so (same_short s t) (without_front", "if_so true (without_front", "in `front_so`", ["splits_wrongly"]),
+    ("a temporary may have another type", "Splitter", "        if_so (elim (new_type_of next) [ some ty ↦ is_equal ty part.ty | none ↦ false ])\n", "        if_so true\n", "in `gathered_so`"),
+    ("a split copy to itself is done field by field", "Splitter", "if_so (not (eqb x y) && is_equal to.ty from.ty)", "if_so (true && is_equal to.ty from.ty)", "in `fields_code`"),
+    ("a split parameter may stay as it is", "Stories", "is_split_by (in_terms terms) count first_temporary parameter_count", "is_split_by (in_terms terms) count first_temporary 0", "in `chain`"),
+    ("the address of a variable in locals may go elsewhere", "Promoter", "is_kept_by count variable_at x = ltb x count && not (is_some (variable_at x))", "is_kept_by count variable_at x = ltb x count && true", "in `kept_same`", ["promotes_rightly", "promotes_wrongly"]),
+    ("a variable may be read where its storage is gone", "Promoter", "if_so (any (eqb p) pointers && is_same_value", "if_so (true && is_same_value", "in `found_so`", ["promotes_wrongly"]),
+    ("a variable may be inside of itself", "Promoter", "&& not (any (eqb x) pointers) && again", "&& true && again", "in `first_goes`", ["promotes_wrongly"]),
+    ("a variable may be read before anything is stored", "Promoter", "has_type x ty && has_no_blank context.declarations ty) (some (suc x))", "has_type x ty && true) (some (suc x))", "in `kept_so`", ["keeps_a_blank"]),
+    ("two variables may be in one local", "Promoter", "if_so (leb next x && has_type x ty && has_no_blank", "if_so (true && has_type x ty && has_no_blank", "in `kept_so`", ["keeps_wrongly"]),
+    ("a read may take another field", "Promoter", "eqb variant 0 && is_same compare_rvalues (extract (copy value) 0 index) e && leb scratch value", "eqb variant 0 && true && leb scratch value", "in `taken_so`", ["promotes_wrongly"]),
+    ("an enum may be kept like a struct", "Promoter", "  | some (types ∷ []) ↦", "  | some (types ∷ _) ↦", "in `struct_so`", ["keeps_wrongly"]),
+    ("a scratch local may be a variable's", "Promoter", "↦ leb next scratch && promoted", "↦ true && promoted", "in `promotes_so`", ["keeps_wrongly"]),
+    ("a variable may be read at another type", "Promoter", "any (eqb p) pointers && is_same_value (concrete context ty) (some own.0)) (some", "any (eqb p) pointers && true) (some", "in `found_so`", ["promotes_wrongly"]),
+    ("a pointer may be stepped by elements of another size", "Propagator", "some layout ↦ eqb layout.size size | none", "some layout ↦ true | none", "in `scaled_so`", ["steps_another_way"]),
+    ("another pointer may be stepped", "Propagator", "is_replaced a pointer && is_same compare_places (further (deref pointer ty) count) q", "true && is_same compare_places (further (deref pointer ty) count) q", "in `simpler_so`"),
+    ("a generic constant may be another", "Propagator", "is_simpler (const_value i) (const_value j) = eqb i j", "is_simpler (const_value i) (const_value j) = true", "in `simpler_so`", ["wrong_constants_and_sizes"]),
+    ("a type may have any size", "Propagator", "is_word context.declarations.target b (size_in (type_layout context ty))", "true", "in `simpler_so`", ["wrong_constants_and_sizes"]),
+    ("an intrinsic may be another", "Propagator", "is_same compare_intrinsics name name' && are_pairs is_replaced olds news", "true && are_pairs is_replaced olds news", "in `simpler_so`"),
+    ("rearranging may add locals that no rule speaks of", "Stories", "rearranging count new_count old new = eqb count new_count && is_rearranged", "rearranging count new_count old new = true && is_rearranged", "in `chain`"),
+    ("an instance needn't be listed", "Assembled", "all_listed ((id, _) ∷ rest) ids = is_among ids id && all_listed", "all_listed ((id, _) ∷ rest) ids = true && all_listed", "in `no_instance`"),
+    ("an array may have no elements", "Propagator", "ltb 0 count && is_same_value (some element)", "true && is_same_value (some element)", "in `array_so`", ["reads_another"]),
+    ("what an exit leads to may go", "Propagator", "cond (is_some after || leaves found.0 0)", "cond (is_some after)", "in `first_so`", ["drops_what_an_exit_leads_to"]),
+    ("an instance may be of another function", "Resolves", "[ some other ↦ is_same compare_callees callee other | none ↦ false ]\n  | none ↦ false\n]\n\n-- ## Terms", "[ some other ↦ true | none ↦ false ]\n  | none ↦ false\n]\n\n-- ## Terms", "in `instance_so`"),
+    ("a call may be resolved by the file's impls though the program has others", "Resolves", "→ ((id : ImplId) (impl : Impl) → impls id ≡ some impl → here.impls id ≡ some impl) → depth", "→ ((id : ImplId) (impl : Impl) → impls id ≡ some impl → impls id ≡ some impl) → depth", "in `of_impls`"),
+    ("the PTX's proof may be about other bytes", "Shared", "all_in ((id, bytes) ∷ rest) many = has_bytes many id bytes && all_in rest many", "all_in ((id, bytes) ∷ rest) many = all_in rest many", "in `there_too`", ["finds_no_others"]),
+    ("the PTX's proof may be about bytes under another id", "Shared", "cond (eqb own id) (same_keys bytes wanted) (has_bytes rest id wanted)", "cond (same_keys bytes wanted) true (has_bytes rest id wanted)", "in `found`", ["finds_no_others"]),
+    ("the PTX's proof may be about a function that isn't listed", "Shared", "all_among ((id, _) ∷ rest) ids = is_among ids id && all_among rest ids", "all_among ((id, _) ∷ rest) ids = all_among rest ids", "in `listed`", ["finds_no_others"]),
     ("an axiom", "Walked", "pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)\noptimized_example = optimized_is_proved 40 21 right fine byte",
      "axiom pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)", "AxiomNotAccepted: this check does not accept the axiom `Derive.Walked.optimized_example`"),
 ]
@@ -133,8 +172,8 @@ def is_about(report, about):
 
 
 def flipped_tests(report):
-    """The tests of Rules.antt that don't give what they say. That can only be the checker's answer: AnTT computes it, and it is another one."""
-    return set(re.findall(r"/Rules\.antt:.*: TypeMismatch: in `(\w+)`", report))
+    """The tests of Rules.antt and MoreRules.antt that don't give what they say. That can only be the checker's answer: AnTT computes it, and it is another one."""
+    return set(re.findall(r"/\w*Rules\.antt:.*: TypeMismatch: in `(\w+)`", report))
 
 
 def main():

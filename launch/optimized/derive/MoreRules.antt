@@ -1,0 +1,358 @@
+-- What the checkers say of small steps, one rule at a time, as `Rules` does: for the rules about generic constants, sizes, intrinsics, steps of a pointer and blocks without an end, and for
+-- upstream's relations `Rearranges`, `IsSplit` and `IsPromotion`. Next to a right step stand wrong ones that break one premise. AnTT computes each answer.
+--
+-- That a yes is right is proved (`Propagates`, `Rearranged`, `Splits`, `Promoted`). These show that the checkers take what they are for, and that a no comes from the premise.
+
+mod MoreRules where
+from Derive.Heads use is_empty
+from Derive.Promoter use Variables, by_field, in_one, is_promoted, no_more, then_kept
+from Derive.Propagator use propagated, starting
+from Derive.Rearranger use is_rearranged
+from Derive.Shared use Files, all_among, all_in
+from Derive.Splitter use Plan, is_split_by
+from Prim.Native.Nat use ℕ
+from RattleDenotation.Context use Context
+from RattleLanguage.Syntax use
+    Body, Local, Operand, Rvalue, Statement, Ty, TypeDefinition, add, addr, address_of, arm, assign, binary, block, bool, const_value, constant, construct, copy, default_repr, deref, exit, extract,
+    field_of, further, generic, int, intrinsic, load, loop, maybe_uninit, mul, named, operand, otherwise, raw_pointer, return, size_of, skip, store, strict, switch, u32, u64, usize, variant_of,
+    with_addr, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, Environment, a_const, array_of, instance_of, maybe_uninit_of, no_args, scalar
+from RattleMirOptimizer.Split use Part
+from RattlePtx.Statement use declaring
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- A struct with a `u32` and a `u64`, and an enum whose first variant has a `u32`
+abbrev pair : TypeDefinition
+pair = record { generics = record { parameter_count = 0; terms = [] }; variants = [ [ int u32, int u64 ] ]; repr = default_repr; hides_niche = false }
+
+abbrev choice : TypeDefinition
+choice = record { generics = record { parameter_count = 0; terms = [] }; variants = [ [ int u32 ], [] ]; repr = default_repr; hides_niche = false }
+
+abbrev its : Declarations
+its = declaring (λ id. cond (eqb id 7) (some pair) (cond (eqb id 8) (some choice) none))
+
+-- The terms: an array of four numbers, the constant 3, and an array of none
+abbrev terms : Environment
+terms = [ some (array_of (scalar (int u32)) 4), some (a_const 3), some (array_of (scalar (int u32)) 0) ]
+
+abbrev context : Context
+context = record { declarations = its; environment = terms }
+
+abbrev number : ℕ → Operand
+number bits = constant (int u32) bits
+
+abbrev sets : Local → ℕ → Body
+sets x bits = assign x (operand (number bits)) ⨾ skip
+
+abbrev gives : Local → Body
+gives x = return (copy x) ⨾ skip
+
+abbrev two_ways : (key : ℕ) → (one other rest : Body) → Body
+two_ways key one other rest = switch (copy 0) (arm [ key ] one (otherwise other)) ⨾ rest
+
+-- ## Generic constants, sizes, intrinsics
+
+-- 0 and 1 are numbers, 2, 7, 8 and 9 are sizes, 5 and 6 are pointers.
+abbrev types : List Ty
+types = [ int u32, int u32, usize, bool, int u64, raw_pointer, raw_pointer, usize, usize, usize ]
+
+abbrev becomes : (stepped : List Ty) → (old new : Body) → Bool
+becomes stepped old new = elim (propagated context (length types) (get_elem? types) (get_elem? types) 1000 (starting stepped) old new) [ some (_, left) ↦ is_empty left | none ↦ false ]
+
+abbrev gives_a_size : (old new : Rvalue) → Bool
+gives_a_size old new = becomes [] (assign 2 old ⨾ gives 2) (assign 2 new ⨾ gives 2)
+
+abbrev size : ℕ → Operand
+size bits = constant usize bits
+
+constants_and_sizes : [
+      gives_a_size (const_value 1) (const_value 1), gives_a_size (const_value 1) (operand (size 3)), gives_a_size (size_of (int u32)) (operand (size 4)),
+      gives_a_size (size_of (generic 0)) (operand (size 16)), gives_a_size (intrinsic addr [ copy 5 ]) (intrinsic addr [ copy 5 ])
+    ]
+    ≡ [ true, true, true, true, true ]
+constants_and_sizes = refl
+
+wrong_constants_and_sizes : [
+      gives_a_size (const_value 1) (const_value 0),  -- another term
+      gives_a_size (const_value 1) (operand (size 4)),  -- another number
+      gives_a_size (const_value 1) (operand (number 3)),  -- of another type
+      gives_a_size (const_value 0) (operand (size 3)),  -- a term that is a type
+      gives_a_size (size_of (int u32)) (operand (size 8)),  -- another size
+      gives_a_size (size_of (int u32)) (operand (number 4)),  -- in another type
+      gives_a_size (size_of (named 9)) (operand (size 0)),  -- of a type that isn't declared
+      gives_a_size (intrinsic addr [ copy 5 ]) (intrinsic addr [ copy 6 ])  -- of another pointer
+    ]
+    ≡ [ false, false, false, false, false, false, false, false ]
+wrong_constants_and_sizes = refl
+
+-- ## Blocks that never reach their end
+
+drops_what_never_runs : becomes [] (block (gives 1) ⨾ gives 0) (block (gives 1) ⨾ skip) ≡ true
+drops_what_never_runs = refl
+
+drops_what_runs : becomes [] (block (sets 1 5) ⨾ gives 1) (block (sets 1 5) ⨾ skip) ≡ false
+drops_what_runs = refl
+
+drops_what_an_exit_leads_to : becomes [] (block (two_ways 7 (exit 0 ⨾ skip) (gives 1) skip) ⨾ gives 0) (block (two_ways 7 (exit 0 ⨾ skip) (gives 1) skip) ⨾ skip) ≡ false
+drops_what_an_exit_leads_to = refl
+
+-- ## The first element of an array
+
+abbrev reads : (new : Rvalue) → Bool
+reads new = becomes [] (assign 0 (load (deref (copy 5) (int u32))) ⨾ gives 0) (assign 0 new ⨾ gives 0)
+
+reads_the_first : reads (load (field_of (deref (copy 5) (generic 0)) 0 0)) ≡ true
+reads_the_first = refl
+
+reads_another : [
+      reads (load (field_of (deref (copy 5) (generic 0)) 0 1)),  -- the second element
+      reads (load (field_of (deref (copy 6) (generic 0)) 0 0)),  -- another array's
+      reads (load (field_of (deref (copy 5) (generic 2)) 0 0)),  -- an array without elements
+      becomes [] (assign 4 (load (deref (copy 5) (int u64))) ⨾ gives 4) (assign 4 (load (field_of (deref (copy 5) (generic 0)) 0 0)) ⨾ gives 4)  -- an element of another type
+    ]
+    ≡ [ false, false, false, false ]
+reads_another = refl
+
+-- ## Steps of a pointer
+
+-- The pointer 5, moved by `count` times `bytes` through its address
+abbrev moving : (count : Operand) (bytes : ℕ) (between : Body → Body) → (last : Rvalue) → Body
+moving count bytes between last =
+    assign 2 (intrinsic addr [ copy 5 ]) ⨾ assign 7 (binary (mul strict) usize count (size bytes)) ⨾ assign 9 (binary (add strict) usize (copy 2) (copy 7)) ⨾ between (assign 6 last ⨾ gives 6)
+
+abbrev at_once : Body → Body
+at_once rest = rest
+
+abbrev by_address : Rvalue
+by_address = intrinsic with_addr [ copy 5, copy 9 ]
+
+abbrev steps_by : (stepped : List Ty) (bytes : ℕ) (between : Body → Body) (new : Rvalue) → Bool
+steps_by stepped bytes between new = becomes stepped (moving (copy 8) bytes between by_address) (moving (copy 8) bytes between new)
+
+abbrev stepped_place : (pointer : Operand) (ty : Ty) (count : Operand) → Rvalue
+stepped_place pointer ty count = address_of (further (deref pointer ty) count)
+
+steps_a_pointer : steps_by [ int u32 ] 4 at_once (stepped_place (copy 5) (int u32) (copy 8)) ≡ true
+steps_a_pointer = refl
+
+steps_another_way : [
+      steps_by [ int u64 ] 4 at_once (stepped_place (copy 5) (int u64) (copy 8)),  -- elements of another size, and a hint that they are right
+      steps_by [ int u32 ] 8 at_once (stepped_place (copy 5) (int u32) (copy 8)),  -- by two elements at a time
+      steps_by [ int u32 ] 4 at_once (stepped_place (copy 5) (int u32) (copy 7)),  -- another count
+      steps_by [ int u32 ] 4 at_once (stepped_place (copy 6) (int u32) (copy 8)),  -- another pointer
+      steps_by [ int u32 ] 4 (λ rest. assign 8 (operand (size 1)) ⨾ rest) (stepped_place (copy 5) (int u32) (copy 8)),  -- the count has changed since
+      steps_by [ int u32 ] 4 (λ rest. assign 5 (operand (copy 6)) ⨾ rest) (stepped_place (copy 5) (int u32) (copy 8)),  -- and so has the pointer
+      steps_by [] 4 at_once (stepped_place (copy 5) (int u32) (copy 8))  -- no hint
+    ]
+    ≡ [ false, false, false, false, false, false, false ]
+steps_another_way = refl
+
+-- ## The same statements in other blocks and branches
+
+-- One arm leaves the block early.
+abbrev leaving : Body
+leaving = block (Statement.cond (copy 3) (assign 1 (operand (number 5)) ⨾ exit 0 ⨾ skip) skip ⨾ sets 1 6) ⨾ gives 1
+
+rearranges : [
+      is_rearranged (block (sets 1 5) ⨾ gives 1) (assign 1 (operand (number 5)) ⨾ gives 1),
+      is_rearranged leaving (Statement.cond (copy 3) (sets 1 5) (sets 1 6) ⨾ gives 1),
+      is_rearranged leaving leaving,
+      -- The rest of a round goes into the arm that gets there.
+      is_rearranged (loop (two_ways 7 (exit 0 ⨾ skip) skip (sets 1 5)) ⨾ skip) (loop (two_ways 7 (exit 0 ⨾ skip) (sets 1 5) skip) ⨾ skip)
+    ]
+    ≡ [ true, true, true, true ]
+rearranges = refl
+
+rearranges_wrongly : [
+      is_rearranged leaving (Statement.cond (copy 3) (sets 1 6) (sets 1 5) ⨾ gives 1),  -- the arms exchanged
+      is_rearranged leaving (Statement.cond (copy 3) (sets 1 5) skip ⨾ gives 1),  -- a statement left out
+      is_rearranged leaving (Statement.cond (copy 3) (sets 1 5) skip ⨾ assign 1 (operand (number 6)) ⨾ gives 1),  -- one that the first arm skipped
+      is_rearranged leaving (Statement.cond (copy 2) (sets 1 5) (sets 1 6) ⨾ gives 1),  -- another test
+      is_rearranged (assign 0 (operand (number 1)) ⨾ assign 1 (operand (number 2)) ⨾ gives 1) (assign 1 (operand (number 2)) ⨾ assign 0 (operand (number 1)) ⨾ gives 1),  -- another order
+      is_rearranged (assign 1 (operand (number 5)) ⨾ gives 1) (assign 1 (operand (number 5)) ⨾ assign 1 (operand (number 5)) ⨾ gives 1),  -- one twice
+      is_rearranged (assign 1 (operand (number 5)) ⨾ gives 1) (sets 1 5),  -- an end where the old body goes on
+      is_rearranged (loop (assign 1 (operand (number 5)) ⨾ sets 1 6) ⨾ skip) (loop (sets 1 5) ⨾ skip),  -- a round that ends where the old one goes on
+      is_rearranged (loop (sets 1 5) ⨾ gives 1) (assign 1 (operand (number 5)) ⨾ gives 1),  -- a loop that runs once
+      is_rearranged (block (block (exit 1 ⨾ skip) ⨾ sets 1 5) ⨾ gives 1) (block (block (exit 0 ⨾ skip) ⨾ sets 1 5) ⨾ gives 1),  -- out of fewer blocks
+      is_rearranged (with_storage 5 (int u32) (sets 1 5) ⨾ gives 1) (with_storage 5 (int u32) (assign 1 (operand (number 5)) ⨾ gives 1) ⨾ skip),  -- storage that lives longer
+      is_rearranged (with_storage 5 (int u32) (sets 1 5) ⨾ gives 1) (assign 1 (operand (number 5)) ⨾ gives 1),  -- none
+      is_rearranged (with_storage 5 (int u32) (sets 1 5) ⨾ gives 1) (with_storage 5 (int u64) (sets 1 5) ⨾ gives 1)  -- storage of another type
+    ]
+    ≡ [ false, false, false, false, false, false, false, false, false, false, false, false, false ]
+rearranges_wrongly = refl
+
+-- ## Structs and enums in a local for each field
+
+-- 0 and 1 are structs, 2 and 3 numbers, and 9 is an enum. The new function has 10 to 13 for parts, and temporaries from 14 on.
+abbrev split_types : List Ty
+split_types = [ named 7, named 7, int u32, int u64, int u32, int u32, int u32, int u32, int u32, named 8 ]
+
+abbrev part_types : List Ty
+part_types = split_types ++ [ int u32, int u64, int u32, int u32, named 7, named 8 ]
+
+abbrev in_locals : (tag : Option Local) (ty : Ty) → List (List Local) → Part
+in_locals tag ty fields = record { ty = ty; tag = tag; fields = fields }
+
+abbrev as_two : Plan
+as_two = [ (1, in_locals none (named 7) [ [ 10, 11 ] ]) ]
+
+abbrev splits_into : (parameters : ℕ) → Plan → (old new : Body) → Bool
+splits_into parameters plan old new = is_split_by context 10 14 parameters (get_elem? split_types) (get_elem? part_types) plan old new
+
+abbrev makes : Body → Body
+makes rest = assign 1 (construct (named 7) 0 [ copy 2, copy 3 ]) ⨾ rest
+
+abbrev makes_two : Body → Body
+makes_two rest = assign 10 (operand (copy 2)) ⨾ assign 11 (operand (copy 3)) ⨾ rest
+
+abbrev puts_together : Body
+puts_together = assign 14 (construct (named 7) 0 [ copy 10, copy 11 ]) ⨾ gives 14
+
+abbrev as_choice : Plan
+as_choice = [ (9, in_locals (some 12) (named 8) [ [ 13 ], [] ]) ]
+
+splits : [
+      splits_into 0 as_two (makes (assign 2 (extract (copy 1) 0 0) ⨾ gives 2)) (makes_two (assign 2 (operand (copy 10)) ⨾ gives 2)),
+      splits_into 0 as_two (makes (gives 1)) (makes_two puts_together),
+      -- A parameter is taken apart at the start.
+      splits_into 2 as_two (assign 2 (extract (copy 1) 0 0) ⨾ gives 2)
+        (assign 10 (extract (copy 1) 0 0) ⨾ assign 11 (extract (copy 1) 0 1) ⨾ assign 2 (operand (copy 10)) ⨾ gives 2),
+      splits_into 0 as_choice (assign 9 (construct (named 8) 1 []) ⨾ assign 2 (variant_of (copy 9)) ⨾ gives 2) (assign 12 (operand (number 1)) ⨾ assign 2 (operand (copy 12)) ⨾ gives 2)
+    ]
+    ≡ [ true, true, true, true ]
+splits = refl
+
+splits_wrongly : [
+      splits_into 0 as_two (makes (assign 2 (extract (copy 1) 0 0) ⨾ gives 2)) (makes_two (assign 2 (operand (copy 11)) ⨾ gives 2)),  -- another field
+      splits_into 0 as_two (makes (gives 1)) (assign 10 (operand (copy 2)) ⨾ puts_together),  -- a field that isn't stored
+      splits_into 0 as_two (makes (gives 1)) (makes_two (gives 1)),  -- the old local, which has no value now
+      splits_into 0 as_two (makes (gives 1)) (makes_two (assign 14 (construct (named 7) 0 [ copy 11, copy 10 ]) ⨾ gives 14)),  -- the fields exchanged
+      splits_into 2 as_two (assign 2 (extract (copy 1) 0 0) ⨾ gives 2) (assign 2 (operand (copy 10)) ⨾ gives 2),  -- a parameter that isn't taken apart
+      splits_into 0 as_choice (assign 9 (construct (named 8) 1 []) ⨾ assign 2 (variant_of (copy 9)) ⨾ gives 2) (assign 12 (operand (number 0)) ⨾ assign 2 (operand (copy 12)) ⨾ gives 2)  -- another variant
+    ]
+    ≡ [ false, false, false, false, false, false ]
+splits_wrongly = refl
+
+-- Plans that are wrong, for a body that has nothing to do with them
+abbrev allows : Plan → Bool
+allows plan = splits_into 0 plan (gives 2) (gives 2)
+
+plans : [ allows as_two, allows as_choice, allows [ (1, in_locals none (named 7) [ [ 10, 11 ] ]), (9, in_locals (some 12) (named 8) [ [ 13 ], [] ]) ] ] ≡ [ true, true, true ]
+plans = refl
+
+wrong_plans : [
+      allows [ (1, in_locals none (named 7) [ [ 11, 10 ] ]) ],  -- locals of other types
+      allows [ (1, in_locals none (named 7) [ [ 2, 11 ] ]) ],  -- one of the old locals
+      allows [ (1, in_locals none (named 7) [ [ 10 ] ]) ],  -- a field too few
+      allows [ (0, in_locals none (named 7) [ [ 10, 11 ] ]), (1, in_locals none (named 7) [ [ 10, 11 ] ]) ],  -- two in the same locals
+      allows [ (9, in_locals none (named 8) [ [ 13 ], [] ]) ],  -- an enum without its variant
+      allows [ (9, in_locals (some 13) (named 8) [ [ 13 ], [] ]) ],  -- the variant in a field's local
+      allows [ (2, in_locals none (named 7) [ [ 10, 11 ] ]) ],  -- a local of another type
+      allows [ (1, in_locals none (named 7) [ [ 12, 14 ] ]) ]  -- a temporary
+    ]
+    ≡ [ false, false, false, false, false, false, false, false ]
+wrong_plans = refl
+
+-- ## Variables in locals
+
+-- 0 and 1 are pointers, 2 is a struct, 3 and 4 are numbers. The new function has 5 to 7 for the variables, and scratch locals from 8 on.
+abbrev kept_types : List Ty
+kept_types = [ raw_pointer, raw_pointer, named 7, int u32, int u64, named 7, int u32, int u64, named 7, int u32, int u64, maybe_uninit (int u32) ]
+
+abbrev the_pair : Concrete
+the_pair = instance_of 7 no_args
+
+abbrev whole : Variables
+whole = [ (0, (the_pair, in_one 5)) ]
+
+abbrev in_fields : Variables
+in_fields = [ (0, (the_pair, by_field (then_kept (in_one 6) (then_kept (in_one 7) no_more)))) ]
+
+abbrev promotes : Variables → (old new : Body) → Bool
+promotes = is_promoted context 5 8 (get_elem? kept_types)
+
+abbrev variable : Body → Body
+variable body = with_storage 0 (named 7) body ⨾ gives 3
+
+abbrev all_of_it : Operand → Rvalue
+all_of_it pointer = load (deref pointer (named 7))
+
+abbrev stores_and_reads : Body
+stores_and_reads = variable (store (deref (copy 0) (named 7)) (copy 2) ⨾ assign 3 (load (field_of (deref (copy 0) (named 7)) 0 0)) ⨾ skip)
+
+promotes_rightly : [
+      promotes whole stores_and_reads (variable (assign 5 (operand (copy 2)) ⨾ assign 8 (operand (copy 5)) ⨾ assign 3 (extract (copy 8) 0 0) ⨾ skip)),
+      promotes in_fields stores_and_reads
+        (variable (assign 9 (extract (copy 2) 0 0) ⨾ assign 6 (operand (copy 9)) ⨾ assign 10 (extract (copy 2) 0 1) ⨾ assign 7 (operand (copy 10)) ⨾ assign 3 (operand (copy 6)) ⨾ skip)),
+      promotes in_fields (variable (assign 2 (all_of_it (copy 0)) ⨾ skip))
+        (variable (assign 9 (operand (copy 6)) ⨾ assign 10 (operand (copy 7)) ⨾ assign 2 (construct (named 7) 0 [ copy 9, copy 10 ]) ⨾ skip))
+    ]
+    ≡ [ true, true, true ]
+promotes_rightly = refl
+
+promotes_wrongly : [
+      promotes whole stores_and_reads (variable (assign 5 (operand (copy 2)) ⨾ assign 8 (operand (copy 5)) ⨾ assign 3 (extract (copy 8) 0 1) ⨾ skip)),  -- another field
+      promotes whole stores_and_reads (variable (assign 8 (operand (copy 5)) ⨾ assign 3 (extract (copy 8) 0 0) ⨾ skip)),  -- the store left out
+      promotes whole stores_and_reads (variable (assign 5 (operand (copy 2)) ⨾ assign 2 (operand (copy 5)) ⨾ assign 3 (extract (copy 2) 0 0) ⨾ skip)),  -- one of the old locals for scratch
+      promotes whole stores_and_reads stores_and_reads,  -- nothing done
+      promotes in_fields stores_and_reads
+        (variable (assign 9 (extract (copy 2) 0 0) ⨾ assign 6 (operand (copy 9)) ⨾ assign 3 (operand (copy 6)) ⨾ skip)),  -- one field of two stored
+      -- the address goes elsewhere, so another pointer may write there
+      promotes whole (variable (assign 1 (operand (copy 0)) ⨾ skip)) (variable (assign 1 (operand (copy 0)) ⨾ skip)),
+      -- a load where the storage is gone
+      promotes whole (with_storage 0 (named 7) skip ⨾ assign 2 (all_of_it (copy 0)) ⨾ skip) (with_storage 0 (named 7) skip ⨾ assign 2 (operand (copy 5)) ⨾ skip),
+      -- the variable inside of itself
+      promotes whole (variable (with_storage 0 (named 7) skip ⨾ skip)) (variable (with_storage 0 (named 7) skip ⨾ skip)),
+      -- a load at another type
+      promotes whole (variable (assign 3 (load (deref (copy 0) (int u32))) ⨾ skip)) (variable (assign 3 (operand (copy 5)) ⨾ skip))
+    ]
+    ≡ [ false, false, false, false, false, false, false, false, false ]
+promotes_wrongly = refl
+
+abbrev keeps : Variables → Bool
+keeps variables = promotes variables (gives 3) (gives 3)
+
+keeps_rightly : [ keeps whole, keeps in_fields, keeps [ (0, (the_pair, in_one 5)), (1, (scalar (int u32), in_one 6)) ] ] ≡ [ true, true, true ]
+keeps_rightly = refl
+
+keeps_wrongly : [
+      keeps [ (0, (the_pair, in_one 6)) ],  -- a local of another type
+      keeps [ (0, (the_pair, in_one 2)) ],  -- one of the old locals
+      keeps [ (0, (the_pair, in_one 8)) ],  -- a scratch local
+      keeps [ (0, (the_pair, in_one 5)), (1, (the_pair, in_one 5)) ],  -- two in one local
+      keeps [ (0, (the_pair, by_field (then_kept (in_one 6) no_more))) ],  -- a field too few
+      keeps [ (0, (instance_of 8 no_args, by_field (then_kept (in_one 6) no_more))) ]  -- an enum taken for a struct
+    ]
+    ≡ [ false, false, false, false, false, false ]
+keeps_wrongly = refl
+
+-- With scratch locals from 12 on. Before anything is stored, a `MaybeUninit` has a value, which its local wouldn't have.
+abbrev keeps_one : Concrete → Local → Bool
+keeps_one ty x = is_promoted context 5 12 (get_elem? kept_types) [ (0, (ty, in_one x)) ] (gives 3) (gives 3)
+
+keeps_a_blank : [ keeps_one (scalar (int u64)) 10, keeps_one (maybe_uninit_of (scalar (int u32))) 11 ] ≡ [ true, false ]
+keeps_a_blank = refl
+
+-- ## The same bytes in two proofs
+
+abbrev some_files : Files
+some_files = [ (3, [ 1, 2 ]), (4, [ 5 ]), (6, []) ]
+
+finds_the_same : [ all_in [ (4, [ 5 ]), (3, [ 1, 2 ]) ] some_files, all_in some_files some_files, all_among some_files [ 6, 3, 4 ] ] ≡ [ true, true, true ]
+finds_the_same = refl
+
+finds_no_others : [
+      all_in [ (3, [ 1, 3 ]) ] some_files,  -- another byte
+      all_in [ (3, [ 1 ]) ] some_files,  -- one less
+      all_in [ (3, [ 1, 2, 0 ]) ] some_files,  -- one more
+      all_in [ (4, [ 1, 2 ]) ] some_files,  -- under another id
+      all_in [ (4, [ 5 ]), (7, []) ] some_files,  -- one that isn't there
+      all_among some_files [ 3, 4 ]  -- an id that isn't listed
+    ]
+    ≡ [ false, false, false, false, false, false ]
+finds_no_others = refl

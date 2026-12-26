@@ -86,8 +86,54 @@ def numbers_in(line):
 
 
 class Version:
-    def __init__(self, name, text, data, count):
+    def __init__(self, name, text, data, count, plan=None):
         self.name, self.text, self.data, self.count = name, text, data, count
+        self.plan = plan  # of a split: the first local after the parts, and each split local with its type, its tag and the locals of each variant's fields. Of a promotion: see `variables_in`
+
+
+def plan_in(text):
+    """The plan of the next split, which the optimizer says before it writes the version."""
+    said = re.search(r"^@@ parts (\d+) (.*)$", text, re.M)
+    if said is None:
+        return None
+    parts = []
+    for part in filter(None, said[2].split("; ")):
+        local, term, tag, fields = re.fullmatch(r"(\d+) Term\((\d+)\) (None|Some\(\d+\))((?: \[[\d, ]*\])*)", part.rstrip("; ")).groups()
+        parts.append((int(local), int(term), None if tag == "None" else int(tag[5:-1]), [[int(x) for x in re.findall(r"\d+", variant)] for variant in re.findall(r"\[([\d, ]*)\]", fields)]))
+    return int(said[1]), parts
+
+
+def variables_in(text):
+    """The plan of the next promotion: the first local after what it keeps, and each variable with its type and what it is kept in, a local or a list with one for each field. If there is something else, None."""
+    said = re.search(r"^@@ parts (\d+) (.*)$", text, re.M)
+    if said is None or "stays" in said[2] or "variants" in said[2]:
+        return None
+    variables = []
+    for variable in filter(None, (one.strip() for one in said[2].split(";"))):
+        pointer, term, kept = re.fullmatch(r"(\d+) Term\((\d+)\) ([\d\[\] ]+)", variable).groups()
+        variables.append((int(pointer), int(term), eval(re.sub(r"(?<=[\d\]]) (?=[\d\[])", ",", kept))))
+    # The test wants the locals in order.
+    return int(said[1]), sorted(variables, key=lambda it: min(map(int, re.findall(r"\d+", str(it[2]))), default=0))
+
+
+def written_kept(kept):
+    if isinstance(kept, int):
+        return f"(in_one {kept})"
+    text = "no_more"
+    for part in reversed(kept):
+        text = f"(then_kept {written_kept(part)} {text})"
+    return f"(by_field {text})"
+
+
+def written_variables(variables, terms):
+    """The variables as AnTT has them"""
+    return lines([f"({pointer}, ({concrete(terms[term])}, {written_kept(kept)}))" for pointer, term, kept in variables])
+
+
+def written_plan(parts):
+    """The parts as AnTT has them"""
+    return lines([f"({local}, record {{ ty = generic {term}; tag = {'none' if tag is None else f'some {tag}'}; fields = {lines([numbers(variant) for variant in variants])} }})"
+                  for local, term, tag, variants in parts])
 
 
 class Story:
@@ -96,8 +142,9 @@ class Story:
     def __init__(self, id, name, given, one):
         self.id, self.name, self.given = id, name, given
         parts = re.split(r"^-- (.+)$", one, flags=re.M)
-        self.versions, self.header, self.finished = [], None, None
+        self.versions, self.header, self.finished, said = [], None, None, parts[0]
         for step, rest in zip(parts[1::2], parts[2::2]):
+            plan, said = plan_in(said) if step == "split" else variables_in(said) if step == "promote" else None, rest
             for line in rest.split("\n"):
                 if line.startswith("@@ header "):
                     self.header = numbers_in(line)
@@ -108,9 +155,12 @@ class Story:
                 continue
             text = "\n".join(line for line in rest.split("\n") if line.startswith("  "))
             data, count = numbers_in(re.search(r"^@@ body .+$", rest, re.M)[0]), int(re.search(r"^@@ locals (\d+)$", rest, re.M)[1])
-            self.versions.append(Version(step, text, data, count))
+            self.versions.append(Version(step, text, data, count, plan))
         self.terms, self.last_terms = (meanings(re.search(rf"^@@ {what} \[(.*)\]$", one, re.M)[1]) for what in ("terms", "finished"))
         self.first_terms = meanings(re.search(r"^@@ given \[(.*)\]$", given, re.M)[1])
+        # What each of the source's terms is here, its generic parameters first
+        self.environment = [int(x) for x in re.search(r"^@@ environment \[(.*)\]$", one, re.M)[1].split(", ") if x]
+        self.arguments = [self.terms[x] for x in self.environment[:len(self.environment) - len(self.first_terms)]]
         self.given = re.sub(r"^@@.*$", "", given, flags=re.M)
         self.inlined = {}
 
@@ -126,6 +176,11 @@ class Story:
                     elif id in done:
                         self.inlined[id] = same_terms(done[id].last_terms, self.terms)
                         left += calls_in(done[id].finished)
+
+    def specializing(self):
+        """The new names of the source's locals and terms in the first version. The optimizer says what each term is."""
+        names, _ = self.renaming(self.given, self.versions[0].text, self.first_terms, self.terms)
+        return names, {term: plain_type(self.terms[here]) or f"generic {here}" for term, here in enumerate(self.environment)}
 
     def body_of(self, text):
         return "\n".join(line for line in text.split("\n") if not re.match(r"  (parameters|result|variables) ", line))
@@ -153,6 +208,8 @@ def stories(path, out, kernel):
     # An instance of a generic function has an id that the program doesn't have, and the function's name before a `#`.
     source = lambda id: trace.given[id if id in trace.given else ids[trace.names[id].split("#")[0]]][1]
     found = [Story(id, trace.names[id], source(id), trace.steps[id][-1]) for id in trace.before if id in trace.steps]
+    for story in found:
+        story.source = story.id if story.id in trace.given else ids[story.name.split("#")[0]]
     with open(f"{out}/trace.txt") as file:
         text = file.read()
     ended = {id: at for at, id in enumerate(re.findall(r"^-- finish\n@id ItemId \{ hash: (\d+) \}", text, re.M))}
@@ -175,6 +232,48 @@ def numbers(data):
 def renames(names, types):
     return ("record { locals = " + lines([f"({x}, {y})" for x, y in sorted(names.items())])
             + "; types = " + lines([f"({old}, {new})" for old, new in sorted(types.items())]) + " }")
+
+
+def plain_type(meaning):
+    """A term that is a plain type. The optimizer writes such a type itself, and not the term."""
+    found = re.fullmatch(r"Type\((\w+?)(?:\((\w+)\))?\)", meaning)
+    if found is None:
+        return None
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", found[1]).lower()
+    return f"{name} {found[2].lower()}" if found[2] else name
+
+
+def concrete(meaning):
+    """A term written out, as `meanings` has it, as a type of `RattleLanguage.Types`. AnTT compares it with what it computes itself."""
+    parts, depth, start = [], 0, None
+    for at, letter in enumerate(meaning):
+        if letter == "<":
+            start = at + 1 if depth == 0 else start
+            depth += 1
+        elif letter == ">":
+            depth -= 1
+            if depth == 0:
+                parts.append(concrete(meaning[start:at]))
+    named = re.match(r"(Named|Impl)\(ItemId \{ hash: (\d+) \}", meaning)
+    if named:
+        arguments = "no_args"
+        for part in reversed(parts):
+            arguments = f"(next_arg {part} {arguments})"
+        return f"({'instance_of' if named[1] == 'Named' else 'witness_of'} {named[2]} {arguments})"
+    if meaning.startswith(("Array(", "Simd(")):
+        length = re.fullmatch(r"\(a_const (\d+)\)", parts[1])
+        return f"({'array_of' if meaning[0] == 'A' else 'simd_of'} {parts[0]} {length[1]})"
+    number = re.fullmatch(r"Const\((\d+)\)", meaning)
+    if number:
+        return f"(a_const {number[1]})"
+    whole = re.fullmatch(r"Type\(Int\((\w+)\)\)", meaning)
+    if whole:
+        return f"(scalar (int {whole[1].lower()}))"
+    scalars = {"Usize": "(int u64)", "Isize": "(int i64)", "Bool": "bool", "Unit": "unit", "RawPointer": "raw_pointer", "NonNull": "non_null"}
+    plain = re.fullmatch(r"Type\((\w+)\)", meaning)
+    if plain and plain[1] in scalars:
+        return f"(scalar {scalars[plain[1]]})"
+    raise ValueError(f"no type for {meaning}")
 
 
 def written(story):

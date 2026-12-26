@@ -1,0 +1,786 @@
+-- **A yes of the test in `Promoter` is right:** the new body is related to the old one by upstream's `Promotes`, and what the variables are kept in is laid out as `IsPromotion` asks.
+
+mod Promoted where
+from Derive.Copier use callees_match, compare_kinds
+from Derive.Forms use are_pairs, are_same, compare_operands, compare_rvalues, compare_types, is_same
+from Derive.Heads use
+    append_append, as_block, as_cond, as_loop, as_storage, as_switch, if_so, is_block, is_cond, is_empty, is_loop, is_storage, is_switch, keys_so, same_keys, so, which
+from Derive.Propagator use compare_places
+from Derive.Promoter use
+    Found, Kept, KeptFields, Variables, are_kept_in, by_field, constructed, copied_from, each_arm, ends_here, field_taken, fields_apart, fields_fit, fields_of, fields_together, first_promoted,
+    found_at, has_no_blank, has_type, held, in_one, into, into_field, is_apart, is_kept_by, is_promoted, kept_fits, leaf_promoted, loaded, no_more, nth_kept, promoted, put_together,
+    same_first, same_leaf, seen_at, taken_apart, then_kept, variables_fit
+from Derive.Splits use if_there, in_plan, nothing_left, value_there
+from Derive.Tables use empty, get
+from Derive.Views use is_equal, is_same_value, with_pairs
+from Derive.Wider use Extends, large, same_concrete, small
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleDenotation.Context use Context, concrete
+from RattleDenotation.Coroutine use append
+from RattleDenotation.Expressions use holds_of
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Options use all, any, bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    Arms, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, arm, assign, block, call, constant, construct, copy, deref, exit, extract, field_of, function, label, load,
+    loop, operand, otherwise, return, skip, store, switch, unreachable, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, Declarations, Environment, array_of, instance_of, variants_of
+from RattleLanguage.Value use uninit
+from RattleMirOptimizer.Copying use are_empty, is_skip
+from RattleMirOptimizer.Promote use
+    Implies, IsLaidOut, Names, Promotes, Promotion, Sees, Steps, Storage, a_field, at_end, is_kept, is_unrelated, its_field, loading, promoting, same_block, same_cond, same_exit, same_final,
+    same_leaf as leaf_stays, same_loop, same_storage, same_switch, storing, the_storage, the_whole, viewing
+from RattleMirOptimizer.Promote.Parts use
+    Fits, ForEach, ForFields, Gathers, HasNoPlace, HasType, InStructs, Initializes, NewLocals, Part, Scatters, Uses, arm_for, blank_value, can_split, field_type, field_types, new_cond, new_switch,
+    no_part, split, variant_count, whole
+from RattlePtx.Code use both
+from RattleTables.Table use IsIn
+from native.Bool use eqb, eqb-eq-true_iff, leb, leb-eq-true_iff, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Leaves
+
+lists_so : (one other : List Operand) → are_pairs (is_same compare_operands) one other ≡ true → one ≡ other
+lists_so [] [] _ = refl
+lists_so (a ∷ rest) (b ∷ rest') same = let (first, others) = both (is_same compare_operands a b) _ same in λ i. are_same compare_operands a b first i ∷ lists_so rest rest' others i
+lists_so [] (_ ∷ _) bad = absurd (false≢true bad)
+lists_so (_ ∷ _) [] bad = absurd (false≢true bad)
+
+callee_so : (one other : FunctionRef) → callees_match one other ≡ true → one ≡ other
+callee_so (function id []) (function id' []) same = ap (λ id. function id []) ((eqb-eq-true_iff id id').0 same)
+callee_so _ _ bad = absurd (false≢true bad)
+
+leaf_so : (s t : Statement) → same_leaf s t ≡ true → s ≡ t
+leaf_so (assign x e) (assign y f) same = let (names, values) = both (eqb x y) _ same in λ i. assign ((eqb-eq-true_iff x y).0 names i) (are_same compare_rvalues e f values i)
+leaf_so (store p a) (store q b) same = let (places, values) = both (is_same compare_places p q) _ same in λ i. store (are_same compare_places p q places i) (are_same compare_operands a b values i)
+leaf_so (call x name olds) (call y name' news) same =
+    let (two, operands) = both _ (are_pairs (is_same compare_operands) olds news) same in
+    let (names, callees) = both (eqb x y) _ two in
+    λ i. call ((eqb-eq-true_iff x y).0 names i) (callee_so name name' callees i) (lists_so olds news operands i)
+leaf_so (label n) (label m) same = ap label ((eqb-eq-true_iff n m).0 same)
+leaf_so (return a) (return b) same = ap return (are_same compare_operands a b same)
+leaf_so (exit n) (exit m) same = ap exit ((eqb-eq-true_iff n m).0 same)
+leaf_so (abort kind) (abort kind') same = ap abort (are_same compare_kinds kind kind' same)
+leaf_so unreachable unreachable _ = refl
+leaf_so _ _ bad = absurd (false≢true bad)
+
+first_so : (s : Statement) (new left : Body) → same_first s new ≡ some left → new ≡ (s ⨾ left)
+first_so s (t ⨾ new) left passes = let (same, is_left) = so (same_leaf s t) _ passes in λ i. sym (leaf_so s t same) i ⨾ some-injective new left is_left i
+first_so _ skip left bad = absurd (none-ne-some left bad)
+
+-- ## What a value is kept in, as upstream has it
+
+abbrev at_first : (variant : ℕ) → Part → Part
+at_first zero part = part
+at_first (suc _) _ = no_part
+
+abbrev mutual
+  part_of : Kept → Part
+  part_of (in_one x) = whole x
+  part_of (by_field parts) = split none λ variant index. at_first variant (field_part parts index)
+
+  field_part : KeptFields → ℕ → Part
+  field_part no_more _ = no_part
+  field_part (then_kept part _) zero = part_of part
+  field_part (then_kept _ rest) (suc index) = field_part rest index
+
+nth_so : (parts : KeptFields) (index : ℕ) (part : Kept) → nth_kept parts index ≡ some part → field_part parts index ≡ part_of part
+nth_so no_more _ part bad = absurd (none-ne-some part bad)
+nth_so (then_kept first _) zero part same = ap part_of (some-injective first part same)
+nth_so (then_kept _ rest) (suc index) part there = nth_so rest index part there
+
+none_at : (variant : ℕ) (part : Part) → HasNoPlace part → HasNoPlace (at_first variant part)
+none_at zero _ holds = holds
+none_at (suc _) _ _ = tt
+
+mutual
+  no_place : (kept : Kept) → HasNoPlace (part_of kept)
+  no_place (in_one _) = tt
+  no_place (by_field parts) = λ variant index. none_at variant (field_part parts index) (no_place_in parts index)
+
+  no_place_in : (parts : KeptFields) (index : ℕ) → HasNoPlace (field_part parts index)
+  no_place_in no_more _ = tt
+  no_place_in (then_kept part _) zero = no_place part
+  no_place_in (then_kept _ rest) (suc index) = no_place_in rest index
+
+mutual
+  in_structs : (kept : Kept) → InStructs (part_of kept)
+  in_structs (in_one _) = tt
+  in_structs (by_field parts) = λ index. in_structs_in parts index
+
+  in_structs_in : (parts : KeptFields) (index : ℕ) → InStructs (field_part parts index)
+  in_structs_in no_more _ = tt
+  in_structs_in (then_kept part _) zero = in_structs part
+  in_structs_in (then_kept _ rest) (suc index) = in_structs_in rest index
+
+-- ## What the test finds of types holds in the program too
+
+mod _ {its here : Declarations} (wider : Extends its here) where
+  splits_too : (ty : Concrete) → can_split its ty ≡ true → can_split here ty ≡ true
+  splits_too (instance_of id _) passes = by_type (its.types id) refl passes
+    where
+      by_type : (found : Option _) → its.types id ≡ found → holds_of found (λ definition. not (is_some definition.repr.valid)) ≡ true
+          → holds_of (here.types id) (λ definition. not (is_some definition.repr.valid)) ≡ true
+      by_type (some definition) is_found passes = ap (λ found. holds_of found λ definition. not (is_some definition.repr.valid)) (wider.types id definition is_found) ∙ passes
+      by_type none _ bad = absurd (false≢true bad)
+  splits_too (array_of _ _) _ = refl
+  splits_too _ bad = absurd (false≢true bad)
+
+  struct_so : (ty : Concrete) (types : List Concrete) → fields_of its ty ≡ some types → (variants_of here ty ≡ some [ types ]) × (can_split here ty ≡ true)
+  struct_so ty types = by_variants (variants_of its ty) refl
+    where
+      by_variants : (found : Option (List (List Concrete))) → variants_of its ty ≡ found
+          → (elim found [ some (types ∷ []) ↦ if_so (can_split its ty) (some types) | _ ↦ none ]) ≡ some types → (variants_of here ty ≡ some [ types ]) × (can_split here ty ≡ true)
+      by_variants (some (own ∷ [])) is_found passes =
+          let (splits, same) = so _ _ passes in (wider.variants ty [ own ] is_found ∙ ap (λ types. some [ types ]) (some-injective own types same), splits_too ty splits)
+      by_variants (some []) _ bad = absurd (none-ne-some types bad)
+      by_variants (some (_ ∷ _ ∷ _)) _ bad = absurd (none-ne-some types bad)
+      by_variants none _ bad = absurd (none-ne-some types bad)
+
+  blank_so : (ty : Concrete) → has_no_blank its ty ≡ true → blank_value here ty ≡ none
+  blank_so ty passes =
+      let (layout, is_layout, nothing) = if_there (layout_of its ty) (λ layout. not (is_some (layout.decode λ _. uninit))) passes in
+      ap (λ found. bind found λ layout. layout.decode λ _. uninit) (wider.layouts ty layout is_layout) ∙ is_none (layout.decode λ _. uninit) nothing
+    where
+      is_none : {A : Type 0} (it : Option A) → not (is_some it) ≡ true → it ≡ none
+      is_none none _ = refl
+      is_none (some _) bad = absurd (false≢true bad)
+
+  mod _ (ty : Concrete) (types : List Concrete) (struct : variants_of here ty ≡ some [ types ]) where
+    one_variant : variant_count here ty ≡ 1
+    one_variant = ap (λ found. elim found [ some variants ↦ length variants | none ↦ 0 ]) struct
+
+    its_types : field_types here ty 0 ≡ types
+    its_types = ap (λ found. elim found [ some variants ↦ get_or variants 0 [] | none ↦ [] ]) struct
+
+    its_field_type : (index : ℕ) → field_type here ty 0 index ≡ get_elem? types index
+    its_field_type index = ap (λ types. get_elem? types index) its_types
+
+    no_other : (variant index : ℕ) → field_type here ty (suc variant) index ≡ none
+    no_other variant index = ap (λ found. get_elem? (elim found [ some variants ↦ get_or variants (suc variant) [] | none ↦ [] ]) index) struct
+
+mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment) (old_types new_types : List Ty) (scratch : ℕ) (new_type_of : Local → Option Ty)
+    (news : (x : Local) (ty : Ty) → new_type_of x ≡ some ty → get_elem? new_types x ≡ some ty) (variables : Variables) where
+  abbrev near : Context
+  near = small wider terms
+
+  abbrev frame : NewLocals
+  frame = record { context = large wider terms; types = new_types; scratch = scratch }
+
+  type_so : (x : Local) (ty : Concrete) → has_type near new_type_of x ty ≡ true → HasType frame x ty
+  type_so x ty passes =
+      let (own, is_own, means) = bind_found (new_type_of x) (concrete near) (value_there _ ty passes) in
+      (λ i. bind (news x own is_own i) (concrete (large wider terms))) ∙ sym (same_concrete wider terms own) ∙ means
+
+  -- ## The locals that a value is kept in
+
+  record KeptWell (kept : Kept) (ty : Concrete) (next after : Local) : Type 0 where
+    grows : next ≤ after
+    fits : Fits frame (part_of kept) ty
+    between : (y : Local) → Uses (part_of kept) y → (next ≤ y) × (y < after)
+    begins : Initializes frame (part_of kept) ty skip
+
+  record FieldsWell (parts : KeptFields) (types : List Concrete) (next after : Local) : Type 0 where
+    grows : next ≤ after
+    fits : (index : ℕ) (inner : Concrete) → get_elem? types index ≡ some inner → Fits frame (field_part parts index) inner
+    between : (index : ℕ) (y : Local) → Uses (field_part parts index) y → (next ≤ y) × (y < after)
+    apart : (i j : ℕ) (y : Local) → Uses (field_part parts i) y → Uses (field_part parts j) y → i ≡ j
+    begins : ForEach (λ index inner. Initializes frame (field_part parts index) inner) types skip
+
+  mutual
+    kept_so : (kept : Kept) (ty : Concrete) (next after : Local) → kept_fits near new_type_of kept ty next ≡ some after → KeptWell kept ty next after
+    kept_so (in_one x) ty next after passes =
+        let (tests, same) = so _ _ passes in
+        let (two, unblank) = both _ (has_no_blank its ty) tests in
+        let (above, typed) = both (leb next x) _ two in
+        let above : next ≤ x = (leb-eq-true_iff next x).0 above in
+        let is_after : suc x ≡ after = some-injective (suc x) after same in
+        record {
+          grows = omega only (above, is_after);
+          fits = type_so x ty typed;
+          between = λ y is_y. (omega only (above, is_y), omega only (is_y, is_after));
+          begins = inl (blank_so wider ty unblank, refl);
+        }
+    kept_so (by_field parts) ty next after passes =
+        let (types, are_types, passes) = bind_found (fields_of its ty) _ passes in
+        let (struct, splits) = struct_so wider ty types are_types in
+        let inside = fields_so parts types next after passes in
+        record {
+          grows = inside.grows;
+          fits = record {
+            can_split = splits;
+            tag_fits = one_variant wider ty types struct;
+            fields_fit = by_variant types struct inside;
+            tag_is_apart = λ _ _ local _ bad. absurd (none-ne-some local bad);
+            fields_are_apart = all_apart types inside;
+          };
+          between = λ y uses. used types inside y uses;
+          begins = subst (λ types. ForEach (λ index inner. Initializes frame (field_part parts index) inner) types skip) (sym (its_types wider ty types struct)) inside.begins;
+        }
+      where
+        by_variant : (types : List Concrete) → variants_of here ty ≡ some [ types ] → FieldsWell parts types next after
+            → (variant index : ℕ) (inner : Concrete) → field_type here ty variant index ≡ some inner → Fits frame (at_first variant (field_part parts index)) inner
+        by_variant types struct inside zero index inner there = inside.fits index inner (sym (its_field_type wider ty types struct index) ∙ there)
+        by_variant types struct _ (suc variant) index inner there = absurd (none-ne-some inner (sym (no_other wider ty types struct variant index) ∙ there))
+
+        all_apart : (types : List Concrete) → FieldsWell parts types next after → (v i w j : ℕ) (local : Local)
+            → Uses (at_first v (field_part parts i)) local → Uses (at_first w (field_part parts j)) local → (v ≡ w) × (i ≡ j)
+        all_apart _ inside zero i zero j local one other = (refl, inside.apart i j local one other)
+        all_apart _ _ (suc _) _ _ _ _ bad _ = absurd bad
+        all_apart _ _ zero _ (suc _) _ _ _ bad = absurd bad
+
+        used : (types : List Concrete) → FieldsWell parts types next after → (y : Local) → Uses (part_of (by_field parts)) y → (next ≤ y) × (y < after)
+        used _ _ y (inl bad) = absurd (none-ne-some y bad)
+        used _ inside y (inr (zero, index, uses)) = inside.between index y uses
+        used _ _ _ (inr (suc _, _, bad)) = absurd bad
+
+    fields_so : (parts : KeptFields) (types : List Concrete) (next after : Local) → fields_fit near new_type_of parts types next ≡ some after → FieldsWell parts types next after
+    fields_so no_more [] next after same =
+        let is_after : next ≡ after = some-injective next after same in
+        record {
+          grows = omega only is_after;
+          fits = λ _ inner bad. absurd (none-ne-some inner bad);
+          between = λ _ _ bad. absurd bad;
+          apart = λ _ _ _ bad _. absurd bad;
+          begins = refl;
+        }
+    fields_so (then_kept part rest) (ty ∷ types) next after passes =
+        let (middle, is_middle, passes) = bind_found (kept_fits near new_type_of part ty next) _ passes in
+        let first = kept_so part ty next middle is_middle in
+        let others = fields_so rest types middle after passes in
+        record {
+          grows = omega only (first.grows, others.grows);
+          fits = by_index middle first others;
+          between = ranges middle first others;
+          apart = far middle first others;
+          begins = (skip, skip, first.begins, others.begins, refl);
+        }
+      where
+        by_index : (middle : Local) → KeptWell part ty next middle → FieldsWell rest types middle after
+            → (index : ℕ) (inner : Concrete) → get_elem? (ty ∷ types) index ≡ some inner → Fits frame (field_part (then_kept part rest) index) inner
+        by_index _ first _ zero inner same = subst (Fits frame (part_of part)) (some-injective ty inner same) first.fits
+        by_index _ _ others (suc index) inner there = others.fits index inner there
+
+        ranges : (middle : Local) → KeptWell part ty next middle → FieldsWell rest types middle after
+            → (index : ℕ) (y : Local) → Uses (field_part (then_kept part rest) index) y → (next ≤ y) × (y < after)
+        ranges _ first others zero y uses = let (above, below) = first.between y uses in (above, omega only (below, others.grows))
+        ranges _ first others (suc index) y uses = let (above, below) = others.between index y uses in (omega only (above, first.grows), below)
+
+        far : (middle : Local) → KeptWell part ty next middle → FieldsWell rest types middle after
+            → (i j : ℕ) (y : Local) → Uses (field_part (then_kept part rest) i) y → Uses (field_part (then_kept part rest) j) y → i ≡ j
+        far _ _ _ zero zero _ _ _ = refl
+        far _ first others zero (suc j) y one other = absurd (omega only ((first.between y one).1, (others.between j y other).0))
+        far _ first others (suc i) zero y one other = absurd (omega only ((first.between y other).1, (others.between i y one).0))
+        far _ _ others (suc i) (suc j) y one other = ap (λ n. suc n) (others.apart i j y one other)
+    fields_so no_more (_ ∷ _) _ after bad = absurd (none-ne-some after bad)
+    fields_so (then_kept _ _) [] _ after bad = absurd (none-ne-some after bad)
+
+  abbrev Entry : Type 0
+  Entry = Local × (Concrete × Kept)
+
+  record AllWell (list : Variables) (next after : Local) : Type 0 where
+    grows : next ≤ after
+    each : (p : Local) (ty : Concrete) (kept : Kept) → IsIn {A = Local × (Concrete × Kept)} (p, (ty, kept)) list → (Fits frame (part_of kept) ty) × (Initializes frame (part_of kept) ty skip)
+    between : (p : Local) (ty : Concrete) (kept : Kept) (y : Local) → IsIn {A = Local × (Concrete × Kept)} (p, (ty, kept)) list → Uses (part_of kept) y → (next ≤ y) × (y < after)
+    apart : (p q : Local) (s t : Concrete) (one other : Kept) (y : Local) → IsIn {A = Local × (Concrete × Kept)} (p, (s, one)) list → IsIn {A = Local × (Concrete × Kept)} (q, (t, other)) list
+        → Uses (part_of one) y → Uses (part_of other) y → p ≡ q
+
+  all_so : (list : Variables) (next after : Local) → variables_fit near new_type_of list next ≡ some after → AllWell list next after
+  all_so [] next after same = record {
+    grows = (let is_after : next ≡ after = some-injective next after same in omega only is_after);
+    each = λ _ _ _ never. absurd never;
+    between = λ _ _ _ _ never. absurd never;
+    apart = λ _ _ _ _ _ _ _ never. absurd never;
+  }
+  all_so ((p, (ty, kept)) ∷ rest) next after passes =
+      let (middle, is_middle, passes) = bind_found (kept_fits near new_type_of kept ty next) _ passes in
+      let first = kept_so kept ty next middle is_middle in
+      let others = all_so rest middle after passes in
+      record {
+        grows = omega only (first.grows, others.grows);
+        each = λ q t other there. elim there [
+          | inl same ↦ subst (λ (it : Entry). (Fits frame (part_of it.1.1) it.1.0) × (Initializes frame (part_of it.1.1) it.1.0 skip)) (sym same) (first.fits, first.begins)
+          | inr there ↦ others.each q t other there
+        ];
+        between = λ q t other y there uses. elim there [
+          | inl same ↦ let (above, below) = first.between y (subst (λ (it : Entry). Uses (part_of it.1.1) y) same uses) in (above, omega only (below, others.grows))
+          | inr there ↦ let (above, below) = others.between q t other y there uses in (omega only (above, first.grows), below)
+        ];
+        apart = far middle first others;
+      }
+    where
+      far : (middle : Local) → KeptWell kept ty next middle → AllWell rest middle after
+          → (a b : Local) (s t : Concrete) (one other : Kept) (y : Local) → IsIn {A = Local × (Concrete × Kept)} (a, (s, one)) ((p, (ty, kept)) ∷ rest)
+          → IsIn {A = Local × (Concrete × Kept)} (b, (t, other)) ((p, (ty, kept)) ∷ rest) → Uses (part_of one) y → Uses (part_of other) y → a ≡ b
+      far _ _ _ _ _ _ _ _ _ _ (inl same) (inl same') _ _ = ap (λ (it : Entry). it.0) (same ∙ sym same')
+      far _ first others _ b _ t _ other y (inl same) (inr there) uses uses' =
+          absurd (omega only ((first.between y (subst (λ (it : Entry). Uses (part_of it.1.1) y) same uses)).1, (others.between b t other y there uses').0))
+      far _ first others a _ s _ one _ y (inr there) (inl same) uses uses' =
+          absurd (omega only ((first.between y (subst (λ (it : Entry). Uses (part_of it.1.1) y) same uses')).1, (others.between a s one y there uses).0))
+      far _ _ others a b s t one other y (inr there) (inr there') uses uses' = others.apart a b s t one other y there there' uses uses'
+
+  -- ## The promotion, as upstream has it
+
+  abbrev variable_at : Local → Option (Concrete × Kept)
+  variable_at = get (with_pairs variables empty)
+
+  abbrev stored : Concrete × Kept → Storage
+  stored own = record { type = own.0; part = part_of own.1 }
+
+  abbrev storage_of : Option (Concrete × Kept) → Option Storage
+  storage_of found = elim found [ some own ↦ some (stored own) | none ↦ none ]
+
+  abbrev pub it : Promotion
+  it = record { frame = frame; old_types = old_types; storage = λ pointer. storage_of (variable_at pointer) }
+
+  entry_of : (p : Local) (own : Storage) → it.storage p ≡ some own → (ty : Concrete) × (kept : Kept) × (IsIn {A = Local × (Concrete × Kept)} (p, (ty, kept)) variables) × (stored (ty, kept) ≡ own)
+  entry_of p own = by_found (variable_at p) refl
+    where
+      by_found : (found : Option (Concrete × Kept)) → variable_at p ≡ found → storage_of found ≡ some own
+          → (ty : Concrete) × (kept : Kept) × (IsIn {A = Local × (Concrete × Kept)} (p, (ty, kept)) variables) × (stored (ty, kept) ≡ own)
+      by_found (some (ty, kept)) is_found same = elim (in_plan variables empty p (ty, kept) is_found) [
+        | inl there ↦ (ty, kept, there, some-injective (stored (ty, kept)) own same)
+        | inr bad ↦ absurd (none-ne-some _ bad)
+      ]
+      by_found none _ bad = absurd (none-ne-some own bad)
+
+  laid_out : ((x : Local) → x < length old_types → get_elem? new_types x ≡ get_elem? old_types x) → (after : Local) → variables_fit near new_type_of variables (length old_types) ≡ some after → after ≤ scratch
+      → IsLaidOut it
+  laid_out keeps after passes below =
+      let well = all_so variables (length old_types) after passes in
+      record {
+        keeps_types = keeps;
+        scratch_is_new = omega only (well.grows, below);
+        fits = λ p own there. let (ty, kept, is_in, same) = entry_of p own there in subst (λ (own : Storage). Fits frame own.part own.type) same (well.each p ty kept is_in).0;
+        in_structs = λ p own there. let (_, kept, _, same) = entry_of p own there in subst (λ (own : Storage). InStructs own.part) same (in_structs kept);
+        parts_are_new = λ p y own there uses.
+          let (ty, kept, is_in, same) = entry_of p own there in
+          let (above, under) = well.between p ty kept y is_in (subst (λ (own : Storage). Uses own.part y) (sym same) uses) in (above, omega only (under, below));
+        apart = λ p q y a b is_a is_b one other.
+          let (s, kept, in_first, same) = entry_of p a is_a in
+          let (t, kept', in_second, same') = entry_of q b is_b in
+          well.apart p q s t kept kept' y in_first in_second (subst (λ (own : Storage). Uses own.part y) (sym same) one) (subst (λ (own : Storage). Uses own.part y) (sym same') other);
+      }
+
+  -- ## Values that are taken apart and put together
+
+  abbrev FieldApart : (parts : KeptFields) (number : ℕ → ℕ) (floor : Local) (source : Operand) → ℕ → Concrete → Body → Type 0
+  FieldApart parts number floor source index inner own =
+      (local : Local) × (later : Body) × (floor ≤ local) × HasType frame local inner × (own ≡ (assign local (extract source 0 (number index)) ⨾ later))
+      × Scatters frame (field_part parts index) inner (suc local) (copy local) later
+
+  mutual
+    apart_so : (kept : Kept) (ty : Concrete) (floor : Local) (source : Operand) (new left : Body) → taken_apart near new_type_of kept ty floor source new ≡ some left
+        → (code : Body) × Scatters frame (part_of kept) ty floor source code × (new ≡ append code left)
+    apart_so (in_one x) _ _ source (assign y (operand b) ⨾ new) left passes =
+        let (tests, same) = so _ _ passes in
+        let (names, values) = both (eqb x y) _ tests in
+        (assign x (operand source) ⨾ skip, refl, λ i. assign (sym ((eqb-eq-true_iff x y).0 names) i) (operand (sym (are_same compare_operands source b values) i)) ⨾ some-injective new left same i)
+    apart_so (by_field parts) ty floor source new left passes =
+        let (types, are_types, passes) = bind_found (fields_of its ty) _ passes in
+        let (struct, _) = struct_so wider ty types are_types in
+        let (code, does, same) = fields_apart_so parts types floor source 0 (λ i. i) (λ i. omega) new left passes in
+        (code, (code, refl, subst (λ types. ForEach (FieldApart parts (λ i. i) floor source) types code) (sym (its_types wider ty types struct)) does), same)
+    apart_so (in_one _) _ _ _ _ left bad = absurd (none-ne-some left bad)
+
+    fields_apart_so : (parts : KeptFields) (types : List Concrete) (floor : Local) (source : Operand) (first : ℕ) (number : ℕ → ℕ) → ((i : ℕ) → number i ≡ first + i) → (new left : Body)
+        → fields_apart near new_type_of parts types floor source first new ≡ some left → (code : Body) × ForEach (FieldApart parts number floor source) types code × (new ≡ append code left)
+    fields_apart_so no_more [] _ _ _ _ _ new left same = (skip, refl, some-injective new left same)
+    fields_apart_so (then_kept part rest) (ty ∷ types) floor source first number counts (assign x e ⨾ new) left passes =
+        let (tests, passes) = so _ _ passes in
+        let (two, typed) = both _ (has_type near new_type_of x ty) tests in
+        let (reads, above) = both (is_same compare_rvalues (extract source 0 first) e) (leb floor x) two in
+        let (middle, is_middle, passes) = bind_found (taken_apart near new_type_of part ty (suc x) (copy x) new) _ passes in
+        let (own, does, same) = apart_so part ty (suc x) (copy x) new middle is_middle in
+        let (later, others, same') = fields_apart_so rest types floor source (suc first) (λ i. number (suc i)) (λ i. omega only (counts (suc i))) middle left passes in
+        let is_first : first ≡ number 0 = omega only (counts 0) in
+        (append (assign x (extract source 0 (number 0)) ⨾ own) later,
+          (assign x (extract source 0 (number 0)) ⨾ own, later, (x, own, (leb-eq-true_iff floor x).0 above, type_so x ty typed, refl, does), others, refl),
+          (λ i. assign x ((sym (are_same compare_rvalues (extract source 0 first) e reads) ∙ ap (extract source 0) is_first) i) ⨾ (same ∙ ap (append own) same' ∙ sym (append_append own later left)) i))
+    fields_apart_so _ _ _ _ _ _ _ _ left bad = absurd (none-ne-some left bad)
+
+  constructed_so : (ty : Concrete) (fields : List Operand) (new : Body) (found : Local × Body) → constructed near new_type_of ty fields new ≡ some found
+      → (name : Ty) × (concrete (large wider terms) name ≡ some ty) × (new ≡ (assign found.0 (construct name 0 fields) ⨾ found.1))
+  constructed_so ty fields (assign y (construct name variant olds) ⨾ new) found passes =
+      let (tests, same) = so _ _ passes in
+      let (values, means) = both (is_same compare_rvalues (construct name variant olds) (construct name 0 fields)) _ tests in
+      let is_found : (y, new) ≡ found = some-injective (y, new) found same in
+      (name, sym (same_concrete wider terms name) ∙ value_there (concrete near name) ty means,
+        λ i. assign (is_found i).0 (are_same compare_rvalues (construct name variant olds) (construct name 0 fields) values i) ⨾ (is_found i).1)
+  constructed_so _ _ _ found bad = absurd (none-ne-some found bad)
+
+  abbrev FieldTogether : (parts : KeptFields) → ℕ → Concrete → (floor : Local) → Operand → Body → Type 0
+  FieldTogether parts index inner floor result own =
+      (local : Local) × (result ≡ copy local) × (floor ≤ local) × HasType frame local inner × Gathers frame (field_part parts index) inner floor local own
+
+  mutual
+    together_so : (kept : Kept) (ty : Concrete) (floor : Local) (new : Body) (found : Local × Body) → put_together near new_type_of kept ty floor new ≡ some found
+        → (code : Body) × Gathers frame (part_of kept) ty floor found.0 code × (new ≡ append code found.1)
+    together_so (in_one x) _ _ (assign y (operand b) ⨾ new) found passes =
+        let (values, same) = so _ _ passes in
+        let is_found : (y, new) ≡ found = some-injective (y, new) found same in
+        (assign found.0 (operand (copy x)) ⨾ skip, refl, λ i. assign (is_found i).0 (operand (sym (are_same compare_operands (copy x) b values) i)) ⨾ (is_found i).1)
+    together_so (by_field parts) ty floor new found passes =
+        let (types, are_types, passes) = bind_found (fields_of its ty) _ passes in
+        let (struct, _) = struct_so wider ty types are_types in
+        let (fields, are_fields, passes) = bind_found (fields_together near new_type_of parts types floor new) _ passes in
+        let (first, does, same) = fields_together_so parts types floor new fields are_fields in
+        let (name, means, same') = constructed_so ty fields.0 fields.1 found passes in
+        (append first (assign found.0 (construct name 0 fields.0) ⨾ skip),
+          (fields.0, first, name, subst (λ types. ForFields frame (FieldTogether parts) types floor fields.0 first) (sym (its_types wider ty types struct)) does, means, refl),
+          same ∙ ap (append first) same' ∙ sym (append_append first (assign found.0 (construct name 0 fields.0) ⨾ skip) found.1))
+    together_so (in_one _) _ _ _ found bad = absurd (none-ne-some found bad)
+
+    fields_together_so : (parts : KeptFields) (types : List Concrete) (floor : Local) (new : Body) (found : List Operand × Body) → fields_together near new_type_of parts types floor new ≡ some found
+        → (code : Body) × ForFields frame (FieldTogether parts) types floor found.0 code × (new ≡ append code found.1)
+    fields_together_so no_more [] floor new found same =
+        subst (λ (found : List Operand × Body). (code : Body) × ForFields frame (FieldTogether no_more) [] floor found.0 code × (new ≡ append code found.1)) (some-injective ([], new) found same) (skip, refl, refl)
+    fields_together_so (then_kept part rest) (ty ∷ types) floor new found passes =
+        let (first, is_first, passes) = bind_found (put_together near new_type_of part ty floor new) _ passes in
+        let (tests, passes) = so _ _ passes in
+        let (above, typed) = both (leb floor first.0) _ tests in
+        let above : floor ≤ first.0 = (leb-eq-true_iff floor first.0).0 above in
+        let (others, are_others, same) = bind_found (fields_together near new_type_of rest types (suc first.0) first.1) _ passes in
+        let (own, does, is_new) = together_so part ty floor new first is_first in
+        let (later, do_others, is_rest) = fields_together_so rest types (suc first.0) first.1 others are_others in
+        subst (λ (found : List Operand × Body). (code : Body) × ForFields frame (FieldTogether (then_kept part rest)) (ty ∷ types) floor found.0 code × (new ≡ append code found.1))
+          (some-injective (copy first.0 ∷ others.0, others.1) found same)
+          (append own later, (own, later, suc first.0, (first.0, refl, above, type_so first.0 ty typed, does), omega only above, omega, do_others, refl),
+            is_new ∙ ap (append own) is_rest ∙ sym (append_append own later others.1))
+    fields_together_so no_more (_ ∷ _) _ _ found bad = absurd (none-ne-some found bad)
+    fields_together_so (then_kept _ _) [] _ _ found bad = absurd (none-ne-some found bad)
+
+  -- ## Places
+
+  abbrev nothing : (pointer : Local) → Steps → (variant : ℕ) → Bool
+  nothing _ _ _ = false
+
+  position_of : (p : Local) (pointers : List Local) → any (eqb p) pointers ≡ true → (i : ℕ) × (get_elem? pointers i ≡ some p)
+  position_of _ [] bad = absurd (false≢true bad)
+  position_of p (first ∷ rest) there = by_first (position_of p rest) (eqb p first) refl there
+    where
+      by_first : (any (eqb p) rest ≡ true → (i : ℕ) × (get_elem? rest i ≡ some p)) → (b : Bool) → eqb p first ≡ b → (b || any (eqb p) rest) ≡ true → (i : ℕ) × (get_elem? (first ∷ rest) i ≡ some p)
+      by_first _ true same _ = (0, ap some (sym ((eqb-eq-true_iff p first).0 same)))
+      by_first others false _ later = let (i, there) = others later in (suc i, there)
+
+  abbrev IsNamed : List Local → Place → Found → Type 0
+  IsNamed pointers place found = Names it pointers nothing found.pointer place found.steps (part_of found.kept) found.type
+
+  mod _ (kept : Local → Bool) where
+    into_so : (pointers : List Local) (place : Place) (variant index : ℕ) (pointer : Local) (steps : Steps) (within : Kept) (ty : Concrete) (found : Found)
+        → Names it pointers nothing pointer place steps (part_of within) ty
+        → into_field near new_type_of scratch variable_at kept variant index (record { pointer = pointer; steps = steps; kept = within; type = ty }) ≡ some found → IsNamed pointers (field_of place variant index) found
+    into_so pointers place variant index pointer steps (by_field parts) ty found named passes =
+        let (types, are_types, passes) = bind_found (fields_of its ty) _ passes in
+        let (struct, _) = struct_so wider ty types are_types in
+        let (inner, is_inner, passes) = bind_found (get_elem? types index) _ passes in
+        let (part, is_part, passes) = bind_found (nth_kept parts index) _ passes in
+        let (first, same) = so _ _ passes in
+        subst (IsNamed pointers (field_of place variant index)) (some-injective (record { pointer = pointer; steps = steps ++ [ (0, index) ]; kept = part; type = inner }) found same)
+          (subst (λ variant. Names it pointers nothing pointer (field_of place variant index) (steps ++ [ (0, index) ]) (part_of part) inner) (sym ((eqb-eq-true_iff variant 0).0 first))
+            (subst (λ part. Names it pointers nothing pointer (field_of place 0 index) (steps ++ [ (0, index) ]) part inner) (nth_so parts index part is_part)
+              (a_field 0 index inner named refl (its_field_type wider ty types struct index ∙ is_inner))))
+    into_so _ _ _ _ _ _ (in_one _) _ found _ bad = absurd (none-ne-some found bad)
+
+    found_so : (pointers : List Local) (place : Place) (found : Found) → found_at near new_type_of scratch variable_at kept pointers place ≡ some found → IsNamed pointers place found
+    found_so pointers (deref (copy p) ty) found passes =
+        let (own, is_own, passes) = bind_found (variable_at p) _ passes in
+        let (tests, same) = so _ _ passes in
+        let (inside, typed) = both (any (eqb p) pointers) _ tests in
+        let (i, there) = position_of p pointers inside in
+        subst (IsNamed pointers (deref (copy p) ty)) (some-injective (record { pointer = p; steps = []; kept = own.1; type = own.0 }) found same)
+          (the_storage ty (stored own) i there (ap storage_of is_own) (sym (same_concrete wider terms ty) ∙ value_there (concrete near ty) own.0 typed))
+    found_so pointers (field_of place variant index) found passes =
+        let (from, is_from, passes) = bind_found (found_at near new_type_of scratch variable_at kept pointers place) _ passes in
+        into_so pointers place variant index from.pointer from.steps from.kept from.type found (found_so pointers place from is_from) passes
+    found_so _ _ found bad = absurd (none-ne-some found bad)
+
+    -- The code takes the place's value out of one that a local holds.
+    abbrev IsSeen : List Local → Place → (new : Body) → Local × Concrete × Body → Type 0
+    IsSeen pointers place new found = (p : Local) × (steps : Steps) × (code : Body) × Sees it pointers nothing p place steps found.1 found.0 code × (new ≡ append code found.2)
+
+    copied_so : (pointers : List Local) (place : Place) (new : Body) (own : Local × Concrete) (found : Local × Concrete × Body) → bind (found_at near new_type_of scratch variable_at kept pointers place) (held near new_type_of scratch variable_at kept) ≡ some own
+        → copied_from near new_type_of scratch variable_at kept own new ≡ some found → IsSeen pointers place new found
+    copied_so pointers place (assign y (operand b) ⨾ new) own found is_held passes =
+        let (from, is_from, holds) = bind_found (found_at near new_type_of scratch variable_at kept pointers place) _ is_held in
+        let (values, same) = so _ _ passes in
+        let is_found : (y, own.1, new) ≡ found = some-injective (y, own.1, new) found same in
+        let named = by_kept from.pointer from.steps from.kept from.type (found_so pointers place from is_from) holds in
+        subst (IsSeen pointers place (assign y (operand b) ⨾ new)) is_found
+          (from.pointer, from.steps, assign y (operand (copy own.0)) ⨾ skip, the_whole own.0 y named, λ i. assign y (operand (sym (are_same compare_operands (copy own.0) b values) i)) ⨾ new)
+      where
+        by_kept : (p : Local) (steps : Steps) (within : Kept) (ty : Concrete) → Names it pointers nothing p place steps (part_of within) ty
+            → held near new_type_of scratch variable_at kept (record { pointer = p; steps = steps; kept = within; type = ty }) ≡ some own → Names it pointers nothing p place steps (whole own.0) own.1
+        by_kept p steps (in_one x) ty named same = subst (λ (own : Local × Concrete). Names it pointers nothing p place steps (whole own.0) own.1) (some-injective (x, ty) own same) named
+        by_kept _ _ (by_field _) _ _ bad = absurd (none-ne-some own bad)
+    copied_so _ _ _ _ found _ bad = absurd (none-ne-some found bad)
+
+    taken_so : (pointers : List Local) (place : Place) (variant index : ℕ) (new : Body) (from found : Local × Concrete × Body) → IsSeen pointers place new from
+        → field_taken near new_type_of scratch variable_at kept variant index from ≡ some found → IsSeen pointers (field_of place variant index) new found
+    taken_so pointers place variant index new (value, ty, assign y e ⨾ left) found (p, steps, code, sees, is_new) passes =
+        let (types, are_types, passes) = bind_found (fields_of its ty) _ passes in
+        let (struct, splits) = struct_so wider ty types are_types in
+        let (inner, is_inner, passes) = bind_found (get_elem? types index) _ passes in
+        let (tests, same) = so _ _ passes in
+        let (three, typed) = both _ (has_type near new_type_of value ty) tests in
+        let (two, above) = both _ (leb scratch value) three in
+        let (first, values) = both (eqb variant 0) _ two in
+        subst (IsSeen pointers (field_of place variant index) new) (some-injective (y, inner, left) found same)
+          (subst (λ variant. IsSeen pointers (field_of place variant index) new (y, inner, left)) (sym ((eqb-eq-true_iff variant 0).0 first))
+            (p, steps ++ [ (0, index) ], append code (assign y (extract (copy value) 0 index) ⨾ skip),
+              its_field 0 index inner value y sees ((leb-eq-true_iff scratch value).0 above) (type_so value ty typed) splits (inl (one_variant wider ty types struct)) (its_field_type wider ty types struct index ∙ is_inner),
+              is_new ∙ (λ i. append code (assign y (sym (are_same compare_rvalues (extract (copy value) 0 index) e values) i) ⨾ left)) ∙ sym (append_append code (assign y (extract (copy value) 0 index) ⨾ skip) left)))
+    taken_so _ _ _ _ _ _ found _ bad = absurd (none-ne-some found bad)
+
+    seen_so : (pointers : List Local) (place : Place) (new : Body) (found : Local × Concrete × Body) → seen_at near new_type_of scratch variable_at kept pointers place new ≡ some found → IsSeen pointers place new found
+    seen_so pointers (field_of place variant index) new found passes = by_held (seen_so pointers place new) (bind (found_at near new_type_of scratch variable_at kept pointers (field_of place variant index)) (held near new_type_of scratch variable_at kept)) refl passes
+      where
+        by_held : ((from : Local × Concrete × Body) → seen_at near new_type_of scratch variable_at kept pointers place new ≡ some from → IsSeen pointers place new from) → (own : Option (Local × Concrete))
+            → bind (found_at near new_type_of scratch variable_at kept pointers (field_of place variant index)) (held near new_type_of scratch variable_at kept) ≡ own
+            → (elim own [ | some own ↦ copied_from near new_type_of scratch variable_at kept own new | none ↦ bind (seen_at near new_type_of scratch variable_at kept pointers place new) (field_taken near new_type_of scratch variable_at kept variant index) ]) ≡ some found
+            → IsSeen pointers (field_of place variant index) new found
+        by_held _ (some own) is_own passes = copied_so pointers (field_of place variant index) new own found is_own passes
+        by_held others none _ passes = let (from, is_from, passes) = bind_found (seen_at near new_type_of scratch variable_at kept pointers place new) _ passes in taken_so pointers place variant index new from found (others from is_from) passes
+    seen_so pointers place new found passes =
+        let (own, is_own, passes) = bind_found (bind (found_at near new_type_of scratch variable_at kept pointers place) (held near new_type_of scratch variable_at kept)) (λ own. copied_from near new_type_of scratch variable_at kept own new) passes in
+        copied_so pointers place new own found is_own passes
+
+  -- ## Statements
+
+  abbrev own_kept : Local → Bool
+  own_kept = is_kept_by (length old_types) variable_at
+
+  kept_same : (x : Local) → own_kept x ≡ is_kept it x
+  kept_same x = ap (λ b. ltb x (length old_types) && not b) (by_found (variable_at x))
+    where
+      by_found : (found : Option (Concrete × Kept)) → is_some found ≡ is_some (storage_of found)
+      by_found (some _) = refl
+      by_found none = refl
+
+  target_so : (x : Local) → own_kept x ≡ true → is_kept it x ≡ true
+  target_so x passes = sym (kept_same x) ∙ passes
+
+  abbrev kept_by : (Local → Bool) → List Operand → Bool
+  kept_by kept = all (elim [ copy x ↦ kept x | constant _ _ ↦ true ])
+
+  operands_so : (list : List Operand) → kept_by own_kept list ≡ true → kept_by (is_kept it) list ≡ true
+  operands_so list passes = (λ i. kept_by (λ x. sym (kept_same x) i) list) ∙ passes
+
+  unrelated_so : (s : Statement) → is_apart near new_type_of scratch variable_at own_kept s ≡ true → is_unrelated it s ≡ true
+  unrelated_so s passes = is_it s ((λ i. is_apart near new_type_of scratch variable_at (λ x. sym (kept_same x) i) s) ∙ passes)
+    where
+      is_it : (s : Statement) → is_apart near new_type_of scratch variable_at (is_kept it) s ≡ true → is_unrelated it s ≡ true
+      is_it (assign _ _) same = same
+      is_it (store _ _) same = same
+      is_it (call _ _ _) same = same
+      is_it (label _) same = same
+      is_it _ bad = absurd (false≢true bad)
+
+  -- Nothing is known of any variant, at the end of the blocks around it either.
+  abbrev Quiet : List ((pointer : Local) → Steps → (variant : ℕ) → Bool) → Type 0
+  Quiet exits = (depth : ℕ) → get_or exits depth (λ _ _ _. false) ≡ nothing
+
+  abbrev Rewrites : List Local → (old new : Body) → Type 0
+  Rewrites pointers old new = (exits : List ((pointer : Local) → Steps → (variant : ℕ) → Bool)) → Quiet exits → Promotes it (record { pointers = pointers; exits = exits }) nothing old new nothing
+
+  -- With what is left of the new body for the rest of the old one
+  abbrev Goes : List Local → Statement → (new left : Body) → Type 0
+  Goes pointers s new left = (old : Body) → Rewrites pointers old left → Rewrites pointers (s ⨾ old) new
+
+  stays_so : (pointers : List Local) (s : Statement) (new left : Body) → is_apart near new_type_of scratch variable_at own_kept s ≡ true → same_first s new ≡ some left → Goes pointers s new left
+  stays_so pointers s new left apart same old rest = λ exits quiet.
+      subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (s ⨾ old) new nothing) (sym (first_so s new left same)) (leaf_stays s (unrelated_so s apart) (rest exits quiet))
+
+  into_target : (x : Local) (found : Local × Body) (left : Body) → into near new_type_of scratch variable_at own_kept x found ≡ some left → (found.0 ≡ x) × (own_kept x ≡ true) × (found.1 ≡ left)
+  into_target x found left passes =
+      let (tests, same) = so _ _ passes in
+      let (names, is_kept) = both (eqb x found.0) _ tests in
+      (sym ((eqb-eq-true_iff x found.0).0 names), is_kept, some-injective found.1 left same)
+
+  loaded_so : (pointers : List Local) (x : Local) (place : Place) (new left : Body) → loaded near new_type_of scratch variable_at own_kept pointers x place new ≡ some left → Goes pointers (assign x (load place)) new left
+  loaded_so pointers x place new left = by_found (found_at near new_type_of scratch variable_at own_kept pointers place) refl
+    where
+      by_found : (found : Option Found) → found_at near new_type_of scratch variable_at own_kept pointers place ≡ found
+          → (elim found [
+              | some found ↦ bind (put_together near new_type_of found.kept found.type scratch new) (into near new_type_of scratch variable_at own_kept x)
+              | none ↦ bind (seen_at near new_type_of scratch variable_at own_kept pointers place new) λ found. if_so (has_no_blank its found.1) (into near new_type_of scratch variable_at own_kept x (found.0, found.2))
+            ]) ≡ some left
+          → Goes pointers (assign x (load place)) new left
+      by_found (some found) is_found passes old rest = λ exits quiet.
+          let (made, is_made, passes) = bind_found (put_together near new_type_of found.kept found.type scratch new) _ passes in
+          let (names, is_kept, is_left) = into_target x made left passes in
+          let (code, does, same) = together_so found.kept found.type scratch new made is_made in
+          loading x code (target_so x is_kept) (found_so own_kept pointers place found is_found) (no_place found.kept)
+            (subst (λ x. Gathers frame (part_of found.kept) found.type scratch x code) names does) (rest exits quiet) (same ∙ ap (append code) is_left)
+      by_found none _ passes old rest = λ exits quiet.
+          let (made, is_made, passes) = bind_found (seen_at near new_type_of scratch variable_at own_kept pointers place new) _ passes in
+          let (unblank, passes) = so _ _ passes in
+          let (names, is_kept, is_left) = into_target x (made.0, made.2) left passes in
+          let (p, steps, code, sees, same) = seen_so own_kept pointers place new made is_made in
+          viewing x code (target_so x is_kept) (subst (λ x. Sees it pointers nothing p place steps made.1 x code) names sees) (blank_so wider made.1 unblank) (rest exits quiet) (same ∙ ap (append code) is_left)
+
+  leaf_goes : (pointers : List Local) (s : Statement) (new left : Body) → leaf_promoted near new_type_of scratch variable_at own_kept pointers s new ≡ some left → Goes pointers s new left
+  leaf_goes pointers (assign x (load place)) new left passes = elim (which (is_apart near new_type_of scratch variable_at own_kept (assign x (load place))) passes) [
+    | inl (apart, same) ↦ stays_so pointers (assign x (load place)) new left apart same
+    | inr passes ↦ loaded_so pointers x place new left passes
+  ]
+  leaf_goes pointers (store place source) new left passes = by_found (found_at near new_type_of scratch variable_at own_kept pointers place) refl passes
+    where
+      by_found : (found : Option Found) → found_at near new_type_of scratch variable_at own_kept pointers place ≡ found
+          → (elim found [
+              | some found ↦ if_so (are_kept_in near new_type_of scratch variable_at own_kept [ source ]) (taken_apart near new_type_of found.kept found.type scratch source new)
+              | none ↦ if_so (is_apart near new_type_of scratch variable_at own_kept (store place source)) (same_first (store place source) new)
+            ]) ≡ some left
+          → Goes pointers (store place source) new left
+      by_found (some found) is_found passes = λ old rest exits quiet.
+          let (is_source, passes) = so _ _ passes in
+          let (code, does, same) = apart_so found.kept found.type scratch source new left passes in
+          storing source code (operands_so [ source ] is_source) (found_so own_kept pointers place found is_found) (no_place found.kept) does (rest exits quiet) same
+      by_found none _ passes = let (apart, same) = so _ _ passes in stays_so pointers (store place source) new left apart same
+  leaf_goes pointers s new left passes = let (apart, same) = so (is_apart near new_type_of scratch variable_at own_kept s) (same_first s new) passes in stays_so pointers s new left apart same
+
+  begins : (after : Local) → variables_fit near new_type_of variables (length old_types) ≡ some after → (x : Local) (own : Concrete × Kept) → variable_at x ≡ some own
+      → Initializes frame (part_of own.1) own.0 skip
+  begins after passes x own is_own = elim (in_plan variables empty x own is_own) [
+    | inl there ↦ ((all_so variables (length old_types) after passes).each x own.0 own.1 there).1
+    | inr bad ↦ absurd (none-ne-some own bad)
+  ]
+
+  -- ## Statements with bodies
+
+  abbrev Test : Type 0
+  Test = (pointers : List Local) → (old new : Body) → Bool
+
+  abbrev IsRight : Test → Type 0
+  IsRight test = (pointers : List Local) (old new : Body) → test pointers old new ≡ true → Rewrites pointers old new
+
+  is_not : (b : Bool) → not b ≡ true → b ≡ false
+  is_not false _ = refl
+  is_not true bad = absurd (false≢true bad)
+
+  quiet_inside : (exits : List ((pointer : Local) → Steps → (variant : ℕ) → Bool)) → Quiet exits → Quiet (nothing ∷ exits)
+  quiet_inside _ _ zero = refl
+  quiet_inside _ quiet (suc depth) = quiet depth
+
+  mod _ (after_all : Local) (all_fit : variables_fit near new_type_of variables (length old_types) ≡ some after_all) (again : Test) (right : IsRight again) where
+    arms_go : (pointers : List Local) (olds news : Arms) → each_arm near new_type_of scratch variable_at own_kept again pointers olds news ≡ true → (bits : ℕ) → Rewrites pointers (arm_for olds bits) (arm_for news bits)
+    arms_go pointers (arm keys old olds) (arm keys' new news) passes bits =
+        let (two, others) = both _ (each_arm near new_type_of scratch variable_at own_kept again pointers olds news) passes in
+        let (same, first) = both (same_keys keys keys') _ two in
+        subst (λ keys'. Rewrites pointers (arm_for (arm keys old olds) bits) (arm_for (arm keys' new news) bits)) (keys_so keys keys' same)
+          (by_key (is_some (RattleLanguage.Options.find (eqb bits) keys)) (right pointers old new first) (arms_go pointers olds news others bits))
+      where
+        by_key : (b : Bool) {one other one' other' : Body} → Rewrites pointers one one' → Rewrites pointers other other' → Rewrites pointers (cond b one other) (cond b one' other')
+        by_key true first _ = first
+        by_key false _ second = second
+    arms_go pointers (otherwise old) (otherwise new) passes _ = right pointers old new passes
+    arms_go _ (arm _ _ _) (otherwise _) bad _ = absurd (false≢true bad)
+    arms_go _ (otherwise _) (arm _ _ _) bad _ = absurd (false≢true bad)
+
+    first_goes : (pointers : List Local) (s : Statement) (new left : Body) → first_promoted near new_type_of scratch variable_at own_kept again pointers s new ≡ some left → Goes pointers s new left
+    first_goes pointers (block old) new left passes = λ rest does exits quiet.
+        let (found, is_there, passes) = bind_found (as_block new) _ passes in
+        let (inner, same) = so _ _ passes in
+        subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (block old ⨾ rest) new nothing) (sym (is_block new is_there ∙ λ i. block found.0 ⨾ some-injective found.1 left same i))
+          (same_block (right pointers old found.0 inner (nothing ∷ exits) (quiet_inside exits quiet)) (does exits quiet))
+    first_goes pointers (loop old) new left passes = λ rest does exits quiet.
+        let (found, is_there, passes) = bind_found (as_loop new) _ passes in
+        let (inner, same) = so _ _ passes in
+        subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (loop old ⨾ rest) new nothing) (sym (is_loop new is_there ∙ λ i. loop found.0 ⨾ some-injective found.1 left same i))
+          (same_loop rest left nothing (right pointers old found.0 inner (nothing ∷ exits) (quiet_inside exits quiet)))
+    first_goes pointers (with_storage x ty old) new left passes =
+        let ((y, ty', inner, after), is_there, passes) = bind_found (as_storage new) _ passes in
+        let (tests, passes) = so _ _ passes in
+        let (names, types) = both (eqb x y) _ tests in
+        by_variable inner after (is_storage new is_there ∙ λ i. with_storage (sym ((eqb-eq-true_iff x y).0 names) i) (sym (are_same compare_types ty ty' types) i) inner ⨾ after) (variable_at x) refl passes
+      where
+        by_variable : (inner after : Body) → new ≡ (with_storage x ty inner ⨾ after) → (own : Option (Concrete × Kept)) → variable_at x ≡ own
+            → (elim own [
+                | some own ↦ if_so (is_same_value (concrete near ty) (some own.0) && not (any (eqb x) pointers) && again (x ∷ pointers) old inner) (some after)
+                | none ↦ if_so (own_kept x && again pointers old inner) (some after)
+              ]) ≡ some left
+            → Goes pointers (with_storage x ty old) new left
+        by_variable inner after is_new (some own) is_own passes = λ rest does exits quiet.
+            let (tests, same) = so _ _ passes in
+            let (two, inside) = both _ (again (x ∷ pointers) old inner) tests in
+            let (typed, fresh) = both (is_same_value (concrete near ty) (some own.0)) _ two in
+            subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (with_storage x ty old ⨾ rest) new nothing) (sym (is_new ∙ λ i. with_storage x ty inner ⨾ some-injective after left same i))
+              (promoting x ty (stored own) skip (ap storage_of is_own) (inl (sym (same_concrete wider terms ty) ∙ value_there (concrete near ty) own.0 typed)) (is_not (any (eqb x) pointers) fresh)
+                (begins after_all all_fit x own is_own) (right (x ∷ pointers) old inner inside exits quiet) (does exits quiet))
+        by_variable inner after is_new none _ passes = λ rest does exits quiet.
+            let (tests, same) = so _ _ passes in
+            let (is_own, inside) = both (own_kept x) _ tests in
+            subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (with_storage x ty old ⨾ rest) new nothing) (sym (is_new ∙ λ i. with_storage x ty inner ⨾ some-injective after left same i))
+              (same_storage x ty (target_so x is_own) (right pointers old inner inside exits quiet) (does exits quiet))
+    first_goes pointers (Statement.cond a one other) new left passes = λ rest does exits quiet.
+        let ((b, one', other', after), is_there, passes) = bind_found (as_cond new) _ passes in
+        let (tests, same) = so _ _ passes in
+        let (four, second) = both _ (again pointers other other') tests in
+        let (three, first) = both _ (again pointers one one') four in
+        let (two, written) = both _ (not (is_skip one' && is_skip other')) three in
+        let (operands, is_kept) = both (is_same compare_operands a b) _ two in
+        let is_new : new ≡ append (new_cond a one' other') left =
+          is_cond new is_there ∙ (λ i. Statement.cond (sym (are_same compare_operands a b operands) i) one' other' ⨾ some-injective after left same i)
+          ∙ λ i. append (cond (sym (is_not (is_skip one' && is_skip other') written) i) skip (Statement.cond a one' other' ⨾ skip)) left in
+        subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (Statement.cond a one other ⨾ rest) new nothing) (sym is_new)
+          (same_cond a (operands_so [ a ] is_kept) (right pointers one one' first exits quiet) (right pointers other other' second exits quiet) (does exits quiet))
+    first_goes pointers (switch a arms) new left passes = λ rest does exits quiet.
+        let ((b, arms', after), is_there, passes) = bind_found (as_switch new) _ passes in
+        let (tests, same) = so _ _ passes in
+        let (three, each) = both _ (each_arm near new_type_of scratch variable_at own_kept again pointers arms arms') tests in
+        let (two, written) = both _ (not (are_empty arms')) three in
+        let (operands, is_kept) = both (is_same compare_operands a b) _ two in
+        let is_new : new ≡ append (new_switch a arms') left =
+          is_switch new is_there ∙ (λ i. switch (sym (are_same compare_operands a b operands) i) arms' ⨾ some-injective after left same i)
+          ∙ λ i. append (cond (sym (is_not (are_empty arms') written) i) skip (switch a arms' ⨾ skip)) left in
+        subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (switch a arms ⨾ rest) new nothing) (sym is_new)
+          (same_switch a arms arms' (operands_so [ a ] is_kept) (λ bits. arms_go pointers arms arms' each bits exits quiet) (does exits quiet))
+    first_goes pointers s new left passes = leaf_goes pointers s new left passes
+
+    -- After these nothing runs, so what comes later doesn't matter.
+    ending_so : (pointers : List Local) (s : Statement) (old new : Body) → ends_here near new_type_of scratch variable_at own_kept s ≡ true → is_some (same_first s new) ≡ true → Rewrites pointers (s ⨾ old) new
+    ending_so pointers s old new last there = λ exits quiet.
+        let (left, is_left, _) = if_there (same_first s new) (λ _. true) (is_it (same_first s new) there) in
+        subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing (s ⨾ old) new nothing) (sym (first_so s new left is_left)) (by_kind s last left exits quiet)
+      where
+        is_it : {A : Type 0} (it : Option A) → is_some it ≡ true → (elim it [ some _ ↦ true | none ↦ false ]) ≡ true
+        is_it (some _) _ = refl
+        is_it none bad = absurd (false≢true bad)
+
+        by_kind : (s : Statement) → ends_here near new_type_of scratch variable_at own_kept s ≡ true → (left : Body) → Rewrites pointers (s ⨾ old) (s ⨾ left)
+        by_kind (return a) is_kept left = λ exits _. same_final (record { pointers = pointers; exits = exits }) nothing nothing (return a) old left (operands_so [ a ] is_kept)
+        by_kind (abort kind) _ left = λ exits _. same_final (record { pointers = pointers; exits = exits }) nothing nothing (abort kind) old left refl
+        by_kind unreachable _ left = λ exits _. same_final (record { pointers = pointers; exits = exits }) nothing nothing unreachable old left refl
+        by_kind (exit depth) _ left = λ exits quiet. same_exit (record { pointers = pointers; exits = exits }) nothing nothing depth old left (λ p steps variant holds. (λ i. sym (quiet depth) i p steps variant) ∙ holds)
+        by_kind _ bad _ = absurd (false≢true bad)
+
+  promoted_so : (after : Local) → variables_fit near new_type_of variables (length old_types) ≡ some after → (fuel : ℕ) → IsRight (promoted near new_type_of scratch variable_at own_kept fuel)
+  promoted_so _ _ zero _ _ _ bad = absurd (false≢true bad)
+  promoted_so _ _ (suc _) pointers skip new nothing_more = λ exits _.
+      subst (λ new. Promotes it (record { pointers = pointers; exits = exits }) nothing skip new nothing) (sym (nothing_left new nothing_more)) (at_end (record { pointers = pointers; exits = exits }) nothing)
+  promoted_so after all_fit (suc fuel) pointers (s ⨾ old) new passes =
+      by_end (promoted_so after all_fit fuel) (ends_here near new_type_of scratch variable_at own_kept s) refl passes
+    where
+      by_end : IsRight (promoted near new_type_of scratch variable_at own_kept fuel) → (b : Bool) → ends_here near new_type_of scratch variable_at own_kept s ≡ b
+          → cond b (is_some (same_first s new)) (elim (first_promoted near new_type_of scratch variable_at own_kept (promoted near new_type_of scratch variable_at own_kept fuel) pointers s new) [
+              | some left ↦ promoted near new_type_of scratch variable_at own_kept fuel pointers old left
+              | none ↦ false
+            ]) ≡ true
+          → Rewrites pointers (s ⨾ old) new
+      by_end right true last there = ending_so after all_fit (promoted near new_type_of scratch variable_at own_kept fuel) right pointers s old new last there
+      by_end right false _ passes =
+          let (left, is_left, others) = if_there (first_promoted near new_type_of scratch variable_at own_kept (promoted near new_type_of scratch variable_at own_kept fuel) pointers s new) _ passes in
+          first_goes after all_fit (promoted near new_type_of scratch variable_at own_kept fuel) right pointers s new left is_left old (right pointers old left others)
+
+  -- **The test is right.**
+  pub promotes_so : ((x : Local) → x < length old_types → get_elem? new_types x ≡ get_elem? old_types x) → (old new : Body) → is_promoted near (length old_types) scratch new_type_of variables old new ≡ true
+      → IsLaidOut it × Promotes it (record { pointers = []; exits = [] }) (λ _ _ _. false) old new λ _ _ _. false
+  promotes_so keeps old new passes =
+      let (after, all_fit, passes) = if_there (variables_fit near new_type_of variables (length old_types)) _ passes in
+      let (below, does) = both (leb after scratch) _ passes in
+      (laid_out keeps after all_fit ((leb-eq-true_iff after scratch).0 below), promoted_so after all_fit 1000000 [] old new does [] λ _. refl)

@@ -1,0 +1,293 @@
+-- Whether one body is another with some structs and enums kept in a local for each field, in the sense of upstream's `IsSplit`, as a test that a computer can run. `Splits` proves that a
+-- yes is right, so nothing here has to be trusted.
+--
+-- It gets the parts of each split local as a hint. The code that takes a value apart or puts it together follows from these, so the test writes it and compares. The statement itself, with
+-- temporaries in place of the split locals that it reads whole, is compared by its form.
+
+mod Splitter where
+from Derive.Copier use callees_match, compare_kinds
+from Derive.Forms use are_pairs, compare_intrinsics, compare_operands, compare_rvalues, compare_types, is_same, places_match, rvalues_match
+from Derive.Heads use as_block, as_cond, as_loop, as_storage, as_switch, if_so, is_empty, same_keys
+from Derive.Tables use Table, empty, get, put
+from Derive.Views use is_equal, is_same_value, with_pairs
+from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
+from RattleDenotation.Context use Context, concrete, type_layout
+from RattleDenotation.Coroutine use append
+from RattleLanguage.Options use bind, is_some
+from RattleLanguage.Syntax use
+    Arms, Body, FunctionRef, Local, Operand, Rvalue, Statement, Ty, abort, arm, assign, block, call, const_value, constant, construct, copy, exit, extract, int, intrinsic, label, loop,
+    operand, otherwise, return, skip, store, switch, u32, unreachable, variant_of, with_storage, ◌⨾◌
+from RattleLanguage.Types use Concrete, variants_of
+from RattleMirOptimizer.Operands use root_type
+from RattleMirOptimizer.Split use Part, Slot, assign_each, copy_each, field_slot, has_parts, is_method, local_in, set_tag, tag_slot, variant_in
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub Plan : Type 0
+Plan = List (Local × Part)
+
+abbrev pub parts_of : Plan → Local → Option Part
+parts_of plan = get (with_pairs plan empty)
+
+-- ## Whether the parts fit the types
+
+-- Which slot of which local each new local is
+abbrev pub Owners : Type 0
+Owners = Table (Local × Slot)
+
+abbrev pub own_fields : Local → (variant index : ℕ) → List Local → Owners → Owners
+own_fields _ _ _ [] owners = owners
+own_fields x variant index (y ∷ rest) owners = own_fields x variant (suc index) rest (put owners y (some (x, field_slot variant index)))
+
+abbrev pub own_variants : Local → (variant : ℕ) → List (List Local) → Owners → Owners
+own_variants _ _ [] owners = owners
+own_variants x variant (fields ∷ rest) owners = own_variants x (suc variant) rest (own_fields x variant 0 fields owners)
+
+abbrev pub owners_of : Plan → Owners → Owners
+owners_of [] owners = owners
+owners_of ((x, part) ∷ rest) owners = owners_of rest (own_variants x 0 part.fields (elim part.tag [ some tag ↦ put owners tag (some (x, tag_slot)) | none ↦ owners ]))
+
+abbrev pub same_slot : Slot → Slot → Bool
+same_slot tag_slot tag_slot = true
+same_slot (field_slot variant index) (field_slot variant' index') = eqb variant variant' && eqb index index'
+same_slot _ _ = false
+
+mod _ (context : Context) (count first_temporary : ℕ) (old_type_of new_type_of : Local → Option Ty) (owners : Owners) where
+  -- A new local that is this slot, of this type
+  abbrev pub is_slot : Local → Slot → (y : Local) → Bool
+  is_slot x slot y = leb count y && ltb y first_temporary && elim (get owners y) [ some (x', slot') ↦ eqb x x' && same_slot slot slot' | none ↦ false ]
+
+  abbrev pub fields_fit : Local → (variant index : ℕ) → List Local → List Concrete → Bool
+  fields_fit _ _ _ [] [] = true
+  fields_fit x variant index (y ∷ rest) (own ∷ others) =
+      is_slot x (field_slot variant index) y && is_same_value (bind (new_type_of y) (concrete context)) (some own) && fields_fit x variant (suc index) rest others
+  fields_fit _ _ _ _ _ = false
+
+  abbrev pub variants_fit : Local → (variant : ℕ) → List (List Local) → List (List Concrete) → Bool
+  variants_fit _ _ [] [] = true
+  variants_fit x variant (fields ∷ rest) (types ∷ others) = fields_fit x variant 0 fields types && variants_fit x (suc variant) rest others
+  variants_fit _ _ _ _ = false
+
+  abbrev pub part_fits : Local → Part → Bool
+  part_fits x part = elim (concrete context part.ty) [
+    | some own ↦
+        has_parts own
+        && elim (old_type_of x) [ some ty ↦ is_equal ty part.ty | none ↦ false ]
+        && elim (variants_of context.declarations own) [ some variants ↦ variants_fit x 0 part.fields variants | none ↦ false ]
+        && elim part.tag [
+          | some tag ↦ is_slot x tag_slot tag && elim (new_type_of tag) [ some ty ↦ is_equal ty (int u32) | none ↦ false ] && leb (length part.fields) (2 ^ 32)
+          | none ↦ eqb (length part.fields) 1
+        ]
+    | none ↦ false
+  ]
+
+  abbrev pub all_fit : Plan → Bool
+  all_fit [] = true
+  all_fit ((x, part) ∷ rest) = part_fits x part && all_fit rest
+
+-- ## The code for a part
+
+-- An arm for each variant, by its number
+abbrev pub arms_for : (body : (variant : ℕ) → List Local → Body) → (variant : ℕ) → List (List Local) → Arms
+arms_for _ _ [] = otherwise (unreachable ⨾ skip)
+arms_for body variant (fields ∷ rest) = arm [ variant ] (body variant fields) (arms_for body (suc variant) rest)
+
+abbrev pub by_variant : Part → (body : (variant : ℕ) → List Local → Body) → Body
+by_variant part body = elim part.tag [
+  | some tag ↦ switch (copy tag) (arms_for body 0 part.fields) ⨾ skip
+  | none ↦ elim part.fields [ fields ∷ _ ↦ body 0 fields | [] ↦ skip ]
+]
+
+abbrev pub gathering : Part → (target : Local) → Body
+gathering part target = by_variant part λ variant fields. assign target (construct part.ty variant (map copy fields)) ⨾ skip
+
+abbrev pub scattering : Part → (source : Operand) → Body
+scattering part source = append (set_tag part (variant_of source)) (by_variant part λ variant fields. assign_each fields (extract source variant))
+
+-- Such code from the front of the new body. It has only assignments and a `switch` over these.
+abbrev pub same_line : Statement → Statement → Bool
+same_line (assign x e) (assign y f) = eqb x y && is_same compare_rvalues e f
+same_line unreachable unreachable = true
+same_line _ _ = false
+
+abbrev pub same_lines : Body → Body → Bool
+same_lines skip skip = true
+same_lines (s ⨾ rest) (t ⨾ rest') = same_line s t && same_lines rest rest'
+same_lines _ _ = false
+
+abbrev pub same_table : Arms → Arms → Bool
+same_table (arm keys body rest) (arm keys' body' rest') = same_keys keys keys' && same_lines body body' && same_table rest rest'
+same_table (otherwise body) (otherwise body') = same_lines body body'
+same_table _ _ = false
+
+abbrev pub same_short : Statement → Statement → Bool
+same_short (switch a arms) (switch b arms') = is_same compare_operands a b && same_table arms arms'
+same_short s t = same_line s t
+
+abbrev pub without_front : (front new : Body) → Option Body
+without_front skip new = some new
+without_front (s ⨾ front) (t ⨾ new) = if_so (same_short s t) (without_front front new)
+without_front (_ ⨾ _) skip = none
+
+-- ## Statements
+
+-- Split locals that this statement reads whole, with the temporaries that have their values, the last one first
+abbrev pub Reads : Type 0
+Reads = List (Local × Local)
+
+abbrev pub temporary_for : Reads → Local → Option Local
+temporary_for [] _ = none
+temporary_for ((x, temporary) ∷ earlier) y = elim (temporary_for earlier y) [ some found ↦ some found | none ↦ cond (eqb x y) (some temporary) none ]
+
+-- The operands that the new body assigns to these fields. Whether they are right is seen afterwards.
+abbrev pub operands_in : List Local → List Operand → Body → Option (List Operand)
+operands_in _ [] _ = some []
+operands_in (_ ∷ fields) (_ ∷ olds) (assign _ (operand b) ⨾ rest) = bind (operands_in fields olds rest) λ others. some (b ∷ others)
+operands_in _ _ _ = none
+
+mod _ (context : Context) (count first_temporary : ℕ) (parts : Local → Option Part) (new_type_of : Local → Option Ty) where
+  abbrev pub is_split : Local → Bool
+  is_split x = is_some (parts x)
+
+  -- Whether the new operand is the old one, or the temporary with its value
+  abbrev pub is_whole : Reads → Operand → Operand → Bool
+  is_whole _ (constant ty bits) b = is_same compare_operands (constant ty bits) b
+  is_whole reads (copy x) (copy y) = elim (parts x) [ some _ ↦ elim (temporary_for reads x) [ some temporary ↦ eqb temporary y | none ↦ false ] | none ↦ eqb x y && ltb x count ]
+  is_whole _ _ _ = false
+
+  abbrev pub is_whole_rvalue : Reads → Rvalue → Rvalue → Bool
+  is_whole_rvalue _ (const_value i) (const_value j) = eqb i j
+  is_whole_rvalue reads (intrinsic name olds) (intrinsic name' news) = is_same compare_intrinsics name name' && are_pairs (is_whole reads) olds news
+  is_whole_rvalue reads e f = rvalues_match (is_whole reads) is_equal (places_match (is_whole reads) is_equal) e f
+
+  -- Gathers these operands. `next` is the first temporary that isn't taken.
+  abbrev pub gathered : List Operand → Reads → (next : Local) → (new : Body) → Option (Reads × Local × Body)
+  gathered [] reads next new = some (reads, next, new)
+  gathered (copy x ∷ rest) reads next new = elim (parts x) [
+    | some part ↦
+        if_so (elim (new_type_of next) [ some ty ↦ is_equal ty part.ty | none ↦ false ])
+          (bind (without_front (gathering part next) new) λ new. gathered rest ((x, next) ∷ reads) (suc next) new)
+    | none ↦ gathered rest reads next new
+  ]
+  gathered (constant _ _ ∷ rest) reads next new = gathered rest reads next new
+
+  -- What it reads first of all, so that reading it whole beforehand adds no fault
+  abbrev pub read_by : Statement → List Operand
+  read_by (return a) = [ a ]
+  read_by (store p a) = cond (is_some (type_layout context (root_type p))) [ a ] []
+  read_by (assign _ (operand a)) = [ a ]
+  read_by (assign _ (construct _ _ fields)) = fields
+  read_by (assign _ (intrinsic _ operands)) = operands
+  read_by (call _ name arguments) = cond (is_method name) [] arguments
+  read_by _ = []
+
+  abbrev pub setting : (x : Local) → (source : Operand) → Body
+  setting x source = elim (parts x) [ some part ↦ scattering part source | none ↦ assign x (operand source) ⨾ skip ]
+
+  -- An assignment that needs no whole value: the code for it
+  abbrev pub by_fields : Local → Rvalue → Option Body
+  by_fields x (operand (copy y)) = bind (parts x) λ to. bind (parts y) λ from.
+      if_so (not (eqb x y) && is_equal to.ty from.ty)
+        (some (append (set_tag to (operand (variant_in from))) (by_variant from λ variant fields. copy_each (get_or to.fields variant []) (map copy fields))))
+  by_fields x (variant_of (copy y)) = bind (parts y) λ from. if_so (not (eqb x y)) (some (setting x (variant_in from)))
+  by_fields x (extract (copy y) variant index) = bind (parts y) λ from. bind (local_in from (field_slot variant index)) λ field. if_so (not (eqb x y)) (some (setting x (copy field)))
+  by_fields _ _ = none
+
+  abbrev pub State : Type 0
+  State = Local × Body
+
+  -- `x = Struct(a, b)` for a split `x`: an assignment for each field
+  abbrev pub built : Part → (variant : ℕ) → List Operand → Reads → (next : Local) → (new : Body) → Option State
+  built part variant olds reads next new = bind (get_elem? part.fields variant) λ fields.
+      bind (operands_in fields olds new) λ news. bind (without_front (append (copy_each fields news) (set_tag part (operand (constant (int u32) variant)))) new) λ new.
+        if_so (are_pairs (is_whole reads) olds news) (some (next, new))
+
+  -- A definition, on whole values
+  abbrev pub defined : (x : Local) → (same : Statement → Bool) → (reached : Statement → Option Local) → (next : Local) → (new : Body) → Option State
+  defined x same reached next (t ⨾ new) = bind (reached t) λ y.
+      elim (parts x) [
+        | none ↦ if_so (eqb x y && same t) (some (next, new))
+        | some part ↦
+            if_so (eqb next y && same t && elim (new_type_of next) [ some ty ↦ is_equal ty part.ty | none ↦ false ])
+              (bind (without_front (scattering part (copy next)) new) λ new. some (suc next, new))
+      ]
+  defined _ _ _ _ skip = none
+
+  abbrev pub target_of : Statement → Option Local
+  target_of (assign y _) = some y
+  target_of (call y _ _) = some y
+  target_of _ = none
+
+  abbrev pub same_definition : Reads → Statement → Statement → Bool
+  same_definition reads (assign _ e) (assign _ f) = is_whole_rvalue reads e f
+  same_definition reads (call _ name olds) (call _ name' news) = callees_match name name' && are_pairs (is_whole reads) olds news
+  same_definition _ _ _ = false
+
+  abbrev pub on_wholes : Statement → Reads → (next : Local) → (new : Body) → Option State
+  on_wholes (assign x (construct ty variant olds)) reads next new = elim (parts x) [
+    | some part ↦ built part variant olds reads next new
+    | none ↦ defined x (same_definition reads (assign x (construct ty variant olds))) target_of next new
+  ]
+  on_wholes (assign x e) reads next new = defined x (same_definition reads (assign x e)) target_of next new
+  on_wholes (call x name olds) reads next new = defined x (same_definition reads (call x name olds)) target_of next new
+  on_wholes (store p a) reads next (store q b ⨾ new) = if_so (places_match (is_whole reads) is_equal p q && is_whole reads a b) (some (next, new))
+  on_wholes (return a) reads next (return b ⨾ new) = if_so (is_whole reads a b) (some (next, new))
+  on_wholes (exit depth) _ next (exit depth' ⨾ new) = if_so (eqb depth depth') (some (next, new))
+  on_wholes (abort kind) _ next (abort kind' ⨾ new) = if_so (is_same compare_kinds kind kind') (some (next, new))
+  on_wholes unreachable _ next (unreachable ⨾ new) = some (next, new)
+  on_wholes (label _) _ next new = some (next, new)
+  on_wholes _ _ _ _ = none
+
+  abbrev pub code_for : Statement → Option Body
+  code_for (assign x e) = by_fields x e
+  code_for _ = none
+
+  -- A statement with no body in it
+  abbrev pub leaf : Statement → (next : Local) → (new : Body) → Option State
+  leaf s next new = elim (code_for s) [
+    | some code ↦ bind (without_front code new) λ new. some (next, new)
+    | none ↦ bind (gathered (read_by s) [] next new) λ found. on_wholes s found.0 found.1 found.2
+  ]
+
+  -- `again` is the test itself, for smaller bodies.
+  mod _ (again : (next : Local) → (old new : Body) → Option State) where
+    abbrev pub whole : (next : Local) → (old new : Body) → Option Local
+    whole next old new = bind (again next old new) λ found. if_so (is_empty found.1) (some found.0)
+
+    abbrev pub each_arm : (next : Local) → (olds news : Arms) → Option Local
+    each_arm next (arm keys old olds) (arm keys' new news) = if_so (same_keys keys keys') (bind (whole next old new) λ next. each_arm next olds news)
+    each_arm next (otherwise old) (otherwise new) = whole next old new
+    each_arm _ _ _ = none
+
+    abbrev pub first_split : Statement → (next : Local) → (new : Body) → Option State
+    first_split (block old) next new = bind (as_block new) λ found. bind (whole next old found.0) λ next. some (next, found.1)
+    first_split (loop old) next new = bind (as_loop new) λ found. bind (whole next old found.0) λ next. some (next, found.1)
+    first_split (with_storage x ty old) next new = bind (as_storage new) λ found.
+        if_so (eqb x found.0 && is_equal ty found.1 && not (is_split x)) (bind (whole next old found.2) λ next. some (next, found.3))
+    first_split (Statement.cond a one other) next new = bind (as_cond new) λ found.
+        if_so (is_whole [] a found.0) (bind (whole next one found.1) λ next. bind (whole next other found.2) λ next. some (next, found.3))
+    first_split (switch a arms) next new = bind (as_switch new) λ found. if_so (is_whole [] a found.0) (bind (each_arm next arms found.1) λ next. some (next, found.2))
+    first_split s next new = leaf s next new
+
+  abbrev pub split_from : (fuel : ℕ) → (next : Local) → (old new : Body) → Option State
+  split_from zero _ _ _ = none
+  split_from (suc _) next skip new = some (next, new)
+  split_from (suc fuel) next (s ⨾ old) new = bind (first_split (split_from fuel) s next new) λ found. split_from fuel found.0 old found.1
+
+  -- Each split parameter is taken apart at the start.
+  abbrev pub started : (x left : ℕ) → (new : Body) → Option Body
+  started _ zero new = some new
+  started x (suc left) new = elim (parts x) [ some part ↦ bind (without_front (scattering part (copy x)) new) (started (suc x) left) | none ↦ started (suc x) left new ]
+
+-- **The test**
+abbrev pub is_split_by : Context → (count first_temporary parameter_count : ℕ) (old_type_of new_type_of : Local → Option Ty) → Plan → (old new : Body) → Bool
+is_split_by context count first_temporary parameter_count old_type_of new_type_of plan old new =
+    let parts = parts_of plan in
+    leb count first_temporary && all_fit context count first_temporary old_type_of new_type_of (owners_of plan empty) plan
+    && elim (started context count first_temporary parts new_type_of 0 parameter_count new) [
+      | some new ↦ elim (split_from context count first_temporary parts new_type_of 1000000 first_temporary old new) [ some (_, left) ↦ is_empty left | none ↦ false ]
+      | none ↦ false
+    ]

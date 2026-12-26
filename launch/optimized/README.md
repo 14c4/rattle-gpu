@@ -58,7 +58,7 @@ It takes half a minute on 4 cores and ends with `ALL PASS`. `scripts/check.sh` r
 
 ## What stays assumed
 
-- **`AreDerived`,** for what an optimizer wrote. For `walk`, `derive/` proves it.
+- **`AreDerived`,** for what an optimizer wrote. For `walk`, `derive/` proves it, and for the two `f32` kernels in any program that has their verdict's functions.
 - That the facts of `walk/proofs` and the premises of `walk_keeps_proof` are the same. They are, word for word, in one file that both sides check (`Code.antt`). But Rattle and AnTT check them in two steps, and no theorem has both. For the ray tracer M6 closed this with a link (`launch/ray_tracer/unfinished`).
 - AnTT, Rattle and upstream's model of what MIR does.
 - **That the new program has enough stack.** The theorem lets it run out where the old one doesn't. `IsProved` says nothing of a run that ends so.
@@ -81,6 +81,6 @@ were, and all the statics (`Suits`). So a run that has read one `main` promises 
 3. **`is_a_claim`** holds: the contract is `∥ … ∥₁`. No system calls: as in M6.
 4. **The optimizer's run on that program,** without `main` and the scene's statics, as above. Its result can differ from C36's five functions, since the optimizer weighs all that it gets (E140), and then the PTX proof has to be made again for it.
 5. **What M6 checks of the functions** (`Checks`: what they call, and that they only read statics), for the new ones.
-6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has checkers for two of them, which take 724 of the 741 steps that use these, and 799 of the 850 for the kernel with a tree (E149).
+6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has it for this output, and for that of the kernel with a tree, in any program with the functions, types and impls of the verdict (E155). Left is that the program of 1 has these, that the instances' ids are new to it, and that its foreign code is tame.
 7. **`fold_loads`** has another theorem (`folding_composes`). It has the same form, so the same join should fit, but that isn't written. It changes nothing in this kernel today, so the tool can leave it out.
 8. Enough stack for the frames of the new functions.

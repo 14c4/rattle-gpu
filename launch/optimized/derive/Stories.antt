@@ -6,7 +6,10 @@
 mod Stories where
 from Derive.Copier use Offer, View, at_its_end, copied
 from Derive.Heads use is_empty
-from Derive.Propagator use nothing_known, propagated
+from Derive.Propagator use nothing_known, propagated, starting
+from Derive.Promoter use Variables, is_promoted
+from Derive.Rearranger use is_rearranged
+from Derive.Splitter use Plan, is_split_by
 from Derive.Tables use empty, get
 from Derive.Views use kept_view, numbered, renamed_view, right_types, types_by
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
@@ -33,6 +36,10 @@ pub record Renames : Type 0 where
 pub data Step : Type 0 where
   copying : (dead : List Local) → Step  -- inlining or sweeping
   propagating : Step
+  stepping : (types : List Ty) → Step  -- the same, with the types of the pointers that it steps
+  splitting : (first_temporary : ℕ) (plan : Plan) → Step  -- each of these locals in a local for each field, in the locals before `first_temporary`
+  promoting : (scratch : ℕ) (variables : Variables) → Step  -- the values of these variables in locals, which are before `scratch`
+  rearranging : Step  -- other blocks and branches, with the same statements in the same order
 
 pub record Version : Type 0 where
   pub step : Step  -- from the version before
@@ -131,6 +138,10 @@ mod _ (declarations : Declarations) where
             none
 
   -- Specializing and finishing: a copy under other names
+  abbrev pub is_renamed_as : View → (old new : Function) → Bool
+  is_renamed_as it old new =
+      keeps_parameters it 0 old.parameters new.parameters && it.are_same_types old.result new.result && is_copy (local_in (local_types new)) (λ _. none) it old.body new.body
+
   abbrev pub is_renamed : (old_terms new_terms : Environment) → Renames → (old new : Function) → Bool
   is_renamed old_terms new_terms names old new =
       let own_types = local_in (local_types old) in
@@ -139,23 +150,33 @@ mod _ (declarations : Declarations) where
       keeps_parameters it 0 old.parameters new.parameters && it.are_same_types old.result new.result && is_copy new_types (λ _. none) it old.body new.body
 
   -- One step in between
-  abbrev pub is_step : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → List (FunctionId × List (TermIndex × Ty))
+  abbrev pub is_step : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) → (parameter_count : ℕ) → List (FunctionId × List (TermIndex × Ty))
       → Step → (count new_count : ℕ) → (old new : Body) → Bool
-  is_step closed terms all_types inlined (copying dead) count new_count old new =
+  is_step closed terms all_types _ inlined (copying dead) count new_count old new =
       is_copy (up_to new_count all_types) (offered closed terms inlined) (kept_view terms (up_to count all_types) count dead) old new
-  is_step _ terms all_types _ propagating count new_count old new =
+  is_step _ terms all_types _ _ propagating count new_count old new =
       elim (propagated (in_terms terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known old new) [
         | some (_, left) ↦ is_empty left
         | none ↦ false
       ]
 
+  is_step _ terms all_types _ _ (stepping types) count new_count old new =
+      elim (propagated (in_terms terms) count (up_to count all_types) (up_to new_count all_types) enough (starting types) old new) [
+        | some (_, left) ↦ is_empty left
+        | none ↦ false
+      ]
+  is_step _ terms all_types parameter_count _ (splitting first_temporary plan) count new_count old new =
+      is_split_by (in_terms terms) count first_temporary parameter_count (up_to count all_types) (up_to new_count all_types) plan old new
+  is_step _ terms all_types _ _ (promoting scratch variables) count new_count old new = is_promoted (in_terms terms) count scratch (up_to new_count all_types) variables old new
+  is_step _ _ _ _ _ rearranging count new_count old new = eqb count new_count && is_rearranged old new
+
   -- All the steps between the first version and the last, which it gives
-  abbrev pub last_version : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) (total : ℕ) → List (FunctionId × List (TermIndex × Ty))
+  abbrev pub last_version : (closed : Functions) (terms : Environment) → (all_types : Local → Option Ty) (total parameter_count : ℕ) → List (FunctionId × List (TermIndex × Ty))
       → List Version → (count : ℕ) (body : Body) → Option (ℕ × Body)
-  last_version _ _ _ _ _ [] count body = some (count, body)
-  last_version closed terms all_types total inlined (next ∷ rest) count body = bind (decode next.bytes) λ f.
-      cond (leb count next.count && leb next.count total && is_step closed terms all_types inlined next.step count next.count body f.body)
-        (last_version closed terms all_types total inlined rest next.count f.body) none
+  last_version _ _ _ _ _ _ [] count body = some (count, body)
+  last_version closed terms all_types total parameter_count inlined (next ∷ rest) count body = bind (decode next.bytes) λ f.
+      cond (leb count next.count && leb next.count total && is_step closed terms all_types parameter_count inlined next.step count next.count body f.body)
+        (last_version closed terms all_types total parameter_count inlined rest next.count f.body) none
 
   -- **The whole way.** `old` is the source's function, and `new` what the optimizer wrote.
   abbrev pub is_told : (closed : Functions) → Story → (old new : Function) → Bool
@@ -165,7 +186,7 @@ mod _ (declarations : Declarations) where
           bind (instantiate declarations old.generics []) λ old_terms.
             bind (instantiate declarations header.generics []) λ terms.
               bind (instantiate declarations new.generics []) λ new_terms.
-                bind (last_version closed terms (local_in (local_types header)) (length (local_types header)) story.inlined story.versions story.first_count first.body) λ last.
+                bind (last_version closed terms (local_in (local_types header)) (length (local_types header)) (length header.parameters) story.inlined story.versions story.first_count first.body) λ last.
                   some (
                       can_start (in_terms old_terms) old && can_start (in_terms terms) header && can_start (in_terms new_terms) new
                       && leb (length header.parameters) story.first_count && leb story.first_count (length (local_types header))
