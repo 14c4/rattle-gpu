@@ -1,0 +1,66 @@
+-- A picture as a program's statics: its elements, and the struct that a kernel's context leads to. And a program that asks `rows` once.
+mod Statics where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.blur.crate.proofs.Slice use IsPlain
+from RattleLanguage.Syntax use Constant, Function, IntTy, Static, StaticId, Ty, aggregate_constant, assign, binary, bool, call, cond as cond_statement, constant, copy, eq, extract, function, named_term, next_constant,
+    no_constants, non_null, operand, return, scalar_constant, skip, static_constant, static_pointer, type_term, u32, u64, u8, ◌⨾◌ as ◌⨟◌
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use refl
+
+-- `launch/sums/Slice.antt` has the same for `u8` and `u64`.
+pub u32_is_plain : IsPlain u32
+u32_is_plain = record { is_itself = refl; reads = λ n small. grind; fits_so = λ n small. grind; writes = λ n small. grind }
+
+-- &ELEMENTS
+abbrev pub written_slice : (count : ℕ) → Constant
+written_slice count = aggregate_constant (Ty.generic 1) 0 (next_constant (static_constant 101 0) (next_constant (scalar_constant Ty.usize count) no_constants))
+
+-- static CONTEXT: Picture = Picture { pixels: &ELEMENTS, width, height };     `type_id` is the struct's number, `Picture` or `Sums`.
+abbrev pub picture_static : (type_id : ℕ) → IntTy → (count width height : ℕ) → Static
+picture_static type_id kind count width height = record {
+  id = 102;
+  terms = [ type_term (Ty.int kind), named_term 12759133523821173070 [ 0 ], named_term type_id [] ];
+  type = Ty.generic 2;
+  initial = aggregate_constant (Ty.generic 2) 0
+      (next_constant (written_slice count)
+        (next_constant (scalar_constant (Ty.int u32) width) (next_constant (scalar_constant (Ty.int u32) height) no_constants)));
+  writable = false;
+}
+
+-- fn main() -> u8 { (rows(&CONTEXT, i) == v) as u8 }
+abbrev pub main-mir : (kernel_id i v : ℕ) → Function
+main-mir kernel_id i v = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.int u32, Ty.int u32, Ty.bool ];
+  body =
+      assign 0 (static_pointer 102)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function kernel_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (operand (constant (Ty.int u32) v))
+      ⨟ assign 4 (binary eq (Ty.int u32) (copy 2) (copy 3))
+      ⨟ cond_statement (copy 4) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}
+
+-- fn main() -> u8 { (columns(&CONTEXT, i).value == v) as u8 }     `gray_id` is the number of the struct that it gives.
+abbrev pub columns-main : (gray_id kernel_id i v : ℕ) → Function
+columns-main gray_id kernel_id i v = record {
+  generics = record { parameter_count = 0; terms = [ named_term gray_id [] ] };
+  parameters = [];
+  result = Ty.int u8;
+  variables = [ non_null, Ty.int u32, Ty.generic 0, Ty.int u8, Ty.int u8, Ty.bool ];
+  body =
+      assign 0 (static_pointer 102)
+      ⨟ assign 1 (operand (constant (Ty.int u32) i))
+      ⨟ call 2 (function kernel_id []) [ copy 0, copy 1 ]
+      ⨟ assign 3 (extract (copy 2) 0 0)
+      ⨟ assign 4 (operand (constant (Ty.int u8) v))
+      ⨟ assign 5 (binary eq (Ty.int u8) (copy 3) (copy 4))
+      ⨟ cond_statement (copy 5) (return (constant (Ty.int u8) 1) ⨟ skip)
+          (return (constant (Ty.int u8) 0) ⨟ skip)
+      ⨟ skip;
+}

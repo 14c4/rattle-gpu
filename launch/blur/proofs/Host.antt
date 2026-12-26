@@ -1,0 +1,169 @@
+-- What both programs need, whichever kernel they call: a thread's host, numbers, and a crate that has only functions.
+mod Host {𝓁} where
+use RattleLanguage.Value
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌^◌
+use Rattle.core.mir as core_mir
+use RattleLanguage.Value
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
+from RattleChecker.Goals.Constants {𝓁} use ConstantReader, data_reader, accept_fields, constant_count, one_target, scalar_reader, slice_reader
+from RattleChecker.Proofs.Constants {𝓁} use ReadsAs, reads_data, reads_scalar, reads_slice
+from RattleChecker.Proofs.Constants.Holding {𝓁} use only_uses
+from RattleContracts.Steps {𝓁, 𝓁} use implementing, invoking, leaving
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDenotation.Platform use Event
+from RattleDenotation.Program use Program
+from RattleDescriptions.Crate {𝓁} use Contents, CrateIsProved, no_contents
+from RattleDescriptions.Function {𝓁} use FunctionContract
+from RattleDescriptions.Linking.Builtins {𝓁} use has_arrays, has_mut_slices, has_ref_slices
+from RattleDescriptions.Linking.Constant {𝓁} use witnesses_of
+from RattleDescriptions.Linking.Crates {𝓁} use RankedFunction
+from RattleDescriptions.Linking.HostFacts {𝓁} use Has64BitPointers, HasTarget, Supports, SupportsAtomicPointers
+from RattleDescriptions.Linking.Main use main_function
+from RattleDescriptions.Linking.ReadOnly {𝓁} use ReadOnly, read_only_item, read_only_type, read_only_use
+from RattleDescriptions.Program use MainContract, claim_of, without_io
+from RattleDescriptions.Use {𝓁} use Basics, Host, Use, UsesHold, a_static, marker_rule
+from RattleGenerated.Linking {𝓁} use by_contract
+from RattleGenerated.Rules {𝓁} use read_only_rule
+from RattleGenerated.Tables {𝓁} use leaf
+from RattleGlue.Linking {𝓁} use proved_read_only, ranked
+from RattleGlue.Proofs.Rules {𝓁} use proved_read_only_rule
+from RattleGuarantees.Crates use CrateCode, link
+from RattleGuarantees.Guarantee use IsCorrect, main_call
+from RattleGuarantees.Verified use with_statics
+from RattleIntegers.Integer use eqb_ℤ, negsuc, pos, ℤ
+from RattleLanguage.Operators use constant_value
+from RattleLanguage.Options use repeat
+from RattleLanguage.Proofs.Value use fits_iff
+from RattleLanguage.Syntax use Function, IntTy, Static, Ty, assign, binary, bool, call, cond, constant, copy, eq, function, int, non_null, operand, return, scalar_constant, skip, static_pointer, u32, u64, u8, ◌⨾◌ as ◌⨟◌
+from RattleLanguage.Target use max_type_size, x86_64
+from RattleLanguage.Types use Declarations, array_of, instance_of, scalar, to_args
+from RattleLanguage.Value use Value, fits, next_value, no_values
+from RattleMachine.Machine use MayEnd, faulted, returned
+from RattleMachine.Statics use Placement
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Meaning {𝓁} use shared
+from RattleOwnership.Model use Model, listed, nil, number, number_of, pair, unlisted
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Setting {𝓁} use Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use RefSlice
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Values use HasType, IsValidTarget, int_type, integer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use same_type_itself
+from RattleSep.Statements.Accesses {𝓁} use loading
+from RattleSep.Statements.Scalars use typed_int
+from RattleSep.Statements.Steps {𝓁} use branching, computing, returning, rewriting, typing
+from RattleSpecs.Accounts use Thread
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Loading {𝓁} use context_with
+from RattleSpecs.Marking {𝓁} use always
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleSpecs.ThisTarget use ThisTarget, targeting
+from RattleStatements.Goal {𝓁} use Goal, at_height, own_floor
+from RattleStatements.Linking.Closing {0, 0, 𝓁} use code_of
+from RattleStatements.Linking.Crates {𝓁} use CrateProofs, crate_is_proved
+from RattleStatements.Linking.Launching {𝓁} use no_loader
+from RattleStatements.Linking.Loading {𝓁} use have_room, have_values
+from RattleStatements.Linking.Programs {𝓁} use KnownHost, nothing_foreign
+from RattleStatements.Linking.Staged {𝓁} use StagedCrate
+from RattleStatements.Linking.Staged.Program {0, 0, 𝓁} use staged_is_correct
+from RattleStatements.Linking.Statics {𝓁} use any_goes_by_type
+from RattleStatements.Program {𝓁} use ProgramIsCorrect
+from RattleStatements.Proofs.Calls {𝓁} use called, declared_at, goal_contract, known_by
+from RattleStatements.Proofs.Floors {𝓁} use covers_height, may_enter_at
+from RattleStatements.ReadOnly {𝓁} use read_only_points
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
+from RattleTypes.Builtin.Shared {𝓁} use ref_in
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTypes.Observing use observed_always, observed_mono, observed_possible
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTyping.Givens {𝓁} use use_among
+from RattleDescriptions.DataType {𝓁} use DataType, fields_use, owning_fields
+from RattleDescriptions.Linking.Crates {𝓁} use ProvedRule
+from RattleDescriptions.Use {𝓁} use mir_type
+from RattleGenerated.Logic.Types.Forms {𝓁} use copy_uses, no_layout
+from RattleGenerated.Logic.Types.Rules {𝓁} use rule_use
+from RattleGlue.Proofs.Rules {𝓁} use rule_by_fields
+from RattleTyping.Items {𝓁} use data_declared, datatype_at
+from RattleTyping.Holders.Data {𝓁} use IsDeclared
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Bool use false≢true
+
+instance abbrev pub on_x86 : ThisTarget
+on_x86 = targeting x86_64
+
+-- A thread has no system calls.
+abbrev pub gpu : Host
+gpu = record { target = x86_64; limits = record { max_type_depth = 128 }; system_calls = λ _. none }
+
+pub x86_64_is_valid : IsValidTarget x86_64
+x86_64_is_valid = record {
+  pointer_align = (3, refl);
+  int_max_align = (4, refl);
+  max_atomic_size = (3, refl);
+  page_size = (12, refl);
+  pointers_fit = omega;
+  has_futexes = omega;
+}
+
+abbrev pub known_gpu : KnownHost gpu
+known_gpu = record {
+  valid = x86_64_is_valid;
+  foreign = nothing_foreign;
+  loading = no_loader;
+  facts = [
+    record {
+      id = 0;
+      Holds = Supports;
+      proof = record { aligns_atomics = omega; aligns_pages = refl };
+    },
+    record {
+      id = 1;
+      Holds = SupportsAtomicPointers;
+      proof = record { aligned = refl; wide = omega; aligns_words = omega };
+    },
+    record { id = 2; Holds = Has64BitPointers; proof = record { size = refl } },
+    record { id = 3; Holds = HasTarget on_x86; proof = record { it = refl } },
+  ];
+}
+
+-- A number's value, from its type and from what the contract says of it
+mod _ ⦃D : Declarations⦄ (kind : IntTy) (negative : (n : ℕ) → fits kind (negsuc n) ≡ false) where
+  pub with_number : {value : Value} {m : Model} (n : ℕ)
+      → HasType (int_type kind) value → scalar_model value ≡ m → number_of m ≡ n → value ≡ Value.int kind (pos n)
+  with_number {value} {m} n typed is_model is_n =
+      let shape = typed_int typed in
+      shape.0 ∙ by_sign (integer_of value) shape.1 (ap scalar_model (sym shape.0) ∙ is_model)
+    where
+      by_sign : (z : ℤ) → fits kind z ≡ true → scalar_model (Value.int kind z) ≡ m → Value.int kind z ≡ Value.int kind (pos n)
+      by_sign (pos k) _ h = ap (λ k. Value.int kind (pos k)) (ap number_of h ∙ is_n)
+      by_sign (negsuc k) in_range _ = absurd (false≢true (sym (negative k) ∙ in_range))
+
+pub equal : (a b : ℕ) → eqb_ℤ (pos b) (pos a) ≡ true → a ≡ b
+equal a b same = grind only same
+
+pub fits_32 : (n : ℕ) → n < 2 ^ 32 → fits u32 (pos n) ≡ true
+fits_32 n small = (fits_iff u32 (pos n)).1 (omega, omega small)
+
+pub in_range : (kind : IntTy) (n : ℕ)
+    → n < 2 ^ RattleLanguage.Value.width kind
+    → ltb n (2 ^ RattleLanguage.Value.width kind) ≡ true
+in_range kind n small = grind only small
+
+-- A crate that has only functions
+abbrev pub only : (height : ℕ) → List RankedFunction → CrateProofs
+only height functions = record { functions = functions; more_specs = []; copies = []; statics = []; weakenings = []; laws = []; rules = []; height = height }
+
+pub joined : {a b : Bool} → a ≡ true → b ≡ true → a && b ≡ true
+joined p q = λ k. p k && q k
