@@ -33,7 +33,7 @@ import run as refinement
 KERNELS = [("sum_bytes", "Bytes"), ("sum_words", "Words")]
 # The types that the program for one call has: a slice's, and what it points with.
 TYPES = ("12759133523821173070", "1307246264623212651")
-MODULES = ["Spec", "Mir", "Slice", "Asking", "Finding", "Launch", "Kernel", "Words", "Example", "Rounds", "Sum", "TwoLaunches"]
+MODULES = ["Spec", "Mir", "Slice", "Asking", "Finding", "Launch", "Kernel", "Words", "Example", "Rounds", "Sum", "TwoLaunches", "Promises", "Promised"]
 # What the files for `sum_words` have in place of these lines for `sum_bytes`
 BOTH = [("sum_bytes", "sum_words"), ("kind = u8\n", "kind = u64\n"), ("plain = u8_is_plain\n", "plain = u64_is_plain\n"), ("size = 1\n", "size = 8\n"),
         ("Asks _ = Unit {0}\n", "Asks xs = total xs < 2 ^ 64\n")]
@@ -89,6 +89,12 @@ WRONG = [
     ("the result is read from the first array", "Sum", "last_array _ (r ∷ rest) = last_array r.results rest", "last_array place (_ ∷ rest) = last_array place rest", "in `is_there`"),
     ("no bytes need no launch", "Rounds", "first_chunks zero = 1", "first_chunks zero = 0", "in `first_is_never_none`"),
     ("a byte of the 300 is missing", "TwoLaunches", "cond (in_range (range 4096 300) address) 1 (", "cond (in_range (range 4096 299) address) 1 (", "in `has_input`"),
+    # What launch_sum may give 0 for
+    ("it may give 0 for more bytes than five launches are enough for", "Promises", "length bytes ≤ 2 ^ 40 - 2 ^ 15", "length bytes ≤ 2 ^ 41", "in `at_most_five`"),
+    ("it may give the first launch's result", "Promises", "sum ≡ number_at 8 after (last_array first.results rest)", "sum ≡ number_at 8 after first.results", "in `gives_the_sum`"),
+    ("it may read the result before the launches have ended", "Promises", "sum ≡ number_at 8 after (last_array first.results rest)", "sum ≡ number_at 8 before (last_array first.results rest)", "in `gives_the_sum`"),
+    ("it may have written the bytes somewhere else", "Promises", "has_input : HasInput owned first rest place bytes before", "has_input : HasInput owned first rest first.results bytes before", "in `gives_the_sum`"),
+    ("its launches may be those for no bytes", "Promises", "ran : Chain owned (stages first rest (length bytes)) before after", "ran : Chain owned (stages first rest 0) before after", "in `gives_the_sum`"),
 ]
 
 
@@ -197,7 +203,7 @@ def main():
 
     # What a launch leaves
     spec = "mod Spec where\n" + read(f"{root}/kernels/sums/specs/Lib.antt")
-    files = {"Spec": spec, "Mir": made, "Slice": slice_, **{module: read(f"{here}/{module}.antt") for module in ("Asking", "Finding", "Launch", "Kernel", "Example", "Rounds", "Sum", "TwoLaunches")}}
+    files = {"Spec": spec, "Mir": made, "Slice": slice_, **{module: read(f"{here}/{module}.antt") for module in ("Asking", "Finding", "Launch", "Kernel", "Example", "Rounds", "Sum", "TwoLaunches", "Promises", "Promised")}}
     files["Words"] = replaced(files["Kernel"], KERNEL)
     # `unfolding decoding` stands for all that opens a file of MIR.
     files = {module: text.replace("use decoding\n", modules).replace("unfolding decoding", unfolding) for module, text in files.items()}
@@ -226,6 +232,9 @@ def main():
             errors = errors_in(report)
             right = code == 1 and any(about in line for line in errors) and not any(": Scope: " in line or ": Parse: " in line for line in errors)
             tell(f"refused, {what}", right, "\n".join(line[:400] for line in errors) or report)
+    # A changed version whose module is accepted by itself stays in the cache in the right one's place. link.py takes the modules from there, so they are put back.
+    code, report = left("right", files)
+    tell("the right version is accepted again after them", refinement.accepted(code, report, "Sums"), report)
     print("ALL PASS" if fine else "FAILED")
     sys.exit(not fine)
 

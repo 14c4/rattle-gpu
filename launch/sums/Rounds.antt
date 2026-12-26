@@ -126,6 +126,11 @@ pub is_the_bound : (n : ℕ) → (n ≤ 2 ^ 40 - 2 ^ 15 → threads_for (first_c
 is_the_bound zero = (λ _. omega, λ never. absurd omega)
 is_the_bound (suc n) = (λ few. grind only few, λ many. grind only many)
 
+-- So the first launch's results can be counted in 32 bits.
+pub few_results : (n : ℕ) → n ≤ 2 ^ 40 - 2 ^ 15 → first_chunks n < 2 ^ 32
+few_results zero _ = omega
+few_results (suc n) few = grind only few
+
 -- ## What one round leaves
 
 pub length_parts : (xs : List ℕ) (from count : ℕ) → length (parts_from xs from count) ≡ count

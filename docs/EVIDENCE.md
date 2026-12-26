@@ -113,6 +113,8 @@ CLAIMS.md.
 - [E162](#e162-one-launch-of-each-kernel-of-the-sum-for-any-slice-m13). One launch of each kernel of the sum, for any slice (M13)
 - [E163](#e163-the-sum-of-a-slice-by-several-launches-m13). The sum of a slice, by several launches (M13)
 - [E164](#e164-the-sums-proof-with-the-compilers-proofs-of-its-kernels-m13). The sum's proof, with the compiler's proofs of its kernels (M13)
+- [E165](#e165-the-launcher-of-the-sum-on-a-fake-driver-m13). The launcher of the sum, on a fake driver (M13)
+- [E166](#e166-the-eighteenth-run-on-a-gpu-the-sum-over-up-to-five-launches-m13). The eighteenth run on a GPU: the sum, over up to five launches (M13)
 
 **The optimized kernel, for M10**
 
@@ -4843,6 +4845,59 @@ Rerun: as in E162
 **What this doesn't show.** The compiler that proved the library is the unofficial build of E63. `antt-core` checked its proofs again, so they don't rest on it. The run was by hand, once, and no check repeats it. What the claim assumes of the launches is as in E163.
 
 Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/README.md#run-it), about 20 minutes, with 15 GB of memory and 20 GB of disk
+
+## E165. The launcher of the sum, on a fake driver (M13)
+
+**`launch_sum` in `launcher/sum_launch.c` sums a slice of bytes by as many launches as it takes.** If it gives 0 only when `launch/sums/Promises.antt` allows it, the number that it leaves is the sum: `gives_the_sum` in `Promised.antt`, which AnTT accepts with no axioms. Nothing proves that it keeps the promise. Both files are new and trusted, and the project's owner read and approved them before they were committed. No existing trusted file changed.
+
+**No GPU here.** E166 has the run on one. The driver is a stand-in, `tests/sum_launch/fake_cuda.c`, which computes what the kernels' contracts say, and only when the launcher waits for a launch. It ends the program if a launch begins before the last one has ended, if the host writes to the memory between two launches, or if memory is asked for or given back in between.
+
+| Test | Result |
+|---|---|
+| 80 slices of 0 to 20,000,003 bytes, in one to four launches, against the CPU's sum: random bytes, all 255, and only the last one 1 | the same |
+| The same, built to stop at C's undefined behavior | the same |
+| The PTX of both kernels in the simulator, on the memory that the launcher made for 700 bytes | leaves what the next launch finds, and the sum |
+| Each call of the driver fails, the second and later ones too, another PTX file, none, a driver that can't be opened, and memory at an address that the proof doesn't cover: 24 cases | an error, and the result is left alone |
+| 2^40 - 2^15 bytes, one more, and 2^64 - 1 | goes on to the driver, and refused twice before it |
+| 14 changed launchers: it doesn't wait, or not each time, a launch reads the wrong array or too few numbers, a last chunk that isn't full is dropped, it stops too early, the wrong kernel, order or result, no thread for no bytes, the host writes in between, and too few threads | each found |
+| 5 changed versions of `Promises.antt` | refused by AnTT |
+
+**With the compiler's half, checked as one.** `launch/sums/link.py`, run once by hand as for E164: `antt-core` accepts `Final.launch_sum : GivesTheSum`, with no premise about the kernels and `axioms: none`, and `Final.sum` again. It refuses the same two wrong joins. The run before it failed: a changed version of `Promises.antt` that is accepted by itself had stayed in the cache in the right one's place. `launch/sums/check.py` checks the right version again after the changed ones since then. No check repeats `link.py`.
+
+What it has in common with `launcher/pixel_launch.c`, the driver's functions and the SHA-256, is that file's text, which the test compares. It loads only the two files of `golden/proved` whose hashes it knows.
+
+**Not shown:** that a driver keeps the program's memory as it was between two launches, that its blocks don't overlap, and that no stack lies on them. That is `Chain`'s part of the promise, and a fake driver says nothing of it.
+
+Rerun: `python3.13 tests/sum_launch/run.py out/sum_launch`, 5 seconds. On a GPU: `scripts/gpu_sum.sh`
+
+## E166. The eighteenth run on a GPU: the sum, over up to five launches (M13)
+
+**`launch_sum` gives the CPU's sum for all 81 slices** on an RTX 4080 SUPER, driver 621.47, on 2026-12-26. The project's owner ran `scripts/gpu_sum.sh --large`:
+
+```
+gpu     NVIDIA GeForce RTX 4080 SUPER, 621.47, 16376 MiB
+seed 13
+...
+  five launches   4294967297 bytes  PASS  547608330240
+ALL 81 PASS
+```
+
+| Slices | Launches |
+|---|---|
+| No bytes, 1, 2, 255 and 256 bytes | 1 |
+| 257 to 65,536 bytes: full chunks, one byte less and one more | 2 |
+| 65,537 to 16,777,216 bytes | 3 |
+| 16,777,217 and 20,000,003 bytes | 4 |
+| 2^32 + 1 bytes | 5, the most that there can be |
+
+Each length up to 20,000,003 has random bytes, all 255, and only the last byte 1. 20 more slices have random lengths. The launches are what the launcher makes of each length. The report doesn't list them.
+
+- **It ran from an archive, not from a checkout,** so the report says "commit unknown, with changes". The launcher, `sum_run.c`, the script and both PTX files in the archive are byte for byte those of commit `b12e613`, and the launcher refuses other PTX. The script has since been changed in what it says of the commit, and gives the launcher's SHA-256 too.
+- **The CPU's side was looked at again on another machine:** the first 80 lines are the same there with the fake driver, and the sum of the last slice is what arithmetic gives for its bytes.
+
+**What this shows and doesn't.** The GPU and its driver did what the theorem asks of them in these runs. That is evidence and no proof: it is one GPU, one driver and one run of each slice.
+
+Rerun: `scripts/gpu_sum.sh --large`, on a machine with a GPU
 
 ## E170. The CPU's results, made again (M11b)
 

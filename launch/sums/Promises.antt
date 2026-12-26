@@ -1,0 +1,35 @@
+-- When `launch_sum` may give 0: what launcher/sum_launch.c and the driver have to see to. **Trusted.** `Promised` has what follows from it.
+--
+-- `Sum` says what `Round`, `stages`, `IsReady`, `HasInput` and `last_array` are, and `Chain` of launch/chain what it means that launches ran. They are part of what this says.
+
+mod Promises where
+from LaunchChain.Chain use Chain, Shared
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattlePtx.Machine use number_at
+from Sums.Slice use Each
+from Sums.Sum use HasInput, IsReady, Round, last_array, stages
+from native.List use length
+from std.Bool use Bool
+from std.List use List
+from std.Path use ◌≡◌
+
+-- For the bytes that it got, and the number that it left in `sum`
+pub record MayGiveZero (bytes : List ℕ) (sum : ℕ) : Type 0 where
+  -- It launches nothing for more bytes than this.
+  pub is_short : length bytes ≤ 2 ^ 40 - 2 ^ 15
+  pub are_bytes : Each (λ n. n < 2 ^ 8) bytes
+  -- The memory that the driver gave it: the bytes, and a context and an array for each launch. Nothing else writes there until it gives that memory back.
+  pub owned : (address : ℕ) → Bool
+  -- The first launch, and the later ones, until one number is left
+  pub first : Round
+  pub rest : List Round
+  pub place : ℕ
+  pub is_ready : IsReady owned first rest place (length bytes)
+  -- What it had written before the first launch, and that is all that it writes
+  pub before : Shared
+  pub has_input : HasInput owned first rest place bytes before
+  -- They ran one after another, and each has ended.
+  pub after : Shared
+  pub ran : Chain owned (stages first rest (length bytes)) before after
+  -- The result is what the last array holds then.
+  pub is_copied : sum ≡ number_at 8 after (last_array first.results rest)

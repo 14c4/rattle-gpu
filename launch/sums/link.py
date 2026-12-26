@@ -7,7 +7,8 @@ usage: link.py BAZEL_BIN CHAIN_DIR ANTT_CORE OUT_DIR
   - CHAIN_DIR is what launch/chain/check.py left, after launch/sums/check.py has run on it: the checked modules are in its cache
   - ANTT_CORE is upstream's small checker, built from source
 
-It writes a term with no premise about the kernels, and gives antt-core that and the modules that it reaches. `Final.sum` has to be accepted with no axioms. Two wrong terms have to be
+It writes a term with no premise about the kernels, and gives antt-core that and the modules that it reaches. `Final.sum`, which is about the launches, and `Final.launch_sum`,
+which is about launcher/sum_launch.c if it keeps `Promises`, have to be accepted with no axioms. Two wrong terms have to be
 refused.
 """
 import os
@@ -18,6 +19,7 @@ import sys
 
 TARGET = '("RattleSpecs.ThisTarget.targeting" "RattleLanguage.Target.x86_64")'
 LIBRARY = ("core", "os", "access", "heap", "global", "alloc", "std")
+CLAIMS = ("Final.sum", "Final.launch_sum")
 KERNELS = {"sum_bytes": ("Kernel", "Call"), "sum_words": ("Words", "CallWords")}
 AXIOMS = "Prim.Axiom.lem,Prim.Axiom.ac"  # Upstream's logic declares these two, so antt-core has to let them be there.
 
@@ -33,7 +35,8 @@ def term(kernels, hidden):
         text += f'"Final.goal_{name}" : "Rattle-sums-crate-proofs.{call}.KernelIsProved" {{0}}\n\n"Final.goal_{name}" = λ R S. "Rattle-sums-crate-theorems.{kernel}" {{0}} {TARGET}{its} R S\n\n'
         claim = lambda field: f'λ xs i v suits below trace run. ("Rattle-sums-crate-proofs.{call}.has_its_contract" {{0}} "Final.goal_{name}").{field} xs i v {suits} below trace run'
         text += f'"Final.{name}" : "Sums.{module}.IsProved"\n\n"Final.{name}" = record {{gives = {claim("gives")}; never_faults = {claim("never_faults")}}}\n\n'
-    return text + '"Final.sum" : "Sums.Sum.LeavesTheSum"\n\n"Final.sum" = "Sums.Sum.leaves_the_sum" "Final.sum_bytes" "Final.sum_words"\n'
+    return text + '"Final.sum" : "Sums.Sum.LeavesTheSum"\n\n"Final.sum" = "Sums.Sum.leaves_the_sum" "Final.sum_bytes" "Final.sum_words"\n\n' \
+        '"Final.launch_sum" : "Sums.Promised.GivesTheSum"\n\n"Final.launch_sum" = "Sums.Promised.gives_the_sum" "Final.sum_bytes" "Final.sum_words"\n'
 
 
 def taken(statement):
@@ -153,11 +156,11 @@ def main():
     print(f"  {len(seen)} modules reached, beside the logic's; {len(set(clash) & seen)} are the library's from source", flush=True)
     fine = True
     for name, text in terms.items():
-        code, report = check(name, text, *(["Final.sum"] if name == "right" else []))
+        code, report = check(name, text, *(CLAIMS if name == "right" else []))
         if name == "right":
-            axioms = re.search(r'^"Final\.sum".*\n-- it rests on .*; axioms: (.*)$', report, re.M)
-            right = code == 0 and axioms is not None and axioms[1] == "none"
-            what = "the launches leave the sum, with no premise about the kernels and no axioms"
+            axioms = dict(re.findall(r'^"(Final\.\w+)" : .*\n-- it rests on .*; axioms: (.*)$', report, re.M))
+            right = code == 0 and axioms == dict.fromkeys(CLAIMS, "none")
+            what = "the launches leave the sum, and so does `launch_sum` if it keeps its promise, with no premise about the kernels and no axioms"
         else:
             right = code == 1 and '"Final.' in report
             what = f"refused, {name.replace('_', ' ')}"

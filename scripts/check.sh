@@ -42,7 +42,8 @@
 #      in the simulator they give a reference's bytes (kernels/blur/check.py). AnTT accepts the proofs of their PTX, and refuses changed
 #      ones (kernels/blur/prove_ptx.py)
 #  17. one launch of each kernel of the sum leaves what its contract says, and several leave the sum. AnTT accepts that, and refuses
-#      changed versions (launch/sums/check.py)
+#      changed versions (launch/sums/check.py). Their launcher does as it promises on a fake driver, and changed ones are found
+#      (tests/sum_launch/run.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -303,6 +304,7 @@ if [ -n "$model" ]; then
 fi
 # After the others, since AnTT takes several gigabytes here too.
 check render-gpu 'render_gpu without a GPU' python3.13 gpu/test.py out/gpu
+check sum-launcher 'the launcher of the sum without a GPU' python3.13 tests/sum_launch/run.py out/sum_launch
 check blur 'blur' python3.13 kernels/blur/check.py out/blur
 check blur-ptx 'PTX proofs of the blur' python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx
 check blur-mir 'changed MIR of the blur' python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir
