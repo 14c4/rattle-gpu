@@ -100,6 +100,11 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
+- [E171](#e171-the-proofs-made-again-in-a-container-with-a-bare-ubuntu-m11b). The proofs made again in a container with a bare Ubuntu (M11b)
+- [E172](#e172-antts-proved-kernel-accepts-the-launchs-proof-m11b). AnTT's proved kernel accepts the launch's proof (M11b)
+- [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
+- [E181](#e181-the-ptx-of-the-blurs-two-kernels-m12). The PTX of the blur's two kernels (M12)
 
 **The optimized kernel, for M10**
 
@@ -4571,3 +4576,145 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E170. The CPU's results, made again (M11b)
+
+The simulator and the GPU runs are compared with the CPU's pixels in `golden/stairs_*.dump`, and with its `sin_cos` in `tests/trig/cpu.txt`. Those files were made once, and no check made them again. `tests/scene_dump/check.py` does, in a container with a bare Ubuntu 24.04.5
+(`ubuntu-base`, by its signed SHA-256) that had only what `scripts/setup.sh` installs, at commit `11e717f`:
+
+| | |
+|---|---|
+| `tests/trig/cpu.txt` | the same bytes |
+| `golden/stairs_64x48.dump`, `golden/stairs_320x240.dump` | the same, but for the addresses: all 9,216 and 230,400 bytes of pixels, and the scene, its things and its noise |
+| `golden/stairs_320x240_cpu.ppm` | the same pixels |
+| The committed dump with one bit of a pixel, of the scene, of a thing or of the noise changed, with the scene leading elsewhere, or without a line | found, each for what was changed |
+| The committed dump with the scene at another address | no difference, as it should be |
+
+**A dump can't come out byte for byte.** It has the addresses at which the scene lay, and Linux picks others for each run.
+
+**What this doesn't show.**
+- Anything of another CPU: it was one Xeon, in the cloud. Nor of a GPU.
+- That these pixels are right. They are what upstream's program gives, built without its proofs by the unofficial compiler (E63).
+- `scripts/check.sh` doesn't run it. The text in `golden/mir/` is still as it was made for E1, and wasn't made again.
+
+Rerun: `python3.13 tests/scene_dump/check.py`, 49 seconds on that machine
+
+## E171. The proofs made again in a container with a bare Ubuntu (M11b)
+
+At commit `11e717f`, in a container with `ubuntu-base` 24.04.5, whose checksums Ubuntu has signed, on 4 cores with 15.7 GB of memory. It had no compiler, git, curl or Python, no folder of this project, and a user who may use sudo. The repository was cloned from GitHub. Only the proxy of
+the network and its certificate were added.
+
+| | Result | Time | Most memory of its processes | Disk |
+|---|---|---|---|---|
+| `scripts/setup.sh` | done, with the compiler of E63 by its SHA-256 | 20 min, of which AnTT 16 | 6.8 GB | |
+| `scripts/check.sh --full` | **GREEN**: all 30 checks, with 80 proofs and nine pixels, and no committed file changed | 50 min | 11.4 GB | 21 GB in `out/` after it |
+| `scripts/weekly.sh link`: the library and the crates, proved from source | built, then **RED**, see below | 10 min | 8.6 GB | 10 GB |
+| The rest of it by its own commands: `antt-core` built, and `link.sh` | **accepted**, with excluded middle for `Final.launch_pixels` and no axiom for the ten others. `accepted.txt` came out as committed | 2 and 3 min | | |
+
+- **`weekly.sh link` failed at first, and not in a proof.** Bazel's server had ended, but `bazel shutdown` waits until its process is gone, and the container's first process took no note of that. So it stayed as a zombie. In Docker, `--init` prevents this. `scripts/reproduce.sh` looks for it before it begins.
+- **The disk that README.md asked for was too little.** `out/` alone has 21 GB after `check.sh --full`.
+- ptxas and nvdisasm have the SHA-256 `983b0e92…c461` and `cc66fad7…4f50`. `setup.sh` takes them by their version and by the checksum that PyPI gives at that moment.
+- Another build ran beside a part of the setup and of `check.sh`, so the times may be shorter without it. The memory is that of the container's own processes, looked at every 5 seconds.
+
+**What this doesn't show.**
+- **Nothing of the Rattle compiler.** It is the unofficial build, as in E153.
+- It isn't M11b's reproduction. The project's own agent ran it, in several steps and not with one command, and helped one of them along.
+- The other parts of `scripts/weekly.sh` weren't run there. No GPU was used.
+
+Rerun: `scripts/reproduce.sh WORK_DIR`, in a container with an init
+
+## E172. AnTT's proved kernel accepts the launch's proof (M11b)
+
+AnTT has two kernels. `antt check` uses the main one, and so does `link.sh`, by `antt-core --kernel new`. E69 says that the other, which its authors have proved sound, wasn't tried. `launch/ray_tracer/unfinished/proved_kernel.sh` tries it, on the files that `link.sh` left in E171:
+
+| Given to `antt-core --kernel proved` | Result |
+|---|---|
+| The logic, the 3,970 modules and the term | **accepted**, in under 2 minutes. All eleven theorems have the statements that `link.sh` accepted, by their hashes, and the same axioms: excluded middle for `Final.launch_pixels`, and none for the others |
+| The seven wrong versions of the link in `launch/ray_tracer/unfinished/README.md`, which E152 didn't try again | **refused**, each at the name that the README has. 20 minutes for all |
+
+The statements of the two that count, by AnTT's content hash: `Final.pictures` is `6448f0da4137cf166705dfde418039dade47e49341fee4dda740b1fa303b6561`, and `Final.launch_pixels` is `b809e7c37a646c9d97b62405c7a9fb57453fd06396d672cbc3a37c3cac950c5e`. Whoever makes the proof again can compare theirs.
+
+**What this shows.** A wrong yes now needs a fault in both kernels, or in what they share: `antt-core`'s reader and `num-bigint`. And by its authors' theorem, what this kernel accepts without axioms has a model. That is so for `Final.pictures` (P14).
+
+**What this doesn't show.**
+- **The model isn't one for `Final.launch_pixels`** (P15), since that rests on an axiom. The kernel says only that it follows from excluded middle.
+- That theorem is about the kernel's rules, as translated to Lean. The authors haven't published its proof, and list what else a yes rests on (upstream's `antt/docs/kernel/proved.md`). The proved kernel was ported from the main one, so they may share a mistake where that theorem is silent.
+- Nothing of the statements. A kernel says that a proof is right, and not that the claim is the one that somebody wants.
+- The proofs that `scripts/check.sh` has AnTT check, from MIR to PTX, aren't given to it by themselves. That of `pixel_kernel` is among what was accepted here.
+
+Rerun: `launch/ray_tracer/unfinished/proved_kernel.sh WORK_DIR`, and the same with `--wrong`, after `link.sh WORK_DIR`
+
+## E180. The two kernels of a blur, and why it is rounded once (M12)
+
+`kernels/blur` has `rows`, for the first launch, and `columns`, for the second. [M12_DESIGN.md](M12_DESIGN.md) has the blur, what else was compared, and the program that they are for.
+
+**Each kernel is proved, and so is that the two passes together are the blur. Nothing is proved of a launch or of the PTX, and nothing ran on a GPU.** No trusted file changed, and neither did rattle-ptx.
+
+| Step | Result |
+|---|---|
+| Rattle, on both contracts, with `#[total]`, and in the same step on the lemmas in `proofs/` | a verdict with no axioms, in 4 s |
+| ptxas, for sm_75 and sm_89 | accepted, no warnings. No function has a frame |
+| This machine's results for 61 × 47 pixels, noise and shapes (`golden/blur`) | the reference's bytes, in between too |
+| The simulator: a launch of `rows` and then one of `columns` on what it left, for 32 pictures | the reference's bytes, in between too, and nothing else in memory has changed |
+| The same for 45 pixels at the corners, the edges and the middle of four pictures: 65,536 × 65,535, 2,147,483,584 × 2, 1 × 4,294,967,168 and 4,294,967,168 × 1. Only the pixels that they need were in memory | the reference's bytes |
+| 28 wrong versions | refused, each at a goal or a lemma about the mistake |
+
+**The reference** is in `check.py` and has no part of the kernels' code: one sum over 25 pixels, with places that may be negative and are then moved to the edge, and one exact division. The 32 pictures are three with no pixels, 1 × 1, one row, one column, sizes below the 5 of the square, odd and even ones, all of one value, single points, a checkerboard, a step, gradients and noise.
+For 10 of them rounding after each pass would give something else. The launches in the wrong order give another picture, and a blurred picture blurred again is right too.
+
+**What is proved in `proofs/`:**
+
+| | |
+|---|---|
+| `Sums` | sums that aren't rounded can be taken along one axis and then along the other, in either order, for any weights and any size of the square |
+| `Places` | what `near` is, and that nothing else is that. A pixel's place in the list, its x and its y give each other. Each pixel that one needs is in the picture |
+| `Passes` | `two_passes`: the two passes give the blur, for every pixel of every picture. `rows_are_small`: what the first leaves is what the second asks for |
+| `Rounding` | the result is the nearest number. It is between the least and the largest pixel that it takes, so a byte, and a picture of one color stays as it is. Rounding twice is up to 1 off, isn't the same, and depends on the order. With one row or one column it is the same |
+| `Bounds` | up to 2^32 - 128 pixels, and for no more, each has a thread with an index of its own below 2^32, in whole blocks of 128. What fits in memory, and which weights fit in 32 bits |
+
+**The wrong versions.** By layer:
+
+| Refused by | What is wrong |
+|---|---|
+| a kernel's contract, 20 | the square goes one past the edge, starts a step too far, goes on at the other side or takes the last pixel but one. A pixel is missing, or there twice, in a row or a column. Two weights exchanged. Divided by 255 or by 16, or rounded down. The row's sum is divided already, or kept in 8 bits. Nothing asked of the sums' size. A row as long as the picture is high, or one longer. x and y exchanged. The pixel after the last is read. The picture may have fewer pixels than its size says. Each result is that of the next index |
+| the theorem about both passes, 3 | both round, the second rounds down, or it takes one row five times. **Here each kernel's code keeps its own contract, which has the same mistake.** So only this theorem can see it, and nothing else complains |
+| the lemmas on bounds and rounding, 5 | a bound that is one block too high, weights that don't fit, the same as an axiom, "rounding twice gives the same", and "it differs" for a picture where it doesn't |
+
+A refusal says that the proof fails there. For some of them AnTT also prints numbers for which the goal is false.
+
+**What this doesn't show.**
+
+- That the PTX does what the MIR says. The simulator's runs are tests, one thread after another.
+- That a launch leaves what the contracts say, or that the second finds what the first left.
+- `scripts/check.sh` doesn't run `kernels/blur/check.py` yet.
+
+Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
+
+## E181. The PTX of the blur's two kernels (M12)
+
+**AnTT accepts the proofs that rattle-ptx writes of `rows` and of `columns`, with `near`, which both call, the `.entry` and the whole file, with no axioms.** The PTX is that of `golden/blur`, and the MIR that of E180's verdict. rattle-ptx, `refinement/` and `tests/refinement/run.py` are as they were. `kernels/blur/prove_ptx.py` runs the checks of `run.py` on these two, with its own code:
+
+| | `rows` | `columns` |
+|---|---|---|
+| The functions, the entry and the whole file | accepted, no axioms | accepted, no axioms |
+| One instruction changed, so that the simulator gives another result, or something wrong with a frame or a branch | 3,843 changes, none has a proof | 4,902 changes, none has a proof |
+| One byte of the statements' MIR changed | 1,983 changes refused by `run.py`, and 36 more leave the code right. Of the 705 below, all but those that leave it right are refused | 2,929 refused, and 35 leave the code right |
+| 13 files with something else in them | none has a proof, each for its own reason | the same |
+| Other entries | 6, none has a proof | 8, none has a proof |
+
+**`columns` gives a struct with one byte.** For a struct `run.py` counts on 8 wrong entries, and finds two of those only if it has several numbers. So the script adds two for this one: an entry that stores nothing, and one that stores a byte too far.
+
+**Bytes that `run.py` leaves out.** It takes four bytes that say how many come after them for the count of the function's statements, and in `rows` finds such by chance in the middle: 531, where there are 766. So the first 235 bytes of statements weren't tried. The script changes them too, in 705 ways. In every other function here, and in `columns`, it finds the right place.
+
+**Changed MIR that the checker accepts.** Most of it `Alike.antt` explains, such as a sum that may wrap for one that may not. It doesn't know two kinds, 14 changes in all, and each was read in both forms:
+
+| What changed | How often | Is it the same? |
+|---|---|---|
+| the element's type in `&pixels[at]` or in the load from it: the function's term 0 for `u8` | 10, in `rows` | yes. Term 0 is `u8` |
+| a 0 of type `usize` as `WideConstant`, which has room for 128 bits, for `Constant` | 4: the first call of `near` in each kernel, and the 0 that `near` gives, in both proofs | yes. Upstream's interpreter reads both by the same function, `scalar_value` |
+
+**Asked of somebody else, too.** `kernels/blur/changed_mir.py` runs these 14 in upstream's interpreter, which knows nothing of PTX, on every pixel of six pictures from 1 × 1 to 6 × 7. All give the 132 results of the right program and end as it does. Of 506 other changes 489 show there, so the test can tell.
+
+**What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here. `scripts/check.sh` doesn't run these two scripts yet.
+
+Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
