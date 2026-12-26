@@ -1,0 +1,269 @@
+-- What the checkers say of small steps, one rule at a time: a right step for each rule, and next to it wrong ones that break one of its premises. The bodies are terms, so nothing can be
+-- wrong with them but what the test's name says. AnTT computes each answer.
+--
+-- That a yes is right is proved (`Copied`, `Propagates`, `Folds`). These show that the checkers take what they are for, and that a no comes from the premise.
+
+mod Rules where
+from Derive.Heads use is_empty
+from Derive.Propagator use nothing_known, propagated
+from Derive.Stories use is_copy
+from Derive.Views use kept_view
+from Prim.Native.Nat use ℕ
+from RattleLanguage.Syntax use
+    Body, Local, Operand, Rvalue, Ty, add, arm, assign, binary, bit_and, block, bool, cast, constant, construct, copy, div, exit, i32, int, loop, lt, mul,
+    named, neg, operand, otherwise, return, shl, shr, skip, strict, switch, truncating_cast, u128, u32, u64, u8, unary, unreachable, usize, variant_of, wrapping, ◌⨾◌
+from RattleLanguage.Types use Declarations
+from RattlePtx.Statement use declaring
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+abbrev plain : Declarations
+plain = declaring (λ _. none)
+
+-- The locals: 0 is what is branched on, 1 to 4 are others.
+abbrev types : List Ty
+types = [ int u32, int u32, usize, bool, int u64 ]
+
+abbrev becomes : (old new : Body) → Bool
+becomes old new =
+    elim (propagated (record { declarations = plain; environment = [] }) (length types) (get_elem? types) (get_elem? types) 1000 nothing_known old new) [
+      | some (_, left) ↦ is_empty left
+      | none ↦ false
+    ]
+
+abbrev is_copied : (dead : List Local) → (old new : Body) → Bool
+is_copied dead = is_copy plain (get_elem? types) (λ _. none) (kept_view [] (get_elem? types) (length types) dead)
+
+abbrev number : ℕ → Operand
+number bits = constant (int u32) bits
+
+abbrev sets : Local → ℕ → Body
+sets x bits = assign x (operand (number bits)) ⨾ skip
+
+abbrev gives : Local → Body
+gives x = return (copy x) ⨾ skip
+
+-- One body in the arm for this key, another in the last arm, and then the rest
+abbrev two_ways : (key : ℕ) → (one other rest : Body) → Body
+two_ways key one other rest = switch (copy 0) (arm [ key ] one (otherwise other)) ⨾ rest
+
+-- ## Copies of a `switch`
+
+copies_switch : is_copied [] (two_ways 7 (sets 1 5) (sets 1 6) (gives 1)) (two_ways 7 (sets 1 5) (sets 1 6) (gives 1)) ≡ true
+copies_switch = refl
+
+copies_with_another_key : is_copied [] (two_ways 7 (sets 1 5) (sets 1 6) (gives 1)) (two_ways 8 (sets 1 5) (sets 1 6) (gives 1)) ≡ false
+copies_with_another_key = refl
+
+copies_with_arms_exchanged : is_copied [] (two_ways 7 (sets 1 5) (sets 1 6) (gives 1)) (two_ways 7 (sets 1 6) (sets 1 5) (gives 1)) ≡ false
+copies_with_arms_exchanged = refl
+
+copies_of_another_operand :
+    is_copied [] (switch (copy 0) (otherwise skip) ⨾ gives 1) (switch (copy 1) (otherwise skip) ⨾ gives 1) ≡ false
+copies_of_another_operand = refl
+
+copies_with_an_arm_less : is_copied [] (two_ways 7 (sets 1 5) (sets 1 6) (gives 1)) (switch (copy 0) (otherwise (sets 1 6)) ⨾ gives 1) ≡ false
+copies_with_an_arm_less = refl
+
+copies_two_keys :
+    is_copied [] (switch (copy 0) (arm [ 7, 8 ] (sets 1 5) (otherwise skip)) ⨾ skip) (switch (copy 0) (arm [ 7, 8 ] (sets 1 5) (otherwise skip)) ⨾ skip) ≡ true
+copies_two_keys = refl
+
+copies_with_a_key_more :
+    is_copied [] (switch (copy 0) (arm [ 7 ] (sets 1 5) (otherwise skip)) ⨾ skip) (switch (copy 0) (arm [ 7, 8 ] (sets 1 5) (otherwise skip)) ⨾ skip) ≡ false
+copies_with_a_key_more = refl
+
+-- Nothing reads 1, so nothing is left of either arm.
+drops_switch : is_copied [ 1 ] (two_ways 7 (sets 1 5) (sets 1 6) (gives 2)) (gives 2) ≡ true
+drops_switch = refl
+
+drops_an_arm_that_is_read : is_copied [] (two_ways 7 (sets 1 5) (sets 1 6) (gives 2)) (gives 2) ≡ false
+drops_an_arm_that_is_read = refl
+
+drops_an_arm_that_aborts : is_copied [ 1 ] (two_ways 7 (sets 1 5) (unreachable ⨾ skip) (gives 2)) (gives 2) ≡ false
+drops_an_arm_that_aborts = refl
+
+drops_an_arm_that_returns : is_copied [ 1 ] (two_ways 7 (gives 0) (sets 1 6) (gives 2)) (gives 2) ≡ false
+drops_an_arm_that_returns = refl
+
+-- An `exit` in an arm counts the blocks around the `switch`.
+copies_an_exit : is_copied [] (block (two_ways 7 (exit 0 ⨾ skip) skip skip) ⨾ skip) (block (two_ways 7 (exit 0 ⨾ skip) skip skip) ⨾ skip) ≡ true
+copies_an_exit = refl
+
+copies_an_exit_from_no_block : is_copied [] (two_ways 7 (exit 0 ⨾ skip) skip skip) (two_ways 7 (exit 0 ⨾ skip) skip skip) ≡ false
+copies_an_exit_from_no_block = refl
+
+-- ## Facts and a `switch`
+
+-- In the arm for 7 the local is 7.
+knows_the_key : becomes (two_ways 7 (gives 0) (gives 1) skip) (two_ways 7 (return (number 7) ⨾ skip) (gives 1) skip) ≡ true
+knows_the_key = refl
+
+knows_another_key : becomes (two_ways 7 (gives 0) (gives 1) skip) (two_ways 7 (return (number 8) ⨾ skip) (gives 1) skip) ≡ false
+knows_another_key = refl
+
+knows_the_key_elsewhere : becomes (two_ways 7 (gives 1) (gives 0) skip) (two_ways 7 (gives 1) (return (number 7) ⨾ skip) skip) ≡ false
+knows_the_key_elsewhere = refl
+
+-- With two keys it may be either.
+keeps_two_keys :
+    becomes (switch (copy 0) (arm [ 7, 8 ] (gives 0) (otherwise (gives 1))) ⨾ skip) (switch (copy 0) (arm [ 7, 8 ] (gives 0) (otherwise (gives 1))) ⨾ skip) ≡ true
+keeps_two_keys = refl
+
+knows_one_of_two_keys :
+    becomes (switch (copy 0) (arm [ 7, 8 ] (gives 0) (otherwise (gives 1))) ⨾ skip)
+      (switch (copy 0) (arm [ 7, 8 ] (return (number 7) ⨾ skip) (otherwise (gives 1))) ⨾ skip)
+    ≡ false
+knows_one_of_two_keys = refl
+
+knows_the_key_after_a_change :
+    becomes (two_ways 7 (assign 0 (operand (copy 1)) ⨾ gives 0) (gives 1) skip) (two_ways 7 (assign 0 (operand (copy 1)) ⨾ return (number 7) ⨾ skip) (gives 1) skip) ≡ false
+knows_the_key_after_a_change = refl
+
+-- What held before an arm holds in it, and after it if no arm changes it.
+keeps_what_no_arm_changes : becomes (assign 1 (operand (number 5)) ⨾ two_ways 7 (sets 2 1) skip (gives 1)) (assign 1 (operand (number 5)) ⨾ two_ways 7 (sets 2 1) skip (return (number 5) ⨾ skip)) ≡ true
+keeps_what_no_arm_changes = refl
+
+keeps_what_the_first_arm_changes : becomes (assign 1 (operand (number 5)) ⨾ two_ways 7 (sets 1 6) skip (gives 1)) (assign 1 (operand (number 5)) ⨾ two_ways 7 (sets 1 6) skip (return (number 5) ⨾ skip)) ≡ false
+keeps_what_the_first_arm_changes = refl
+
+keeps_what_the_last_arm_changes : becomes (assign 1 (operand (number 5)) ⨾ two_ways 7 skip (sets 1 6) (gives 1)) (assign 1 (operand (number 5)) ⨾ two_ways 7 skip (sets 1 6) (return (number 5) ⨾ skip)) ≡ false
+keeps_what_the_last_arm_changes = refl
+
+-- Control goes on only from the arm for 7, so what that arm knows holds afterwards.
+knows_from_the_only_arm : becomes (two_ways 7 (sets 1 5) (unreachable ⨾ skip) (gives 1)) (two_ways 7 (sets 1 5) (unreachable ⨾ skip) (return (number 5) ⨾ skip)) ≡ true
+knows_from_the_only_arm = refl
+
+knows_from_one_of_two_arms : becomes (two_ways 7 (sets 1 5) skip (gives 1)) (two_ways 7 (sets 1 5) skip (return (number 5) ⨾ skip)) ≡ false
+knows_from_one_of_two_arms = refl
+
+-- A change in an arm counts for the loop around it.
+knows_in_a_loop :
+    becomes (assign 1 (operand (number 5)) ⨾ loop (two_ways 7 (gives 1) skip skip) ⨾ skip) (assign 1 (operand (number 5)) ⨾ loop (two_ways 7 (return (number 5) ⨾ skip) skip skip) ⨾ skip) ≡ true
+knows_in_a_loop = refl
+
+knows_in_a_loop_what_an_arm_changes :
+    becomes (assign 1 (operand (number 5)) ⨾ loop (two_ways 7 (gives 1) (sets 1 6) skip) ⨾ skip) (assign 1 (operand (number 5)) ⨾ loop (two_ways 7 (return (number 5) ⨾ skip) (sets 1 6) skip) ⨾ skip) ≡ false
+knows_in_a_loop_what_an_arm_changes = refl
+
+propagates_to_another_key : becomes (two_ways 7 skip skip skip) (two_ways 8 skip skip skip) ≡ false
+propagates_to_another_key = refl
+
+-- ## A `switch` on a constant
+
+abbrev on_known : ℕ → Body
+on_known bits = assign 0 (operand (number bits)) ⨾ two_ways 7 (sets 1 5) (sets 1 6) (gives 2)
+
+takes_the_arm : becomes (on_known 7) (assign 0 (operand (number 7)) ⨾ assign 1 (operand (number 5)) ⨾ gives 2) ≡ true
+takes_the_arm = refl
+
+takes_the_last_arm : becomes (on_known 8) (assign 0 (operand (number 8)) ⨾ assign 1 (operand (number 6)) ⨾ gives 2) ≡ true
+takes_the_last_arm = refl
+
+takes_the_wrong_arm : becomes (on_known 7) (assign 0 (operand (number 7)) ⨾ assign 1 (operand (number 6)) ⨾ gives 2) ≡ false
+takes_the_wrong_arm = refl
+
+takes_an_arm_of_an_unknown : becomes (two_ways 7 (sets 1 5) (sets 1 6) (gives 2)) (assign 1 (operand (number 5)) ⨾ gives 2) ≡ false
+takes_an_arm_of_an_unknown = refl
+
+-- ## A variant that is known
+
+abbrev built : (variant : ℕ) → Rvalue
+built variant = construct (named 0) variant [ copy 1 ]
+
+abbrev reads_variant : (variant : ℕ) (between : Body → Body) → (Rvalue → Body)
+reads_variant variant between f = assign 4 (built variant) ⨾ between (assign 0 f ⨾ gives 0)
+
+abbrev at_once : Body → Body
+at_once rest = rest
+
+knows_the_variant : becomes (reads_variant 1 at_once (variant_of (copy 4))) (reads_variant 1 at_once (operand (number 1)) ) ≡ true
+knows_the_variant = refl
+
+knows_another_variant : becomes (reads_variant 1 at_once (variant_of (copy 4))) (reads_variant 1 at_once (operand (number 0))) ≡ false
+knows_another_variant = refl
+
+-- `variant_of` gives a `u32`.
+knows_the_variant_in_another_type : becomes (reads_variant 1 at_once (variant_of (copy 4))) (reads_variant 1 at_once (operand (constant (int u64) 1))) ≡ false
+knows_the_variant_in_another_type = refl
+
+knows_the_variant_of_another_local : becomes (reads_variant 1 at_once (variant_of (copy 2))) (reads_variant 1 at_once (operand (number 1))) ≡ false
+knows_the_variant_of_another_local = refl
+
+knows_the_variant_after_a_change :
+    becomes (reads_variant 1 (λ rest. assign 4 (operand (copy 2)) ⨾ rest) (variant_of (copy 4))) (reads_variant 1 (λ rest. assign 4 (operand (copy 2)) ⨾ rest) (operand (number 1))) ≡ false
+knows_the_variant_after_a_change = refl
+
+knows_a_variant_past_u32 : becomes (reads_variant 4294967296 at_once (variant_of (copy 4))) (reads_variant 4294967296 at_once (operand (number 4294967296))) ≡ false
+knows_a_variant_past_u32 = refl
+
+-- ## Computing with constants
+
+abbrev folds : Rvalue → Operand → Bool
+folds e a = becomes (assign 4 e ⨾ gives 4) (assign 4 (operand a) ⨾ gives 4)
+
+abbrev in_type : Ty → ℕ → Operand
+in_type ty bits = constant ty bits
+
+all_fold : [
+      folds (binary (shl strict) (int u64) (in_type (int u64) 1) (in_type (int i32) 42)) (in_type (int u64) 4398046511104),
+      folds (binary (shr strict) (int u64) (in_type (int u64) 9) (in_type (int i32) 1)) (in_type (int u64) 4),
+      folds (binary (add strict) (int u8) (in_type (int u8) 200) (in_type (int u8) 55)) (in_type (int u8) 255),
+      folds (binary (add wrapping) (int u8) (in_type (int u8) 200) (in_type (int u8) 56)) (in_type (int u8) 0),
+      folds (binary (mul strict) usize (in_type usize 6) (in_type usize 7)) (in_type usize 42),
+      folds (binary (div strict) (int u32) (number 7) (number 2)) (number 3),
+      folds (binary bit_and (int u32) (number 6) (number 3)) (number 2),
+      folds (binary lt (int u32) (number 6) (number 7)) (in_type bool 1),
+      -- As an `i32`, the first is -1.
+      folds (binary lt (int i32) (in_type (int i32) 4294967295) (in_type (int i32) 0)) (in_type bool 1),
+      folds (unary neg (int i32) (in_type (int i32) 1)) (in_type (int i32) 4294967295),
+      folds (cast (int u32) usize (number 6)) (in_type usize 6),
+      folds (cast (int i32) (int u64) (in_type (int i32) 5)) (in_type (int u64) 5),
+      folds (truncating_cast (int i32) (int u64) (in_type (int i32) 4294967295)) (in_type (int u64) 18446744073709551615),
+      folds (truncating_cast (int u32) (int u8) (number 513)) (in_type (int u8) 1),
+      folds (binary (add strict) (int u64) (copy 4) (in_type (int u64) 0)) (copy 4)
+    ]
+    ≡ [ true, true, true, true, true, true, true, true, true, true, true, true, true, true, true ]
+all_fold = refl
+
+none_folds : [
+      -- another number
+      folds (binary (shl strict) (int u64) (in_type (int u64) 1) (in_type (int i32) 42)) (in_type (int u64) 4398046511105),
+      -- the right number in another type
+      folds (binary (shl strict) (int u64) (in_type (int u64) 1) (in_type (int i32) 42)) (in_type usize 4398046511104),
+      -- a shift by the whole width
+      folds (binary (shl strict) (int u32) (number 1) (in_type (int i32) 32)) (number 0),
+      -- the sum without its wrap, and the wrap in the wrong width
+      folds (binary (add wrapping) (int u8) (in_type (int u8) 200) (in_type (int u8) 56)) (in_type (int u8) 256),
+      folds (binary (add wrapping) (int u32) (number 200) (number 56)) (number 0),
+      -- a signed division and a signed shift, for which upstream has no rule
+      folds (binary (div strict) (int i32) (in_type (int i32) 4294967295) (in_type (int i32) 2)) (in_type (int i32) 2147483647),
+      folds (binary (shr strict) (int i32) (in_type (int i32) 4294967295) (in_type (int i32) 1)) (in_type (int i32) 2147483647),
+      -- signed numbers in the order of unsigned ones
+      folds (binary lt (int i32) (in_type (int i32) 4294967295) (in_type (int i32) 0)) (in_type bool 0),
+      -- a cast without its sign, and one that keeps too many bits
+      folds (truncating_cast (int i32) (int u64) (in_type (int i32) 4294967295)) (in_type (int u64) 4294967295),
+      folds (truncating_cast (int u32) (int u8) (number 513)) (in_type (int u8) 513),
+      -- 1 is no zero for a sum, nor 0 a one for a product
+      folds (binary (add strict) (int u64) (copy 4) (in_type (int u64) 1)) (copy 4),
+      folds (binary (mul strict) (int u64) (copy 4) (in_type (int u64) 0)) (copy 4),
+      -- more than 64 bits, for which upstream has no rule
+      folds (binary (add wrapping) (int u128) (in_type (int u128) 1) (in_type (int u128) 1)) (in_type (int u128) 2),
+      -- nothing is known of the operand
+      folds (cast (int u32) usize (copy 0)) (in_type usize 0)
+    ]
+    ≡ [ false, false, false, false, false, false, false, false, false, false, false, false, false, false ]
+none_folds = refl
+
+-- As in the renderers: the number was put in a local, and a cast reads that.
+folds_what_is_known : becomes (assign 0 (operand (number 9)) ⨾ assign 2 (cast (int u32) usize (copy 0)) ⨾ gives 2) (assign 0 (operand (number 9)) ⨾ assign 2 (operand (in_type usize 9)) ⨾ return (in_type usize 9) ⨾ skip) ≡ true
+folds_what_is_known = refl
+
+folds_what_was_known :
+    becomes (assign 0 (operand (number 9)) ⨾ assign 0 (operand (copy 1)) ⨾ assign 2 (cast (int u32) usize (copy 0)) ⨾ gives 2)
+      (assign 0 (operand (number 9)) ⨾ assign 0 (operand (copy 1)) ⨾ assign 2 (operand (in_type usize 9)) ⨾ gives 2)
+    ≡ false
+folds_what_was_known = refl

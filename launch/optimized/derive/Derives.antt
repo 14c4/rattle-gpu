@@ -13,6 +13,7 @@ from Derive.Stories use
     local_in, offered, propagating, up_to, with_one
 from Derive.Tables use Table, empty, get, get_put, put
 from Derive.Views use checked_name, is_equal, is_flat, is_same_value, kept_view, numbered, renamed_view, right_types, swapped, types_by, with_pairs
+from Derive.Wider use Extends, no_others, starts_here
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDenotation.Context use concrete, type_layout
 from RattleDenotation.Denotation use can_start
@@ -196,50 +197,56 @@ renamed_so same forth back type_of new_type_of x y found =
 
 -- ## Copies
 
-mod _ (host : Host) where
+mod _ (host : Host) {its : Declarations} (wider : Extends its host.program.declarations) where
   mod _ (host_type : Local → Option Ty) (types_so : (x : Local) (t : Ty) → host_type x ≡ some t → get_elem? host.types x ≡ some t) (library : FunctionId → Option Offer)
       (offers_so : (id : FunctionId) (offer : Offer) → library id ≡ some offer → IsOffer host id offer) where
     copy_so : (g : Guest) (it : View) → IsView host g it → g.returning ≡ to_caller → (old new : Body)
-        → is_copy host.program.declarations host_type library it old new ≡ true → Copies host g 0 old new
-    copy_so g it view is_caller old new passes = by_end (copied host.program.declarations host_type library enough it to_caller none 0 old new) refl passes
+        → is_copy its host_type library it old new ≡ true → Copies host g 0 old new
+    copy_so g it view is_caller old new passes = by_end (copied its host_type library enough it to_caller none 0 old new) refl passes
       where
-        by_end : (found : Option End) → copied host.program.declarations host_type library enough it to_caller none 0 old new ≡ found
+        by_end : (found : Option End) → copied its host_type library enough it to_caller none 0 old new ≡ found
             → (elim found [ | some (at_its_end left) ↦ is_empty left | _ ↦ false ]) ≡ true → Copies host g 0 old new
         by_end (some (at_its_end skip)) same _ =
             let (taken, is_new, copies) =
-              copied_so host host_type library types_so offers_so enough g it view none 0 old new (at_its_end skip)
-                ((λ i. copied host.program.declarations host_type library enough it (is_caller i) none 0 old new) ∙ same) in
+              copied_so host wider host_type library types_so offers_so enough g it view none 0 old new (at_its_end skip)
+                ((λ i. copied its host_type library enough it (is_caller i) none 0 old new) ∙ same) in
             subst (Copies host g 0 old) (sym (is_new ∙ append_skip taken)) copies
         by_end (some (at_its_end (_ ⨾ _))) _ bad = absurd (false≢true bad)
         by_end (some (at_a_return _)) _ bad = absurd (false≢true bad)
         by_end none _ bad = absurd (false≢true bad)
 
+-- What a type comes to depends on the target alone, and that is the same.
+same_in_program : {its here : Declarations} → Extends its here → (one other : Environment) (test : Ty → Ty → Bool)
+    → ((s t : Ty) → test s t ≡ true → concrete_type its.target one s ≡ concrete_type its.target other t)
+    → (s t : Ty) → test s t ≡ true → concrete_type here.target one s ≡ concrete_type here.target other t
+same_in_program wider one other test same = subst (λ target. (s t : Ty) → test s t ≡ true → concrete_type target one s ≡ concrete_type target other t) (sym wider.same_target) same
+
 -- What the test offers for inlining is a function of the program that it says.
-offer_so : (program : Program) (instances : Instances) (closed : Functions) (new : Function) (terms : Environment) (inlined : List (FunctionId × List (TermIndex × Ty)))
-    → (id : FunctionId) (offer : Offer) → offered program.declarations closed terms inlined id ≡ some offer
+offer_so : (program : Program) {its : Declarations} → Extends its program.declarations → (instances : Instances) (closed : Functions) (new : Function) (terms : Environment) (inlined : List (FunctionId × List (TermIndex × Ty)))
+    → (id : FunctionId) (offer : Offer) → offered its closed terms inlined id ≡ some offer
     → IsOffer (host_of (offering program closed λ _. none) instances new terms) id offer
-offer_so program instances closed new terms inlined id offer found =
+offer_so program {its} wider instances closed new terms inlined id offer found =
     let (types, _, found) = bind_found (in_list inlined id) _ found in
     let (f, is_f, found) = bind_found (closed id) _ found in
-    let (own, is_own, found) = bind_found (instantiate program.declarations f.generics []) _ found in
+    let (own, is_own, found) = bind_found (instantiate its f.generics []) _ found in
     elim (which _ found) [
       | inr bad ↦ absurd (none-ne-some offer bad)
       | inl (can, same) ↦
           subst (IsOffer (host_of (offering program closed λ _. none) instances new terms) id) (some-injective _ offer same) (record {
             is_defined = λ i. or_else (is_f i) none;
-            starts = record { has_terms = is_own; has_layouts = can };
+            starts = let (has_terms, can) = starts_here wider f own is_own can in record { has_terms = has_terms; has_layouts = can };
             right_types =
-                types_so program.declarations.target own terms (right_types program.declarations.target own terms types empty)
-                  (right_table program.declarations.target own terms types empty (nothing_right program.declarations.target own terms));
+                same_in_program wider own terms (types_by its.target own terms (right_types its.target own terms types empty))
+                  (types_so its.target own terms (right_types its.target own terms types empty) (right_table its.target own terms types empty (nothing_right its.target own terms)));
           })
     ]
 
 -- ## Specializing and finishing
 
-mod _ (program : Program) (instances : Instances) (old_terms new_terms : Environment) (hints : Renames) (old new : Function)
+mod _ (program : Program) {its : Declarations} (wider : Extends its program.declarations) (instances : Instances) (old_terms new_terms : Environment) (hints : Renames) (old new : Function)
     (old_starts : Starts program.declarations old [] old_terms) (new_starts : Starts program.declarations new [] new_terms) where
   abbrev target : Target
-  target = program.declarations.target
+  target = its.target
 
   abbrev right : Table Ty
   right = right_types target old_terms new_terms hints.types empty
@@ -253,8 +260,10 @@ mod _ (program : Program) (instances : Instances) (old_terms new_terms : Environ
   abbrev its_guest : Guest
   its_guest = guest_of old old_terms renamed.new_name (λ _. false) 0 to_caller
 
-  values_so : (s t : Ty) → renamed.are_same_types s t ≡ true → concrete_type target old_terms s ≡ concrete_type target new_terms t
-  values_so = types_so target old_terms new_terms right (right_table target old_terms new_terms hints.types empty (nothing_right target old_terms new_terms))
+  values_so : (s t : Ty) → renamed.are_same_types s t ≡ true → concrete_type program.declarations.target old_terms s ≡ concrete_type program.declarations.target new_terms t
+  values_so =
+      same_in_program wider old_terms new_terms renamed.are_same_types
+        (types_so target old_terms new_terms right (right_table target old_terms new_terms hints.types empty (nothing_right target old_terms new_terms)))
 
   renamed_view_so : IsView its_host its_guest renamed
   renamed_view_so = record {
@@ -273,8 +282,8 @@ mod _ (program : Program) (instances : Instances) (old_terms new_terms : Environ
         let (one, _, _, _, _, _) = parts x y first in let (other, _, _, _, _, _) = parts x' y second in some-injective x x' (sym one ∙ other);
     typed = λ x y _ found.
         let (_, s, is_s, t, is_t, same) = parts x y found in
-        (λ i. bind ((sym (local_so (local_types old) x) ∙ is_s) i) (concrete_type target old_terms)) ∙ values_so s t same
-        ∙ λ i. bind (sym (sym (local_so (local_types new) y) ∙ is_t) i) (concrete_type target new_terms);
+        (λ i. bind ((sym (local_so (local_types old) x) ∙ is_s) i) (concrete_type program.declarations.target old_terms)) ∙ values_so s t same
+        ∙ λ i. bind (sym (sym (local_so (local_types new) y) ∙ is_t) i) (concrete_type program.declarations.target new_terms);
   }
     where
       parts : (x y : Local) → renamed.new_name x ≡ some y
@@ -303,9 +312,9 @@ mod _ (program : Program) (instances : Instances) (old_terms new_terms : Environ
   parameters_so [] (_ ∷ _) _ bad = absurd (false≢true bad)
   parameters_so (_ ∷ _) [] _ bad = absurd (false≢true bad)
 
-  pub renamed_copies : is_renamed program.declarations old_terms new_terms hints old new ≡ true → CopiesAt program instances old [] new []
+  pub renamed_copies : is_renamed its old_terms new_terms hints old new ≡ true → CopiesAt program instances old [] new []
   renamed_copies passes =
-      let (two, body) = both _ (is_copy program.declarations (local_in (local_types new)) (λ _. none) renamed old.body new.body) passes in
+      let (two, body) = both _ (is_copy its (local_in (local_types new)) (λ _. none) renamed old.body new.body) passes in
       let (parameters, result) = both _ (renamed.are_same_types old.result new.result) two in
       let (pairs, keeps) = parameters_so old.parameters new.parameters 0 parameters in
       record {
@@ -317,7 +326,7 @@ mod _ (program : Program) (instances : Instances) (old_terms new_terms : Environ
         new_starts = new_starts;
         keeps_parameters = λ x below. subst (λ n. renamed.new_name n ≡ some n) omega (keeps x below);
         parts = (pairs, values_so old.result new.result result, renamed_placed,
-            copy_so its_host (local_in (local_types new)) (λ x t is_t. sym (local_so (local_types new) x) ∙ is_t) (λ _. none) (λ _ offer bad. absurd (none-ne-some offer bad))
+            copy_so its_host wider (local_in (local_types new)) (λ x t is_t. sym (local_so (local_types new) x) ∙ is_t) (λ _. none) (λ _ offer bad. absurd (none-ne-some offer bad))
               its_guest renamed renamed_view_so refl old.body new.body body);
       }
 
@@ -327,7 +336,7 @@ all_same_types : (r : Renaming) → r.old_terms ≡ r.new_terms → (types : Lis
 all_same_types _ _ [] = no_pairs
 all_same_types r same (ty ∷ rest) = next_pair (λ i. concrete (record { declarations = r.declarations; environment = same i }) ty) (all_same_types r same rest)
 
-mod _ (program : Program) (instances : Instances) (header : Function) (terms : Environment) (has_terms : instantiate program.declarations header.generics [] ≡ some terms)
+mod _ (program : Program) {its : Declarations} (wider : Extends its program.declarations) (instances : Instances) (header : Function) (terms : Environment) (has_terms : instantiate program.declarations header.generics [] ≡ some terms)
     (can : can_start (in_terms program.declarations terms) header ≡ true) where
   abbrev total : ℕ
   total = length (local_types header)
@@ -364,7 +373,7 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
       equal_types : (s t : Ty) → is_equal s t ≡ true → concrete_type program.declarations.target terms s ≡ concrete_type program.declarations.target terms t
       equal_types s t same = ap (concrete_type program.declarations.target terms) (are_same compare_types s t same)
 
-      copied_step : is_copy program.declarations (up_to new_count all_types) (offered program.declarations closed terms inlined) kept body new_body ≡ true
+      copied_step : is_copy its (up_to new_count all_types) (offered its closed terms inlined) kept body new_body ≡ true
           → CopiesAt (offering program closed λ _. none) instances old [] new []
       copied_step passes = record {
         old_terms = terms;
@@ -382,8 +391,8 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
                 (λ i. bind (same_type x below i) (concrete_type program.declarations.target terms))
                 ∙ λ i. bind (get_elem? (local_types new) (some-injective x y same i)) (concrete_type program.declarations.target terms);
           },
-          copy_so kept_host (up_to new_count all_types) (λ x t is_t. sym (type_up_to header new_count omega new_body x) ∙ is_t)
-            (offered program.declarations closed terms inlined) (offer_so program instances closed new terms inlined) kept_guest kept
+          copy_so kept_host wider (up_to new_count all_types) (λ x t is_t. sym (type_up_to header new_count omega new_body x) ∙ is_t)
+            (offered its closed terms inlined) (offer_so program wider instances closed new terms inlined) kept_guest kept
             (record {
               same_terms = refl;
               same_names = λ _ _ same. same;
@@ -407,14 +416,14 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
         same : take (count - length header.parameters) header.variables ++ more ≡ take (new_count - length header.parameters) header.variables
         same = sym (take-add (count - length header.parameters) (new_count - count) header.variables) ∙ ap (λ n. take n header.variables) omega
 
-    propagated_step : (elim (propagated (in_terms program.declarations terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body) [
+    propagated_step : (elim (propagated (in_terms its terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body) [
           | some (_, left) ↦ is_empty left
           | none ↦ false
         ])
           ≡ true
         → Pass (record { declarations = program.declarations; environment = terms }) old new
     propagated_step passes =
-        by_found (propagated (in_terms program.declarations terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body) refl passes
+        by_found (propagated (in_terms its terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body) refl passes
       where
         laid_out : have_layouts (in_terms program.declarations terms) more ≡ true
         laid_out =
@@ -428,13 +437,13 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
               (subst (λ list. all test list ≡ true) (sym (take-append-drop (new_count - count) (drop n header.variables))) later)).0
 
         by_found : (found : Option Onward)
-            → propagated (in_terms program.declarations terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body ≡ found
+            → propagated (in_terms its terms) count (up_to count all_types) (up_to new_count all_types) enough nothing_known body new_body ≡ found
             → (elim found [ | some (_, left) ↦ is_empty left | none ↦ false ]) ≡ true → Pass (record { declarations = program.declarations; environment = terms }) old new
         by_found none _ bad = absurd (false≢true bad)
         by_found (some (_, _ ⨾ _)) _ bad = absurd (false≢true bad)
         by_found (some (end, skip)) is_found _ =
             let (taken, same, ending, propagates, _) =
-              propagated_so (in_terms program.declarations terms) count (local_types old) (local_types new) (up_to count all_types) (up_to new_count all_types)
+              propagated_so wider terms count (local_types old) (local_types new) (up_to count all_types) (up_to new_count all_types)
                 (version_length header count parameters body omega) (λ x t is_t. sym (type_up_to header count parameters body x) ∙ is_t)
                 (λ x t is_t. sym (type_up_to header new_count omega new_body x) ∙ is_t) enough nothing_known [] nothing_holds [] body new_body (end, skip)
                 (λ _ _ bad. absurd (none-ne-some _ bad)) is_found in
@@ -454,12 +463,12 @@ pub true_so : (it : Option Bool) → is_true it ≡ true → it ≡ some true
 true_so (some _) same = ap some same
 true_so none bad = absurd (false≢true bad)
 
-mod _ (program : Program) (instances : Instances) (closed : Functions)
+mod _ (program : Program) {its : Declarations} (wider : Extends its program.declarations) (instances : Instances) (closed : Functions)
     (closed_so : (id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f) where
   pub chain : (header : Function) (terms : Environment) → instantiate program.declarations header.generics [] ≡ some terms → can_start (in_terms program.declarations terms) header ≡ true
       → {callee : Callee} (inlined : List (FunctionId × List (TermIndex × Ty))) (versions : List Version) (count : ℕ) (body : Body) (last : ℕ × Body)
       → length header.parameters ≤ count
-      → last_version program.declarations closed terms (local_in (local_types header)) (length (local_types header)) inlined versions count body ≡ some last
+      → last_version its closed terms (local_in (local_types header)) (length (local_types header)) inlined versions count body ≡ some last
       → Derived program instances callee (in_version header count body) → Derived program instances callee (in_version header last.0 last.1)
   chain header _ _ _ {callee} _ [] count body last _ same derived =
       subst (λ (it : ℕ × Body). Derived program instances callee (in_version header it.0 it.1)) (some-injective (count, body) last same) derived
@@ -468,7 +477,7 @@ mod _ (program : Program) (instances : Instances) (closed : Functions)
       elim (which _ found) [
         | inr bad ↦ absurd (none-ne-some last bad)
         | inl (passes, found) ↦
-            let (two, steps) = both _ (is_step program.declarations closed terms (local_in (local_types header)) inlined next.step count next.count body f.body) passes in
+            let (two, steps) = both _ (is_step its closed terms (local_in (local_types header)) inlined next.step count next.count body f.body) passes in
             let (first, second) = both (leb count next.count) _ two in
             let grows : count ≤ next.count = (leb-eq-true_iff count next.count).0 first in
             let within : next.count ≤ length (local_types header) = (leb-eq-true_iff next.count _).0 second in
@@ -477,41 +486,44 @@ mod _ (program : Program) (instances : Instances) (closed : Functions)
       ]
     where
       by_step : (step : Step) (new_count : ℕ) (new_body : Body) → count ≤ new_count → new_count ≤ length (local_types header)
-          → is_step program.declarations closed terms (local_in (local_types header)) inlined step count new_count body new_body ≡ true
+          → is_step its closed terms (local_in (local_types header)) inlined step count new_count body new_body ≡ true
           → Derived program instances callee (in_version header new_count new_body)
       by_step (copying dead) new_count new_body grows within steps =
           after_copying closed (λ _. none) derived closed_so (λ _ f bad. absurd (none-ne-some f bad))
-            (copied_step program instances header terms has_terms can count new_count body new_body parameters grows within closed inlined dead steps)
+            (copied_step program wider instances header terms has_terms can count new_count body new_body parameters grows within closed inlined dead steps)
       by_step propagating new_count new_body grows within steps =
           after_pass terms derived (version_starts program.declarations header terms count body has_terms can)
-            (propagated_step program instances header terms has_terms can count new_count body new_body parameters grows within steps)
+            (propagated_step program wider instances header terms has_terms can count new_count body new_body parameters grows within steps)
 
   -- **If a story passes, what the optimizer wrote is derived from the source's function.**
-  pub told_so : (story : Story) (old new : Function) → program.functions story.id ≡ some old → is_told program.declarations closed story old new ≡ true
+  pub told_so : (story : Story) (old new : Function) → program.functions story.id ≡ some old → is_told its closed story old new ≡ true
       → Derived program instances (plain_callee story.id) new
   told_so story old new is_source passes =
       let (header, _, found) = bind_found (decode story.header) _ (true_so _ passes) in
       let (first, _, found) = bind_found (decode story.first_bytes) _ found in
-      let (old_terms, has_old, found) = bind_found (instantiate program.declarations old.generics []) _ found in
-      let (terms, has_terms, found) = bind_found (instantiate program.declarations header.generics []) _ found in
-      let (new_terms, has_new, found) = bind_found (instantiate program.declarations new.generics []) _ found in
+      let (old_terms, own_old, found) = bind_found (instantiate its old.generics []) _ found in
+      let (terms, own_terms, found) = bind_found (instantiate its header.generics []) _ found in
+      let (new_terms, own_new, found) = bind_found (instantiate its new.generics []) _ found in
       let ((count, body), is_last, found) =
-        bind_found (last_version program.declarations closed terms (local_in (local_types header)) (length (local_types header)) story.inlined story.versions story.first_count first.body) _ found in
+        bind_found (last_version its closed terms (local_in (local_types header)) (length (local_types header)) story.inlined story.versions story.first_count first.body) _ found in
       let passes = some-injective _ true found in
-      let (six, finished) = both _ (is_renamed program.declarations terms new_terms story.last_names (in_version header count body) new) passes in
-      let (five, specialized) = both _ (is_renamed program.declarations old_terms terms story.names old (in_version header story.first_count first.body)) six in
+      let (six, finished) = both _ (is_renamed its terms new_terms story.last_names (in_version header count body) new) passes in
+      let (five, specialized) = both _ (is_renamed its old_terms terms story.names old (in_version header story.first_count first.body)) six in
       let (four, _) = both _ (leb story.first_count (length (local_types header))) five in
       let (three, enough_locals) = both _ (leb (length header.parameters) story.first_count) four in
-      let (two, new_can) = both _ (can_start (in_terms program.declarations new_terms) new) three in
-      let (old_can, can) = both (can_start (in_terms program.declarations old_terms) old) _ two in
+      let (two, own_new_can) = both _ (can_start (in_terms its new_terms) new) three in
+      let (own_old_can, own_can) = both (can_start (in_terms its old_terms) old) _ two in
+      let (has_old, old_can) = starts_here wider old old_terms own_old own_old_can in
+      let (has_terms, can) = starts_here wider header terms own_terms own_can in
+      let (has_new, new_can) = starts_here wider new new_terms own_new own_new_can in
       let parameters : length header.parameters ≤ story.first_count = (leb-eq-true_iff _ story.first_count).0 enough_locals in
       let started = from_source (plain_callee story.id) old (in_version header story.first_count first.body) is_source
-        (renamed_copies program instances old_terms terms story.names old _ (record { has_terms = has_old; has_layouts = old_can })
+        (renamed_copies program wider instances old_terms terms story.names old _ (record { has_terms = has_old; has_layouts = old_can })
           (version_starts program.declarations header terms story.first_count first.body has_terms can) specialized) in
       after_copying (λ _. none) (λ _. none)
         (chain header terms has_terms can story.inlined story.versions story.first_count first.body (count, body) parameters is_last started)
         (λ _ f bad. absurd (none-ne-some f bad)) (λ _ f bad. absurd (none-ne-some f bad))
-        (renamed_copies (offering program (λ _. none) λ _. none) instances terms new_terms story.last_names (in_version header count body) new
+        (renamed_copies (offering program (λ _. none) λ _. none) wider instances terms new_terms story.last_names (in_version header count body) new
           (version_starts program.declarations header terms count body has_terms can) (record { has_terms = has_new; has_layouts = new_can }) finished)
 
 -- For all functions at once, each of which may inline those before it. They keep their ids, so no function is another's instance.
@@ -523,20 +535,20 @@ ids_of [] = []
 ids_of (story ∷ rest) = story.id ∷ ids_of rest
 
 mod _ (program : Program) (given made : Functions) (are_given : (id : FunctionId) (f : Function) → given id ≡ some f → program.functions id ≡ some f) where
-  pub all_derived : (stories : List Story) (closed : Functions)
+  pub all_derived_wider : {its : Declarations} → Extends its program.declarations → (stories : List Story) (closed : Functions)
       → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program no_instances (plain_callee id) f)
-      → all_told program.declarations given made closed stories ≡ true
+      → all_told its given made closed stories ≡ true
       → (id : FunctionId) → IsIn id (ids_of stories) → (f : Function) × (made id ≡ some f) × Derived program no_instances (plain_callee id) f
-  all_derived [] _ _ _ _ nowhere = absurd nowhere
-  all_derived (story ∷ rest) closed closed_so passes id there =
+  all_derived_wider _ [] _ _ _ _ nowhere = absurd nowhere
+  all_derived_wider {its} wider (story ∷ rest) closed closed_so passes id there =
       let (old, is_old, found) = bind_found (given story.id) _ (true_so _ passes) in
       let (new, is_new, found) = bind_found (made story.id) _ found in
-      let (first, others) = both (is_told program.declarations closed story old new) _ (some-injective _ true found) in
-      let derived = told_so program no_instances closed closed_so story old new (are_given story.id old is_old) first in
+      let (first, others) = both (is_told its closed story old new) _ (some-injective _ true found) in
+      let derived = told_so program wider no_instances closed closed_so story old new (are_given story.id old is_old) first in
       elim there [
         | inl same ↦ subst (λ id. (f : Function) × (made id ≡ some f) × Derived program no_instances (plain_callee id) f) (sym same) (new, is_new, derived)
         | inr later ↦
-            all_derived rest (with_one program.declarations closed story.id new)
+            all_derived_wider wider rest (with_one its closed story.id new)
               (λ id f found. elim (which (eqb story.id id) found) [
                 | inl (same, is_f) ↦
                     subst (λ f. Derived program no_instances (plain_callee id) f) (some-injective new f is_f)
@@ -545,3 +557,10 @@ mod _ (program : Program) (given made : Functions) (are_given : (id : FunctionId
               ])
               others id later
       ]
+
+  -- With all of the program's declarations at hand
+  pub all_derived : (stories : List Story) (closed : Functions)
+      → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program no_instances (plain_callee id) f)
+      → all_told program.declarations given made closed stories ≡ true
+      → (id : FunctionId) → IsIn id (ids_of stories) → (f : Function) × (made id ≡ some f) × Derived program no_instances (plain_callee id) f
+  all_derived = all_derived_wider (no_others program.declarations)

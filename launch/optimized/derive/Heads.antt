@@ -4,10 +4,12 @@ mod Heads where
 from Prim.Native.Nat use ℕ
 from RattleDenotation.Coroutine use append
 from RattleLanguage.Syntax use
-    AbortKind, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, copy, exit, label, loop, operand, return, skip, store, unreachable,
+    AbortKind, Arms, Body, FunctionRef, Local, Operand, Place, Rvalue, Statement, Ty, abort, assign, block, call, copy, exit, label, loop, operand, return, skip, store, switch, unreachable,
     with_storage, ◌⨾◌
-from std.Bool use Bool, cond, false, true
-from std.List use List
+from RattlePtx.Code use both
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, none-ne-some, some, some-injective
 from std.Path use ap, refl, ◌≡◌
@@ -91,6 +93,27 @@ as_cond _ = none
 pub is_cond : (it : Body) {a : Operand} {on_true : Body} {on_false : Body} {rest : Body} → as_cond it ≡ some (a, on_true, on_false, rest) → it ≡ (Statement.cond a on_true on_false ⨾ rest)
 is_cond (Statement.cond a' on_true' on_false' ⨾ rest') {a} {on_true} {on_false} {rest} found = λ i. let it = some-injective (a', on_true', on_false', rest') (a, on_true, on_false, rest) found in Statement.cond (it i).0 (it i).1 (it i).2 ⨾ (it i).3
 is_cond _ {a} {on_true} {on_false} {rest} never = absurd (none-ne-some _ never)
+
+abbrev pub as_switch : Body → Option (Operand × Arms × Body)
+as_switch (switch a arms ⨾ rest) = some (a, arms, rest)
+as_switch _ = none
+
+pub is_switch : (it : Body) {a : Operand} {arms : Arms} {rest : Body} → as_switch it ≡ some (a, arms, rest) → it ≡ (switch a arms ⨾ rest)
+is_switch (switch a' arms' ⨾ rest') {a} {arms} {rest} found = λ i. let it = some-injective (a', arms', rest') (a, arms, rest) found in switch (it i).0 (it i).1 ⨾ (it i).2
+is_switch _ {a} {arms} {rest} never = absurd (none-ne-some _ never)
+
+-- The keys of an arm, as they are written
+abbrev pub same_keys : List ℕ → List ℕ → Bool
+same_keys [] [] = true
+same_keys (key ∷ rest) (key' ∷ rest') = eqb key key' && same_keys rest rest'
+same_keys _ _ = false
+
+pub keys_so : (one other : List ℕ) → same_keys one other ≡ true → one ≡ other
+keys_so [] [] _ = refl
+keys_so (key ∷ rest) (key' ∷ rest') passes =
+    let (first, others) = both (eqb key key') _ passes in λ i. (eqb-eq-true_iff key key').0 first i ∷ keys_so rest rest' others i
+keys_so [] (_ ∷ _) bad = absurd (false≢true bad)
+keys_so (_ ∷ _) [] bad = absurd (false≢true bad)
 
 abbrev pub as_block : Body → Option (Body × Body)
 as_block (block body ⨾ rest) = some (body, rest)

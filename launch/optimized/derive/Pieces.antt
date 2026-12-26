@@ -8,6 +8,7 @@ mod Pieces where
 from Derive.Derives use chain, renamed_copies, true_so, version_starts
 from Derive.Heads use which
 from Derive.Stories use Renames, Story, Version, in_terms, in_version, is_renamed, is_step, is_true, last_version, local_in
+from Derive.Wider use Extends, no_others, starts_here
 from Prim.Native.Nat use ℕ, ◌≤◌
 from RattleDenotation.Denotation use can_start
 from RattleDenotation.Program use Program
@@ -110,54 +111,55 @@ mod _ (program : Program) (instances : Instances) where
       → (length it.parameters ≤ at.0) × Derived program instances callee (in_version it at.0 f.body)
 
   -- What `can_begin` says of the terms
-  begin_so : (header : List ℕ) → can_begin program.declarations header ≡ true
-      → (it : Function) (terms : Environment) → decode header ≡ some it → instantiate program.declarations it.generics [] ≡ some terms
-      → can_start (in_terms program.declarations terms) it ≡ true
-  begin_so header passes it terms is_it has_terms =
+  begin_so : {its : Declarations} → (header : List ℕ) → can_begin its header ≡ true
+      → (it : Function) (terms : Environment) → decode header ≡ some it → instantiate its it.generics [] ≡ some terms
+      → can_start (in_terms its terms) it ≡ true
+  begin_so {its} header passes it terms is_it has_terms =
       let (it', is_it', found) = bind_found (decode header) _ (true_so _ passes) in
-      let (terms', has_terms', found) = bind_found (instantiate program.declarations it'.generics []) _ found in
+      let (terms', has_terms', found) = bind_found (instantiate its it'.generics []) _ found in
       let same = some-injective it' it (sym is_it' ∙ is_it) in
-      let same_terms = some-injective terms' terms (sym has_terms' ∙ ap (λ (f : Function). instantiate program.declarations f.generics []) same ∙ has_terms) in
-      (λ i. can_start (in_terms program.declarations (sym same_terms i)) (sym same i)) ∙ some-injective _ true found
+      let same_terms = some-injective terms' terms (sym has_terms' ∙ ap (λ (f : Function). instantiate its f.generics []) same ∙ has_terms) in
+      (λ i. can_start (in_terms its (sym same_terms i)) (sym same i)) ∙ some-injective _ true found
 
-  pub begun_so : (header : List ℕ) → can_begin program.declarations header ≡ true
+  pub begun_wider : {its : Declarations} → Extends its program.declarations → (header : List ℕ) → can_begin its header ≡ true
       → (names : Renames) (to : Point) (id : FunctionId) (source : Option Function) → ((old : Function) → source ≡ some old → program.functions id ≡ some old)
-      → is_begun program.declarations header names to source ≡ true
+      → is_begun its header names to source ≡ true
       → Reached header (plain_callee id) to
-  begun_so header begins names to id source is_source passes it f is_it is_f =
+  begun_wider {its} wider header begins names to id source is_source passes it f is_it is_f =
       let (old, is_old, found) = bind_found source _ (true_so _ passes) in
       let (it', is_it', found) = bind_found (decode header) _ found in
       let (f', is_f', found) = bind_found (decode to.1) _ found in
-      let (old_terms, has_old, found) = bind_found (instantiate program.declarations old.generics []) _ found in
-      let (terms, has_terms, found) = bind_found (instantiate program.declarations it'.generics []) _ found in
-      let (three, renamed) = both _ (is_renamed program.declarations old_terms terms names old (in_version it' to.0 f'.body)) (some-injective _ true found) in
+      let (old_terms, own_old, found) = bind_found (instantiate its old.generics []) _ found in
+      let (terms, own_terms, found) = bind_found (instantiate its it'.generics []) _ found in
+      let (three, renamed) = both _ (is_renamed its old_terms terms names old (in_version it' to.0 f'.body)) (some-injective _ true found) in
       let (two, _) = both _ (leb to.0 (length (local_types it'))) three in
-      let (old_can, enough) = both (can_start (in_terms program.declarations old_terms) old) _ two in
-      let can = begin_so header begins it' terms is_it' has_terms in
+      let (own_old_can, enough) = both (can_start (in_terms its old_terms) old) _ two in
+      let (has_old, old_can) = starts_here wider old old_terms own_old own_old_can in
+      let (has_terms, can) = starts_here wider it' terms own_terms (begin_so {its = its} header begins it' terms is_it' own_terms) in
       let same = some-injective it' it (sym is_it' ∙ is_it) in
       let same_f = some-injective f' f (sym is_f' ∙ is_f) in
       subst (λ (it : Function). (length it.parameters ≤ to.0) × Derived program instances (plain_callee id) (in_version it to.0 f.body)) same
         (subst (λ (f : Function). (length it'.parameters ≤ to.0) × Derived program instances (plain_callee id) (in_version it' to.0 f.body)) same_f
           ((leb-eq-true_iff (length it'.parameters) to.0).0 enough,
             from_source (plain_callee id) old (in_version it' to.0 f'.body) (is_source old is_old)
-              (renamed_copies program instances old_terms terms names old _ (record { has_terms = has_old; has_layouts = old_can })
+              (renamed_copies program wider instances old_terms terms names old _ (record { has_terms = has_old; has_layouts = old_can })
                 (version_starts program.declarations it' terms to.0 f'.body has_terms can) renamed)))
 
-  pub on_so : (closed : Functions) → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f)
-      → (header : List ℕ) → can_begin program.declarations header ≡ true
+  pub on_wider : {its : Declarations} → Extends its program.declarations → (closed : Functions) → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f)
+      → (header : List ℕ) → can_begin its header ≡ true
       → (inlined : List (FunctionId × List (TermIndex × Ty))) (from : Point) (versions : List Version) (callee : Callee)
-      → goes_on program.declarations closed header inlined from versions ≡ true
+      → goes_on its closed header inlined from versions ≡ true
       → Reached header callee from → Reached header callee (end_of from versions)
-  on_so closed closed_so header begins inlined from versions callee passes reached it g is_it is_g =
+  on_wider {its} wider closed closed_so header begins inlined from versions callee passes reached it g is_it is_g =
       let (it', is_it', found) = bind_found (decode header) _ (true_so _ passes) in
       let (f, is_f, found) = bind_found (decode from.1) _ found in
-      let (terms, has_terms, found) = bind_found (instantiate program.declarations it'.generics []) _ found in
-      let (last, is_last) = there (last_version program.declarations closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from.0 f.body)
+      let (terms, own_terms, found) = bind_found (instantiate its it'.generics []) _ found in
+      let (last, is_last) = there (last_version its closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from.0 f.body)
         (some-injective _ true found) in
-      let can = begin_so header begins it' terms is_it' has_terms in
+      let (has_terms, can) = starts_here wider it' terms own_terms (begin_so {its = its} header begins it' terms is_it' own_terms) in
       let (parameters, derived) = reached it' f is_it' is_f in
-      let (more, same_count, same_body) = ends_so program.declarations closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from f is_f last is_last in
-      let made = chain program instances closed closed_so it' terms has_terms can inlined versions from.0 f.body last parameters is_last derived in
+      let (more, same_count, same_body) = ends_so its closed terms (local_in (local_types it')) (length (local_types it')) inlined versions from f is_f last is_last in
+      let made = chain program wider instances closed closed_so it' terms has_terms can inlined versions from.0 f.body last parameters is_last derived in
       subst (λ (it : Function). (length it.parameters ≤ (end_of from versions).0) × Derived program instances callee (in_version it (end_of from versions).0 g.body))
         (some-injective it' it (sym is_it' ∙ is_it))
         (omega only (parameters, more, same_count),
@@ -167,18 +169,40 @@ mod _ (program : Program) (instances : Instances) where
       there (some a) _ = (a, refl)
       there none bad = absurd (false≢true bad)
 
+  pub ended_wider : {its : Declarations} → Extends its program.declarations → (header : List ℕ) → can_begin its header ≡ true
+      → (names : Renames) (from : Point) (callee : Callee) (made : Option Function)
+      → is_ended its header names from made ≡ true
+      → Reached header callee from → (new : Function) → made ≡ some new → Derived program instances callee new
+  ended_wider {its} wider header begins names from callee made passes reached wanted is_wanted =
+      let (new, is_new, found) = bind_found made _ (true_so _ passes) in
+      let (it, is_it, found) = bind_found (decode header) _ found in
+      let (f, is_f, found) = bind_found (decode from.1) _ found in
+      let (terms, own_terms, found) = bind_found (instantiate its it.generics []) _ found in
+      let (new_terms, own_new, found) = bind_found (instantiate its new.generics []) _ found in
+      let (own_new_can, renamed) = both (can_start (in_terms its new_terms) new) _ (some-injective _ true found) in
+      let (has_terms, can) = starts_here wider it terms own_terms (begin_so {its = its} header begins it terms is_it own_terms) in
+      let (has_new, new_can) = starts_here wider new new_terms own_new own_new_can in
+      subst (Derived program instances callee) (some-injective new wanted (sym is_new ∙ is_wanted)) (after_copying (λ _. none) (λ _. none) (reached it f is_it is_f).1 (λ _ f bad. absurd (none-ne-some f bad)) (λ _ f bad. absurd (none-ne-some f bad))
+        (renamed_copies (offering program (λ _. none) λ _. none) wider instances terms new_terms names (in_version it from.0 f.body) new
+          (version_starts program.declarations it terms from.0 f.body has_terms can) (record { has_terms = has_new; has_layouts = new_can }) renamed))
+
+  -- ### With all of the program's declarations at hand
+
+  pub begun_so : (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (names : Renames) (to : Point) (id : FunctionId) (source : Option Function) → ((old : Function) → source ≡ some old → program.functions id ≡ some old)
+      → is_begun program.declarations header names to source ≡ true
+      → Reached header (plain_callee id) to
+  begun_so = begun_wider (no_others program.declarations)
+
+  pub on_so : (closed : Functions) → ((id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f)
+      → (header : List ℕ) → can_begin program.declarations header ≡ true
+      → (inlined : List (FunctionId × List (TermIndex × Ty))) (from : Point) (versions : List Version) (callee : Callee)
+      → goes_on program.declarations closed header inlined from versions ≡ true
+      → Reached header callee from → Reached header callee (end_of from versions)
+  on_so = on_wider (no_others program.declarations)
+
   pub ended_so : (header : List ℕ) → can_begin program.declarations header ≡ true
       → (names : Renames) (from : Point) (callee : Callee) (made : Option Function)
       → is_ended program.declarations header names from made ≡ true
       → Reached header callee from → (new : Function) → made ≡ some new → Derived program instances callee new
-  ended_so header begins names from callee made passes reached wanted is_wanted =
-      let (new, is_new, found) = bind_found made _ (true_so _ passes) in
-      let (it, is_it, found) = bind_found (decode header) _ found in
-      let (f, is_f, found) = bind_found (decode from.1) _ found in
-      let (terms, has_terms, found) = bind_found (instantiate program.declarations it.generics []) _ found in
-      let (new_terms, has_new, found) = bind_found (instantiate program.declarations new.generics []) _ found in
-      let (new_can, renamed) = both (can_start (in_terms program.declarations new_terms) new) _ (some-injective _ true found) in
-      let can = begin_so header begins it terms is_it has_terms in
-      subst (Derived program instances callee) (some-injective new wanted (sym is_new ∙ is_wanted)) (after_copying (λ _. none) (λ _. none) (reached it f is_it is_f).1 (λ _ f bad. absurd (none-ne-some f bad)) (λ _ f bad. absurd (none-ne-some f bad))
-        (renamed_copies (offering program (λ _. none) λ _. none) instances terms new_terms names (in_version it from.0 f.body) new
-          (version_starts program.declarations it terms from.0 f.body has_terms can) (record { has_terms = has_new; has_layouts = new_can }) renamed))
+  ended_so = ended_wider (no_others program.declarations)

@@ -105,6 +105,8 @@ CLAIMS.md.
 - [E145](#e145-any-kernels-functions-one-by-one-and-in-pieces-m10). Any kernel's functions, one by one and in pieces (M10)
 - [E146](#e146-how-far-the-checkers-get-with-both-renderers-m10). How far the checkers get with both renderers (M10)
 - [E147](#e147-a-gate-for-ispromotion-m10). A gate for `IsPromotion` (M10)
+- [E148](#e148-switch-known-variants-and-constants-in-any-program-with-the-kernels-types-m10). `switch`, known variants and constants, in any program with the kernel's types (M10)
+- [E149](#e149-both-renderers-since-then-m10). Both renderers since then (M10)
 
 **Proofs from MIR to PTX**
 
@@ -4290,6 +4292,75 @@ no axioms, 2 s. So a checker has to decide those three, and the hard part, what 
 **For all three checkers to come:** a launch's program has more types than the kernel's file. The proof that a checker is right should therefore speak of a program with more declarations than those that it computes with, by the lemmas of `refinement/src/Types.antt`. That is less work before they are written than after.
 
 Rerun, after E143's check and `kernels/f32_pixel/check.py`: `python3.13 experiments/promotion_gate/check.py out/launch_derive out/f32_pixel out/gate`, 6 s
+
+## E148. `switch`, known variants and constants, in any program with the kernel's types (M10)
+
+More rules for the two checkers of E143, each a rule of upstream's `Copies` or `Propagated`, and proved to be one. No axioms, and nothing outside `launch/optimized/derive/` changed.
+
+| Rule | What the checker asks | Upstream's |
+|---|---|---|
+| A copy of a `switch` | the same keys in the same order, and each arm a copy | `copy_switch` |
+| A `switch` that goes | nothing is left of any arm | `drop_switch` |
+| Propagation through a `switch` | the same keys. An arm with one key knows it. After it holds what held before and no arm changed, or what the only arm knows that gets there | `of_switch` |
+| A `switch` on a constant | the body is that of its arm | `of_known_switch` |
+| A variant that is known | the constant is that variant, a `u32`, and below 2^32 | `known_variant` |
+| Computations on constants | the operator's result, for `bool` and integers of up to 64 bits | `folded`, with its proofs in `Proofs/Locals/Folding.antt` |
+
+A `cond` on a constant was there already. Not here, since neither renderer has it: a `switch` whose arms are all the same (`of_common_arm`).
+
+**Programs that declare more.** The checkers compute with the declarations of the kernel's file alone. That a yes is right is now proved for any program that `Extends` these: for x86-64, with the file's types, and with a limit of at least 32 on how deep types nest. Whatever else it declares is left open (`Wider.antt`, by the
+lemmas of `refinement/src/Types.antt`). The premise goes one way only. **A type that the file lacks may be in the program,** so no lemma rests on a type or a layout that wasn't found. `InAnyProgram.antt` has the three functions of `walk` in any such program, an example with one more type, of which the file has no
+layout and the program has one, and a program that declares the file's type otherwise, for which `Extends` is false.
+
+| What | Result |
+|---|---|
+| `walk`'s two claims, by `Walked.antt` and `WalkedInPieces.antt`, which didn't change | accepted, no axioms, from an empty cache |
+| `Rules.antt`: each rule on small bodies, 28 right steps, and 40 wrong ones that differ from a right one in what one premise is about | AnTT computes yes for the first, and no for the others |
+| 50 wrong versions of checkers and lemmas, 21 of them new: a premise left out in turn, 17 for these rules and 4 for `Extends` | refused, in the lemma that needs it. With each of the 17, exactly the tests of that premise in `Rules.antt` come out otherwise |
+| The gate of E147 and the join of E141 | pass as before |
+
+**What changed in statements that were there.** `all_derived`, `begun_so`, `on_so` and `ended_so`, on which the claims for `walk` rest, say what they said. Each is now a case of a wider one (`all_derived_wider` and so on). The lemmas below them (`copied_so`, `propagated_so`, `chain`, `told_so` and others) got
+wider themselves: they take the declarations that the test computes with, and that the program extends them. With the program's own declarations for these, each is what it was.
+
+Rerun: E143's check, 23 s
+
+## E149. Both renderers since then (M10)
+
+E146 again with the rules of E148. **Still nothing is proved of either renderer as a whole.**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| **1. Steps** that a checker takes, by AnTT | 724 of 803 (was 706) | 799 of 929 (was 753) |
+| **2. Functions** that are `Derived` from the verdict's bytes to the optimizer's, with all that they inline, by AnTT | 107 of 159 (was 100) | 109 of 179 (was 102) |
+| Functions of which all steps are taken, and that inline others which aren't done | 10 | 10 |
+| **3. Of the functions that are left after the optimizer, done** | 0 of 5 | 0 of 6 |
+| **4. The verdict:** the bytes in AnTT are its file's | yes, a script compares them | yes, likewise |
+| **5. The PTX:** rattle-ptx makes the committed file of this output | yes, byte for byte | yes, byte for byte |
+
+What 2 says is wider than in E146: it holds in each program that has the kernel's functions and types, whatever else it declares. That a program has them is still a premise.
+
+**The steps that aren't taken:**
+
+| | `f32_pixel` | `bvh_pixel` |
+|---|---|---|
+| `IsSplit`, `Rearranges` and `IsPromotion`, which have no checker | 62 | 79 |
+| Instances of generic functions, which have no source in AnTT yet | 11 | 24 |
+| Specializing a function with generic calls or calls by a trait | 6 | 9 |
+| Other steps of the two relations | 0 | 18 |
+
+So the two checkers take every step of the `f32` kernel that is theirs, but for generic functions. The 18 of the kernel with a tree are in `push`, `visit`, `walk`, `stack` and `pixel`, and in one instance of `core::slice::element`.
+
+**No `switch` is left among the reasons.** Three steps named only a `switch` as the reason after its rules were there, so the reasons were tried and not guessed. A throwaway checker that lets generic constants and `Repeat` pass took 11 of the 14 such steps of `push`, `visit`, `walk` and `pixel`, and the other three asked for two more rules of upstream's that nobody had
+listed. With both it took those three as well:
+
+- **`visit` and `walk`:** control never leaves a block at its end, since each way out of it leaves the block around it too. So the `Unreachable` after it goes (`of_block` with no ending).
+- **`pixel`:** a pointer to an array of 64 is one to its first element (`first_element_of`).
+
+They belong with the pointer steps and the generic constants that these functions need anyway. The steps that specialize or finish weren't tried this way, and neither was `element`'s, which has `Addr`, `WithAddr` and the size of a type. Nothing here hints at a wrong step of the optimizer.
+
+**Wrong versions,** as in E146: all refused, for the largest step taken of each of four kinds, for each kernel. With the tree that is now `path`, with 2,345 statements. The way of E145 that is too long for one declaration is accepted in 8 pieces as before.
+
+Rerun as in E146
 
 ## E150. A proof held of files without the proved code (M11a)
 
