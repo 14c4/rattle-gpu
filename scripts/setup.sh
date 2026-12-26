@@ -4,12 +4,12 @@
 #   bash scripts/setup.sh          then: . ~/rattle-gpu-env/env.sh && scripts/check.sh
 #
 # Skips whatever is already installed:
-#   1. apt: a C compiler, git, curl, zstd, pipx, rustup          (asks for your password once)
-#   2. uv, and Python 3.13 through it                            (tools/ptxsim.py needs math.fma)
+#   1. apt: a C compiler, git, curl, zstd, python3, rustup       (asks for your password once)
+#   2. uv, and Python 3.13 through it                            (pinned, sha256-checked. tools/ptxsim.py needs math.fma)
 #   3. upstream Rattle's source at 3237c1496 in ~/rattle-gpu-env/rattle
 #   4. the Rattle compiler and the standard library's proof results, in ~/.rattle    (unofficial, sha256-checked)
 #   5. AnTT, built from upstream's source, in ~/.antt
-#   6. NVIDIA's ptxas and nvdisasm from NVIDIA's PyPI wheels, pinned, sha256-checked
+#   6. NVIDIA's ptxas and nvdisasm from NVIDIA's PyPI wheels     (pinned, sha256-checked)
 #   7. ~/rattle-gpu-env/env.sh, sourced from ~/.bashrc (or appended to $GITHUB_ENV/$GITHUB_PATH in CI)
 #
 # Step 4 downloads a compiler that someone else bootstrapped from upstream's source, and no installer. The bootstrap is
@@ -29,6 +29,28 @@ export PATH="$env_dir/bin:$HOME/.local/bin:$HOME/.rattle/bin:$HOME/.antt/bin:$PA
 
 step() { printf '\n== %s\n' "$*"; }
 die() { printf 'setup: %s\n' "$*" >&2; exit 1; }
+# fetch URL SHA256 FILE
+fetch() {
+  curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
+  echo "$2  $3" | sha256sum --check --status || die "$1 doesn't have the sha256 $2"
+}
+# from_wheel TARGET SHA256 WHEEL SHA256_OF_WHEEL MEMBER: a program out of a wheel of PyPI's, unless that very file is there already. Both numbers are written
+# here, so neither PyPI nor a cache is taken at its word.
+from_wheel() {
+  if [ -x "$1" ] && echo "$2  $1" | sha256sum --check --status; then
+    echo "$(basename "$1") is already installed"
+    return
+  fi
+  [ ! -e "$1" ] || echo "$1 is another file than it should be, so it is replaced"
+  mkdir -p "$(dirname "$1")"
+  fetch "https://files.pythonhosted.org/packages/$3" "$4" "$1.whl"
+  python3 -I -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))' "$1.whl" "$5" > "$1.part"
+  echo "$2  $1.part" | sha256sum --check --status || die "$5 of $(basename "$3") doesn't have the sha256 $2"
+  rm "$1.whl"
+  chmod +x "$1.part"
+  mv "$1.part" "$1"
+  echo "$(basename "$1") from $(basename "$3"), sha256 checked"
+}
 
 [ "$(uname -m)" = x86_64 ] || die "this needs an x86-64 machine"
 grep -qw avx2 /proc/cpuinfo || die "the Rattle compiler needs a processor with AVX2"
@@ -40,17 +62,22 @@ else
   sudo=""
   [ "$(id -u)" = 0 ] || sudo=sudo
   $sudo apt-get update -qq
-  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential git curl zstd ca-certificates pipx > /dev/null
+  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential git curl zstd ca-certificates python3 > /dev/null
   # GitHub's runners and many machines have rustup already, and then the package would be in its way.
   command -v rustup > /dev/null || $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rustup > /dev/null
-  echo "installed: build-essential git curl zstd pipx rustup"
+  echo "installed: build-essential git curl zstd python3 rustup"
 fi
 
 step "2/7 uv and Python 3.13"
-command -v uv > /dev/null || pipx install uv > /dev/null
-uv --version
-uv python install 3.13 > /dev/null 2>&1 || uv python install 3.13
-ln -sf "$(uv python find 3.13)" "$env_dir/bin/python3.13"
+# Not on PATH, so that it is in nobody's way. It knows the sha256 of each Python that it installs.
+uv=$env_dir/uv/uv
+from_wheel "$uv" e930174cfb1365088be3adfe0c11fc34bf7416696210a38d696fc028c9b0d001 \
+  82/2e/71128f4d8235d7d82560f0c9ab305f26880a2122e4402f464dff7aae14f1/uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl \
+  db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66 uv-0.14.0.data/scripts/uv
+python=3.13.18
+export UV_PYTHON_INSTALL_DIR=$env_dir/python UV_MANAGED_PYTHON=1
+"$uv" python install --no-bin "$python" > /dev/null 2>&1 || "$uv" python install --no-bin "$python"
+ln -sf "$("$uv" python find "$python")" "$env_dir/bin/python3.13"
 python3.13 -c 'import math; math.fma(1.0, 2.0, 3.0)' || die "this Python 3.13 has no math.fma"
 python3.13 --version
 
@@ -64,11 +91,6 @@ echo "at $(git -C "$env_dir/rattle" rev-parse --short HEAD)"
 
 step "4/7 the Rattle compiler ($commit)"
 compiler=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
-# fetch URL SHA256 FILE
-fetch() {
-  curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
-  echo "$2  $3" | sha256sum --check --status || die "$1 doesn't have the sha256 $2"
-}
 if [ -x "$HOME/.rattle/bin/rattle" ] && grep -q "${commit:0:9}" "$HOME/.rattle/UPSTREAM_COMMIT" 2> /dev/null; then
   # The same number as for a new one, below. ~/.rattle may come out of a cache, or be damaged.
   echo "$compiler  $HOME/.rattle/bin/rattle" | sha256sum --check --status ||
@@ -124,31 +146,12 @@ fi
 antt --version
 
 step "6/7 NVIDIA's ptxas and nvdisasm"
-if [ -x "$env_dir/bin/ptxas" ] && [ -x "$env_dir/bin/nvdisasm" ]; then
-  echo "already installed"
-else
-  python3.13 - "$env_dir" <<'PY'
-import hashlib, json, os, sys, urllib.request, zipfile
-env_dir = sys.argv[1]
-for package, version, tool in [("nvidia-cuda-nvcc-cu12", "12.9.86", "ptxas"),
-                               ("nvidia-cuda-nvdisasm", "13.5.76", "nvdisasm")]:
-    with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{version}/json") as r:
-        files = json.load(r)["urls"]
-    wheel = next(f for f in files if f["filename"].endswith(".whl") and "x86_64" in f["filename"] and "manylinux" in f["filename"])
-    path = os.path.join(env_dir, wheel["filename"])
-    urllib.request.urlretrieve(wheel["url"], path)
-    if hashlib.sha256(open(path, "rb").read()).hexdigest() != wheel["digests"]["sha256"]:
-        sys.exit(f"checksum mismatch for {wheel['filename']}")
-    with zipfile.ZipFile(path) as z:
-        member = next(n for n in z.namelist() if n.endswith("/bin/" + tool))
-        target = os.path.join(env_dir, "bin", tool)
-        with z.open(member) as source, open(target, "wb") as out:
-            out.write(source.read())
-    os.chmod(target, 0o755)
-    os.remove(path)
-    print(f"{tool} from {package} {version}, sha256 checked")
-PY
-fi
+from_wheel "$env_dir/bin/ptxas" 983b0e9283855979f42cebfd80d43f9b6e786eb84f03f7570bf941c4d3a3c461 \
+  25/48/b54a06168a2190572a312bfe4ce443687773eb61367ced31e064953dd2f7/nvidia_cuda_nvcc_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl \
+  5d6a0d32fdc7ea39917c20065614ae93add6f577d840233237ff08e9a38f58f0 nvidia/cuda_nvcc/bin/ptxas
+from_wheel "$env_dir/bin/nvdisasm" cc66fad7dfa5de97b76d0b571714fbd6c3ef45f6eed73b92fa023dc571194f50 \
+  4d/c9/be4e507b707d9d8f6895d000fd807de5718d683916e178139e5a84f55522/nvidia_cuda_nvdisasm-13.5.76-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl \
+  f6e22737afa228b6db22cb91d3208c16b9abaf24c1b099d28ef49110722a65e8 nvidia/cu13/bin/nvdisasm
 ptxas --version | tail -1
 
 step "7/7 environment"
