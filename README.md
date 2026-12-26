@@ -88,6 +88,7 @@ the image was empty or the kernel ran for every pixel on the supplied scene and 
 **Trust.** The [proof assumptions](docs/CLAIMS.md#what-the-proofs-assume-of-a-gpu) include the modeled PTX semantics,
 correct thread and memory setup, sufficient stack space and successful stack checks.
 The launcher, CUDA host API, driver, ptxas and GPU remain trusted.
+The [trust inventory](docs/TRUST.md) goes through every part.
 [Hardware tests](docs/CLAIMS.md#c9-the-gpu-runs) compare bytes with the CPU, accepting any NaN for another.
 
 ## Validation and findings
