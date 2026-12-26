@@ -100,6 +100,7 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E190](#e190-a-proof-held-of-another-kernel-under-a-kernels-name). A proof held of another kernel under a kernel's name
 - [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
 - [E171](#e171-the-proofs-made-again-in-a-container-with-a-bare-ubuntu-m11b). The proofs made again in a container with a bare Ubuntu (M11b)
 - [E172](#e172-antts-proved-kernel-accepts-the-launchs-proof-m11b). AnTT's proved kernel accepts the launch's proof (M11b)
@@ -5039,3 +5040,21 @@ Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py ou
 **What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here.
 
 Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
+
+## E190. A proof held of another kernel under a kernel's name
+
+**`tests/refinement/run.py` accepts `half` of `kernels/integers` as `add`.** An audit of `d238534` found it. The PTX is what rattle-ptx writes for `half` with the entry `add`, and in both files its function has `add`'s name. The theorem is true of that file: its entry calls one of the file's functions, and that does what its MIR says. That this is `half`'s MIR, nobody asked.
+
+So of a kernel's proof alone, rattle-ptx was trusted for which kernel it is about. No published proof was wrong. For the ray tracer and the sum, the proof of a launch names the kernel's id in AnTT (`Naming` of `launch/thread`), and the CPU's results would have shown it for the small kernels. For both `f32` kernels nothing in `scripts/check.sh` would have.
+
+**Now AnTT has to accept, for each kernel, that its entry has the kernel's name and calls the function of MIR with the kernel's id.** `tests/refinement/whose.py` asks for it. The id comes from the verdict's file, by the kernel's path. What the scripts ask is trusted, and `Whose.antt`, which has the proof, isn't. No file of `refinement/src/` or `launch/` changed, and neither did `run.py`.
+
+| What | Result |
+|---|---|
+| The 45 small kernels of `run.py`, and the pixel kernel | each is its own |
+| `sum_bytes`, `sum_words`, `rows`, `columns`, the `f32` kernel and the one with a tree, by their `prove_ptx.py` | each is its own |
+| `half` as `add` | its proof is accepted, and it is refused as `integers::add`. As `integers::half` with the entry `add`, which it is, it is accepted, and with the entry `half` refused |
+
+**What this doesn't show.** Anything of a proof without an entry, as those of the pixel kernel's single functions. The kernel's own proof has all of those. And the kernels of `experiments/bvh_speed`, which have no contract, aren't asked about.
+
+Rerun: after `scripts/check.sh`, `python3.13 tests/refinement/whose.py out/proved out/refinement all`, a minute, and each `prove_ptx.py`

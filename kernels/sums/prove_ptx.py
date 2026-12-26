@@ -4,7 +4,7 @@
 usage: prove_ptx.py PROVED_DIR OUT_DIR        (PROVED_DIR is out/proved, which tests/proved/run.py leaves; about a minute)
 
 These are the checks of tests/refinement/run.py, by its own code, which is trusted for how the files get into AnTT and isn't changed: AnTT accepts the proofs that rattle-ptx wrote
-with no axioms, and refuses them for changed code, for changed MIR, and for a file with something else in it. Here is only what the tests need to know of these two kernels.
+with no axioms, and refuses them for changed code, for changed MIR, and for a file with something else in it. Then tests/refinement/whose.py asks whether each proof is about its kernel. Here is only what the tests need to know of these two kernels.
 Needs scripts/setup.sh's environment.
 """
 import os
@@ -15,6 +15,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run
+import whose
 
 PROOFS = [(name, "sums/sums", name) for name in ("sum_bytes", "sum_words")]
 STEPS = 12000  # A whole chunk takes about 7,900 instructions.
@@ -68,7 +69,13 @@ def main():
     run.PROOFS, run.SAME_MEANING = PROOFS, SAME_MEANING
     run.MORE_STEPS.update(dict.fromkeys(names, STEPS))
     run.random_memory, run.random_arguments = random_memory, random_arguments
-    run.main()
+    try:
+        run.main()
+    except SystemExit as end:
+        if end.code:
+            raise
+    proved, out = (os.path.abspath(path) for path in sys.argv[1:])
+    sys.exit(1 if whose.tell(proved, out, [(name, mir, f"sums::{name}", entry) for name, mir, entry in PROOFS]) else 0)
 
 
 if __name__ == "__main__":
