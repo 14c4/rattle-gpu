@@ -1,0 +1,142 @@
+-- The program for one call, on a thread: what `main` does up to the kernel's call and after it. So one launch of either kernel is one that M6's theorem is about. Nothing here is
+-- trusted.
+
+mod Asking where
+from LaunchThread.Ending use is_number
+from LaunchThread.Main use Node', after_call, after_room, after_static
+use LaunchThread.Reaching as Reaching
+from LaunchThread.Starting use HasCalled, Kernel, OneCall
+from LaunchThread.Stored use AreBytes, Asks, Question, asks, yes
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Operations use call, for_frame, on_world, plain, reserve
+from RattleDenotation.Program use Program, enter
+from RattleGuarantees.Guarantee use main_call
+from RattleIntegers.Integer use eqb_ℤ, pos
+from RattleLanguage.Layout.Scalars use int_layout
+from RattleLanguage.MemoryOp use find_static
+from RattleLanguage.Syntax use Function, IntTy, Ty, TypeDefinition, TypeId, u32, u64, u8
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use scalar
+from RattleLanguage.Value use Callee, fits, int, ptr
+from RattleMachine.Machine use Steps, halted, running
+from RattleMachine.Thread use at_node
+from RattleMemory.Memory use pointer_into
+from RattlePtx.Machine use Globals, number_at
+from RattlePtx.Statement use Part, Table, callee_of
+from RattlePtx.Storing use number_below
+from RattlePtx.Syntax use Function as Code
+from RattlePtx.Thread use index_of
+from RattleTrees.Node use op, ret
+from RattleTrees.Proofs.Tree use node-bind, root-node
+from RattleTrees.Tree use node, pure, root
+from Sums.Slice use IsPlain, Places, placement, program, slice_memory
+from native.Bool use ltb
+from native.Nat use mod-lt
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+mod _ (kind : IntTy) (plain_kind : IsPlain kind) (kernel_id : ℕ) (mir : Function) (parts : List Part) (tables : List Table) (types : TypeId → Option TypeDefinition)
+    (entry : Code) (part : Part) (is_callee : callee_of part ≡ record { id = kernel_id; generic_args = [] }) where
+  abbrev pub k : Kernel
+  k = record {
+    parts = parts;
+    tables = tables;
+    types = types;
+    entry = entry;
+    kernel = part;
+    result = scalar (Ty.int u64);
+    layout = int_layout x86_64 u64;
+    context = 102;
+  }
+
+  mod _ (xs : List ℕ) (at : Places) where
+    -- Does the kernel give this number, for this slice and an index?
+    abbrev pub question : Question
+    question =
+        let its = program kind kernel_id mir xs 0 0 in
+        record {
+          Answer = ℕ;
+          read = number_at 8;
+          declarations = its.declarations;
+          functions = λ index v. (program kind kernel_id mir xs index v).functions;
+          statics = its.statics;
+          system_calls = its.system_calls;
+          foreign = its.foreign;
+          main = 104;
+        }
+
+    mod _ (index : ℕ) (few : index < 2 ^ 32) (v : ℕ) (small : v < 2 ^ 64) (mapped : (4096 ≤ at.context) × (at.context < 2 ^ 47)) where
+      abbrev its : Program
+      its = asks question index v
+
+      abbrev first_node : Node'
+      first_node = root (enter its (main_call 104))
+
+      abbrev second_node : Node'
+      second_node = after_room first_node
+
+      abbrev third_node : Node'
+      third_node = after_static second_node (pointer_into 1 at.context)
+
+      first_is : first_node ≡ op (inl (reserve for_frame)) λ _. node second_node
+      first_is = simp (root-node, node-bind) refl
+
+      second_is : second_node ≡ op (inl (on_world (plain (find_static 102)))) λ pointer. node (after_static second_node pointer)
+      second_is = simp (root-node, node-bind) refl
+
+      abbrev calls_it : Callee → Node'
+      calls_it callee = op (inr (call callee [ ptr (pointer_into 1 at.context), int u32 (pos index) ] (scalar (Ty.int u64)))) (after_call third_node)
+
+      third_is : third_node ≡ calls_it (callee_of part)
+      third_is =
+          let i : ltb index (2 ^ 32) ≡ true = grind only few in
+          let j : fits u32 (pos index) ≡ true = grind only few in
+          let a : ltb 0 at.context ≡ true = grind only mapped.0 in
+          let b : ltb at.context (2 ^ 64) ≡ true = grind only mapped.1 in
+          (simp (i, j, a, b, root-node, node-bind) refl) ∙ ap calls_it (sym is_callee)
+
+      pub called : HasCalled k its 104 (placement at) 1 index (slice_memory kind plain_kind at xs)
+      called =
+          Reaching.has_called k its 104 (placement at) 1 index (slice_memory kind plain_kind at xs) [ after_call third_node, pure ] refl (
+            Reaching.calls (
+              Reaching.as_well first_is (
+                Reaching.reserves (
+                  Reaching.as_well (root-node _ ∙ second_is) (
+                    Reaching.finds (pointer_into 1 at.context) refl (
+                      Reaching.as_well (root-node _ ∙ third_is) (Reaching.calls Reaching.is_there)))))))
+
+      yes_to_it : root (after_call third_node (int u64 (pos v))) ≡ ret (int u8 (pos 1))
+      yes_to_it =
+          let i : ltb index (2 ^ 32) ≡ true = grind only few in
+          let j : fits u32 (pos index) ≡ true = grind only few in
+          let d : ltb 0 at.context ≡ true = grind only mapped.0 in
+          let e : ltb at.context (2 ^ 64) ≡ true = grind only mapped.1 in
+          let a : ltb v (2 ^ 64) ≡ true = grind only small in
+          let b : fits u64 (pos v) ≡ true = grind only small in
+          let c : eqb_ℤ (pos v) (pos v) ≡ true = grind in
+          simp (i, j, a, b, c, d, e, root-node, node-bind) refl
+
+    -- All that `Stored` asks of the program, for whatever eight bytes hold
+    pub asks_it : ((index v : ℕ) → OneCall k (asks question index v) 1) → (4096 ≤ at.context) × (at.context < 2 ^ 47)
+        → (globals : Globals) (bytes : (address : ℕ) → ℕ) → AreBytes bytes → (place : ℕ)
+        → Asks k question (placement at) globals (slice_memory kind plain_kind at xs) bytes place
+    unfolding called
+    asks_it one_call mapped globals bytes are_bytes place =
+        let v = number_at 8 bytes place in
+        let small : v < 2 ^ 64 = number_below 8 bytes place are_bytes in
+        let index = index_of globals in
+        let few : index < 2 ^ 32 = mod-lt _ omega in
+        record {
+          position = 1;
+          one_call = one_call index v;
+          called = called index few v small mapped;
+          says_yes = λ result nans encoded memory is_encoded has world awake quiet.
+              let P = its index few v small mapped in
+              subst⁻¹ (λ value. Steps P (running [ at_node (ret value) (called index few v small mapped).callers ] world) (halted yes []))
+                (is_number memory nans result encoded bytes place is_encoded has) (
+                  Reaching.gives_back P awake (yes_to_it index few v small mapped) (
+                    Reaching.gives_back P awake (root-node (ret (int u8 (pos 1)))) (Reaching.is_over P awake quiet)));
+        }

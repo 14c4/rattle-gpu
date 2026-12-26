@@ -1,0 +1,108 @@
+-- **A launch of the sum finds its slice.** If memory has each number where it belongs, and the slice's place and length, it has byte for byte what Rattle gives the two statics. It
+-- doesn't matter who left them there: the host, or the launch before. Nothing here is trusted.
+
+mod Finding where
+from LaunchChain.Chain use Shared
+from LaunchChain.Elements use u64s_are_there, u8s_are_there
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleFunction.Agreement use Agree, Encodes, block_is, has_byte, is_real
+from RattleLanguage.Bytes use Bytes, digits, in_range, range
+from RattleLanguage.Syntax use IntTy, u64, u8
+from RattleLanguage.Value use no_provenance, to_block, width
+from RattleMemory.Memory use Block, Memory
+from RattlePtx.Machine use number_at
+from Sums.Slice use Each, IsPlain, Places, are_encoded, context_bytes, slice_memory, u64_is_plain, u8_is_plain, written
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The numbers lie in a row from this place on.
+abbrev pub HasNumbers : (size : ℕ) → List ℕ → (place : ℕ) → Shared → Type 0
+HasNumbers size xs place memory = (index x : ℕ) → get_elem? xs index ≡ some x → number_at size memory (place + index * size) ≡ x
+
+-- What memory has to hold for a launch. Whoever made it says where.
+pub record HoldsSlice (size : ℕ) (at : Places) (xs : List ℕ) (memory : Shared) : Type 0 where
+  pub has_numbers : HasNumbers size xs at.elements memory
+  pub has_place : number_at 8 memory at.context ≡ at.elements
+  pub has_length : number_at 8 memory (at.context + 8) ≡ length xs
+  pub are_bytes : (address : ℕ) → in_range (range at.elements (length xs * size)) address ≡ true → memory address < 256
+  pub context_has_bytes : (i : ℕ) → i < 16 → memory (at.context + i) < 256
+
+by_test : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+by_test true yes_ _ = yes_ refl
+by_test false _ no_ = no_ refl
+
+within : (block : Block) (address : ℕ) → has_byte address block ≡ true → in_range block.addresses address ≡ true
+within block address has = grind_qf only has
+
+pub below_length : (xs : List ℕ) (k x : ℕ) → get_elem? xs k ≡ some x → k < length xs
+below_length [] k x never = absurd (none-ne-some x never)
+below_length (_ ∷ _) zero _ _ = omega
+below_length (_ ∷ rest) (suc k) x found = omega (below_length rest k x found)
+
+mod _ (memory : Memory) where
+  -- The bytes of an address are those of the number. They also say which block it leads to, which has to be there.
+  leads : (id n actual i : ℕ) → block_is is_real memory id ≡ true
+      → Encodes (λ _. Unit {0}) memory (digits n no_provenance i) actual → Encodes (λ _. Unit {0}) memory (digits n (to_block id) i) actual
+  leads _ _ _ zero real (same, _) = (same, real)
+  leads id n actual (suc i) real has = leads id (n / 256) actual i real has
+
+  -- Eight bytes that hold a number
+  word_there : (bytes : Shared) (place n : ℕ) → n < 2 ^ 64 → number_at 8 bytes place ≡ n → ((i : ℕ) → i < 8 → bytes (place + i) < 256)
+      → (i : ℕ) → i < 8 → Encodes (λ _. Unit {0}) memory (digits n no_provenance i) (bytes (place + i))
+  word_there bytes place n small holds are_bytes i less =
+      let all = u64s_are_there memory bytes [ n ] place 0 (written u64 u64_is_plain 0 [ n ]) (elim [
+            | zero ↦ λ x found.
+                (ap (number_at 8 bytes) omega ∙ holds ∙ some-injective n x found, λ i less. subst (λ at. bytes at < 256) omega (are_bytes i less))
+            | suc k ↦ λ x never. absurd (none-ne-some x never)
+          ]) (are_encoded u64 u64_is_plain [ n ] 0 0 (small, tt)) i in
+      let inside : in_range (range 0 8) i ≡ true = grind only less in
+      let is : written u64 u64_is_plain 0 [ n ] i ≡ digits n no_provenance i = rw inside (ap (digits n no_provenance) {x = i - 0} {y = i} omega) in
+      subst (λ it. Encodes (λ _. Unit {0}) memory it (bytes (place + i))) is all
+
+-- `Agree` for both blocks, where the array's numbers are of one of the two kinds
+mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) (small : Each (λ n. n < 2 ^ width kind) xs) (shared : Shared) where
+  abbrev its : Memory
+  its = slice_memory kind plain at xs
+
+  abbrev size : ℕ
+  size = width kind / 8
+
+  has_context : HoldsSlice size at xs shared → length xs < 2 ^ 47 → (4096 ≤ at.elements) × (at.elements < 2 ^ 47)
+      → (i : ℕ) → i < 16 → Encodes (λ _. Unit {0}) its (context_bytes kind plain at xs i) (shared (at.context + i))
+  has_context holds few low i less =
+      let real : block_is is_real its 0 ≡ true = grind only (low.0, low.1) in
+      by_test (in_range (range 0 8) i)
+      (λ first.
+        let is : context_bytes kind plain at xs i ≡ digits at.elements (to_block 0) i = rw first (ap (digits at.elements (to_block 0)) {x = i - 0} {y = i} omega) in
+        subst (λ it. Encodes (λ _. Unit {0}) its it (shared (at.context + i))) (sym is) (
+          leads its 0 at.elements (shared (at.context + i)) i real (
+            word_there its shared at.context at.elements (omega only low.1) holds.has_place (λ i less. holds.context_has_bytes i omega) i (grind only first))))
+      (λ second.
+        let inside : in_range (range 8 8) i ≡ true = grind only (second, less) in
+        let is : context_bytes kind plain at xs i ≡ digits (length xs) no_provenance (i - 8) = rw second (rw inside refl) in
+        subst (λ it. Encodes (λ _. Unit {0}) its it (shared (at.context + i))) (sym is) (
+          subst (λ place. Encodes (λ _. Unit {0}) its (digits (length xs) no_provenance (i - 8)) (shared place)) (grind only second) (
+            word_there its shared (at.context + 8) (length xs) (omega only few) holds.has_length
+              (λ i less. subst (λ place. shared place < 256) omega (holds.context_has_bytes (8 + i) omega)) (i - 8) (grind only (second, less)))))
+
+  -- `are_there` is `u8s_are_there` or `u64s_are_there` of `Elements`.
+  pub has_bytes : HoldsSlice size at xs shared → length xs < 2 ^ 47 → (4096 ≤ at.elements) × (at.elements < 2 ^ 47)
+      → ((i : ℕ) → Encodes (λ _. Unit {0}) its (written kind plain 0 xs i) (shared (at.elements + i)))
+      → Agree (λ _. Unit {0}) its shared
+  has_bytes holds few low are_there zero block address found has = subst
+      (λ (block : Block). has_byte address block ≡ true → Encodes (λ _. Unit {0}) its (block.contents address) (shared address)) (some-injective _ block found)
+      (λ has.
+        let inside : in_range (range at.elements (length xs * size)) address ≡ true = grind_qf only has in
+        subst (λ it. Encodes (λ _. Unit {0}) its it (shared address)) (sym (rw inside refl)) (
+          subst (λ place. Encodes (λ _. Unit {0}) its (written kind plain 0 xs (address - at.elements)) (shared place)) (grind only inside) (are_there (address - at.elements)))) has
+  has_bytes holds few low are_there (suc zero) block address found has = subst
+      (λ (block : Block). has_byte address block ≡ true → Encodes (λ _. Unit {0}) its (block.contents address) (shared address)) (some-injective _ block found)
+      (λ has.
+        let inside : in_range (range at.context 16) address ≡ true = grind_qf only has in
+        subst (λ it. Encodes (λ _. Unit {0}) its it (shared address)) (sym (rw inside refl)) (
+          subst (λ place. Encodes (λ _. Unit {0}) its (context_bytes kind plain at xs (address - at.context)) (shared place)) (grind only inside) (
+            has_context holds few low (address - at.context) (grind only inside)))) has
+  has_bytes _ _ _ _ (suc (suc _)) block _ never _ = absurd (none-ne-some block never)
