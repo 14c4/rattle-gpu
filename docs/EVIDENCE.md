@@ -101,6 +101,8 @@ CLAIMS.md.
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
 - [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
+- [E171](#e171-the-proofs-made-again-in-a-container-with-a-bare-ubuntu-m11b). The proofs made again in a container with a bare Ubuntu (M11b)
+- [E172](#e172-antts-proved-kernel-accepts-the-launchs-proof-m11b). AnTT's proved kernel accepts the launch's proof (M11b)
 - [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
 - [E181](#e181-the-ptx-of-the-blurs-two-kernels-m12). The PTX of the blur's two kernels (M12)
 
@@ -4596,6 +4598,51 @@ The simulator and the GPU runs are compared with the CPU's pixels in `golden/sta
 - `scripts/check.sh` doesn't run it. The text in `golden/mir/` is still as it was made for E1, and wasn't made again.
 
 Rerun: `python3.13 tests/scene_dump/check.py`, 49 seconds on that machine
+
+## E171. The proofs made again in a container with a bare Ubuntu (M11b)
+
+At commit `11e717f`, in a container with `ubuntu-base` 24.04.5, whose checksums Ubuntu has signed, on 4 cores with 15.7 GB of memory. It had no compiler, git, curl or Python, no folder of this project, and a user who may use sudo. The repository was cloned from GitHub. Only the proxy of
+the network and its certificate were added.
+
+| | Result | Time | Most memory of its processes | Disk |
+|---|---|---|---|---|
+| `scripts/setup.sh` | done, with the compiler of E63 by its SHA-256 | 20 min, of which AnTT 16 | 6.8 GB | |
+| `scripts/check.sh --full` | **GREEN**: all 30 checks, with 80 proofs and nine pixels, and no committed file changed | 50 min | 11.4 GB | 21 GB in `out/` after it |
+| `scripts/weekly.sh link`: the library and the crates, proved from source | built, then **RED**, see below | 10 min | 8.6 GB | 10 GB |
+| The rest of it by its own commands: `antt-core` built, and `link.sh` | **accepted**, with excluded middle for `Final.launch_pixels` and no axiom for the ten others. `accepted.txt` came out as committed | 2 and 3 min | | |
+
+- **`weekly.sh link` failed at first, and not in a proof.** Bazel's server had ended, but `bazel shutdown` waits until its process is gone, and the container's first process took no note of that. So it stayed as a zombie. In Docker, `--init` prevents this. `scripts/reproduce.sh` looks for it before it begins.
+- **The disk that README.md asked for was too little.** `out/` alone has 21 GB after `check.sh --full`.
+- ptxas and nvdisasm have the SHA-256 `983b0e92…c461` and `cc66fad7…4f50`. `setup.sh` takes them by their version and by the checksum that PyPI gives at that moment.
+- Another build ran beside a part of the setup and of `check.sh`, so the times may be shorter without it. The memory is that of the container's own processes, looked at every 5 seconds.
+
+**What this doesn't show.**
+- **Nothing of the Rattle compiler.** It is the unofficial build, as in E153.
+- It isn't M11b's reproduction. The project's own agent ran it, in several steps and not with one command, and helped one of them along.
+- The other parts of `scripts/weekly.sh` weren't run there. No GPU was used.
+
+Rerun: `scripts/reproduce.sh WORK_DIR`, in a container with an init
+
+## E172. AnTT's proved kernel accepts the launch's proof (M11b)
+
+AnTT has two kernels. `antt check` uses the main one, and so does `link.sh`, by `antt-core --kernel new`. E69 says that the other, which its authors have proved sound, wasn't tried. `launch/ray_tracer/unfinished/proved_kernel.sh` tries it, on the files that `link.sh` left in E171:
+
+| Given to `antt-core --kernel proved` | Result |
+|---|---|
+| The logic, the 3,970 modules and the term | **accepted**, in under 2 minutes. All eleven theorems have the statements that `link.sh` accepted, by their hashes, and the same axioms: excluded middle for `Final.launch_pixels`, and none for the others |
+| The seven wrong versions of the link in `launch/ray_tracer/unfinished/README.md`, which E152 didn't try again | **refused**, each at the name that the README has. 20 minutes for all |
+
+The statements of the two that count, by AnTT's content hash: `Final.pictures` is `6448f0da4137cf166705dfde418039dade47e49341fee4dda740b1fa303b6561`, and `Final.launch_pixels` is `b809e7c37a646c9d97b62405c7a9fb57453fd06396d672cbc3a37c3cac950c5e`. Whoever makes the proof again can compare theirs.
+
+**What this shows.** A wrong yes now needs a fault in both kernels, or in what they share: `antt-core`'s reader and `num-bigint`. And by its authors' theorem, what this kernel accepts without axioms has a model. That is so for `Final.pictures` (P14).
+
+**What this doesn't show.**
+- **The model isn't one for `Final.launch_pixels`** (P15), since that rests on an axiom. The kernel says only that it follows from excluded middle.
+- That theorem is about the kernel's rules, as translated to Lean. The authors haven't published its proof, and list what else a yes rests on (upstream's `antt/docs/kernel/proved.md`). The proved kernel was ported from the main one, so they may share a mistake where that theorem is silent.
+- Nothing of the statements. A kernel says that a proof is right, and not that the claim is the one that somebody wants.
+- The proofs that `scripts/check.sh` has AnTT check, from MIR to PTX, aren't given to it by themselves. That of `pixel_kernel` is among what was accepted here.
+
+Rerun: `launch/ray_tracer/unfinished/proved_kernel.sh WORK_DIR`, and the same with `--wrong`, after `link.sh WORK_DIR`
 
 ## E180. The two kernels of a blur, and why it is rounded once (M12)
 
