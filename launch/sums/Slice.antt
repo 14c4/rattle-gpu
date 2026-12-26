@@ -1,0 +1,337 @@
+-- A slice as a program's statics: an array of numbers, and the place and the length that a kernel's context leads to. It loads for any numbers and any places that fit, and its memory is
+-- what an earlier launch or the host has left there. Nothing here is about one kernel, and nothing is trusted.
+
+mod Slice where
+from Prim.Native.String use String
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Context use Context, type_layout
+from RattleDenotation.Operations use Call, Op
+from RattleDenotation.Platform use SystemCall
+from RattleDenotation.Program use Program
+from RattleMemory.Memory use Block, Memory, allocate, holds_static, is_clear_of, new_block, pointer_into, static
+from RattleMemory.Result use Result, done, require, required, ◌>>=◌, ◌>>◌
+from RattleIntegers.Integer use pos
+from RattleLanguage.Bytes use Bytes, end_of, number_bytes, overwrite, range
+from RattleLanguage.Layout use extent_of, shape_from
+from RattleLanguage.Layout.Rules use arrangement_of
+from RattleLanguage.Layout.Scalars use Layout, int_layout, pointer_layout, restricted
+from RattleLanguage.Options use all, bind
+from RattleLanguage.Layout.Shapes use Shape, aggregate_layout, array_shape, elements, encode_fields
+from RattleLanguage.Syntax use Constant, Constants, Function, FunctionId, Impl, ImplId, IntTy, Static, StaticId, ThreadLocal, TraitId, Ty, TypeDefinition, TypeId, aggregate_constant, default_repr, non_null, named_term, next_constant, no_constants, scalar_constant, static_constant, type_term, u64, u8
+from RattleLanguage.Target use address_space, little_endian, max_type_size, x86_64
+from RattleLanguage.Value use Value, eqb_IntTy, fits, from_bits, int, no_provenance, to_bits, to_values, uninit, width
+from RattleLanguage.Types use Concrete, Environment, array_of, instance_of, instantiate, scalar, to_args
+from RattleMachine.Statics use Placement, add_static, add_statics, initial_memory, value_of_constant, values_of_constants
+from RattleSep.Places.Typing use same_type_itself
+from RattleTrees.Node use ◌⊕◌
+from RattleTrees.Tree use Tree
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+abbrev pub all_of : (ℕ → Constant) → List ℕ → Constants
+all_of _ [] = no_constants
+all_of f (one ∷ rest) = next_constant (f one) (all_of f rest)
+
+-- static ELEMENTS: [T; n] = [ .. ];
+abbrev pub elements_static : IntTy → List ℕ → Static
+elements_static kind xs = record {
+  id = 101;
+  terms = [ type_term (Ty.int kind), type_term (Ty.array (Ty.generic 0) (length xs)) ];
+  type = Ty.generic 1;
+  initial = aggregate_constant (Ty.generic 1) 0 (all_of (scalar_constant (Ty.int kind)) xs);
+  writable = false;
+}
+
+-- static CONTEXT: &[T] = &ELEMENTS;     `core` has it as a struct, whose number this is.
+abbrev pub slice_static : IntTy → (count : ℕ) → Static
+slice_static kind count = record {
+  id = 102;
+  terms = [ type_term (Ty.int kind), named_term 12759133523821173070 [ 0 ] ];
+  type = Ty.generic 1;
+  initial = aggregate_constant (Ty.generic 1) 0 (next_constant (static_constant 101 0) (next_constant (scalar_constant Ty.usize count) no_constants));
+  writable = false;
+}
+
+abbrev pub number : IntTy → ℕ → Value
+number kind n = int kind (pos n)
+
+abbrev pub Each : (ℕ → Type 0) → List ℕ → Type 0
+Each _ [] = Unit {0}
+Each Fits (one ∷ rest) = Fits one × Each Fits rest
+
+-- The unsigned integers that the kernels read
+pub record IsPlain (kind : IntTy) : Type 0 where
+  pub is_itself : eqb_IntTy kind kind ≡ true
+  pub reads : (n : ℕ) → n < 2 ^ width kind → from_bits kind n ≡ pos n
+  pub fits_so : (n : ℕ) → n < 2 ^ width kind → fits kind (pos n) ≡ true
+  pub writes : (n : ℕ) → n < 2 ^ width kind → to_bits kind (pos n) ≡ n
+
+pub u8_is_plain : IsPlain u8
+u8_is_plain = record { is_itself = refl; reads = λ n small. grind; fits_so = λ n small. grind; writes = λ n small. grind }
+
+pub u64_is_plain : IsPlain u64
+u64_is_plain = record { is_itself = refl; reads = λ n small. grind; fits_so = λ n small. grind; writes = λ n small. grind }
+
+mod _ (kind : IntTy) (plain : IsPlain kind) where
+  abbrev size : ℕ
+  size = width kind / 8
+
+  -- What MIR has in memory for these numbers, from this place in the array on
+  abbrev pub written : (start : ℕ) → List ℕ → Bytes
+  written _ [] = λ _. uninit
+  written start (x ∷ xs) = overwrite (range start size) (number_bytes little_endian size x no_provenance) (written (start + size) xs)
+
+  pub are_encoded : (xs : List ℕ) (start nans : ℕ) → Each (λ n. n < 2 ^ width kind) xs
+      → encode_fields nans (elements (int_layout x86_64 kind) start (length xs)) (to_values (map (number kind) xs)) ≡ some (written start xs)
+  are_encoded [] _ _ _ = refl
+  are_encoded (x ∷ xs) start nans (small, rest) =
+      simp (plain.is_itself, plain.fits_so x small, plain.writes x small, are_encoded xs (start + size) nans rest) refl
+
+  mod _ (program : Program) (placement : Placement program.declarations.target) (inside : ℕ) (context : Context) where
+    pub are_values : (xs : List ℕ) → Each (λ n. n < 2 ^ width kind) xs
+        → values_of_constants program placement inside context (all_of (scalar_constant (Ty.int kind)) xs) ≡ some (to_values (map (number kind) xs))
+    are_values [] _ = refl
+    are_values (x ∷ xs) (small, rest) =
+        let below : ltb x (2 ^ width kind) ≡ true = grind only small in
+        simp (below, plain.is_itself, plain.reads x small, plain.fits_so x small, are_values xs rest) refl
+
+-- ## The two statics in memory
+
+-- `core`'s struct for a slice, as every verdict's file has it
+abbrev pub slice_type : TypeDefinition
+slice_type = record {
+  generics = record { parameter_count = 1; terms = [ type_term non_null ] };
+  variants = [ [ non_null, Ty.usize ] ];
+  repr = default_repr;
+  hides_niche = false;
+}
+
+-- Where the array and the context lie
+pub record Places : Type 0 where
+  pub elements : ℕ
+  pub context : ℕ
+
+abbrev pub placement : Places → Placement x86_64
+placement at = record {
+  of_static = λ id. cond (eqb id 101) at.elements at.context;
+  of_nans = λ _. 0;
+  of_function = λ _ _. (1, omega);
+  of_table = λ _ _. (1, omega);
+}
+
+mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) where
+  abbrev pub elements_block : Block
+  elements_block =
+      record (new_block (static 101) (range at.elements (length xs * (width kind / 8)))
+          (overwrite (range at.elements (length xs * (width kind / 8))) (written kind plain 0 xs) λ _. uninit)) {
+        writable = false;
+      }
+
+  -- The array's place, and then how many elements it has
+  abbrev pub context_bytes : Bytes
+  context_bytes =
+      overwrite (range 0 8) (number_bytes little_endian 8 at.elements (pointer_into 0 at.elements).provenance)
+        (overwrite (range 8 8) (number_bytes little_endian 8 (length xs) no_provenance) λ _. uninit)
+
+  abbrev pub context_block : Block
+  context_block = record (new_block (static 102) (range at.context 16) (overwrite (range at.context 16) context_bytes λ _. uninit)) { writable = false }
+
+  abbrev pub slice_memory : Memory
+  slice_memory = [ elements_block, context_block ]
+
+-- ## They load
+
+mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
+    (functions : FunctionId → Option Function) (system_calls : (name : String) → Option SystemCall)
+    (foreign : FunctionId → (arguments : List Value) (result : Concrete) → Tree (Op ⊕ Call) Value) (has_slices : types 12759133523821173070 ≡ some slice_type) where
+  abbrev pub any_program : IntTy → List ℕ → Program
+  any_program kind xs = record {
+    declarations = record {
+      target = x86_64;
+      limits = record { max_type_depth = 128 };
+      types = types;
+      impls = impls;
+      any_trait = any_trait;
+      thread_locals = thread_locals;
+    };
+    functions = functions;
+    statics = [ elements_static kind xs, slice_static kind (length xs) ];
+    system_calls = system_calls;
+    foreign = foreign;
+  }
+
+  pub record Fit (size : ℕ) (at : Places) (xs : List ℕ) : Type 0 where
+    pub few : length xs * size < 2 ^ 47
+    pub few_elements : length xs < 2 ^ 47
+    pub elements_are_aligned : at.elements % size ≡ 0
+    pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 47)
+    pub context_is_aligned : at.context % 8 ≡ 0
+    pub context_is_mapped : (4096 ≤ at.context) × (at.context + 16 + 4096 ≤ 2 ^ 47)
+    pub are_apart : (at.elements + length xs * size ≤ at.context) ⊎ (at.context + 16 ≤ at.elements)
+
+  -- One static after another: its layout and its bytes are known, and its place is free.
+  mod _ (program : Program) (placement : Placement program.declarations.target) (contents : Static → Context → Layout → Option Bytes) where
+    added : (item : Static) (memory : Memory) (environment : Environment) (layout : Layout) (bytes : Bytes)
+        → all (λ old. not (holds_static item.id old)) memory ≡ true
+        → instantiate program.declarations (record { parameter_count = 0; terms = item.terms }) [] ≡ some environment
+        → type_layout (record { declarations = program.declarations; environment = environment }) item.type ≡ some layout
+        → contents item (record { declarations = program.declarations; environment = environment }) layout ≡ some bytes
+        → ltb 0 (placement.of_static item.id) && eqb (placement.of_static item.id % layout.align) 0 ≡ true
+        → ltb (placement.of_static item.id + layout.size) (address_space program.declarations.target) ≡ true
+        → all (is_clear_of (range (placement.of_static item.id) layout.size)) memory ≡ true
+        → add_static program placement contents item memory
+          ≡ done (memory ++ [ record (new_block (static item.id) (range (placement.of_static item.id) layout.size)
+              (overwrite (range (placement.of_static item.id) layout.size) bytes λ _. uninit)) { writable = item.writable } ])
+    added item memory environment layout bytes is_new has_terms has_layout has_bytes is_there is_low is_free =
+        let D = program.declarations in
+        let place = placement.of_static item.id in
+        let block = record (new_block (static item.id) (range place layout.size) (overwrite (range place layout.size) bytes λ _. uninit)) { writable = item.writable } in
+        passes _ _ is_new
+        ∙ is_there_so _ environment (λ e.
+              required (type_layout (record { declarations = D; environment = e }) item.type) >>= λ l.
+                required (contents item (record { declarations = D; environment = e }) l) >>= λ b.
+                  allocate D.target
+                      (record (new_block (static item.id) (range place l.size) (overwrite (range place l.size) b λ _. uninit)) { writable = item.writable }) l.align memory
+                    >>= λ it. done it.1) has_terms
+        ∙ is_there_so _ layout (λ l.
+              required (contents item (record { declarations = D; environment = environment }) l) >>= λ b.
+                allocate D.target
+                    (record (new_block (static item.id) (range place l.size) (overwrite (range place l.size) b λ _. uninit)) { writable = item.writable }) l.align memory
+                  >>= λ it. done it.1) has_layout
+        ∙ is_there_so _ bytes (λ b.
+              allocate D.target
+                  (record (new_block (static item.id) (range place layout.size) (overwrite (range place layout.size) b λ _. uninit)) { writable = item.writable }) layout.align memory
+                >>= λ it. done it.1) has_bytes
+        ∙ ap (λ it. it >>= λ it. done it.1) (is_allocated block layout.align is_there is_low is_free)
+      where
+        passes : (holds : Bool) (next : Result Memory) → holds ≡ true → (require holds >> next) ≡ next
+        passes holds next so = ap (λ b. require b >> next) so
+        is_there_so : {A : Type 0} (o : Option A) (a : A) (next : A → Result Memory) → o ≡ some a → (required o >>= next) ≡ next a
+        is_there_so o a next so = ap (λ o. required o >>= next) so
+        is_allocated : (block : Block) (align : ℕ) → ltb 0 block.addresses.start && eqb (block.addresses.start % align) 0 ≡ true
+            → ltb (end_of block.addresses) (address_space program.declarations.target) ≡ true
+            → all (is_clear_of block.addresses) memory ≡ true
+            → allocate program.declarations.target block align memory ≡ done (pointer_into (length memory) block.addresses.start, memory ++ [ block ])
+        is_allocated block align a b c = rw a (rw b (rw c refl))
+
+  abbrev pub elements_layout : IntTy → ℕ → Layout
+  elements_layout kind n = aggregate_layout x86_64 (array_of (scalar (Ty.int kind)) n) (array_shape (int_layout x86_64 kind) n)
+
+  abbrev pub slice_layout : IntTy → Layout
+  slice_layout kind =
+      let fields = [ [ pointer_layout x86_64 1, int_layout x86_64 u64 ] ] in
+      restricted x86_64 none
+        (aggregate_layout x86_64 (instance_of 12759133523821173070 (to_args [ scalar (Ty.int kind) ]))
+          (shape_from (arrangement_of x86_64 default_repr (map (map extent_of) fields)) fields))
+
+  slices_have_layout : (kind : IntTy) (xs : List ℕ)
+      → type_layout (record { declarations = (any_program kind xs).declarations; environment = [ some (scalar (Ty.int kind)), some (instance_of 12759133523821173070 (to_args [ scalar (Ty.int kind) ])) ] })
+          (Ty.generic 1)
+        ≡ some (slice_layout kind)
+  slices_have_layout kind xs = simp has_slices refl
+
+  mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) (small : Each (λ n. n < 2 ^ width kind) xs) where
+    abbrev its : Program
+    its = any_program kind xs
+
+    abbrev in_elements : Environment
+    in_elements = [ some (scalar (Ty.int kind)), some (array_of (scalar (Ty.int kind)) (length xs)) ]
+
+    abbrev in_slice : Environment
+    in_slice = [ some (scalar (Ty.int kind)), some (instance_of 12759133523821173070 (to_args [ scalar (Ty.int kind) ])) ]
+
+    abbrev context_in : Environment → Context
+    context_in environment = record { declarations = its.declarations; environment = environment }
+
+    elements_have_bytes : bind (value_of_constant its (placement at) 101 (context_in in_elements) (elements_static kind xs).initial)
+          ((elements_layout kind (length xs)).encode 0) ≡ some (written kind plain 0 xs)
+    elements_have_bytes =
+        let same = same_type_itself (array_of (scalar (Ty.int kind)) (length xs)) in
+        simp (are_values kind plain its (placement at) 101 (context_in in_elements) xs small)
+          (simp (plain.is_itself, same, are_encoded kind plain xs 0 0 small) refl)
+
+    slice_has_bytes : length xs < 2 ^ 47 → (1 ≤ at.elements) × (at.elements < 2 ^ 47)
+        → bind (value_of_constant its (placement at) 102 (context_in in_slice) (slice_static kind (length xs)).initial)
+            ((slice_layout kind).encode 0) ≡ some (context_bytes kind plain at xs)
+    slice_has_bytes few (above, below) =
+        let a : ltb (length xs) (2 ^ 64) ≡ true = grind only few in
+        let r = u64_is_plain.reads (length xs) (omega only few) in
+        let f = u64_is_plain.fits_so (length xs) (omega only few) in
+        let w = u64_is_plain.writes (length xs) (omega only few) in
+        let b : leb 1 at.elements ≡ true = grind only above in
+        let c : ltb at.elements (2 ^ 64) ≡ true = grind only below in
+        let same = same_type_itself (instance_of 12759133523821173070 (to_args [ scalar (Ty.int kind) ])) in
+        let z : at.elements + 0 ≡ at.elements = omega in
+        simp (z, plain.is_itself, a, r, f, w, b, c) (simp (z, same, a, r, f, w, b, c) refl)
+
+    -- Both passes put the same two blocks there, and only what is in them differs.
+    mod _ (fit : Fit (width kind / 8) at xs) (has_layout : type_layout (context_in in_elements) (Ty.generic 1) ≡ some (elements_layout kind (length xs)))
+          (is_aligned : eqb (at.elements % (int_layout x86_64 kind).align) 0 ≡ true) (is_size : (int_layout x86_64 kind).size ≡ width kind / 8) where
+      abbrev both : (elements context : Bytes) → Memory
+      both elements context = [
+        record (new_block (static 101) (range at.elements (length xs * (int_layout x86_64 kind).size))
+            (overwrite (range at.elements (length xs * (int_layout x86_64 kind).size)) elements λ _. uninit)) { writable = false },
+        record (new_block (static 102) (range at.context 16) (overwrite (range at.context 16) context λ _. uninit)) { writable = false },
+      ]
+
+      abbrev only : Bytes → Memory
+      only elements = [
+        record (new_block (static 101) (range at.elements (length xs * (int_layout x86_64 kind).size))
+            (overwrite (range at.elements (length xs * (int_layout x86_64 kind).size)) elements λ _. uninit)) { writable = false },
+      ]
+
+      pass : (contents : Static → Context → Layout → Option Bytes) (elements context : Bytes)
+          → contents (elements_static kind xs) (context_in in_elements) (elements_layout kind (length xs)) ≡ some elements
+          → contents (slice_static kind (length xs)) (context_in in_slice) (slice_layout kind) ≡ some context
+          → add_statics its (placement at) contents its.statics [] ≡ done (both elements context)
+      pass contents elements context has_elements has_context =
+          let n = length xs in
+          let size = width kind / 8 in
+          let first = added its (placement at) contents (elements_static kind xs) [] in_elements (elements_layout kind n) elements
+                refl refl has_layout has_elements (λ i. low i && is_aligned i) (ap (λ s. ltb (at.elements + n * s) (2 ^ 64)) is_size ∙ ends) refl in
+          let second = added its (placement at) contents (slice_static kind n) (only elements) in_slice (slice_layout kind) context
+                refl refl (slices_have_layout kind xs) has_context (λ i. low_too i && aligned_too i) ends_too is_free in
+          ap (λ it. it >>= λ larger. add_statics its (placement at) contents [ slice_static kind n ] larger) first
+          ∙ ap (λ it. it >>= λ larger. add_statics its (placement at) contents [] larger) second
+        where
+          low : ltb 0 at.elements ≡ true
+          low = grind only fit.elements_are_mapped
+          ends : ltb (at.elements + length xs * (width kind / 8)) (2 ^ 64) ≡ true
+          ends = grind only fit.elements_are_mapped
+          low_too : ltb 0 at.context ≡ true
+          low_too = grind only fit.context_is_mapped
+          aligned_too : eqb (at.context % 8) 0 ≡ true
+          aligned_too = grind only fit.context_is_aligned
+          ends_too : ltb (at.context + 16) (2 ^ 64) ≡ true
+          ends_too = grind only fit.context_is_mapped
+          apart : ltb (max at.elements at.context) (min (at.elements + length xs * (int_layout x86_64 kind).size) (at.context + 16)) ≡ false
+          apart = subst⁻¹ (λ s. ltb (max at.elements at.context) (min (at.elements + length xs * s) (at.context + 16)) ≡ false) is_size (grind only fit.are_apart)
+          is_free : all (is_clear_of (range at.context 16)) (only elements) ≡ true
+          is_free = simp apart refl
+
+      loads : initial_memory its (placement at) ≡ done (both (written kind plain 0 xs) (context_bytes kind plain at xs))
+      loads =
+          ap (λ it. it >>= λ _. add_statics its (placement at) contents its.statics []) (pass (λ _ _ _. some λ _. uninit) _ _ refl refl)
+          ∙ pass contents _ _ elements_have_bytes (slice_has_bytes few (omega only fit.elements_are_mapped, omega only fit.elements_are_mapped))
+        where
+          contents : Static → Context → Layout → Option Bytes
+          contents item context layout = bind (value_of_constant its (placement at) item.id context item.initial) (layout.encode 0)
+          few : length xs < 2 ^ 47
+          few = fit.few_elements
+
+  pub bytes_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → Fit 1 at xs
+      → initial_memory (any_program u8 xs) (placement at) ≡ done (slice_memory u8 u8_is_plain at xs)
+  bytes_load at xs small fit =
+      let a : leb (length xs * 1) (max_type_size x86_64) ≡ true = grind only fit.few in
+      loads u8 u8_is_plain at xs small fit (simp a refl) (grind only fit.elements_are_aligned) refl
+
+  pub words_load : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ 64) xs → Fit 8 at xs
+      → initial_memory (any_program u64 xs) (placement at) ≡ done (slice_memory u64 u64_is_plain at xs)
+  words_load at xs small fit =
+      let a : leb (length xs * 8) (max_type_size x86_64) ≡ true = grind only fit.few in
+      loads u64 u64_is_plain at xs small fit (simp a refl) (grind only fit.elements_are_aligned) refl
