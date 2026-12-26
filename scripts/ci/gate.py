@@ -4,15 +4,19 @@
 usage: gate.py RESULTS_DIR COMMIT full|quick all|GROUP...
 
 It wants a pass for each line of scripts/ci/checks.tsv in these groups, and for what those need, and exits 1 for anything else: no results or half of them,
-another commit, another mode than was asked for, as many pixels as the other mode simulates, a check that failed, wasn't run, isn't there or is there twice,
+another commit, another mode than was asked for, as many pixels as the other mode simulates, proofs other than those of tests/refinement/run.py in these parts, a check that failed, wasn't run, isn't there or is there twice,
 a group in two files or in none, or a line that it doesn't know.
 Prints a table in Markdown. A group may have been run by itself, so there may be several files, and what two groups need is in both.
 """
 import os
 import sys
 
+import proofs
+
 # How many pixels scripts/check.sh simulates with --full, and without.
 PIXELS = {"full": 9, "quick": 2}
+# A name for more than one group. `all` is every group.
+TOGETHER = {"refinement": [f"refinement-{part}" for part in proofs.PARTS]}
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -45,14 +49,14 @@ def wanted(checks, groups):
     return found
 
 
-def problems_of(path, commit, mode, checks):
+def problems_of(path, commit, mode, checks, parts):
     """What is wrong with one file, its groups, and what it says of each check."""
     with open(path) as file:
         rows = [line.rstrip("\n").split("\t") for line in file]
     problems, states = [], {}
-    if [row[0] for row in rows[:4]] != ["commit", "full", "pixels", "groups"] or len(rows) < 5 or rows[-1][0] != "end" or any(len(row) != 2 for row in [*rows[:4], rows[-1]]):
+    if [row[0] for row in rows[:5]] != ["commit", "full", "pixels", "proofs", "groups"] or len(rows) < 6 or rows[-1][0] != "end" or any(len(row) != 2 for row in [*rows[:5], rows[-1]]):
         return ["it isn't whole"], [], {}
-    groups = rows[3][1].split()
+    groups = rows[4][1].split()
     if rows[0][1] != commit:
         problems.append(f"it is of commit {rows[0][1] or '(none)'}")
     ran = {"1": "full", "0": "quick"}.get(rows[1][1], "in no known mode")
@@ -60,7 +64,7 @@ def problems_of(path, commit, mode, checks):
         problems.append(f"it is {ran}, and {mode} was asked for")
     if rows[-1][1] != "GREEN":
         problems.append(f"it ends with {rows[-1][1]}")
-    for row in rows[4:-1]:
+    for row in rows[5:-1]:
         if len(row) != 4 or row[0] != "check":
             problems.append(f"a line that nobody knows: {' '.join(row)}")
         elif row[1] in states:
@@ -73,23 +77,26 @@ def problems_of(path, commit, mode, checks):
     pixels = str(PIXELS[mode] if "pixels" in expected else 0)
     if rows[2][1] != pixels:
         problems.append(f"{rows[2][1]} pixels were simulated, and {mode} has {pixels}")
+    own, named = [name for part, names in parts.items() if f"refinement-{part}" in expected for name in names], rows[3][1].split()
+    if sorted(named) != sorted(own):
+        problems.append(f"{len(named)} proofs passed, and its groups have {len(own)}: {', '.join(sorted({*named} ^ {*own})) or 'one is there twice'}")
     problems += [f"{name} has no result" for name in checks if name in expected and name not in states]
     problems += [f"{name} isn't a check of {', '.join(groups)}" for name in states if name not in expected]
     return problems, groups, states
 
 
-def judge(place, commit, mode, groups, checks):
-    """What is wrong, and what the results say of each check, by file."""
+def judge(place, commit, mode, groups, checks, parts):
+    """What is wrong, and what the results say of each check, by file. `parts` has the proofs of each part (proofs.py)."""
     problems, found, seen = [], {}, []
     if not commit:
         problems.append("no commit is given")
     known = {group for group, _, _ in checks.values()}
-    groups = known if list(groups) == ["all"] else set(groups)
+    groups = known if list(groups) == ["all"] else {one for group in groups for one in TOGETHER.get(group, [group])}
     if not groups:
         problems.append("no group is given")
     problems += [f"there is no group {group}" for group in sorted(groups - known)]
     for name in sorted(os.listdir(place)) if os.path.isdir(place) else []:
-        wrong, own, states = problems_of(f"{place}/{name}", commit, mode, checks)
+        wrong, own, states = problems_of(f"{place}/{name}", commit, mode, checks, parts)
         problems += [f"{name}: {what}" for what in wrong]
         found[name] = states
         seen += own
@@ -103,7 +110,7 @@ def main():
     if len(sys.argv) < 5 or sys.argv[3] not in PIXELS:
         sys.exit(__doc__)
     checks = table()
-    problems, found = judge(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:], checks)
+    problems, found = judge(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:], checks, proofs.current())
     print(f"### Checks: {' '.join(sys.argv[4:])}, {sys.argv[3]}\n\n| Check | Result |\n|---|---|")
     for name in checks:
         said = {" ".join(filter(None, (state, f"({why})" if why else ""))) for states in found.values() for own, (state, why) in states.items() if own == name}

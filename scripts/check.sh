@@ -5,7 +5,8 @@
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
 #   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
 #                                      changed small kernels and filter once those do
-#   scripts/check.sh --group NAME      only the checks of a group, and what they need: backend, refinement, model or f32. May be given again
+#   scripts/check.sh --group NAME      only the checks of a group, and what they need: backend, refinement, model or f32. May be given again.
+#                                      refinement-1 and refinement-2 are the halves of refinement, for two machines
 #
 # scripts/ci/checks.tsv lists the checks, their groups and what each needs. One whose need failed is reported as not run, and that is RED too. The results
 # are in out/results/ as well, for scripts/ci/gate.py.
@@ -35,7 +36,7 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-usage() { echo "usage: scripts/check.sh [--full] [--update-golden] [--group backend|refinement|model|f32]..." >&2; exit 2; }
+usage() { echo "usage: scripts/check.sh [--full] [--update-golden] [--group backend|refinement|refinement-1|refinement-2|model|f32]..." >&2; exit 2; }
 full=0
 update=0
 groups=()
@@ -43,7 +44,7 @@ while [ $# != 0 ]; do
   case $1 in
     --full) full=1 ;;
     --update-golden) update=1 ;;
-    --group) shift; case ${1:-} in backend | refinement | model | f32) groups+=("$1") ;; *) usage ;; esac ;;
+    --group) shift; case ${1:-} in backend | refinement | refinement-1 | refinement-2 | model | f32) groups+=("$1") ;; *) usage ;; esac ;;
     *) usage ;;
   esac
   shift
@@ -71,6 +72,8 @@ want() {
 name=all
 [ ${#groups[@]} = 0 ] || name=$(IFS=+; echo "${groups[*]}")
 [ ${#groups[@]} != 0 ] || groups=(backend refinement model f32)
+# Each once, and `refinement` as its halves.
+read -ra groups <<< "$(printf '%s\n' "${groups[@]}" | sed 's/^refinement$/refinement-1\nrefinement-2/' | awk '!seen[$0]++' | tr '\n' ' ')"
 for id in "${order[@]}"; do
   for one in "${groups[@]}"; do [ "${group[$id]}" != "$one" ] || want "$id"; done
 done
@@ -80,6 +83,7 @@ mkdir -p out/results out/timing
 results=out/results/$name.tsv
 rm -f "$results"
 simulated=0
+proved_names=
 codes=$(mktemp -d)
 trap 'rm -rf "$codes"' EXIT
 
@@ -127,7 +131,7 @@ finish() {
   [ -z "${1:-}" ] || echo "  ok    $1"
   ! passed || end=GREEN
   {
-    printf 'commit\t%s\nfull\t%s\npixels\t%s\ngroups\t%s\n' "$(git rev-parse HEAD)" "$full" "$simulated" "${groups[*]}"
+    printf 'commit\t%s\nfull\t%s\npixels\t%s\nproofs\t%s\ngroups\t%s\n' "$(git rev-parse HEAD)" "$full" "$simulated" "$proved_names" "${groups[*]}"
     for id in "${order[@]}"; do
       [ -z "${wanted[$id]:-}" ] || printf 'check\t%s\t%s\t%s\n' "$id" "${state[$id]}" "${why[$id]:-}"
     done
@@ -214,8 +218,19 @@ proofs() {
   timed proved python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1
   echo $? > "$codes/proved"
   [ "$(cat "$codes/proved")" = 0 ] || return
-  timed refinement python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1
+  # All of them in one run, or those of one part. Then nothing may be left of an earlier run: with names, run.py keeps AnTT's cache.
+  local part=all only=()
+  [ -n "${wanted[refinement-1]:-}" ] || part=2
+  [ -n "${wanted[refinement-2]:-}" ] || part=1
+  if [ $part != all ]; then
+    mapfile -t only < <(python3.13 scripts/ci/proofs.py part $part)
+    [ ${#only[@]} != 0 ] || { echo "no proofs in part $part" > out/refinement.log; echo 1 > "$codes/refinement"; return; }
+    rm -rf out/refinement
+  fi
+  timed "refinement${only[*]+, part $part}" python3.13 tests/refinement/run.py out/proved out/refinement ${only[@]+"${only[@]}"} > out/refinement.log 2>&1 \
+    && python3.13 scripts/ci/proofs.py passed out/refinement.log $part > "$codes/names" 2>> out/refinement.log
   echo $? > "$codes/refinement"
+  [ -n "${wanted[survey]:-}" ] || return 0
   # It may write golden/pixel_proofs.txt, which mustn't happen after a failure.
   [ $update = 0 ] || [ "$(cat "$codes/refinement")" = 0 ] || return
   timed survey python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1
@@ -254,11 +269,14 @@ if can pixels; then
 fi
 if [ -n "$proofs" ]; then
   wait "$proofs"
-  for id in proved refinement survey; do
+  for id in proved survey; do
     [ ! -s "$codes/$id" ] || result $id "$(cat "$codes/$id")"
   done
-  if [ -z "${state[survey]:-}" ] && [ "${state[refinement]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement, with --update-golden"; fi
-  title[refinement]="the PTX of $(ls golden/proved/*.ptx | wc -l) small kernels and of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  for id in refinement-1 refinement-2; do
+    [ -z "${wanted[$id]:-}" ] || [ ! -s "$codes/refinement" ] || result $id "$(cat "$codes/refinement")"
+  done
+  [ ! -s "$codes/names" ] || proved_names=$(cat "$codes/names")
+  if [ -z "${state[survey]:-}" ] && [ "${state[refinement-1]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement-1, with --update-golden"; fi
   title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch

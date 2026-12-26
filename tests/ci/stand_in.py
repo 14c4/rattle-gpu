@@ -11,10 +11,10 @@ import tempfile
 import time
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GROUPS = ["backend", "refinement", "model", "f32"]
+GROUPS = ["backend", "refinement-1", "refinement-2", "model", "f32"]
 # How a step is known by what it runs.
 STEPS = {"sin-cos": "tests/trig/", "small-kernels": "tests/kernels/", "uniform": "tools/uniform.py", "launcher": "cc ", "fake-driver": "tests/launcher/", "gpu-model": "tests/gpu_model/",
-         "proved": "tests/proved/", "refinement": "tests/refinement/run.py", "survey": "tests/refinement/survey.py", "launch-contract": "gpu/launch.py", "ptx-hash": "gpu/ptx_hash.py",
+         "proved": "tests/proved/", "refinement": "tests/refinement/run.py", "refinement-1": "tests/refinement/run.py", "refinement-2": "tests/refinement/run.py", "survey": "tests/refinement/survey.py", "launch-contract": "gpu/launch.py", "ptx-hash": "gpu/ptx_hash.py",
          "model": "tests/refinement/model.py", "pixels": "golden/stairs_64x48.dump 2285", "a late pixel": "golden/stairs_64x48.dump 1945", "mir-optimize": "tools/mir_optimize/",
          "f32-kernel": "kernels/f32_pixel/check.py", "f32-ptx": "kernels/f32_pixel/prove_ptx.py", "tree-kernel": "kernels/bvh_pixel/check.py", "tree-files": "kernels/bvh_pixel/make_gpu_files.py",
          "tree-ptx": "kernels/bvh_pixel/prove_ptx.py"}
@@ -22,6 +22,12 @@ TOOL = r"""#!/usr/bin/env bash
 said="$(basename "$0") $*"
 echo "$said" >> ran
 case "$said" in
+  *scripts/ci/proofs.py*) shift; exec python3 scripts/ci/proofs.py "$@" ;;
+  *tests/refinement/run.py*)
+    [ "$BROKEN" != "a proof is left out" ] || set -- "${@:1:$(($# - 1))}"
+    [ $# -gt 3 ] || set -- "$@" $(python3 scripts/ci/proofs.py part 1) $(python3 scripts/ci/proofs.py part 2)
+    printf '  %s: the PTX does what its MIR says, by the proof that rattle-ptx wrote\n' "${@:4}"
+    echo "refinement: $(($# - 3)) proofs, all as expected" ;;
   *tests/refinement/model.py*) [ -z "${SLOW:-}" ] || sleep "$SLOW" ;;
   *make_gpu_files.py*) [ "$BROKEN" != tree-golden ] || echo changed >> kernels/bvh_pixel/gpu/tree_proved.ptx ;;
 esac
@@ -54,7 +60,7 @@ def write(path, text):
 class Copy:
     def __init__(self, place):
         self.place = place
-        for name in ("scripts/check.sh", "scripts/ci/checks.tsv", "scripts/ci/gate.py"):
+        for name in ("scripts/check.sh", "scripts/ci/checks.tsv", "scripts/ci/gate.py", "scripts/ci/proofs.py", "tests/refinement/run.py"):
             os.makedirs(os.path.dirname(f"{place}/{name}"), exist_ok=True)
             shutil.copy(f"{root}/{name}", f"{place}/{name}")
         for name, text in {"golden/pixel.ptx": "a kernel\n", "golden/ptxas.log": "ptxas info : Used 1 registers\n", "golden/proved/double.ptx": "", "golden/pixel_proofs.txt": "88 of 88\n",

@@ -6,7 +6,7 @@ usage: changes.py        (in GitHub Actions, in a checkout of the pull request's
 `docs` means that each change adds or edits an ordinary file of DOCS. Anything else is `code`, and gets every check: another file beside them, a file that is
 deleted or renamed, a link or another mode, no change at all, or a commit that isn't the merge that it should be.
 
-To the summary it writes which checks of scripts/ci/checks.tsv the pull request takes out, renames, changes or adds, and which files it changes that decide
+To the summary it writes which checks of scripts/ci/checks.tsv the pull request takes out, renames, changes or adds, which proofs it takes out, and which files it changes that decide
 whether it passes. **That judges nothing:** a pull request can change its own judge, so someone has to look.
 """
 import json
@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 import gate
+import proofs
 
 # Files that no check reads. READMEs elsewhere are left out: scripts copy and hash whole folders.
 DOCS = re.compile(r"README\.md|docs/[A-Za-z0-9_][A-Za-z0-9_.-]*\.md")
@@ -88,6 +89,15 @@ def report(changes, place="."):
     except (OSError, ValueError) as problem:
         lines += ["### Whether checks were removed isn't known", "", f"{TABLE} can't be compared: {problem}", ""]
         warnings.append(f"{TABLE} can't be compared with the base's, so whether checks were removed isn't known")
+    try:
+        old, now = (proofs.lists(git("show", f"{commit}:{proofs.SOURCE}", place=place))[0] for commit in ("HEAD^1", "HEAD"))
+        gone = [name for name in old if name not in now]
+        if gone:
+            lines += ["### This pull request takes proofs out", "", f"{proofs.SOURCE} doesn't have these any more, by their names: {', '.join(f'`{name}`' for name in gone)}", ""]
+            warnings.append(f"{len(gone)} proof{'s are' if len(gone) > 1 else ' is'} removed or renamed. See the summary of this job.")
+    except Exception as problem:  # the text is the pull request's
+        lines += ["### Whether proofs were removed isn't known", "", f"{proofs.SOURCE} can't be compared: {type(problem).__name__}", ""]
+        warnings.append(f"{proofs.SOURCE} can't be compared with the base's, so whether proofs were removed isn't known")
     judges = [f"- `{json.dumps(path)[1:-1]}`{' (deleted)' if status == 'D' else ''}" for path, status, _, _ in changes if JUDGES.fullmatch(path)]
     if judges:
         some = judges[:40] + ([f"- and {len(judges) - 40} more"] if len(judges) > 40 else [])
