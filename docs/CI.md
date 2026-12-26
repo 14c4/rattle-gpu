@@ -48,7 +48,8 @@ Nobody waits for this run. If it is red, GitHub tells whoever last changed its s
 
 - What [CLAIMS.md](CLAIMS.md) says is trusted stays trusted. No machine here has a GPU, so `scripts/gpu_test.sh` is run by hand.
 - In a pull request `antt-core` doesn't check the launch's proof. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`). The weekly run has it checked.
-- The machines are GitHub's, and the toolchain comes out of a cache. `setup.sh` compares the compiler with its SHA-256, but not the rest.
+- The machines are GitHub's, and the toolchain comes out of a cache. `setup.sh` compares the Rattle compiler, ptxas and nvdisasm with SHA-256 numbers that are written in it, each time. AnTT, which it builds from upstream's source, the library's proof results and Python come out of the cache as they are.
+- The packages of Ubuntu and the Rust that builds AnTT aren't pinned here. Upstream's source names that Rust.
 - The parts of the weekly run aren't in a pull request's. The other scripts in `experiments/` are measurements, and nothing runs them by itself.
 - M10's two checks are about `walk` of `kernels/calls` alone. They say nothing of a launch of the `f32` kernels.
 - **A pull request can change its own judge:** the workflows, `check.sh`, the tests, `golden/`, and the list of checks. Nothing here can rule that out. The job `what it changes` names such files in its summary, and each check or proof that is removed or renamed. Someone has to read those changes.

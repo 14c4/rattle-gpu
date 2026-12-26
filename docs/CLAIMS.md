@@ -75,8 +75,8 @@ assumption about ptxas, the driver and the GPU.
 
 ## The launch, as Rattle sees it
 
-Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel. AnTT also has a slower kernel whose rules its authors proved sound.
-**These rows don't rest on that one:** no run with it is recorded.
+Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel.
+AnTT's other kernel, whose rules its authors have proved sound, accepts the same theorems (R3).
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
@@ -102,11 +102,13 @@ Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran wit
 
 ## What was made again
 
-For M11b, which isn't done. All of it was made by this project's own agents, and no one else has.
+For M11b, which isn't done. All of it was made by this project's own agents, and no one else has. [TRUST.md](TRUST.md) lists what the results still rest on.
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
 | R1 | The CPU's results that the simulator and the GPU runs are compared with come out again: the pixels and the scene of `stairs` at 64×48 and 320×240, but for the addresses in the file, and `sin_cos` at 8 angles | shown on one CPU, with the unofficial compiler of E63 | E170, `tests/scene_dump/check.py` |
+| R2 | In a container with a bare Ubuntu, `scripts/setup.sh` works, `scripts/check.sh --full` is GREEN, and `antt-core` accepts `Final.launch_pixels` with the library proved from source | shown once, at `11e717f`, with the unofficial compiler of E63, and not in one go | E171, `scripts/reproduce.sh` |
+| R3 | **AnTT's proved kernel accepts what P13 to P15 rest on:** the eleven theorems of `link.sh`, with the same statements and the same axioms, and it refuses the seven wrong versions. For P14, which has no axiom, its authors' theorem then gives a model. For P15 it doesn't, since that has one | shown | E172, `launch/ray_tracer/unfinished/proved_kernel.sh` |
 
 ## Facts about the target
 
@@ -205,7 +207,7 @@ Among them are `Vec3`'s `dot`, `add`, `sub`, `mul`, `div`, `unit` and `mirrored`
 
 **Status:** **proven**, as C20. The text is that of `golden/pixel.ptx`, and the MIR that of the ray tracer's verdict (C10).
 
-**Not covered:** the launch. The `.entry`, which picks the index, passes the scene and stores the color, is C34. And no single theorem joins this to Rattle's proof of the contract (C10), which is about the same MIR.
+**Not covered:** the launch. The `.entry`, which picks the index, passes the scene and stores the color, is C34. This statement alone says nothing of the kernel's contract. P13 and P14 join it to Rattle's proof of that (C10), for a thread and for a launch.
 
 `pixel_kernel` leads to all the others, so it rests on all of this: that the tables are where the proof has them, with their bytes (C27, nineteen functions), 128-bit arithmetic (C29, ten), frames and stores, and that every call finds room on the stack, with what ptxas adds (C30), the number of the thread (C31, seven), the instructions that enums need (C32, ten functions), and that each check for the stack passes (C33, eight). For the four that lead to `radiance`, itself among them, the stack matters more (C30). A NaN may be another than the CPU's.
 
