@@ -1,0 +1,448 @@
+-- Written by rattle-ptx: that the PTX of these functions does what their MIR says. See refinement/README.md.
+--   blur::columns
+--   blur::near
+
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from RattleIeee.Float use binary32, binary64
+from RattleLanguage.Syntax use
+    Ty, i128, i16, i32, i64, i8, int, non_null, raw_pointer, u128, u16, u32, u64, u8, unit
+from RattleLanguage.Types use
+    a_const, array_of, instance_of, maybe_uninit_of, scalar, to_args, witness_of
+from RattlePtx.Abi use a_bool, a_float, a_float_f32, a_maybe_nan, a_maybe_nan_f32, a_pointer, an_integer
+from RattlePtx.Checker use halves, kept, single, struct, to_trees, unknown
+from RattlePtx.Entry use IsNamed, a_number, a_struct, is_named, runs_kernel
+from RattlePtx.Proved use Claim, accepts_claims, refines
+from RattlePtx.Statement use Refines, Table
+from RattlePtx.Syntax use
+    f32, binary_f32, sqrt_f32, fma_f32, mov_b32_f32, mov_f32_b32, integer_to_f32, saturate_f32, f32_to_f64, f64_to_f32, compare_f32, real_f32,
+    add, add_f64, add_u128, address_of_frame, address_of_global, answer, argument, arithmetic, b16, b32, b64, begin_call, binary, binary_constant, binary_f64, bits_and, bits_or,
+    bits_xor, block, bra, bra_if, check_local, bra_unless, call, compare, compare_f64, convert, decimal, declare_answer, declare_argument, digits, div, div_f64, end_call,
+    eq_f64, f64, field, fma_f64, ge_f64, global_to_generic, gt_f64, integer, integer_to_f64, is_eq, is_ge, is_gt, is_le, is_lt, is_ne, label, ld, ld_param, local_to_generic,
+    le_f64, logical, lt_f64, mad_lo_u32, mad_lo_u64, mad_lo_u64_of, mov, mov_b64_f64, mov_constant, mov_f64_b64, mul_f64, mul_hi_u64, mul_lo, nan_f64, neu_f64, parameter, pred, read_block, read_block_size, read_thread, real,
+    rem, ret, retval, saturate_f64, selp_0, selp_1, selp_1_0, selp_b64, setp_eq_b32, shl, shr, sqrt_f64, st, st_param, sub, sub_f64, sub_from_u32, trap, whole, word
+from RattlePtx.Thread use RunsKernel
+use RattlePtxFiles as Given
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- blur::columns
+abbrev pub claim_0 : Claim
+claim_0 = record {
+  id = 15837804397105340473;
+  generic_args = [];
+  code = record {
+    name = "f_blur__columns_0";
+    result = some (block 1 1);
+    parameters = [ word b64, word b32 ];
+    frame = 0;
+    p_count = 0;
+    rs_count = 0;
+    r_count = 34;
+    rd_count = 73;
+    fd_count = 0;
+    f_count = 0;
+    body = [
+      ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u32) 0 (parameter 1) whole,
+      ld (integer u64) 2 1 0,
+      ld (integer u64) 3 1 8,
+      ld (integer u32) 7 1 16,
+      convert u64 u32 4 7,
+      ld (integer u32) 8 1 20,
+      convert u64 u32 5 8,
+      convert u64 u32 8 0,
+      binary (arithmetic rem u64) 31 8 4,
+      mov b64 6 31,
+      convert u64 u32 9 0,
+      binary (arithmetic div u64) 32 9 4,
+      mov b64 7 32,
+      mov_constant b64 33 (digits 0x0000000000000000),
+      begin_call,
+      declare_argument 0 (word b64),
+      st_param (integer u64) 5 (argument 0) whole,
+      declare_argument 1 (word b64),
+      st_param (integer u64) 7 (argument 1) whole,
+      declare_argument 2 (word b64),
+      st_param (integer u64) 33 (argument 2) whole,
+      declare_answer (word b64),
+      call "f_blur__near_1" 3 true,
+      ld_param (integer u64) 12 answer whole,
+      end_call,
+      binary (arithmetic mul_lo u64) 34 12 4,
+      mov b64 11 34,
+      binary (arithmetic add u64) 35 11 6,
+      mov b64 10 35,
+      mov b64 27 3,
+      mov b64 25 2,
+      binary (arithmetic sub u64) 36 27 10,
+      mov b64 27 36,
+      mov_constant b64 37 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 38 27 37,
+      mov b64 27 38,
+      mad_lo_u64 39 10 4 25,
+      binary_constant (arithmetic add u64) 40 39 (decimal 0),
+      mov b64 29 40,
+      ld (integer u32) 2 29 0,
+      mov_constant b64 41 (digits 0x0000000000000001),
+      begin_call,
+      declare_argument 0 (word b64),
+      st_param (integer u64) 5 (argument 0) whole,
+      declare_argument 1 (word b64),
+      st_param (integer u64) 7 (argument 1) whole,
+      declare_argument 2 (word b64),
+      st_param (integer u64) 41 (argument 2) whole,
+      declare_answer (word b64),
+      call "f_blur__near_1" 3 true,
+      ld_param (integer u64) 15 answer whole,
+      end_call,
+      binary (arithmetic mul_lo u64) 42 15 4,
+      mov b64 14 42,
+      binary (arithmetic add u64) 43 14 6,
+      mov b64 13 43,
+      mov b64 27 3,
+      mov b64 25 2,
+      binary (arithmetic sub u64) 44 27 13,
+      mov b64 27 44,
+      mov_constant b64 45 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 46 27 45,
+      mov b64 27 46,
+      mad_lo_u64 47 13 4 25,
+      binary_constant (arithmetic add u64) 48 47 (decimal 0),
+      mov b64 29 48,
+      ld (integer u32) 3 29 0,
+      mov_constant b64 49 (digits 0x0000000000000002),
+      begin_call,
+      declare_argument 0 (word b64),
+      st_param (integer u64) 5 (argument 0) whole,
+      declare_argument 1 (word b64),
+      st_param (integer u64) 7 (argument 1) whole,
+      declare_argument 2 (word b64),
+      st_param (integer u64) 49 (argument 2) whole,
+      declare_answer (word b64),
+      call "f_blur__near_1" 3 true,
+      ld_param (integer u64) 18 answer whole,
+      end_call,
+      binary (arithmetic mul_lo u64) 50 18 4,
+      mov b64 17 50,
+      binary (arithmetic add u64) 51 17 6,
+      mov b64 16 51,
+      mov b64 27 3,
+      mov b64 25 2,
+      binary (arithmetic sub u64) 52 27 16,
+      mov b64 27 52,
+      mov_constant b64 53 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 54 27 53,
+      mov b64 27 54,
+      mad_lo_u64 55 16 4 25,
+      binary_constant (arithmetic add u64) 56 55 (decimal 0),
+      mov b64 29 56,
+      ld (integer u32) 4 29 0,
+      mov_constant b64 57 (digits 0x0000000000000003),
+      begin_call,
+      declare_argument 0 (word b64),
+      st_param (integer u64) 5 (argument 0) whole,
+      declare_argument 1 (word b64),
+      st_param (integer u64) 7 (argument 1) whole,
+      declare_argument 2 (word b64),
+      st_param (integer u64) 57 (argument 2) whole,
+      declare_answer (word b64),
+      call "f_blur__near_1" 3 true,
+      ld_param (integer u64) 21 answer whole,
+      end_call,
+      binary (arithmetic mul_lo u64) 58 21 4,
+      mov b64 20 58,
+      binary (arithmetic add u64) 59 20 6,
+      mov b64 19 59,
+      mov b64 27 3,
+      mov b64 25 2,
+      binary (arithmetic sub u64) 60 27 19,
+      mov b64 27 60,
+      mov_constant b64 61 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 62 27 61,
+      mov b64 27 62,
+      mad_lo_u64 63 19 4 25,
+      binary_constant (arithmetic add u64) 64 63 (decimal 0),
+      mov b64 29 64,
+      ld (integer u32) 5 29 0,
+      mov_constant b64 65 (digits 0x0000000000000004),
+      begin_call,
+      declare_argument 0 (word b64),
+      st_param (integer u64) 5 (argument 0) whole,
+      declare_argument 1 (word b64),
+      st_param (integer u64) 7 (argument 1) whole,
+      declare_argument 2 (word b64),
+      st_param (integer u64) 65 (argument 2) whole,
+      declare_answer (word b64),
+      call "f_blur__near_1" 3 true,
+      ld_param (integer u64) 24 answer whole,
+      end_call,
+      binary (arithmetic mul_lo u64) 66 24 4,
+      mov b64 23 66,
+      binary (arithmetic add u64) 67 23 6,
+      mov b64 22 67,
+      mov b64 27 3,
+      mov b64 25 2,
+      binary (arithmetic sub u64) 68 27 22,
+      mov b64 27 68,
+      mov_constant b64 69 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 70 27 69,
+      mov b64 27 70,
+      mad_lo_u64 71 22 4 25,
+      binary_constant (arithmetic add u64) 72 71 (decimal 0),
+      mov b64 29 72,
+      ld (integer u32) 6 29 0,
+      mov_constant b32 20 (digits 0x00000004),
+      binary (arithmetic mul_lo u32) 21 20 3,
+      mov b32 16 21,
+      binary (arithmetic add u32) 22 2 16,
+      mov b32 15 22,
+      mov_constant b32 23 (digits 0x00000006),
+      binary (arithmetic mul_lo u32) 24 23 4,
+      mov b32 17 24,
+      binary (arithmetic add u32) 25 15 17,
+      mov b32 14 25,
+      mov_constant b32 26 (digits 0x00000004),
+      binary (arithmetic mul_lo u32) 27 26 5,
+      mov b32 18 27,
+      binary (arithmetic add u32) 28 14 18,
+      mov b32 13 28,
+      binary (arithmetic add u32) 29 13 6,
+      mov b32 12 29,
+      mov_constant b32 30 (digits 0x00000080),
+      binary (arithmetic add u32) 31 12 30,
+      mov b32 11 31,
+      mov_constant b32 32 (digits 0x00000100),
+      binary (arithmetic div u32) 33 11 32,
+      mov b32 10 33,
+      mov b32 9 10,
+      binary_constant (logical bits_and b32) 9 9 (digits 0x000000ff),
+      mov b32 1 9,
+      st_param (integer u8) 1 retval (field 0),
+      ret,
+      trap,
+      ret
+    ];
+  };
+  places = [
+    single (a_pointer, 1),
+    single (an_integer u32, 0),
+    struct 0 (to_trees [ single (an_integer u8, 1) ]),
+    struct 0 (to_trees [ single (a_pointer, 2), single (an_integer u64, 3) ]),
+    single (an_integer u64, 4),
+    single (an_integer u64, 5),
+    single (an_integer u64, 6),
+    single (an_integer u64, 7),
+    single (an_integer u32, 2),
+    single (an_integer u32, 3),
+    single (an_integer u32, 4),
+    single (an_integer u32, 5),
+    single (an_integer u32, 6),
+    single (an_integer u32, 7),
+    single (an_integer u32, 8),
+    single (an_integer u64, 8),
+    single (an_integer u64, 9),
+    single (an_integer u64, 10),
+    single (an_integer u64, 11),
+    single (an_integer u64, 12),
+    single (an_integer u64, 13),
+    single (an_integer u64, 14),
+    single (an_integer u64, 15),
+    single (an_integer u64, 16),
+    single (an_integer u64, 17),
+    single (an_integer u64, 18),
+    single (an_integer u64, 19),
+    single (an_integer u64, 20),
+    single (an_integer u64, 21),
+    single (an_integer u64, 22),
+    single (an_integer u64, 23),
+    single (an_integer u64, 24),
+    single (an_integer u8, 9),
+    single (an_integer u32, 10),
+    single (an_integer u32, 11),
+    single (an_integer u32, 12),
+    single (an_integer u32, 13),
+    single (an_integer u32, 14),
+    single (an_integer u32, 15),
+    single (an_integer u32, 16),
+    single (an_integer u32, 17),
+    single (an_integer u32, 18),
+    single (a_pointer, 25),
+    single (a_pointer, 26),
+    single (an_integer u64, 27),
+    single (an_integer u32, 19),
+    unknown,
+    single (a_pointer, 28),
+    single (a_pointer, 29),
+    single (a_pointer, 30)
+  ];
+}
+
+-- blur::near
+abbrev pub claim_1 : Claim
+claim_1 = record {
+  id = 4126346577960040528;
+  generic_args = [];
+  code = record {
+    name = "f_blur__near_1";
+    result = some (word b64);
+    parameters = [ word b64, word b64, word b64 ];
+    frame = 0;
+    p_count = 4;
+    rs_count = 0;
+    r_count = 5;
+    rd_count = 22;
+    fd_count = 0;
+    f_count = 0;
+    body = [
+      ld_param (integer u64) 1 (parameter 0) whole,
+      ld_param (integer u64) 2 (parameter 1) whole,
+      ld_param (integer u64) 3 (parameter 2) whole,
+      binary (arithmetic add u64) 13 2 3,
+      mov b64 5 13,
+      mov_constant b64 14 (digits 0x0000000000000002),
+      binary (compare is_lt u64) 0 5 14,
+      selp_1_0 3 0,
+      mov b32 0 3,
+      binary_constant (compare is_ne u32) 1 0 (decimal 0),
+      bra_unless 1 1,
+      mov_constant b64 15 (digits 0x0000000000000000),
+      mov b64 4 15,
+      bra 2,
+      label 1,
+      mov_constant b64 16 (digits 0x0000000000000002),
+      binary (arithmetic sub u64) 17 5 16,
+      mov b64 6 17,
+      binary (compare is_lt u64) 2 6 1,
+      selp_1_0 4 2,
+      mov b32 1 4,
+      binary_constant (compare is_ne u32) 3 1 (decimal 0),
+      bra_unless 3 3,
+      mov_constant b64 18 (digits 0x0000000000000002),
+      binary (arithmetic sub u64) 19 5 18,
+      mov b64 4 19,
+      bra 4,
+      label 3,
+      mov_constant b64 20 (digits 0x0000000000000001),
+      binary (arithmetic sub u64) 21 1 20,
+      mov b64 4 21,
+      label 4,
+      label 2,
+      st_param (integer u64) 4 retval whole,
+      ret,
+      trap,
+      ret
+    ];
+  };
+  places = [
+    single (an_integer u64, 1),
+    single (an_integer u64, 2),
+    single (an_integer u64, 3),
+    single (an_integer u64, 4),
+    single (an_integer u64, 5),
+    single (a_bool, 0),
+    single (a_bool, 1),
+    single (an_integer u64, 6),
+    single (a_pointer, 7),
+    single (a_pointer, 8),
+    single (an_integer u64, 9),
+    single (an_integer u32, 2),
+    unknown,
+    single (a_pointer, 10),
+    single (a_pointer, 11),
+    single (a_pointer, 12)
+  ];
+}
+
+abbrev pub claims : List Claim
+claims = [ claim_0, claim_1 ]
+
+abbrev pub tables : List Table
+tables = []
+
+-- What the checker says of the code. It takes the most time, so it is asked once.
+accepted : accepts_claims Given.functions Given.types tables claims ≡ true
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+accepted = refl
+
+pub theorem : Refines Given.ptx Given.functions Given.types
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+theorem = refines Given.functions tables claims Given.others refl accepted refl λ _ _. refl
+
+-- And that each thread of a launch computes its index, calls the kernel with it, and stores the result.
+pub entry_theorem : RunsKernel Given.ptx Given.functions Given.types
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+entry_theorem =
+    runs_kernel Given.functions Given.types tables claims "columns" "f_blur__columns_0" (a_struct 1 1 [ (integer u8, 0) ]) Given.others Given.others_too
+      refl refl refl accepted refl refl λ _ _. refl
+
+-- Those are these tables and functions, and this is the function that the entry calls.
+pub entry_names : IsNamed Given.functions Given.types tables claims "columns" "f_blur__columns_0" (a_struct 1 1 [ (integer u8, 0) ]) entry_theorem
+unfolding entry_theorem Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+entry_names =
+    is_named Given.functions Given.types tables claims "columns" "f_blur__columns_0" (a_struct 1 1 [ (integer u8, 0) ]) Given.others Given.others_too
+      refl refl refl accepted refl refl λ _ _. refl

@@ -40,7 +40,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
 | M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E147), then M10b |
 | M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
-| M12. A two-pass image blur | planned |
+| M12. A two-pass image blur | open. The two kernels are proved, and that both passes together are the blur (E180). Nothing is proved of a launch yet, which waits for M13 |
 | M13. Reductions over several launches | open. The two kernels of the sum are proved, and so is their PTX (E160). So are the theorem that puts launches together (E161) what one launch of each kernel leaves (E162), and that several launches leave the sum (E163). The two halves of that proof aren't put together yet, and there is no launcher and no run on a GPU |
 | M14. Shared memory and barriers | planned, to be decided after M12 |
 | M15. Atomics | planned, to be decided after M12 |
@@ -187,6 +187,7 @@ The proofs grew one kind of instruction at a time. The last column counts the pi
 M6 covers one launch, whose threads work independently. M12 and M13 run several such launches, one after another. From M14 on, the threads of one launch work together.
 
 ### M12. A two-pass image blur
+- [The design](M12_DESIGN.md) has the blur, why it is rounded only once, the size up to which it is to be proved, and what it needs from M13.
 - An integer blur in two launches, first along the rows and then along the columns. The second reads what the first wrote. With integers the contract is exact, rounding and edges included.
   `kernels/filter` is another filter: `f32`, one launch, and tested without a proof (C18).
 - The proof of the `.entry` doesn't cover a result of 8 or 16 bits yet. So each pass gives a `u32` or a struct of bytes, as the ray tracer does, or that proof has to grow.
