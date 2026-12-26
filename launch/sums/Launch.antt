@@ -1,0 +1,110 @@
+-- **One launch of a kernel of the sum, for any slice:** if memory holds the slice, each element of the array gets what the kernel's contract says, and nothing else changes. This is
+-- M6's theorem about a launch, by `One` of launch/chain. Nothing here is trusted.
+
+mod Launch where
+from LaunchChain.Chain use Shared
+from LaunchChain.Elements use AreEncoded, AreNumbers
+from LaunchChain.One use IsReady
+from LaunchThread.Launching use array
+from LaunchThread.Model use Grid, State, threads_in
+from LaunchThread.Starting use Kernel, OneCall
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use IsProved, asks
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleDenotation.Program use Program
+from RattleLanguage.Bytes use end_of, in_range, range
+from RattleLanguage.Syntax use Function, IntTy, TypeDefinition, TypeId
+from RattleLanguage.Value use BlockId, width
+from RattleMachine.Statics use initial_memory
+from RattleMemory.Memory use Block, Memory
+from RattleMemory.Result use done
+from RattlePtx.Machine use number_at
+from RattlePtx.Statement use Part, Table, callee_of
+from RattlePtx.Storing use number_below
+from RattlePtx.Syntax use Function as Code
+from RattlePtx.Thread use index_of
+from Sums.Asking use asks_it, k, question
+from Sums.Finding use HoldsSlice, below_length, has_bytes
+from Sums.Slice use Each, Fit, context_block, elements_block, HasItsContract, IsPlain, Places, Suits, are_encoded, placement, program, slice_memory, written
+from native.List use get_elem?, length
+from native.Nat use mul-le-mul_right
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use ◌⊎◌
+from std.Option use Option, none-ne-some, some, some-injective
+from std.Path use refl, subst, ◌≡◌
+
+-- Where a launch's buffers lie, which the launcher sees to when it gives them out
+pub record IsPlaced (owned : (address : ℕ) → Bool) (size : ℕ) (at : Places) (count : ℕ) (it : Launch) : Type 0 where
+  pub is_context : it.context ≡ at.context
+  pub owns_elements : (address : ℕ) → in_range (range at.elements (count * size)) address ≡ true → owned address ≡ true
+  pub owns_context : (address : ℕ) → in_range (range at.context 16) address ≡ true → owned address ≡ true
+  pub owns_results : (address : ℕ) → in_range (range it.results (it.count * 8)) address ≡ true → owned address ≡ true
+  pub results_are_aligned : it.results % 8 ≡ 0
+  pub results_end : it.results + it.count * 8 < 2 ^ 64
+  -- The array lies neither on the slice's elements nor on its place and length.
+  pub leaves_elements : (address : ℕ) → in_range (range at.elements (count * size)) address ≡ true → in_range (range it.results (it.count * 8)) address ≡ false
+  pub leaves_context : (address : ℕ) → in_range (range at.context 16) address ≡ true → in_range (range it.results (it.count * 8)) address ≡ false
+
+mod _ (kind : IntTy) (plain : IsPlain kind) (kernel_id : ℕ) (mir : Function) (parts : List Part) (tables : List Table) (types : TypeId → Option TypeDefinition)
+    (entry : Code) (part : Part) (is_callee : callee_of part ≡ record { id = kernel_id; generic_args = [] })
+    (Asks : List ℕ → Type 0) (Allowed : List ℕ → (i v : ℕ) → Type 0) where
+  abbrev size : ℕ
+  size = width kind / 8
+
+  abbrev pub its_kernel : Kernel
+  its_kernel = k kind plain kernel_id mir parts tables types entry part is_callee
+
+  mod _ (one_call : (xs : List ℕ) (at : Places) (index v : ℕ) → OneCall its_kernel (asks (question kind plain kernel_id mir parts tables types entry part is_callee xs at) index v) 1)
+      (no_tables : tables ≡ []) (proved : HasItsContract kind Asks kernel_id mir Allowed)
+      (loads : (at : Places) (xs : List ℕ) → Each (λ n. n < 2 ^ width kind) xs → Fit size at xs
+        → (index v : ℕ) → initial_memory (program kind kernel_id mir xs index v) (placement at) ≡ done (slice_memory kind plain at xs))
+      (are_there : (memory : Memory) (bytes : Shared) (xs : List ℕ) (place : ℕ) → AreNumbers memory bytes xs place 0 (written kind plain 0 xs) size
+        → AreEncoded memory bytes xs place 0 (written kind plain 0 xs) kind) where
+    pub is_ready : (owned : (address : ℕ) → Bool) (grid : Grid) (it : Launch) (at : Places) (xs : List ℕ) (first : State)
+        → IsPlaced owned size at (length xs) it → Fit size at xs → HoldsSlice size at xs first.shared
+        → Each (λ n. n < 2 ^ width kind) xs → Asks xs → it.count < 2 ^ 32
+        → IsReady owned its_kernel (question kind plain kernel_id mir parts tables types entry part is_callee xs at) (placement at) (slice_memory kind plain at xs) grid it (Allowed xs) first
+    is_ready owned grid it at xs first placed fit holds small asked few = record {
+      holds = record {
+        loads = λ index answer. loads at xs small fit index answer;
+        has_bytes = has_bytes kind plain at xs small first.shared holds fit.few_elements (fit.elements_are_mapped.0, omega only fit.elements_are_mapped)
+            (are_there (slice_memory kind plain at xs) first.shared xs at.elements
+              (λ index x found. (holds.has_numbers index x found, λ i less. holds.are_bytes _ (inside index x found i less))) (are_encoded kind plain xs 0 0 small));
+        are_mapped = each_block (λ block. (4096 ≤ block.addresses.start) × (end_of block.addresses + 4096 ≤ 2 ^ 47)) fit.elements_are_mapped fit.context_is_mapped;
+        are_owned = λ id block address found. each_block (λ block. in_range block.addresses address ≡ true → owned address ≡ true)
+            (placed.owns_elements address) (placed.owns_context address) id block found;
+        has_tables = λ who _ index table found. absurd (none-ne-some table (subst (λ all. get_elem? all index ≡ some table) no_tables found));
+        is_context = placed.is_context;
+        results_are_aligned = placed.results_are_aligned;
+        results_end = placed.results_end;
+        results_are_owned = placed.owns_results;
+        is_apart = λ id block address found. each_block (λ block. in_range block.addresses address ≡ true → in_range (range it.results (it.count * 8)) address ≡ false)
+            (placed.leaves_elements address) (placed.leaves_context address) id block found;
+      };
+      reads = λ one other at same. same_number 8 one other at same;
+      has_all = λ who _ bytes are_bytes place _.
+          asks_it kind plain kernel_id mir parts tables types entry part is_callee xs at (one_call xs at) (omega only fit.context_is_mapped, omega only fit.context_is_mapped)
+            (grid.globals who) bytes are_bytes place;
+      proved = λ index less. record {
+        gives_the_contract = λ bytes are_bytes place trace run. proved.gives xs index (number_at 8 bytes place) (suits index less) (number_below 8 bytes place are_bytes) trace run;
+        never_faults = λ bytes are_bytes place trace run. proved.never_faults xs index (number_at 8 bytes place) (suits index less) (number_below 8 bytes place are_bytes) trace run;
+      };
+    }
+      where
+        suits : (index : ℕ) → index < it.count → Suits kind Asks xs index
+        suits index less = record { few = fit.few_elements; index = omega (less, few); small = small; asked = asked }
+
+        each_block : (P : Block → Type 0) → P (elements_block kind plain at xs) → P (context_block kind plain at xs)
+            → (id : ℕ) (block : Block) → get_elem? (slice_memory kind plain at xs) id ≡ some block → P block
+        each_block P one _ zero block same = subst P (some-injective _ block same) one
+        each_block P _ two (suc zero) block same = subst P (some-injective _ block same) two
+        each_block _ _ _ (suc (suc _)) block never = absurd (none-ne-some block never)
+
+        inside : (index x : ℕ) → get_elem? xs index ≡ some x → (i : ℕ) → i < size → in_range (range at.elements (length xs * size)) (at.elements + index * size + i) ≡ true
+        inside index x found i less =
+            let next : suc index ≤ length xs = below_length xs index x found in
+            let all : suc index * size ≤ length xs * size = mul-le-mul_right size next in
+            let one : suc index * size ≡ index * size + size = grind in
+            grind only (less, all, one)

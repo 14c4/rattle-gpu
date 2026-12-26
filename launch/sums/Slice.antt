@@ -157,6 +157,16 @@ mod _ (kind : IntTy) (plain : IsPlain kind) (at : Places) (xs : List ℕ) where
   abbrev pub slice_memory : Memory
   slice_memory = [ elements_block, context_block ]
 
+-- Where the two lie, for a slice of this length. The model of memory has room from 4096 up to 4096 below 2 ^ 47.
+pub record Fit (size : ℕ) (at : Places) (xs : List ℕ) : Type 0 where
+  pub few : length xs * size < 2 ^ 47
+  pub few_elements : length xs < 2 ^ 47
+  pub elements_are_aligned : at.elements % size ≡ 0
+  pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 47)
+  pub context_is_aligned : at.context % 8 ≡ 0
+  pub context_is_mapped : (4096 ≤ at.context) × (at.context + 16 + 4096 ≤ 2 ^ 47)
+  pub are_apart : (at.elements + length xs * size ≤ at.context) ⊎ (at.context + 16 ≤ at.elements)
+
 -- ## They load
 
 mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl) (any_trait : TraitId) (thread_locals : StaticId → Option ThreadLocal)
@@ -177,15 +187,6 @@ mod _ (types : TypeId → Option TypeDefinition) (impls : ImplId → Option Impl
     system_calls = system_calls;
     foreign = foreign;
   }
-
-  pub record Fit (size : ℕ) (at : Places) (xs : List ℕ) : Type 0 where
-    pub few : length xs * size < 2 ^ 47
-    pub few_elements : length xs < 2 ^ 47
-    pub elements_are_aligned : at.elements % size ≡ 0
-    pub elements_are_mapped : (4096 ≤ at.elements) × (at.elements + length xs * size + 4096 ≤ 2 ^ 47)
-    pub context_is_aligned : at.context % 8 ≡ 0
-    pub context_is_mapped : (4096 ≤ at.context) × (at.context + 16 + 4096 ≤ 2 ^ 47)
-    pub are_apart : (at.elements + length xs * size ≤ at.context) ⊎ (at.context + 16 ≤ at.elements)
 
   -- One static after another: its layout and its bytes are known, and its place is free.
   mod _ (program : Program) (placement : Placement program.declarations.target) (contents : Static → Context → Layout → Option Bytes) where
