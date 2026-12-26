@@ -10,7 +10,7 @@
 | `gpu_model/` | `run.sh` compares the proofs' model of PTX with a GPU, step by step, on random programs. It needs a GPU, so `check.sh` runs `test.py`, which tests `run.sh` on the fake driver |
 | `proved/` | rattle-ptx on the MIR that Rattle's verdict covers, for the ray tracer and for [`kernels/`](../kernels/README.md). A wrong kernel gets no verdict |
 | `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
-| `ci/` | What decides in GitHub Actions: which pushes a pull request's run already covers, and that its job `check` is green only if the whole suite passed for that commit. Also that `scripts/check.sh` and `scripts/ci/gate.py` are red if any check fails, isn't run or has no result, with stand-ins for all the tools (`stand_in.py`). `.github/workflows/suite.yml` runs it, and it needs only Python, bash and git |
+| `ci/` | What decides in GitHub Actions: which pushes a pull request's run already covers, that only a pull request that plainly changes nothing but docs goes without the checks, and that its job `check` is green only if all that it needs passed for that commit. Also that `scripts/check.sh` and `scripts/ci/gate.py` are red if any check fails, isn't run or has no result, with stand-ins for all the tools (`stand_in.py`). `.github/workflows/suite.yml` runs it, and it needs only Python, bash and git |
 
 `scene_dump/` isn't a test. It writes the scenes in `golden/`.
 

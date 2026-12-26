@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests what decides in the CI: which pushes aren't tested because a pull request's run covers them, when `check` is green, and that scripts/check.sh and
-scripts/ci/gate.py are red if any check failed, wasn't run or has no result.
+"""Tests what decides in the CI: which pushes aren't tested because a pull request's run covers them, which pull requests change only docs, when `check` is
+green, and that scripts/check.sh and scripts/ci/gate.py are red if any check failed, wasn't run or has no result, or if another mode ran than was asked for.
 
 usage: run.py        (under half a minute; any Python from 3.9 on, bash 5 and git)
 
@@ -19,6 +19,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [f"{root}/scripts/ci", f"{root}/tests/ci"]
 import duplicate
 import gate
+import pulls
 import stand_in
 
 HOME, COMMIT = "owner/project", "a" * 40
@@ -126,19 +127,7 @@ def workflows():
     named = re.compile(r"""^  ["']?check["']?:|^\s+name:\s*["']?check["']?\s*$""", re.M)
     say("`check` is a job of pull_request.yml alone", [name for name, text in texts.items() if named.search(text)] == ["pull_request.yml"])
     say("no workflow accepts new golden files", not any("--update-golden" in text for text in texts.values()))
-    say("a pull request always gets the whole suite", "uses: ./.github/workflows/suite.yml\n\n" in texts["pull_request.yml"] and "with:" not in texts["pull_request.yml"])
-    last = texts["suite.yml"].split("- name: Say that all of it passed\n")[1].split("- name:")[0]
-    say("one group alone never says that the commit passed", "        if: inputs.group == ''\n" in last and texts["suite.yml"].count("commit=$GITHUB_SHA") == 1)
-    job = texts["pull_request.yml"].split("\n  check:\n")[1]
-    say("`check` always runs, after the suite", "\n    needs: suite\n    if: always()\n" in "\n" + job)
-    script = re.sub(r"^ {10}", "", job.split("run: |\n")[1], flags=re.M)
-
-    def is_green(result, verified):
-        return subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "RESULT": result, "VERIFIED": verified, "GITHUB_SHA": COMMIT}, capture_output=True).returncode == 0
-
-    say("`check` is green if the suite passed for this commit", is_green("success", COMMIT))
-    for result, verified in [("success", ""), ("success", "b" * 40), ("failure", COMMIT), ("cancelled", COMMIT), ("skipped", COMMIT), ("skipped", ""), ("", "")]:
-        say(f"`check` is red if the suite is `{result}` for `{verified[:7]}`", not is_green(result, verified))
+    pulls.workflows(say, texts)
 
 
 def gates():
@@ -149,21 +138,23 @@ def gates():
     say("each check comes after what it needs, and has a group that check.sh knows", set(groups) == set(stand_in.GROUPS)
         and all(need in order[:order.index(name)] for name in order for need in checks[name][1]))
 
-    def lines(own, commit=COMMIT, end="GREEN"):
+    def lines(own, commit=COMMIT, end="GREEN", full=1, pixels=None):
         some = gate.wanted(checks, own)
-        return [f"commit\t{commit}", "full\t0", f"groups\t{' '.join(own)}", *(f"check\t{name}\tok\t" for name in checks if name in some), f"end\t{end}"]
+        pixels = (9 if full else 2) * ("pixels" in some) if pixels is None else pixels
+        return [f"commit\t{commit}", f"full\t{full}", f"pixels\t{pixels}", f"groups\t{' '.join(own)}", *(f"check\t{name}\tok\t" for name in checks if name in some), f"end\t{end}"]
 
-    def passes(files, asked=()):
+    def passes(files, asked=("all",), mode="full"):
         with tempfile.TemporaryDirectory() as place:
             for name, text in files.items():
                 with open(f"{place}/{name}", "w") as file:
                     file.write("".join(f"{line}\n" for line in text))
-            return not gate.judge(place, COMMIT, asked, checks)[0]
+            return not gate.judge(place, COMMIT, mode, asked, checks)[0]
 
     whole, apart = lines(groups), {f"{group}.tsv": lines([group]) for group in groups}
     say("the gate opens for all checks in one file", passes({"all.tsv": whole}))
     say("the gate opens for each group in a file of its own", passes(apart))
     say("the gate opens for one group, if that is asked", passes({"model.tsv": lines(["model"])}, ["model"]))
+    say("the gate opens for a quick run, if that is asked", passes({"all.tsv": lines(groups, full=0)}, mode="quick"))
     failed = next(at for at, line in enumerate(whole) if line.startswith("check\tsurvey"))
     for what, files, *asked in [
         ("there are no results", {}),
@@ -181,6 +172,15 @@ def gates():
         ("a group has results twice", {**apart, "all.tsv": whole}),
         ("one group is there and all are wanted", {"model.tsv": lines(["model"])}),
         ("another group is there than asked", {"model.tsv": lines(["model"])}, ["f32"]),
+        ("a full run is asked for, and it was quick", {"all.tsv": lines(groups, full=0)}),
+        ("a full run is asked for, and one group was quick", {**apart, "model.tsv": lines(["model"], full=0)}),
+        ("a quick run is asked for, and it was full", {"all.tsv": whole}, ("all",), "quick"),
+        ("it says that it was full, with the pixels of a quick one", {"all.tsv": lines(groups, pixels=2)}),
+        ("it simulated one pixel less", {"all.tsv": lines(groups, pixels=8)}),
+        ("a group without pixels says that it had some", {**apart, "model.tsv": lines(["model"], pixels=9)}),
+        ("it doesn't say in which mode it ran", {"all.tsv": lines(groups, full="")}),
+        ("it has no line for the mode", {"all.tsv": whole[:1] + whole[2:]}),
+        ("no group is asked for", {"all.tsv": whole}, ()),
         ("a group is asked that doesn't exist", {"all.tsv": whole}, ["other"]),
         *((f"the group {group} is missing", {name: text for name, text in apart.items() if name != f"{group}.tsv"}) for group in groups),
     ]:
@@ -200,7 +200,7 @@ def script():
                 states[name] = "not run" if blocked else "FAIL" if name == broken else "ok"
         return states
 
-    jobs = [((), ""), (("--full",), ""), (("--full",), "a late pixel")] + [((), broken) for broken in checks]
+    jobs = [((), ""), (("--full",), ""), (("--full",), "a late pixel"), *((("--full", "--group", group), "") for group in stand_in.GROUPS)] + [((), broken) for broken in checks]
     for group in stand_in.GROUPS:
         jobs += [(("--group", group), broken) for broken in ["", *(name for name in checks if name in gate.wanted(checks, [group]))]]
     jobs += [(("--group", "model", "--group", "f32"), broken) for broken in ("", "model", "f32-kernel")]
@@ -210,13 +210,17 @@ def script():
             some = gate.wanted(checks, [word for word in words if word in stand_in.GROUPS] or stand_in.GROUPS)
             with copies.one() as copy:
                 code, _ = copy.check(words, broken)
-                states, passes = copy.states(), copy.gate([word for word in words if word in stand_in.GROUPS])
+                states, passes = copy.states(), copy.gate([word for word in words if word in stand_in.GROUPS], "full" if "--full" in words else "quick")
             broken = "pixels" if broken == "a late pixel" else broken
             fine = states == expected(broken, some) and (code == 0) == passes == (not broken) and code in (0, 1)
             return f"check.sh {' '.join(words)}: " + (f"red, with its checks right, if `{broken}` fails" if broken else "green"), fine
 
         for what, fine in pool.map(attempt, jobs):
             say(what, fine)
+        for words, mode in (((), "full"), (("--full",), "quick"), (("--group", "model"), "full")):
+            with copies.one() as copy:
+                copy.check(words, "")
+                say(f"the gate asks for {mode}, and check.sh {' '.join(words)} isn't that", not copy.gate([word for word in words if word in stand_in.GROUPS], mode))
         with copies.one() as copy:
             copy.check((), "")
             say("no results are left if check.sh is stopped", copy.stopped() and not copy.gate([]))
@@ -235,6 +239,8 @@ def script():
 
 decisions()
 workflows()
+pulls.kinds(say)
+pulls.headings(say)
 gates()
 script()
 print("the CI's scripts: " + (f"{bad} problems" if bad else "all as expected"))
