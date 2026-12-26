@@ -12,6 +12,6 @@
 | `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
 | `ci/` | What decides in GitHub Actions: which pushes a pull request's run already covers, that only a pull request that plainly changes nothing but docs goes without the checks, and that its job `check` is green only if all that it needs passed for that commit. Also that `scripts/check.sh` and `scripts/ci/gate.py` are red if any check fails, isn't run or has no result, with stand-ins for all the tools (`stand_in.py`). `.github/workflows/suite.yml` runs it, and it needs only Python, bash and git |
 
-`scene_dump/` isn't a test. It writes the scenes in `golden/`.
+`scene_dump/` writes the scenes in `golden/`. Its `check.py` makes them again, and the CPU's results for `trig/`, and says whether they are as committed. `scripts/check.sh` doesn't run it.
 
 What each layer can and can't catch is in [docs/DESIGN.md](../docs/DESIGN.md#7-testing-strategy).

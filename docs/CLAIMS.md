@@ -96,6 +96,14 @@ Where a row says that `antt-core` accepts a theorem (P8, P13 to P15), it ran wit
 | P17 | **What `tools/mir_optimize` wrote for `walk` of `kernels/calls` is `AreDerived`** from the verdict's MIR, in the program that asks about any index and any answer, for any context. So by P16 a run of that program with the optimized functions that says yes shows what `walk`'s contract asks for, and no run does anything undefined. Nothing is assumed of the optimizer: AnTT checks the bytes that it wrote, by two checkers that are proved right. It covers `walk`, `begin` and `step`, and says nothing of PTX, of a launch, or of the `f32` kernel | **proven** in AnTT with no axioms, for `AreDerived`. The rest is from Rattle's proof of the program with the verdict's MIR, as in P16 | E142, E143, `launch/optimized/derive/check.py` |
 | P18 | **100 of the 159 functions of the `f32` pixel kernel, and 102 of the 179 of the one with a tree, are `Derived`** from the verdict's MIR to what `tools/mir_optimize` wrote for them, with all that they inline, in each program that has the kernel's functions and just the types of the verdict's file. They are the small ones: neither kernel itself, nor any other function that is left after the optimizer, is among them. So nothing follows for either kernel's result. That a program has these functions is a premise, and that the bytes are those of the verdict's file is compared by a script. Nothing is assumed of the optimizer. It says nothing of PTX | **proven** in AnTT with no axioms, under that premise | E145, E146, `launch/optimized/derive/coverage.py` |
 
+## What was made again
+
+For M11b, which isn't done. All of it was made by this project's own agents, and no one else has.
+
+| # | Claim | Status | Evidence |
+|---|---|---|---|
+| R1 | The CPU's results that the simulator and the GPU runs are compared with come out again: the pixels and the scene of `stairs` at 64×48 and 320×240, but for the addresses in the file, and `sin_cos` at 8 angles | shown on one CPU, with the unofficial compiler of E63 | E170, `tests/scene_dump/check.py` |
+
 ## Facts about the target
 
 | # | Claim | Status | Evidence |

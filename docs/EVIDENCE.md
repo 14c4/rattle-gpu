@@ -100,6 +100,7 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
 
 **The optimized kernel, for M10**
 
@@ -4571,3 +4572,25 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E170. The CPU's results, made again (M11b)
+
+The simulator and the GPU runs are compared with the CPU's pixels in `golden/stairs_*.dump`, and with its `sin_cos` in `tests/trig/cpu.txt`. Those files were made once, and no check made them again. `tests/scene_dump/check.py` does, in a container with a bare Ubuntu 24.04.5
+(`ubuntu-base`, by its signed SHA-256) that had only what `scripts/setup.sh` installs, at commit `11e717f`:
+
+| | |
+|---|---|
+| `tests/trig/cpu.txt` | the same bytes |
+| `golden/stairs_64x48.dump`, `golden/stairs_320x240.dump` | the same, but for the addresses: all 9,216 and 230,400 bytes of pixels, and the scene, its things and its noise |
+| `golden/stairs_320x240_cpu.ppm` | the same pixels |
+| The committed dump with one bit of a pixel, of the scene, of a thing or of the noise changed, with the scene leading elsewhere, or without a line | found, each for what was changed |
+| The committed dump with the scene at another address | no difference, as it should be |
+
+**A dump can't come out byte for byte.** It has the addresses at which the scene lay, and Linux picks others for each run.
+
+**What this doesn't show.**
+- Anything of another CPU: it was one Xeon, in the cloud. Nor of a GPU.
+- That these pixels are right. They are what upstream's program gives, built without its proofs by the unofficial compiler (E63).
+- `scripts/check.sh` doesn't run it. The text in `golden/mir/` is still as it was made for E1, and wasn't made again.
+
+Rerun: `python3.13 tests/scene_dump/check.py`, 49 seconds on that machine
