@@ -79,6 +79,7 @@ done
 mkdir -p out/results out/timing
 results=out/results/$name.tsv
 rm -f "$results"
+simulated=0
 codes=$(mktemp -d)
 trap 'rm -rf "$codes"' EXIT
 
@@ -126,7 +127,7 @@ finish() {
   [ -z "${1:-}" ] || echo "  ok    $1"
   ! passed || end=GREEN
   {
-    printf 'commit\t%s\nfull\t%s\ngroups\t%s\n' "$(git rev-parse HEAD)" "$full" "${groups[*]}"
+    printf 'commit\t%s\nfull\t%s\npixels\t%s\ngroups\t%s\n' "$(git rev-parse HEAD)" "$full" "$simulated" "${groups[*]}"
     for id in "${order[@]}"; do
       [ -z "${wanted[$id]:-}" ] || printf 'check\t%s\t%s\t%s\n' "$id" "${state[$id]}" "${why[$id]:-}"
     done
@@ -220,7 +221,7 @@ proofs() {
   timed survey python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1
   echo $? > "$codes/survey"
 }
-proofs= model= pids=()
+proofs= model= pids=() pixels=()
 if can proved; then
   proofs &
   proofs=$!
@@ -240,6 +241,7 @@ if can pixels; then
   for i in "${!pids[@]}"; do
     if wait "${pids[$i]}"; then
       cat "out/sim/${pixels[$i]}.log"
+      simulated=$((simulated + 1))
     else
       sim_status=1
       echo "pixel ${pixels[$i]}: failed"

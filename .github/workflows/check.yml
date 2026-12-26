@@ -1,4 +1,6 @@
-# The whole suite after a push, or by hand. A push whose commit a pull request's own run (pull_request.yml) already covers isn't tested a second time.
+# After a push, or by hand. A push to main gets every check of scripts/check.sh --full, whatever it changes. One to another branch gets the backend group
+# without --full, as a first answer, and all of it once there is a pull request. One whose commit a pull request's own run (pull_request.yml) already covers
+# isn't tested a second time.
 #
 # No job here may be called `check`: see pull_request.yml.
 name: suite
@@ -10,7 +12,7 @@ on:
       full:
         description: "Simulate all nine pixels (scripts/check.sh --full)"
         type: boolean
-        default: false
+        default: true
       group:
         description: "Only one group of checks (scripts/check.sh --group)"
         type: choice
@@ -49,5 +51,6 @@ jobs:
     if: ${{ !cancelled() && needs.duplicate.outputs.covered != 'true' }}
     uses: ./.github/workflows/suite.yml
     with:
-      full: ${{ inputs.full || false }}
-      group: ${{ inputs.group != 'all' && inputs.group || '' }}
+      # A push has no inputs. Only one to a branch other than main gets less than all.
+      group: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main' && 'backend' || 'all') || inputs.group }}
+      full: ${{ github.event_name == 'push' && !(startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main') || inputs.full == true }}

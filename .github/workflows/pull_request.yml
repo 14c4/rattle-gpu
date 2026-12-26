@@ -1,7 +1,7 @@
-# The checks of a pull request: the whole suite, on what merging it would give.
+# The checks of a pull request, on what merging it would give: every check of scripts/check.sh --full, or, if it only edits docs, the links in them.
 #
 # `check` is the one to require before a merge. No other workflow may have a job of that name: GitHub goes by a job's name and the commit alone, and takes
-# a skipped job for a success. So a push, whether its suite ran or was skipped as a duplicate, says nothing about `check`.
+# a skipped job for a success. So a push, whether its checks ran or were skipped as a duplicate, says nothing about `check`.
 name: pull request
 
 on:
@@ -15,19 +15,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: what it changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.changes.outputs.kind }}
+    steps:
+      # The merge and its two parents.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: changes
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/changes.py
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.kind == 'docs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ci/docs.py
+
+  # Runs unless the answer is a clear `docs`, so also if the job above failed.
   suite:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.kind != 'docs' }}
     uses: ./.github/workflows/suite.yml
 
   check:
-    needs: suite
+    needs: [changes, docs, suite]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: The suite passed, for this commit
+      - name: All that this pull request needs has passed, for this commit
         env:
-          RESULT: ${{ needs.suite.result }}
+          CHANGES: ${{ needs.changes.result }}
+          KIND: ${{ needs.changes.outputs.kind }}
+          DOCS: ${{ needs.docs.result }}
+          SUITE: ${{ needs.suite.result }}
           VERIFIED: ${{ needs.suite.outputs.verified }}
+        # Each test is a line of its own. `bash -e` goes on after `[ A ] && [ B ]` if A fails.
         run: |
-          echo "the suite: ${RESULT:-no result}, for ${VERIFIED:-no commit}. This commit: $GITHUB_SHA"
-          [ "$RESULT" = success ] && [ "$VERIFIED" = "$GITHUB_SHA" ]
+          echo "what it changes: ${KIND:-unknown} ($CHANGES). The docs: $DOCS. The suite: $SUITE, for ${VERIFIED:-nothing}. This commit: $GITHUB_SHA"
+          [ "$CHANGES" = success ]
+          if [ "$KIND" = docs ]; then
+            [ "$DOCS" = success ]
+            [ "$SUITE" = skipped ]
+            echo "Only docs changed. Their links are right, and **nothing else was checked**." >> "$GITHUB_STEP_SUMMARY"
+          else
+            [ "$SUITE" = success ]
+            [ "$VERIFIED" = "$GITHUB_SHA full all" ]
+            echo "Every check of scripts/check.sh --full has passed for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          fi

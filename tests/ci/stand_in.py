@@ -105,9 +105,9 @@ class Copy:
         with open(f"{self.place}/out/results/{names[0]}") as file:
             return {row[1]: row[2] for row in (line.split("\t") for line in file) if row[0] == "check"}
 
-    def gate(self, groups):
+    def gate(self, groups, mode="quick"):
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.place, check=True, capture_output=True, text=True).stdout.strip()
-        return subprocess.run([sys.executable, "scripts/ci/gate.py", "out/results", commit, *groups], cwd=self.place, capture_output=True).returncode == 0
+        return subprocess.run([sys.executable, "scripts/ci/gate.py", "out/results", commit, mode, *(groups or ["all"])], cwd=self.place, capture_output=True).returncode == 0
 
     def has_new_golden(self):
         with open(f"{self.place}/golden/pixel.ptx") as file:

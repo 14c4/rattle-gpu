@@ -1,45 +1,80 @@
-# The whole suite, for the two workflows that call it: check.yml after a push, and pull_request.yml.
+# The checks of scripts/check.sh, each group on a machine of its own, for the two workflows that call this: check.yml after a push, and pull_request.yml.
+# docs/CI.md says which run gets what.
 name: the suite
 
 on:
   workflow_call:
     inputs:
-      full:
-        type: boolean
-        default: false
       group:
-        description: "Only this group of scripts/ci/checks.tsv. Then nothing says that the commit passed"
+        description: "all, or one group of scripts/ci/checks.tsv"
         type: string
-        default: ""
+        default: all
+      full:
+        description: "scripts/check.sh --full"
+        type: boolean
+        default: true
     outputs:
       verified:
-        description: "The commit that all of this passed for, and nothing if a step failed or didn't run"
-        value: ${{ jobs.run.outputs.verified }}
+        description: "The commit that passed, `full` or `quick`, and the group. Nothing if a check failed, didn't run or has no result"
+        value: ${{ jobs.gate.outputs.verified }}
 
 permissions:
   contents: read
 
 jobs:
-  run:
+  # Without a cache the toolchain takes 17 minutes, so one job makes it for all of them.
+  prepare:
     runs-on: ubuntu-24.04
-    # The slowest seen: 69 minutes for check.sh, and 19 to set up without a cache.
-    timeout-minutes: 120
-    outputs:
-      verified: ${{ steps.verified.outputs.commit }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test the scripts of the CI
-        run: python3 tests/ci/run.py
+      - name: Test the scripts of the CI, and the links in the docs
+        run: |
+          python3 tests/ci/run.py
+          python3 scripts/ci/docs.py
 
-      - name: Cache the toolchain
-        uses: actions/cache@v4
+      - name: Is there a toolchain
+        id: toolchain
+        uses: actions/cache/restore@v4
         with:
-          path: |
+          path: &toolchain-path |
             ~/.rattle
             ~/.antt
             ~/rattle-gpu-env
-          key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+          key: &toolchain-key toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+          lookup-only: true
+
+      - name: Make one
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: bash scripts/setup.sh
+
+      - name: Keep it
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *toolchain-path
+          key: *toolchain-key
+
+  checks:
+    name: ${{ matrix.group }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      # A failure mustn't stop the others, which may have more to say.
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(inputs.group == 'all' && '["backend", "refinement", "model", "f32"]' || format('["{0}"]', inputs.group)) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # If it isn't there after all, setup.sh makes another one here.
+      - name: Get the toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: *toolchain-path
+          key: *toolchain-key
 
       - name: Set up
         run: bash scripts/setup.sh
@@ -47,55 +82,84 @@ jobs:
       # The sampler only reads /proc. What it says never decides anything.
       - name: Check
         env:
+          GROUP: ${{ matrix.group }}
           FULL: ${{ inputs.full }}
-          GROUP: ${{ inputs.group }}
         run: |
           python3 scripts/ci/timing.py sample out/timing &
           sampler=$!
-          code=0
-          options=()
+          options=(--group "$GROUP")
           [ "$FULL" != true ] || options+=(--full)
-          [ -z "$GROUP" ] || options+=(--group "$GROUP")
+          code=0
           scripts/check.sh "${options[@]}" || code=$?
           kill "$sampler" && wait "$sampler" || true
           exit "$code"
 
-      # That check.sh is green isn't enough: each check has to have a result of its own, for this commit.
-      - name: Every check has passed
-        if: always()
-        env:
-          GROUP: ${{ inputs.group }}
-        shell: bash
-        run: python3 scripts/ci/gate.py out/results "$GITHUB_SHA" $GROUP | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # docs/WALKTHROUGH.md quotes what this prints.
+      # Needs what the refinement group leaves. docs/WALKTHROUGH.md quotes what this prints.
       - name: Demo
-        if: inputs.group == ''
+        if: matrix.group == 'refinement'
         run: |
           python3.13 tools/demo.py
           python3.13 tools/demo.py --proof
-
-      - name: Say that all of it passed
-        id: verified
-        if: inputs.group == ''
-        run: echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Times
         if: always()
         shell: bash
         run: python3.13 scripts/ci/timing.py report out/timing | tee -a "$GITHUB_STEP_SUMMARY" || echo "::warning::no report of the times"
 
+      # In place of those of an earlier attempt.
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.group }}
+          path: out/results/
+          overwrite: true
+          retention-days: 14
+
       - name: Keep the outputs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: check-output-${{ github.run_attempt }}
+          name: check-output-${{ matrix.group }}-${{ github.run_attempt }}
           path: |
             out/regen/pixel.ptx
             out/regen/ptxas*.log
             out/sim/
             out/*.log
             out/timing/
-            out/results/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Wants a pass for every check of the groups that were asked for, in the mode that was asked for, for this commit.
+  gate:
+    needs: [prepare, checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.gate.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+
+      - name: Every check has passed
+        id: gate
+        env:
+          PREPARED: ${{ needs.prepare.result }}
+          CHECKED: ${{ needs.checks.result }}
+          GROUP: ${{ inputs.group }}
+          MODE: ${{ inputs.full && 'full' || 'quick' }}
+        shell: bash
+        run: |
+          python3 scripts/ci/gate.py results "$GITHUB_SHA" "$MODE" "$GROUP" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Results may be there from an earlier attempt, so the jobs have to have passed too.
+          echo "the jobs: prepare ${PREPARED:-no result}, checks ${CHECKED:-no result}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$PREPARED" = success ]
+          [ "$CHECKED" = success ]
+          echo "verified=$GITHUB_SHA $MODE $GROUP" >> "$GITHUB_OUTPUT"
