@@ -1,0 +1,127 @@
+//! Two map kernels for a blur of a gray picture in two launches (M12). `specs/Lib.antt` says what the blur is.
+//!
+//! `rows` sums along each row and leaves the sums as they are, so nothing is lost. `columns` sums those along each column, and only then divides and rounds.
+#![targets("x86_64-linux")]
+
+/// What the first launch gets: a byte for each pixel, row by row.
+#[derive(Clone, Copy)]
+pub struct Picture<'a> {
+    pub pixels: &'a [u8],
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What the second one gives: a byte for each pixel, so the result can be a `Picture` again.
+#[derive(Clone, Copy)]
+pub struct Gray {
+    pub value: u8,
+}
+
+/// What the second one gets: a sum for each pixel, as `rows` left them.
+#[derive(Clone, Copy)]
+pub struct Sums<'a> {
+    pub sums: &'a [u32],
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The point `offset - 2` steps from `at`, or the end of the axis if that is past it.
+#[total]
+pub fn near(count: usize, at: usize, offset: usize) -> usize
+    requires inside { at < count }
+    requires small { count ≤ 2 ^ 32 }
+    requires few { offset < 5 }
+    ensures value { result ≡ specs.near count at offset }
+    ensures inside { result < count }
+{
+    let moved = at + offset;
+    if moved < 2 {
+        0
+    } else if moved - 2 < count {
+        moved - 2
+    } else {
+        count - 1
+    }
+}
+
+/// The first launch: 1 4 6 4 1 along the row, not divided. The sum is at most 16 * 255.
+#[total]
+pub fn rows(context: &Picture<'_>, index: u32) -> u32
+    requires whole { length context.now.pixels.now ≡ context.now.width * context.now.height }
+    requires inside { index < context.now.width * context.now.height }
+    ensures { result ≡ specs.across_at context.now.pixels.now context.now.width index }
+{
+    let pixels = context.pixels;
+    let width = context.width as usize;
+    let x = index as usize % width;
+    let row = index as usize / width * width;
+    let a = pixels[row + near(width, x, 0)] as u32;
+    let b = pixels[row + near(width, x, 1)] as u32;
+    let c = pixels[row + near(width, x, 2)] as u32;
+    let d = pixels[row + near(width, x, 3)] as u32;
+    let e = pixels[row + near(width, x, 4)] as u32;
+    a + 4 * b + 6 * c + 4 * d + e
+}
+
+/// The second launch: 1 4 6 4 1 along the column, and then the division by 256, to the nearest. It asks that each sum is one that `rows` can give.
+#[total]
+pub fn columns(context: &Sums<'_>, index: u32) -> Gray
+    requires whole { length context.now.sums.now ≡ context.now.width * context.now.height }
+    requires inside { index < context.now.width * context.now.height }
+    requires small { specs.are_small context.now.sums.now }
+    ensures { result.value ≡ specs.down_at context.now.sums.now context.now.width context.now.height index }
+{
+    let sums = context.sums;
+    let width = context.width as usize;
+    let height = context.height as usize;
+    let x = index as usize % width;
+    let y = index as usize / width;
+    let a = sums[near(height, y, 0) * width + x];
+    let b = sums[near(height, y, 1) * width + x];
+    let c = sums[near(height, y, 2) * width + x];
+    let d = sums[near(height, y, 3) * width + x];
+    let e = sums[near(height, y, 4) * width + x];
+    Gray { value: ((a + 4 * b + 6 * c + 4 * d + e + 128) / 256) as u8 }
+}
+
+fn dump(name: &str, scalar: &str, count: u32, elements: &[u8], number: usize, width: u32, height: u32, results: &[u8]) {
+    println!("kernel {} {} {}", name, count, scalar);
+    print!("context 10000 24\n");
+    for byte in 0x20000_u64.to_le_bytes() { print!("{:02x}", byte); }
+    for byte in (number as u64).to_le_bytes() { print!("{:02x}", byte); }
+    for byte in width.to_le_bytes() { print!("{:02x}", byte); }
+    for byte in height.to_le_bytes() { print!("{:02x}", byte); }
+    print!("\npointers 1 0\nelements 20000 {}\n", elements.len());
+    for byte in elements { print!("{:02x}", *byte); }
+    print!("\nresults ");
+    for byte in results { print!("{:02x}", *byte); }
+    println!();
+}
+
+fn main() {
+    let width = 61_u32;
+    let height = 47_u32;
+    let count = width * height;
+    let mut pixels: Vec<u8> = Vec::new();
+    let mut state = 12_u64;
+    for index in 0..count {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let (x, y) = (index % width, index / width);
+        // Noise, and beside it a checkerboard, a white and a black field, a gradient and single points.
+        pixels.push(if y < 20 { (state >> 56) as u8 } else if x < 15 { if (x + y) % 2 == 0 { 255 } else { 0 } } else if x < 25 { 255 } else if x < 32 { 0 }
+            else if x < 47 { (y * 9 % 256) as u8 } else if x % 5 == 0 && y % 6 == 0 { 255 } else { 0 });
+    }
+    let picture = Picture { pixels: &pixels, width, height };
+    let mut sums: Vec<u32> = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
+    for index in 0..count {
+        let sum = rows(&picture, index);
+        sums.push(sum);
+        for byte in sum.to_le_bytes() { bytes.push(byte); }
+    }
+    dump("rows", "u32", count, &pixels, pixels.len(), width, height, &bytes);
+    let between = Sums { sums: &sums, width, height };
+    let mut result: Vec<u8> = Vec::new();
+    for index in 0..count { result.push(columns(&between, index).value); }
+    dump("columns", "u8", count, &bytes, sums.len(), width, height, &result);
+}
