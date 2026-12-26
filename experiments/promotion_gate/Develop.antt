@@ -1,0 +1,477 @@
+-- **A gate, and no checker:** one promotion that the optimizer really made is `IsPromotion`, in upstream's sense, by way of upstream's own theorem about plans (`body_promotes` in
+-- compiler/backend/passes/optimize/plans). It is that of `single::mean::develop`, which keeps a struct with one `f32` in a variable, stores it whole and loads its field.
+--
+-- `Given` has the function's bytes before and after the step, from the verdict's MIR. The plan and all the evidence are written by hand. What a checker has to do is what stands here,
+-- for any plan: say that it is ready, that the body passes its checks, and that the new code is the one for it.
+
+mod Develop where
+use Gate.Given
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from Derive.Stories use in_terms, in_version
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from RattleDenotation.Context use Context, concrete, type_layout
+from RattleIeee.Float use binary32
+from RattleLanguage.Options use all, is_some
+from RattleLanguage.Syntax use
+    Body, Function, Local, Operand, Statement, Ty, add, assign, binary, bit_cast, choose_bits, constant, construct, copy, default_repr, deref, div, extract, field_of, float,
+    generic, int, load, local_types, maybe_nan, mul, operand, return, rounding_cast, saturating_cast, skip, store, strict, u32, u8, with_storage, TypeDefinition, ◌⨾◌
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, Environment, instance_of, instantiate, no_args, scalar
+from RattleMirOptimizer.Operands use have_layouts as have_layouts_of, with_body
+from RattleMirOptimizer.Promote use IsPromotion
+from RattleMirOptimizer.Promote.Parts use NewLocals, blank_value, field_type
+from RattlePlans.Checks use AllKept, Checks, IsSafe, is_simple, tag_read, checked_end, checked_jump, checked_leaf, checked_next, checked_storage
+from RattlePlans.Code use Replaced, opens_field, opens_whole
+from RattlePlans.Plan use FieldIsRight, IsDefinedAs, IsReachable, IsReady, NeedsBytes, PartIsRight, Plan, Tests, VariantIsRight, is_kept, use_in, in_scope, seen_inside, seen_whole
+from RattlePlans.Proofs.Bodies use body_promotes
+from RattlePlans.Proofs.Emission use scattered_whole, started_whole
+from RattlePlans.Proofs.Fresh use starts_empty
+from RattlePlans.Proofs.Trees use is_laid_out, promotion
+from RattlePtx.Statement use decode, decode_types
+from RattlePtx.Code use both
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The step, as terms
+
+abbrev number : Ty
+number = maybe_nan binary32
+
+-- The struct, `Floats` for one lane
+abbrev floats : Ty
+floats = generic 78
+
+-- What stands before and after the variable's uses, in both versions
+abbrev before_it : Body → Body
+before_it rest =
+    assign 23 (rounding_cast strict (float binary32) number (constant (float binary32) 1091600384))
+    ⨾ assign 27 (extract (copy 0) 0 0)
+    ⨾ assign 29 (binary (add strict) number (copy 27) (copy 23))
+    ⨾ assign 33 (extract (copy 0) 0 0)
+    ⨾ assign 35 (binary (div strict) number (copy 33) (copy 29))
+    ⨾ assign 38 (rounding_cast strict (float binary32) number (constant (float binary32) 1132396544))
+    ⨾ assign 44 (binary (mul strict) number (copy 38) (copy 35))
+    ⨾ assign 47 (rounding_cast strict (float binary32) number (constant (float binary32) 1056964608))
+    ⨾ assign 53 (binary (add strict) number (copy 44) (copy 47))
+    ⨾ assign 54 (construct floats 0 [ copy 53 ])
+    ⨾ rest
+
+abbrev after_it : Body
+after_it =
+    assign 58 (choose_bits binary32 (copy 57))
+    ⨾ assign 59 (bit_cast (float binary32) (int u32) (copy 58))
+    ⨾ assign 60 (bit_cast (int u32) (float binary32) (copy 59))
+    ⨾ assign 62 (saturating_cast (float binary32) (int u8) (copy 60))
+    ⨾ skip
+
+abbrev old_body : Body
+old_body =
+    with_storage 3 floats (
+        before_it (store (deref (copy 3) floats) (copy 54) ⨾ assign 57 (load (field_of (deref (copy 3) floats) 0 0)) ⨾ after_it))
+    ⨾ return (copy 62) ⨾ skip
+
+abbrev new_body : Body
+new_body =
+    with_storage 3 floats (
+        before_it (assign 63 (operand (copy 54)) ⨾ assign 65 (operand (copy 63)) ⨾ assign 57 (extract (copy 65) 0 0) ⨾ after_it))
+    ⨾ return (copy 62) ⨾ skip
+
+abbrev its : Declarations
+its = record { target = x86_64; limits = record { max_type_depth = 128 }; types = decode_types Given.types; impls = λ _. none; any_trait = 0; thread_locals = λ _. none }
+
+no_function : Function
+no_function = record { generics = record { parameter_count = 0; terms = [] }; parameters = []; result = number; variables = []; body = skip }
+
+-- The function with all its locals and no body, and its types
+header : Function
+header = elim (decode Given.header) [ some f ↦ f | none ↦ no_function ]
+
+terms : Environment
+terms = elim (instantiate its header.generics []) [ some found ↦ found | none ↦ [] ]
+
+body_in : List ℕ → Body
+body_in bytes = elim (decode bytes) [ some f ↦ f.body | none ↦ skip ]
+
+abbrev context : Context
+context = in_terms its terms
+
+-- The version before the step, and the types of the locals that the step adds
+abbrev old : Function
+old = in_version header 63 old_body
+
+abbrev more : List Ty
+more = [ floats, number, floats ]
+
+abbrev frame : NewLocals
+frame = record { context = context; types = local_types (with_body old more new_body); scratch = 65 }
+
+-- These are the optimizer's bytes.
+are_theirs : (body_in Given.before ≡ old_body) × (body_in Given.after ≡ new_body)
+unfolding body_in
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+are_theirs = (refl, refl)
+
+-- ## The plan
+
+-- One variable, behind local 3. Its value is kept whole in local 63, and its field is read out of that. Local 64 would be the field's, and 65 is scratch.
+abbrev plan : Plan
+plan = record {
+  locals = 63;
+  size = 2;
+  root = λ pointer. cond (eqb pointer 3) (some 0) none;
+  type = elim [ zero ↦ floats | suc _ ↦ number ];
+  cover = λ _. none;
+  has_variants = λ _. false;
+  is_array = λ _. false;
+  is_blank = λ _. false;
+  parent = λ _. 0;
+  variant = λ _. 0;
+  index = elim [ zero ↦ 3 | suc _ ↦ 0 ];
+  variants = elim [ zero ↦ 1 | suc _ ↦ 0 ];
+  first_field = λ _ _. 1;
+  fields = λ _ _. 1;
+  is_viewed = elim [ zero ↦ true | suc _ ↦ false ];
+  is_seen = elim [ zero ↦ false | suc _ ↦ true ];
+  needs_bytes = λ _. true;
+  stays = λ _. false;
+  holds = λ _. false;
+}
+
+abbrev floats_id : ℕ
+floats_id = 5143994585233816505
+
+abbrev floats_definition : TypeDefinition
+floats_definition = record {
+  generics = record { parameter_count = 0; terms = [] };
+  variants = [ [ number ] ];
+  repr = default_repr;
+  hides_niche = false;
+}
+
+-- ## What AnTT computes of the types
+
+have_values : (concrete context floats ≡ some (instance_of floats_id no_args)) × (concrete context number ≡ some (scalar number))
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+have_values = (refl, refl)
+
+struct : its.types floats_id ≡ some floats_definition
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+struct = refl
+
+-- Each type has a layout, and what a load from fresh storage gives is no value of it. So a load of the variable has a store before it.
+have_layouts : (is_some (type_layout context floats) ≡ true) × (is_some (type_layout context number) ≡ true)
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+have_layouts = (refl, refl)
+
+not_blank : (blank_value its (instance_of floats_id no_args) ≡ none) × (blank_value its (scalar number) ≡ none)
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+not_blank = (refl, refl)
+
+its_field : field_type its (instance_of floats_id no_args) 0 0 ≡ some (scalar number)
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+its_field = refl
+
+have_locals : (get_elem? frame.types 63 ≡ some floats) × (get_elem? frame.types 64 ≡ some number) × (get_elem? frame.types 65 ≡ some floats)
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+have_locals = (refl, refl, refl)
+
+old_locals : length (local_types old) ≡ 63
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+old_locals = refl
+
+need_bytes : (ty : Ty) (own : Concrete) → concrete context ty ≡ some own → blank_value its own ≡ none → NeedsBytes context ty
+need_bytes ty own is_own blank = record {
+  faults = λ other value is_other found.
+      let same = some-injective own other (sym is_own ∙ is_other) in
+      none-ne-some value (sym blank ∙ ap (blank_value its) same ∙ found);
+}
+
+need : (id : ℕ) → NeedsBytes context (plan.type id)
+need zero = need_bytes floats _ have_values.0 not_blank.0
+need (suc _) = need_bytes number _ have_values.1 not_blank.1
+
+-- ## The plan is ready
+
+parts_are_right : (id : ℕ) → id < 2 → PartIsRight plan context id
+parts_are_right zero _ = (have_layouts.0,
+    λ _. record {
+      definition = floats_definition;
+      is_defined = defined;
+      is_plain = refl;
+      count = refl;
+      has_tag = λ bad. absurd (omega only bad);
+      each = λ variant small. subst (VariantIsRight plan context 0) (omega only small) (floats_definition, defined, refl,
+          λ index few. subst (FieldIsRight plan context 0 0) (omega only few) (omega, omega, refl, refl, refl,
+            λ whole inner is_whole is_inner.
+              let same = some-injective (instance_of floats_id no_args) whole (sym have_values.0 ∙ is_whole) in
+              have_values.1 ∙ sym its_field ∙ ap (λ whole. field_type its whole 0 0) same ∙ is_inner));
+    },
+    λ bad. absurd (false≢true bad), λ ty bad. absurd (none-ne-some ty bad), λ bad. absurd (false≢true bad))
+  where
+    defined : IsDefinedAs context floats floats_definition
+    defined = inl (floats_id, no_args, have_values.0, struct)
+parts_are_right (suc _) _ =
+    (have_layouts.1, λ bad. absurd (omega only bad), λ bad. absurd (false≢true bad), λ ty bad. absurd (none-ne-some ty bad), λ bad. absurd (false≢true bad))
+
+is_ready : IsReady plan frame
+is_ready = record {
+  parts = parts_are_right;
+  roots = λ pointer id found. by_test pointer id (eqb pointer 3) refl found;
+  locals = elim [ zero ↦ λ _. have_locals.0 | suc zero ↦ λ _. have_locals.1 | suc (suc _) ↦ λ bad. absurd (omega only bad) ];
+  scratch = refl;
+  solid = λ id _ _. need id;
+  orderly = λ id _. (λ bad. absurd (false≢true bad), λ bad. absurd (false≢true bad), λ _ bad. absurd (false≢true bad));
+}
+  where
+    by_test : (pointer id : ℕ) (b : Bool) → eqb pointer 3 ≡ b → cond b (some 0) none ≡ some id → (id < 2) × (0 ≡ id) × (plan.index id ≡ pointer)
+    by_test pointer id true is_it found =
+        let zero_it : 0 ≡ id = some-injective 0 id found in
+        (omega only zero_it, zero_it, ap plan.index (sym zero_it) ∙ sym ((eqb-eq-true_iff pointer 3).0 is_it))
+    by_test _ id false _ bad = absurd (none-ne-some id bad)
+
+-- ## The body passes the checks
+
+abbrev nothing : Tests
+nothing = λ _ _. false
+
+-- A statement that has nothing to do with the variable, and what follows. Nothing is known of variants here, so nothing has to outlast it.
+then_next : {scope : List Local} {previous : Option (Local × ℕ)} {rest : Body} {goes_on : Bool} (first : Statement)
+    → is_simple first ≡ true
+    → IsSafe plan scope nothing first
+    → Checks plan scope nothing (tag_read plan (use_in plan first)) rest goes_on
+    → Checks plan scope nothing previous (first ⨾ rest) goes_on
+then_next first simple safe rest = checked_next {later = nothing} {more = none} safe (checked_leaf first simple) (λ _ _ holds. holds) (λ _ _ bad. absurd (false≢true bad)) rest
+
+no_root : (it : Option ℕ) → not (is_some it) ≡ true → it ≡ none
+no_root none _ = refl
+no_root (some _) bad = absurd (false≢true bad)
+
+all_kept : (list : List Operand) → all (is_kept plan) list ≡ true → AllKept plan list
+all_kept [] _ = tt
+all_kept (constant _ _ ∷ rest) passes = (tt, all_kept rest passes)
+all_kept (copy x ∷ rest) passes =
+    let (first, others) = both (is_kept plan (copy x)) _ passes in
+    let (small, free) = both (ltb x 63) _ first in
+    (((ltb-eq-true_iff x 63).0 small, no_root (plan.root x) free), all_kept rest others)
+
+reached : IsReachable plan [ 3 ] nothing 0
+reached = in_scope 0 omega refl
+
+its_root : (ty : Ty) → ty ≡ floats → (id : ℕ) → plan.root 3 ≡ some id → ty ≡ plan.type id
+its_root _ same id found = same ∙ ap plan.type (some-injective 0 id found)
+
+old_checks : Checks plan [] nothing none old_body false
+old_checks =
+    checked_next {later = nothing} {more = none}
+      (λ id found. inl (its_root floats refl id found), refl)
+      (checked_storage {fewer = nothing} 3 floats (λ _ _ holds. holds) (λ _ _ bad. absurd (false≢true bad)) (
+        then_next _ refl (tt, all_kept [ copy 23, constant (float binary32) 1091600384 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 27, copy 0 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 29, copy 27, copy 23 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 33, copy 0 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 35, copy 33, copy 29 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 38, constant (float binary32) 1132396544 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 44, copy 38, copy 35 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 47, constant (float binary32) 1056964608 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 53, copy 44, copy 47 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 54, copy 53 ] refl) (
+        -- The store of the whole value
+        then_next _ refl (λ _ _. its_root floats refl, ((all_kept [ copy 54 ] refl).0, reached)) (
+        -- The load of the field, out of the local that has the whole value
+        then_next _ refl
+          ((its_root floats refl, λ _ _ _. refl),
+            ((all_kept [ copy 57 ] refl).0, (λ bad. absurd (false≢true (sym bad)), λ _. seen_inside 1 refl omega (λ bad. absurd (omega only bad)) (seen_whole 0 refl reached)),
+              λ _. refl, refl)) (
+        then_next _ refl (tt, all_kept [ copy 58, copy 57 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 59, copy 58 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 60, copy 59 ] refl) (
+        then_next _ refl (tt, all_kept [ copy 62, copy 60 ] refl) (
+        checked_end))))))))))))))))))
+      (λ _ _ holds. holds) (λ _ _ bad. absurd (false≢true bad))
+      (checked_jump _ _ refl (tt, all_kept [ copy 62 ] refl))
+
+-- ## The new code is the one for this plan
+
+-- Of a statement that has nothing to do with the variable the code is itself: `(_, _, refl, …, refl)`.
+is_replaced : Replaced plan frame old_body new_body
+is_replaced =
+    (_, _,
+      (_,
+        (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, 
+    -- The store, into the local that has the whole value
+    (_, _, (_, scattered_whole _ _ refl refl, refl),
+    -- The load, by a scratch local
+    (_, _, (λ bad. absurd (false≢true (sym bad)), λ _. opens_field 1 65 57 refl omega omega have_locals.2 (opens_whole 0 65 (inl refl))),
+    -- What comes after
+    (_, _, refl, (_, _, refl, (_, _, refl, (_, _, refl, refl, refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl), refl),
+        (skip, started_whole skip refl refl (starts_empty frame 63 floats (need 0)), refl)),
+      (_, _, refl, refl, refl), refl)
+
+-- ## All together
+
+in_first : (first : List Ty) (x : ℕ) → x < length first → get_elem? (first ++ more) x ≡ get_elem? first x
+in_first [] _ bad = absurd (omega only bad)
+in_first (_ ∷ _) zero _ = refl
+in_first (_ ∷ rest) (suc x) small = in_first rest x (omega only small)
+
+has_layouts : have_layouts_of context more ≡ true
+unfolding header terms
+    Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+has_layouts = refl
+
+-- **What the optimizer made of `develop` by this step is a promotion.**
+is_promotion : IsPromotion context old more new_body
+is_promotion = record {
+  has_layouts = has_layouts;
+  scratch = 65;
+  storage = (promotion plan frame (local_types old)).storage;
+  rewrite = (is_laid_out (local_types old) is_ready old_locals keeps, body_promotes is_ready (local_types old) old_locals new_body old_checks is_replaced);
+}
+  where
+    keeps : (x : Local) → x < length (local_types old) → get_elem? frame.types x ≡ get_elem? (local_types old) x
+    keeps x small = ap (λ types. get_elem? types x) (sym (append_assoc old.parameters old.variables more)) ∙ in_first (local_types old) x small

@@ -108,7 +108,7 @@ all_together test (a ∷ first) second passes others = let (one, rest) = both (t
 
 mod _ (declarations : Declarations) where
   -- A version can start if the function with all locals can.
-  version_starts : (header : Function) (terms : Environment) (count : ℕ) (body : Body)
+  pub version_starts : (header : Function) (terms : Environment) (count : ℕ) (body : Body)
       → instantiate declarations header.generics [] ≡ some terms → can_start (in_terms declarations terms) header ≡ true
       → Starts declarations (in_version header count body) [] terms
   version_starts header terms count body has_terms can =
@@ -450,13 +450,13 @@ mod _ (program : Program) (instances : Instances) (header : Function) (terms : E
 
 -- ## The whole way
 
-true_so : (it : Option Bool) → is_true it ≡ true → it ≡ some true
+pub true_so : (it : Option Bool) → is_true it ≡ true → it ≡ some true
 true_so (some _) same = ap some same
 true_so none bad = absurd (false≢true bad)
 
 mod _ (program : Program) (instances : Instances) (closed : Functions)
     (closed_so : (id : FunctionId) (f : Function) → closed id ≡ some f → Derived program instances (origin (instances id) id) f) where
-  chain : (header : Function) (terms : Environment) → instantiate program.declarations header.generics [] ≡ some terms → can_start (in_terms program.declarations terms) header ≡ true
+  pub chain : (header : Function) (terms : Environment) → instantiate program.declarations header.generics [] ≡ some terms → can_start (in_terms program.declarations terms) header ≡ true
       → {callee : Callee} (inlined : List (FunctionId × List (TermIndex × Ty))) (versions : List Version) (count : ℕ) (body : Body) (last : ℕ × Body)
       → length header.parameters ≤ count
       → last_version program.declarations closed terms (local_in (local_types header)) (length (local_types header)) inlined versions count body ≡ some last

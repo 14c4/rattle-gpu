@@ -6,7 +6,8 @@ usage: check.py REFINEMENT_DIR CALLS.mir OUT_DIR        (out/refinement and out/
   - build/mir-optimize gives the same three functions from the whole verdict and from only what the programs for all answers share: no `main`, and no static
   - AnTT accepts, with no axioms and from an empty cache, that the two checkers are right, and what they say of the bytes that the optimizer wrote
   - the checkers refuse the output with any one byte changed, and its steps told wrongly (Refusals.antt)
-  - checkers with one test left out are refused, each where the proof needs that test
+  - the same claim comes out of the general way: each function in pieces, and `AreDerived` by a lemma for any program and list of functions (WalkedInPieces.antt)
+  - checkers, and lemmas that join their answers, with one test or premise left out are refused, each where the proof needs it
 
 Needs scripts/setup.sh's environment and tools/mir_optimize/build.py. It isn't part of scripts/check.sh.
 """
@@ -30,7 +31,7 @@ spec.loader.exec_module(optimized)
 refinement = optimized.refinement
 
 FUNCTIONS, TYPES, KERNEL = ["calls::walk", "calls::begin", "calls::step"], ["calls::Place"], "calls::walk"
-MODULES = ["Tables", "Forms", "Heads", "Copier", "Copied", "Views", "Propagator", "Learning", "Propagates", "Stories", "Derives", "Walked", "Refusals"]
+MODULES = ["Tables", "Forms", "Heads", "Copier", "Copied", "Views", "Propagator", "Learning", "Propagates", "Stories", "Derives", "Walked", "Refusals", "Pieces", "Assembled", "WalkedInPieces"]
 # What is left out, the file, the text and what takes its place, and what an error has to be about.
 WRONG = [
     ("an assignment may go though something reads its local", "Copier", "if_so (it.is_dead x && is_pure (context_of it) e) (onward old new)", "if_so (is_pure (context_of it) e) (onward old new)", "in `dropped_so`"),
@@ -48,6 +49,19 @@ WRONG = [
     ("nothing asks whether the locals have layouts", "Stories", "can_start (in_terms terms) header && can_start (in_terms new_terms) new", "can_start (in_terms new_terms) new", "in `told_so`"),
     ("a function that is done stands for the source's own", "Stories", "(with_one closed story.id new) rest", "(with_one closed story.id old) rest", "in `all_derived`"),
     ("the optimizer's output is another program's", "Walked", "kernel = decode_function Given.optimized", "kernel = decode_function Given.functions", "in `accepted`"),
+    ("nothing asks whether the locals have layouts, in pieces", "Pieces", "some (can_start (in_terms declarations terms) header))", "some true)", "in `begin_so`"),
+    ("a piece may start at another version than the one before it ended at", "Pieces", "      → Reached header callee from → Reached header callee (end_of from versions)", "      → Reached header callee (0, []) → Reached header callee (end_of from versions)", "in `on_so`"),
+    ("a piece ends where it starts", "Pieces", "end_of _ (next ∷ rest) = end_of (point_of next) rest", "end_of from (_ ∷ rest) = end_of from rest", "in `ends_so`"),
+    ("a piece may be refused", "Pieces", "      → goes_on program.declarations closed header inlined from versions ≡ true", "      → goes_on program.declarations closed header inlined from versions ≡ goes_on program.declarations closed header inlined from versions", "in `on_so`"),
+    ("the source's function needn't be the program's", "Pieces", "((old : Function) → source ≡ some old → program.functions id ≡ some old)", "((old : Function) → source ≡ some old → source ≡ some old)", "in `begun_so`"),
+    ("a function may inline one that isn't done", "Assembled", "only made ids id = cond (is_among ids id) (made id) none", "only made ids id = cond (is_among ids id) (made id) (made id)", "in `only_so`"),
+    ("a function that isn't listed may have changed", "Assembled", "(instances id ≡ none) × (functions id ≡ program.functions id))\n", "(instances id ≡ none) × (functions id ≡ functions id))\n", "in `assembled`"),
+    ("a listed function may be another than the optimizer's", "Assembled", "is_among changed id ≡ true → functions id ≡ made id)", "is_among changed id ≡ true → functions id ≡ functions id)", "in `assembled`"),
+    ("a listed function may be missing", "Assembled", "all_made (first ∷ rest) = cond (is_made (made first)) (all_made rest) false", "all_made (first ∷ rest) = all_made rest", "in `made_at`"),
+    ("an instance may take the id of one of the program's functions", "Assembled", "(program.functions id ≡ none) × (program.foreign", "(program.functions id ≡ program.functions id) × (program.foreign", "in `assembled`"),
+    ("`walk`'s second piece leaves a step out", "WalkedInPieces", "late number = drop 1 (story number).versions", "late number = drop 2 (story number).versions", "in `late_on`"),
+    ("`walk`'s first piece isn't followed by the rest", "WalkedInPieces", "late number = drop 1 (story number).versions", "late number = []", "in `ended`"),
+    ("`begin` is told before `step` is done", "WalkedInPieces", "  before (suc zero) = [ step_id ]", "  before (suc zero) = []", "in `early_on`"),
     ("an axiom", "Walked", "pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)\noptimized_example = optimized_is_proved 40 21 right fine byte",
      "axiom pub optimized_example : IsProved (with_these (question 40) (around kernel)) 21 (Allowed 40 21)", "AxiomNotAccepted: this check does not accept the axiom `Derive.Walked.optimized_example`"),
 ]
@@ -85,6 +99,12 @@ def check(out, mounts, given, name, changed="", old="", new="", leave_out=()):
     return refinement.antt(f"{folder}/src", f"{out}/cache")
 
 
+def is_about(report, about):
+    """Whether it was refused for what is wrong in it: the types don't fit, there. A change that leaves a text without sense, as one with an argument too many, tests nothing."""
+    mismatch = any(about in line and ("AxiomNotAccepted" in line or ": TypeMismatch: " in line) for line in report.split("\n"))
+    return mismatch and not any(f": {kind}: " in report for kind in ("Scope", "Parse", "Layout", "ExpectedFunctionType", "ExpectedRecord", "CannotInfer"))
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -110,11 +130,11 @@ def main():
 
     mounts = lay_out_joined(refined, out)
     code, report = check(out, mounts, given, "right")
-    tell("the two checkers are right, and what the optimizer wrote for `walk` is `AreDerived` and `IsProved`, for every context, index and answer", refinement.accepted(code, report, "Derive"), report)
+    tell("the two checkers are right, and what the optimizer wrote for `walk` is `AreDerived` and `IsProved`, for every context, index and answer, in one test and in pieces", refinement.accepted(code, report, "Derive"), report)
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         tries = pool.map(lambda k: check(out, mounts, given, f"wrong_{k}", *WRONG[k][1:4], leave_out=("Refusals",)), range(len(WRONG)))
         for (what, *_, about), (code, report) in zip(WRONG, tries):
-            tell(f"refused, {what}", code == 1 and about in report and ": Scope: " not in report and ": Parse: " not in report, report)
+            tell(f"refused, {what}", code == 1 and is_about(report, about), report)
     print("ALL PASS" if all_fine else "FAILED")
     sys.exit(not all_fine)
 
