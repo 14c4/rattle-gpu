@@ -1,0 +1,291 @@
+-- **The sum of a slice of bytes, by as many launches as it takes.** `sum_bytes` goes first, and then `sum_words` on what the launch before left, until one number is left. `composes` of
+-- launch/chain puts them together, and nothing in it knows of a sum. Nothing here is trusted, but `Plan` down to `HasInput` is what the claim says.
+
+mod Sum where
+from LaunchChain.Bytes use is_byte
+from LaunchChain.Chain use Chain, IsKept, IsStarted, Shared, Stage, StacksAreApart
+from LaunchChain.Composes use Does, IsAboutOwned, composes
+from LaunchThread.Model use Grid, State, threads_in
+from LaunchThread.Statement use Launch
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleLanguage.Bytes use in_range, range
+from RattlePtx.Machine use File, number_at
+use Sums.Kernel as Bytes
+from Sums.Finding use HasNumbers, HoldsSlice, below_length
+from Sums.Launch use IsPlaced
+from Sums.Rounds use are_enough, chunks, each_below, first_are_enough, first_chunks, first_is_never_none, found_part, four_are_enough, is_never_none, keeps_total, length_parts, parts_from, sum_of_bytes
+from Sums.Slice use Each, Fit, Places
+from Sums.Spec use part, total
+use Sums.Words as Words
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One launch, as the launcher asks for it: its grid, and the addresses of its slice's place and length and of its array
+pub record Round : Type 0 where
+  pub grid : Grid
+  pub context : ℕ
+  pub results : ℕ
+
+abbrev pub launch_of : Round → (count : ℕ) → Launch
+launch_of r count = record { context = r.context; results = r.results; count = count }
+
+-- The launches after the first, for so many numbers. Each has a number for each chunk of what the one before it left.
+abbrev pub later_stages : List Round → (many : ℕ) → List Stage
+later_stages [] _ = []
+later_stages (r ∷ rest) many = Words.stage r.grid (launch_of r (chunks many)) ∷ later_stages rest (chunks many)
+
+-- **All of them, for a slice of so many bytes**
+abbrev pub stages : (first : Round) (rest : List Round) (many : ℕ) → List Stage
+stages first rest many = Bytes.stage first.grid (launch_of first (first_chunks many)) ∷ later_stages rest (first_chunks many)
+
+-- Where the result is: in the last launch's array, which has one number
+abbrev pub last_array : (place : ℕ) → List Round → ℕ
+last_array place [] = place
+last_array _ (r ∷ rest) = last_array r.results rest
+
+mod _ (owned : (address : ℕ) → Bool) where
+  -- An array of so many results lies on none of these launches' contexts, which are all written before the first launch.
+  abbrev pub LeavesContexts : (results count : ℕ) → List Round → Type 0
+  LeavesContexts _ _ [] = Unit {0}
+  LeavesContexts results count (r ∷ rest) =
+      ((address : ℕ) → in_range (range r.context 16) address ≡ true → in_range (range results (count * 8)) address ≡ false) × LeavesContexts results count rest
+
+  -- **What the launcher sees to, for the launches after the first:** where their buffers lie. It launches as long as there is more than one number, and no longer.
+  abbrev pub AreLaidOut : (place many : ℕ) → List Round → Type 0
+  AreLaidOut _ many [] = many ≡ 1
+  AreLaidOut place many (r ∷ rest) =
+      (2 ≤ many)
+      × IsPlaced owned 8 (record { elements = place; context = r.context }) many (launch_of r (chunks many))
+      × Fit 8 (record { elements = place; context = r.context }) many
+      × LeavesContexts r.results (chunks many) rest
+      × AreLaidOut r.results (chunks many) rest
+
+  -- What the host writes for them: each one's slice, which is the array of the launch before
+  abbrev pub HaveContexts : (place many : ℕ) → List Round → Shared → Type 0
+  HaveContexts _ _ [] _ = Unit {0}
+  HaveContexts place many (r ∷ rest) memory =
+      (number_at 8 memory r.context ≡ place) × (number_at 8 memory (r.context + 8) ≡ many) × HaveContexts r.results (chunks many) rest memory
+
+  -- **And for the first:** the bytes, and all that its array may not lie on
+  pub record IsReady (first : Round) (rest : List Round) (place many : ℕ) : Type 0 where
+    pub is_placed : IsPlaced owned 1 (record { elements = place; context = first.context }) many (launch_of first (first_chunks many))
+    pub fits : Fit 1 (record { elements = place; context = first.context }) many
+    pub leaves_contexts : LeavesContexts first.results (first_chunks many) rest
+    pub later : AreLaidOut first.results (first_chunks many) rest
+
+  -- **What the host has written before the first launch:** the bytes, and the slice of each launch
+  pub record HasInput (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) (memory : Shared) : Type 0 where
+    pub has_bytes : HasNumbers 1 xs place memory
+    pub has_place : number_at 8 memory first.context ≡ place
+    pub has_length : number_at 8 memory (first.context + 8) ≡ length xs
+    pub has_contexts : HaveContexts first.results (first_chunks (length xs)) rest memory
+
+  -- ## One launch after another
+
+  -- What memory holds before the launches that are left: the numbers that are to be summed, and the slices
+  abbrev Now : List Round → (place : ℕ) → List ℕ → Shared → Type 0
+  Now rest place xs memory = HasNumbers 8 xs place memory × HaveContexts place (length xs) rest memory
+
+  -- And when so many of them have ended
+  abbrev Holds : List Round → (place : ℕ) → List ℕ → (ended : ℕ) → Shared → Type 0
+  Holds rest place xs zero = Now rest place xs
+  Holds [] place xs (suc _) = Now [] place xs
+  Holds (r ∷ rest) place xs (suc ended) = Holds rest r.results (parts_from xs 0 (chunks (length xs))) ended
+
+  -- Every element is the program's own.
+  abbrev IsOwn : (place many : ℕ) → Type 0
+  IsOwn place many = (address : ℕ) → in_range (range place (many * 8)) address ≡ true → owned address ≡ true
+
+  -- The contexts have the same bytes, so they lead where they led.
+  abbrev HaveSame : List Round → (before after : Shared) → Type 0
+  HaveSame [] _ _ = Unit {0}
+  HaveSame (r ∷ rest) before after = ((address : ℕ) → in_range (range r.context 16) address ≡ true → after address ≡ before address) × HaveSame rest before after
+
+  lead_on : (rest : List Round) (place many : ℕ) (before after : Shared) → HaveSame rest before after → HaveContexts place many rest before → HaveContexts place many rest after
+  lead_on [] _ _ _ _ _ _ = tt
+  lead_on (r ∷ rest) place many before after (same, more) (has_place, has_length, others) =
+      (same_number 8 after before r.context (λ i less. same (r.context + i) (grind only less)) ∙ has_place,
+        same_number 8 after before (r.context + 8) (λ i less. same (r.context + 8 + i) (grind only less)) ∙ has_length,
+        lead_on rest r.results (chunks many) before after more others)
+
+  -- They stay between two launches, and through a launch.
+  stay : (rest : List Round) (place many : ℕ) (before after : Shared) → AreLaidOut place many rest → IsKept owned before after → HaveSame rest before after
+  stay [] _ _ _ _ _ _ = tt
+  stay (r ∷ rest) place many before after (_, placed, _, _, laid) kept =
+      (λ address inside. kept address (placed.owns_context address inside), stay rest r.results (chunks many) before after laid kept)
+
+  stay_there : (rest : List Round) (results count : ℕ) (before after : Shared) → LeavesContexts results count rest
+      → ((address : ℕ) → in_range (range results (count * 8)) address ≡ false → after address ≡ before address) → HaveSame rest before after
+  stay_there [] _ _ _ _ _ _ = tt
+  stay_there (r ∷ rest) results count before after (apart, more) same =
+      (λ address inside. same address (apart address inside), stay_there rest results count before after more same)
+
+  -- **What is claimed of memory is about the program's own.** So it outlasts the time between two launches.
+  now_stays : (rest : List Round) (place : ℕ) (xs : List ℕ) → AreLaidOut place (length xs) rest → IsOwn place (length xs) → IsAboutOwned owned (Now rest place xs)
+  now_stays rest place xs laid own before after kept (numbers, contexts) =
+      (λ index x found.
+        let less = below_length xs index x found in
+        same_number 8 after before (place + index * 8) (λ i small. kept (place + index * 8 + i) (own (place + index * 8 + i) (grind only (less, small)))) ∙ numbers index x found,
+        lead_on rest place (length xs) before after (stay rest place (length xs) before after laid kept) contexts)
+
+  about : (rest : List Round) (place : ℕ) (xs : List ℕ) → AreLaidOut place (length xs) rest → IsOwn place (length xs) → (n : ℕ) → IsAboutOwned owned (Holds rest place xs n)
+  about rest place xs laid own zero = now_stays rest place xs laid own
+  about [] place xs laid own (suc _) = now_stays [] place xs laid own
+  about (r ∷ rest) place xs all own (suc n) =
+      let (_, placed, _, _, laid) = all in
+      let same = sym (length_parts xs 0 (chunks (length xs))) in
+      about rest r.results (parts_from xs 0 (chunks (length xs))) (subst (λ n. AreLaidOut r.results n rest) same laid) (subst (IsOwn r.results) same placed.owns_results) n
+
+  -- ## At the end
+
+  -- When the later launches have ended, the last array has the sum of what the first one left.
+  is_there : (rest : List Round) (place : ℕ) (xs : List ℕ) (memory : Shared) → AreLaidOut place (length xs) rest → Holds rest place xs (length (later_stages rest (length xs))) memory
+      → number_at 8 memory (last_array place rest) ≡ total xs
+  is_there [] _ [] _ never _ = absurd (omega never)
+  is_there [] place (x ∷ []) memory _ (numbers, _) = ap (number_at 8 memory) omega ∙ numbers 0 x refl ∙ omega
+  is_there [] _ (_ ∷ _ ∷ _) _ never _ = absurd (omega never)
+  is_there (r ∷ rest) place xs memory (_, _, _, _, laid) holds =
+      let ys = parts_from xs 0 (chunks (length xs)) in
+      let same = sym (length_parts xs 0 (chunks (length xs))) in
+      is_there rest r.results ys memory (subst (λ n. AreLaidOut r.results n rest) same laid)
+        (subst (λ n. Holds rest r.results ys (length (later_stages rest n)) memory) same holds)
+      ∙ keeps_total xs (chunks (length xs)) (are_enough (length xs))
+
+  -- ## What each launch does
+
+  -- What a launch leaves, as the next one takes it
+  now_there : (rest : List Round) (r : Round) (xs : List ℕ) (count : ℕ) (first last : Shared) → LeavesContexts r.results count rest
+      → ((index : ℕ) → index < count → number_at 8 last (r.results + index * 8) ≡ part xs index)
+      → ((address : ℕ) → in_range (range r.results (count * 8)) address ≡ false → last address ≡ first address)
+      → HaveContexts r.results count rest first
+      → Now rest r.results (parts_from xs 0 count) last
+  now_there rest r xs count first last leaves gave same contexts =
+      (λ index x found. let its = found_part xs 0 count index x found in gave index its.0 ∙ sym (its.1 ∙ ap (part xs) omega),
+        subst (λ n. HaveContexts r.results n rest last) (sym (length_parts xs 0 count))
+          (lead_on rest r.results count first last (stay_there rest r.results count first last leaves same) contexts))
+
+  mod _ (words_proved : Words.IsProved) where
+    one_more : (r : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) → AreLaidOut place (length xs) (r ∷ rest) → total xs < 2 ^ 64
+        → Does owned (Words.stage r.grid (launch_of r (chunks (length xs)))) (Now (r ∷ rest) place xs) (Now rest r.results (parts_from xs 0 (chunks (length xs))))
+    one_more r rest place xs (more, placed, fits, leaves, _) small first last started apart (numbers, (has_place, has_length, contexts)) run ended =
+        let count = chunks (length xs) in
+        let somebody : 0 < threads_in r.grid = omega (is_never_none (length xs) (omega more), started.are_enough) in
+        let byte : (address : ℕ) → owned address ≡ true → first.shared address < 256 =
+          λ address used. is_byte Words.its_file r.grid first started.are_bytes 0 somebody address (apart 0 somebody address used) in
+        let holds : HoldsSlice 8 (record { elements = place; context = r.context }) xs first.shared = record {
+          has_numbers = numbers;
+          has_place = has_place;
+          has_length = has_length;
+          are_bytes = λ address inside. byte address (placed.owns_elements address inside);
+          context_has_bytes = λ i less. byte (r.context + i) (placed.owns_context (r.context + i) (grind only less));
+        } in
+        let left = Words.leaves words_proved owned r.grid (launch_of r count) (record { elements = place; context = r.context }) xs first last placed fits holds
+          (each_below (2 ^ 64) xs small) small started apart run ended in
+        now_there rest r xs count first.shared last.shared leaves left.0 left.1 contexts
+
+    each : (rest : List Round) (place : ℕ) (xs : List ℕ) → AreLaidOut place (length xs) rest → total xs < 2 ^ 64
+        → (n : ℕ) (s : Stage) → get_elem? (later_stages rest (length xs)) n ≡ some s → Does owned s (Holds rest place xs n) (Holds rest place xs (suc n))
+    each [] _ _ _ _ _ s never = absurd (none-ne-some s never)
+    each (r ∷ rest) place xs laid small zero s found =
+        subst (λ s. Does owned s (Now (r ∷ rest) place xs) (Now rest r.results (parts_from xs 0 (chunks (length xs))))) (some-injective _ s found) (one_more r rest place xs laid small)
+    each (r ∷ rest) place xs (_, _, _, _, laid) small (suc n) s found =
+        let ys = parts_from xs 0 (chunks (length xs)) in
+        let same = sym (length_parts xs 0 (chunks (length xs))) in
+        each rest r.results ys (subst (λ n. AreLaidOut r.results n rest) same laid)
+          (subst (λ n. n < 2 ^ 64) (sym (keeps_total xs (chunks (length xs)) (are_enough (length xs)))) small) n s
+          (subst (λ many. get_elem? (later_stages rest many) n ≡ some s) same found)
+
+  -- ## All of them
+
+  -- What is claimed of memory when so many launches have ended. The first one's results are the numbers that the later ones sum.
+  abbrev All : (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) → (ended : ℕ) → Shared → Type 0
+  All first rest place xs zero = HasInput first rest place xs
+  All first rest place xs (suc ended) = Holds rest first.results (parts_from xs 0 (first_chunks (length xs))) ended
+
+  input_stays : (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) → IsReady first rest place (length xs) → IsAboutOwned owned (HasInput first rest place xs)
+  input_stays first rest place xs ready before after kept has = record {
+    has_bytes = λ index x found.
+        let less = below_length xs index x found in
+        same_number 1 after before (place + index * 1) (λ i small. kept (place + index * 1 + i) (ready.is_placed.owns_elements (place + index * 1 + i) (grind only (less, small))))
+        ∙ has.has_bytes index x found;
+    has_place = same_number 8 after before first.context (λ i less. kept (first.context + i) (ready.is_placed.owns_context (first.context + i) (grind only less))) ∙ has.has_place;
+    has_length =
+        same_number 8 after before (first.context + 8) (λ i less. kept (first.context + 8 + i) (ready.is_placed.owns_context (first.context + 8 + i) (grind only less))) ∙ has.has_length;
+    has_contexts = lead_on rest first.results (first_chunks (length xs)) before after
+        (stay rest first.results (first_chunks (length xs)) before after ready.later kept) has.has_contexts;
+  }
+
+  mod _ (bytes_proved : Bytes.IsProved) (words_proved : Words.IsProved) (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) (are_bytes : Each (λ n. n < 2 ^ 8) xs)
+      (ready : IsReady first rest place (length xs)) where
+    abbrev count : ℕ
+    count = first_chunks (length xs)
+
+    abbrev at : Places
+    at = record { elements = place; context = first.context }
+
+    -- The bytes' sum fits in 64 bits, and so do all sums on the way.
+    small : total xs < 2 ^ 64
+    small = omega (sum_of_bytes xs are_bytes, ready.fits.few_numbers)
+
+    the_first : Does owned (Bytes.stage first.grid (launch_of first (first_chunks (length xs)))) (All first rest place xs 0) (All first rest place xs 1)
+    the_first begun last started apart has run ended =
+        let somebody : 0 < threads_in first.grid = omega (first_is_never_none (length xs), started.are_enough) in
+        let byte : (address : ℕ) → owned address ≡ true → begun.shared address < 256 =
+          λ address used. is_byte Bytes.its_file first.grid begun started.are_bytes 0 somebody address (apart 0 somebody address used) in
+        let holds : HoldsSlice 1 at xs begun.shared = record {
+          has_numbers = has.has_bytes;
+          has_place = has.has_place;
+          has_length = has.has_length;
+          are_bytes = λ address inside. byte address (ready.is_placed.owns_elements address inside);
+          context_has_bytes = λ i less. byte (first.context + i) (ready.is_placed.owns_context (first.context + i) (grind only less));
+        } in
+        let left = Bytes.leaves bytes_proved owned first.grid (launch_of first count) at xs begun last ready.is_placed ready.fits holds are_bytes tt started apart run ended in
+        now_there rest first xs count begun.shared last.shared ready.leaves_contexts left.0 left.1 has.has_contexts
+
+    abbrev its : List ℕ
+    its = parts_from xs 0 count
+
+    same_length : count ≡ length its
+    same_length = sym (length_parts xs 0 count)
+
+    keeps : total its ≡ total xs
+    keeps = keeps_total xs count (first_are_enough (length xs))
+
+    laid : AreLaidOut first.results (length its) rest
+    laid = subst (λ n. AreLaidOut first.results n rest) same_length ready.later
+
+    each_does : (n : ℕ) (s : Stage) → get_elem? (stages first rest (length xs)) n ≡ some s → Does owned s (All first rest place xs n) (All first rest place xs (suc n))
+    each_does zero s found = subst (λ s. Does owned s (All first rest place xs 0) (All first rest place xs 1)) (some-injective _ s found) the_first
+    each_does (suc n) s found =
+        each words_proved rest first.results its laid (subst (λ n. n < 2 ^ 64) (sym keeps) small) n s
+          (subst (λ many. get_elem? (later_stages rest many) n ≡ some s) same_length found)
+
+    all_about : (n : ℕ) → IsAboutOwned owned (All first rest place xs n)
+    all_about zero = input_stays first rest place xs ready
+    all_about (suc n) = about rest first.results its laid (subst (IsOwn first.results) same_length ready.is_placed.owns_results) n
+
+    it_leaves : {before after : Shared} → HasInput first rest place xs before → Chain owned (stages first rest (length xs)) before after
+        → number_at 8 after (last_array first.results rest) ≡ total xs
+    it_leaves {after} has chain =
+        let holds = composes owned (All first rest place xs) (stages first rest (length xs)) all_about each_does chain has in
+        is_there rest first.results its after laid (subst (λ many. Holds rest first.results its (length (later_stages rest many)) after) same_length holds) ∙ keeps
+
+  -- **The sum.** If the launcher ran these launches, one after another, and each has ended, the last array holds the sum of all bytes. `Chain` says what it means that they ran.
+  pub leaves_the_sum : Bytes.IsProved → Words.IsProved → (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → IsReady first rest place (length xs)
+      → {before after : Shared} → HasInput first rest place xs before → Chain owned (stages first rest (length xs)) before after
+      → number_at 8 after (last_array first.results rest) ≡ total xs
+  leaves_the_sum bytes_proved words_proved first rest place xs are_bytes ready has chain =
+      it_leaves bytes_proved words_proved first rest place xs are_bytes ready has chain
+
+  -- **It is a finite number of launches, and at most five,** for as many bytes as a first launch can have a thread for each chunk of.
+  pub are_few : (rest : List Round) (place many : ℕ) → AreLaidOut place many rest → many < 2 ^ 32 → length rest ≤ 4
+  are_few [] _ _ _ _ = omega
+  are_few (_ ∷ []) _ _ _ _ = omega
+  are_few (_ ∷ _ ∷ []) _ _ _ _ = omega
+  are_few (_ ∷ _ ∷ _ ∷ []) _ _ _ _ = omega
+  are_few (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ = omega
+  are_few (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ many (_, _, _, _, (_, _, _, _, (_, _, _, _, (_, _, _, _, (more, _, _, _, _))))) few = absurd (omega (more, four_are_enough many few))

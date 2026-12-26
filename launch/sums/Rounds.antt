@@ -1,0 +1,139 @@
+-- The arithmetic of a sum over several launches: each round keeps the sum, each but the last leaves fewer numbers, and five are enough. Nothing here is about a GPU, or trusted.
+
+mod Rounds where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Sums.Slice use Each
+from Sums.Spec use part, total
+from native.List use drop, get_elem?, length, take
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What a launch of so many leaves
+abbrev pub parts_from : List ℕ → (from count : ℕ) → List ℕ
+parts_from _ _ zero = []
+parts_from xs from (suc count) = part xs from ∷ parts_from xs (suc from) count
+
+-- How many the next launch has: whole chunks, and one for the rest
+abbrev pub chunks : ℕ → ℕ
+chunks n = (n + 255) / 256
+
+take_all : (k : ℕ) (xs : List ℕ) → total (take k xs) + total (drop k xs) ≡ total xs
+take_all zero [] = refl
+take_all zero (_ ∷ _) = omega
+take_all (suc _) [] = refl
+take_all (suc k) (x ∷ xs) = omega (take_all k xs)
+
+drop_nothing : (n : ℕ) → drop {A = ℕ} n [] ≡ []
+drop_nothing zero = refl
+drop_nothing (suc _) = refl
+
+drop_more : (k at : ℕ) (xs : List ℕ) → drop k (drop at xs) ≡ drop (at + k) xs
+drop_more k zero [] = ap (λ n. drop n []) omega
+drop_more k zero (x ∷ xs) = ap (λ n. drop n (x ∷ xs)) omega
+drop_more zero (suc at) [] = ap (λ n. drop n []) {x = suc at} omega
+drop_more (suc k) (suc at) [] = sym (drop_nothing (suc at + suc k))
+drop_more k (suc at) (x ∷ xs) =
+    drop_more k at xs ∙ ap (λ n. drop n (x ∷ xs)) {x = suc (at + k)} omega
+
+nothing_left : (at : ℕ) (xs : List ℕ) → length xs ≤ at → total (drop at xs) ≡ 0
+nothing_left zero [] _ = refl
+nothing_left (suc _) [] _ = refl
+nothing_left zero (_ ∷ _) never = absurd omega
+nothing_left (suc at) (_ ∷ xs) past = nothing_left at xs omega
+
+-- From any chunk on, enough chunks have all that is left. So each element is in exactly one.
+covers : (xs : List ℕ) (from count : ℕ) → length xs ≤ (from + count) * 256 → total (parts_from xs from count) ≡ total (drop (from * 256) xs)
+covers xs from zero enough = sym (nothing_left (from * 256) xs (omega enough))
+covers xs from (suc count) enough =
+    let rest = covers xs (suc from) count (omega enough) in
+    let split = take_all 256 (drop (from * 256) xs) in
+    let same : total (drop 256 (drop (from * 256) xs)) ≡ total (drop (suc from * 256) xs) =
+      ap total (drop_more 256 (from * 256) xs) ∙ ap (λ n. total (drop n xs)) omega in
+    omega (rest, split, same)
+
+drop_none : (xs : List ℕ) → drop 0 xs ≡ xs
+drop_none [] = refl
+drop_none (_ ∷ _) = refl
+
+-- **A round keeps the sum,** with as many threads as there are chunks, or more.
+pub keeps_total : (xs : List ℕ) (count : ℕ) → length xs ≤ count * 256 → total (parts_from xs 0 count) ≡ total xs
+keeps_total xs count enough = covers xs 0 count (omega enough) ∙ ap total (drop_none xs)
+
+pub are_enough : (n : ℕ) → n ≤ chunks n * 256
+are_enough n = grind
+
+-- **Fewer are left after each round,** until there is one.
+pub gets_smaller : (n : ℕ) → 2 ≤ n → chunks n < n
+gets_smaller n more = grind
+
+pub is_never_none : (n : ℕ) → 1 ≤ n → 1 ≤ chunks n
+is_never_none n one = grind
+
+-- **The first launch.** An empty slice is no special case: one thread sums an empty chunk.
+abbrev pub first_chunks : ℕ → ℕ
+first_chunks zero = 1
+first_chunks (suc n) = chunks (suc n)
+
+pub first_are_enough : (n : ℕ) → n ≤ first_chunks n * 256
+first_are_enough zero = omega
+first_are_enough (suc n) = are_enough (suc n)
+
+pub first_is_never_none : (n : ℕ) → 1 ≤ first_chunks n
+first_is_never_none zero = omega
+first_is_never_none (suc n) = is_never_none (suc n) omega
+
+-- ## How many rounds
+
+-- How many numbers are left after so many rounds
+abbrev pub after_rounds : (rounds : ℕ) → ℕ → ℕ
+after_rounds zero n = n
+after_rounds (suc rounds) n = after_rounds rounds (chunks n)
+
+-- **It ends.** From any number of numbers but none, some number of rounds gets to one.
+pub it_ends : (n : ℕ) → 1 ≤ n → (rounds : ℕ) × (after_rounds rounds n ≡ 1)
+it_ends n some_there = within n n omega some_there
+  where
+    within : (most n : ℕ) → n ≤ most → 1 ≤ n → (rounds : ℕ) × (after_rounds rounds n ≡ 1)
+    within zero n few some_there = absurd omega
+    within (suc _) zero _ some_there = absurd omega
+    within (suc _) (suc zero) _ _ = (0, refl)
+    within (suc most) (suc (suc n)) few _ =
+        let it = within most (chunks (suc (suc n))) (omega (gets_smaller (suc (suc n)) omega, few)) (is_never_none (suc (suc n)) omega) in
+        (suc it.0, it.1)
+
+-- Four are enough for any number that a launch can leave.
+pub four_are_enough : (n : ℕ) → n < 2 ^ 32 → chunks (chunks (chunks (chunks n))) ≤ 1
+four_are_enough n few = grind
+
+-- ## The bounds
+
+-- Bytes add up to so much at most.
+pub sum_of_bytes : (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → total xs ≤ 255 * length xs
+sum_of_bytes [] _ = omega
+sum_of_bytes (x ∷ xs) (small, rest) = omega (small, sum_of_bytes xs rest)
+
+-- None of the numbers is above their sum.
+pub each_below : (bound : ℕ) (xs : List ℕ) → total xs < bound → Each (λ n. n < bound) xs
+each_below _ [] _ = tt
+each_below bound (x ∷ xs) small = (omega small, each_below bound xs (omega small))
+
+-- 2 ^ 40 - 2 ^ 15 is the largest length whose first launch has a thread with a number of its own below 2 ^ 32 for each chunk, in whole blocks of 128.
+abbrev pub threads_for : ℕ → ℕ
+threads_for count = (count + 127) / 128 * 128
+
+pub is_the_bound : (n : ℕ) → (n ≤ 2 ^ 40 - 2 ^ 15 → threads_for (first_chunks n) < 2 ^ 32) × (2 ^ 40 - 2 ^ 15 < n → 2 ^ 32 ≤ threads_for (first_chunks n))
+is_the_bound zero = (λ _. omega, λ never. absurd omega)
+is_the_bound (suc n) = (λ few. grind only few, λ many. grind only many)
+
+-- ## What one round leaves
+
+pub length_parts : (xs : List ℕ) (from count : ℕ) → length (parts_from xs from count) ≡ count
+length_parts _ _ zero = refl
+length_parts xs from (suc count) = ap suc (length_parts xs (suc from) count)
+
+pub found_part : (xs : List ℕ) (from count index x : ℕ) → get_elem? (parts_from xs from count) index ≡ some x → (index < count) × (x ≡ part xs (from + index))
+found_part _ _ zero _ x never = absurd (none-ne-some x never)
+found_part xs from (suc _) zero x same = (omega, sym (some-injective _ x same) ∙ ap (part xs) omega)
+found_part xs from (suc count) (suc index) x found =
+    let more = found_part xs (suc from) count index x found in (omega more.0, more.1 ∙ ap (part xs) omega)
