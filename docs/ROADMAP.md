@@ -41,7 +41,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E147), then M10b |
 | M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
 | M12. A two-pass image blur | planned |
-| M13. Reductions over several launches | open. The two kernels of the sum are proved, and so is their PTX (E160). Nothing is proved of several launches yet |
+| M13. Reductions over several launches | open. The two kernels of the sum are proved, and so is their PTX (E160). So are the theorem that puts launches together (E161) and what one launch of each kernel leaves (E162). Nothing is proved of the whole sum yet |
 | M14. Shared memory and barriers | planned, to be decided after M12 |
 | M15. Atomics | planned, to be decided after M12 |
 | M16. Other GPUs | an idea to explore |

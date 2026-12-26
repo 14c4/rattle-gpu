@@ -1,0 +1,87 @@
+-- What `Kernel` asks of memory can be met: a slice of three bytes, and where a launch over it may put its result. Only a thread's start and its run aren't here. launch/chain has
+-- those for other kernels.
+
+mod Example where
+from LaunchThread.Statement use Launch
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from RattleLanguage.Bytes use in_range, range
+from Sums.Finding use HoldsSlice
+from Sums.Launch use IsPlaced
+from Sums.Slice use Fit, Places
+from Sums.Spec use part
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+from std.Option use none-ne-some, some, some-injective
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+abbrev at : Places
+at = record { elements = 4096; context = 8192 }
+
+abbrev launch : Launch
+launch = record { context = 8192; results = 12288; count = 1 }
+
+-- 4096 is 16 * 256, so the slice's place is the bytes 0 and 16.
+abbrev bytes : ℕ → ℕ
+bytes address =
+    cond (in_range (range 4096 3) address) (7 + (address - 4096)) (cond (in_range (range 8193 1) address) 16 (cond (in_range (range 8200 1) address) 3 0))
+
+small : (address : ℕ) → bytes address < 256
+small address = by_cases (in_range (range 4096 3) address) (in_range (range 8193 1) address) (in_range (range 8200 1) address) λ inside. grind only inside
+  where
+    by_cases : (a b c : Bool) → (a ≡ true → 7 + (address - 4096) < 256) → cond a (7 + (address - 4096)) (cond b 16 (cond c 3 0)) < 256
+    by_cases true _ _ less = less refl
+    by_cases false true _ _ = omega
+    by_cases false false true _ = omega
+    by_cases false false false _ = omega
+
+abbrev owned : ℕ → Bool
+owned address = in_range (range 4096 3) address || (in_range (range 8192 16) address || in_range (range 12288 8) address)
+
+abbrev three : List ℕ
+three = [ 7, 8, 9 ]
+
+is_placed : IsPlaced owned 1 at 3 launch
+is_placed = record {
+  is_context = refl;
+  owns_elements = λ address inside. grind only inside;
+  owns_context = λ address inside. grind only inside;
+  owns_results = λ address inside. grind only inside;
+  results_are_aligned = refl;
+  results_end = omega;
+  leaves_elements = λ address inside. grind only inside;
+  leaves_context = λ address inside. grind only inside;
+}
+
+fits : Fit 1 at three
+fits = record {
+  few = omega;
+  few_elements = omega;
+  elements_are_aligned = refl;
+  elements_are_mapped = (omega, omega);
+  context_is_aligned = refl;
+  context_is_mapped = (omega, omega);
+  are_apart = inl omega;
+}
+
+holds : HoldsSlice 1 at three bytes
+holds = record {
+  has_numbers = elim [
+    | zero ↦ λ x same. some-injective 7 x same
+    | suc zero ↦ λ x same. some-injective 8 x same
+    | suc (suc zero) ↦ λ x same. some-injective 9 x same
+    | suc (suc (suc _)) ↦ λ x never. absurd (none-ne-some x never)
+  ];
+  has_place = refl;
+  has_length = refl;
+  are_bytes = λ address _. small address;
+  context_has_bytes = λ i _. small (8192 + i);
+}
+
+-- And what the contract says of it
+is_24 : part three 0 ≡ 24
+is_24 = refl
+
+past_the_end : part three 1 ≡ 0
+past_the_end = refl

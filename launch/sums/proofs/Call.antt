@@ -1,9 +1,14 @@
+-- From what the compiler proves of `sum_bytes` to the runs of a program that calls it once, for any slice, any index and any answer (M13). check.py makes the same for `sum_words`.
+--
+-- As launch/double does it: `main`'s contract is that if it gives 1, the answer is the sum of the chunk. Upstream's linker joins that with the compiler's proof of the kernel and with
+-- `Slices`, and gives a theorem about each run. The compiler's goal is a premise, since a file in proofs/ can't name its proof.
 mod Call {𝓁} where
 use Rattle.sums.contracts {𝓁} as contracts
 use Rattle.sums.crate.goals {𝓁} as goals
 use Rattle.sums.crate.src as src
 use RattleLanguage.Value
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.sums.crate.proofs.Mir use sum_bytes-id, sum_bytes-mir
 from Rattle.sums.crate.proofs.Slice use Each, HasItsContract, Suits, main-mir, program, all_of, IsPlain, are_encoded, are_values, elements_static, slice_static, u64_is_plain, u8_is_plain
 from Rattle.sums.crate.proofs.Slices {𝓁} use slices, slices_are_proved, slices_exports, slices_imports
 from Rattle.sums.specs use part
@@ -483,11 +488,11 @@ mod _ (xs : List ℕ) (i v : ℕ) (small : (length xs < 2 ^ 47) × (i < 2 ^ 32) 
       ∥∥₁_elim ((every_run proved).ends_well (returned (Value.int u8 (pos 1))) trace run) hlevel
         λ it. it.3 (ap number_shown it.2)
 
-  -- It is the program that `Slice` has.
-  same_program : the_program ≡ program kind the_kernel.id src.sum_bytes xs i v
+  -- It is the program that `Slice` has, with the MIR that rattle-ptx was given.
+  same_program : the_program ≡ program kind sum_bytes-id sum_bytes-mir xs i v
   same_program = refl
 
-pub has_its_contract : KernelIsProved → HasItsContract kind Asks the_kernel.id src.sum_bytes λ xs i v. v ≡ part xs i
+pub has_its_contract : KernelIsProved → HasItsContract kind Asks sum_bytes-id sum_bytes-mir λ xs i v. v ≡ part xs i
 has_its_contract proved = record {
   gives = λ xs i v suits below. gives_the_contract xs i v (suits.few, suits.index, below, suits.small, suits.asked) proved;
   never_faults = λ xs i v suits below. never_faults xs i v (suits.few, suits.index, below, suits.small, suits.asked) proved;

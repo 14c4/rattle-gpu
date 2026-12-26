@@ -22,6 +22,7 @@ ptx-hash	refinement-1	refinement-1	the pixel kernel's PTX has one SHA-256 in its
 sums	refinement-2	proved	the two kernels of a sum over several launches have no proof with a mistake in them, and add up to the CPU's sum in the simulator
 sums-ptx	refinement-2	proved	the PTX of those two kernels does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
 launch-chain	refinement-2	refinement-2	launches of any kernels can be put together, if each leaves what the next one asks for, and with a premise or an assumption left out they can't
+sums-launch	refinement-2	refinement-2,launch-chain,sums-ptx	a launch of either kernel of the sum leaves the sum of each chunk, for any slice, and changed versions are refused
 model	model	-	the proof's model of PTX and the simulator agree on random functions, and broken models don't
 render-gpu	model	-	render_gpu is proved, and its launcher does as it should on a fake driver. Changed launchers are found, and changed crates have no proof
 mir-optimize	f32	-	mir-optimize builds, with upstream's optimizer

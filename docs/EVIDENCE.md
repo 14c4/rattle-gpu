@@ -108,6 +108,7 @@ CLAIMS.md.
 **Several launches, for M13 and M12**
 
 - [E161](#e161-launches-one-after-another-for-any-kernels-m13). Launches one after another, for any kernels (M13)
+- [E162](#e162-one-launch-of-each-kernel-of-the-sum-for-any-slice-m13). One launch of each kernel of the sum, for any slice (M13)
 
 **The optimized kernel, for M10**
 
@@ -4693,3 +4694,29 @@ input needn't be there, or may be in memory that isn't the program's, or a table
 - Anything on a GPU. That a GPU keeps memory between launches, and shows it to the next one, is assumed.
 
 Rerun: `python3.13 launch/chain/check.py out/refinement out/launch_chain`, after `scripts/check.sh`, half a minute
+
+## E162. One launch of each kernel of the sum, for any slice (M13)
+
+**After a launch of `sum_bytes` or `sum_words`, element `i` of the array is the sum of the slice's chunk `i`, and nothing else has changed.** `leaves` in `launch/sums/Kernel.antt` says it, for every slice that fits, for the PTX in `golden/proved` and in whatever order the threads go. AnTT accepts it with no axioms. Its premises are that the launch has ended, that memory held the slice, where the buffers lie, and that the kernel meets its contract in the runs of a program that calls it once.
+
+**The last of these is proved too, but apart.** The compiler checks `launch/sums/proofs/` in the step that proves the kernels, and accepts it with no axioms. From its own goal for a kernel it has that no run of that program does anything undefined, and that a run which says yes has the right sum. The compiler's step can't see the proofs about the PTX, and AnTT can't see the compiler's proof. Both halves have the same `Slice`, and the MIR that rattle-ptx was given, and each checks that these are its own. To put them together is `antt-core`'s work, as for the ray tracer (E69).
+
+This is what `double` has in E68 and E76 for a context of four bytes, and the ray tracer in E69 to E78 for a scene. Here the context leads to an array of any length:
+
+- **Upstream has the rule for a slice in read-only memory,** `reads_slice`. So the program's proof is short: 500 lines with the linking. The ray tracer's was about 3,100.
+- **`core`'s `len` is proved here,** as a crate of its own with a slice's type, against `core`'s own contracts for it. So nothing of the library has to be proved from source for these kernels, which took 25 GB and up to 17 minutes for the ray tracer.
+- **The memory is what a launch leaves.** `HoldsSlice` asks for each number, and for the slice's place and length. By `Elements` of `launch/chain` that is, byte for byte, what upstream's layout gives the two statics. So it doesn't matter whether the host wrote them or the launch before.
+
+| What | Result |
+|---|---|
+| The compiler, on `kernels/sums` with `launch/sums/proofs/`, for both kernels | accepted, no axioms |
+| AnTT, on both of rattle-ptx's proofs beside only the types that the program has | accepted |
+| AnTT, on what a launch leaves, for both kernels | accepted, no axioms |
+| 6 changed versions of the first | refused |
+| 14 changed versions of the last | refused, each where what was changed is needed |
+
+**The changed versions.** For the compiler: the claim is about the next chunk, `main` says yes without comparing, the program has another kernel, `len` reads the slice's address, the slice is longer than its array, and the sums may be too large for 64 bits. For AnTT: the claim is about the next chunk, or about elements four bytes apart, other MIR, another function behind the entry, the other kernel's PTX, a wrong place, length or distance of the numbers, the array on the slice's elements or on its length, another context, too many results, a slice past what upstream's memory has room for, and an example whose slice is elsewhere.
+
+**Not shown:** a run of either kernel in AnTT. `Example.antt` has a slice that meets all that is asked of memory, and `launch/chain` has starts and whole runs, but of other kernels. `kernels/sums/check.py` runs these in the simulator.
+
+Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out/sums_launch`, a minute
