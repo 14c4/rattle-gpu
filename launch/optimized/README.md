@@ -54,7 +54,7 @@ source ~/rattle-gpu-env/env.sh
 python3.13 launch/optimized/check.py out/refinement out/launch_optimized
 ```
 
-It takes half a minute on 4 cores and ends with `ALL PASS`. It isn't part of `scripts/check.sh`.
+It takes half a minute on 4 cores and ends with `ALL PASS`. `scripts/check.sh` runs it.
 
 ## What stays assumed
 

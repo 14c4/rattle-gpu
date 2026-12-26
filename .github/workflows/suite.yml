@@ -6,7 +6,7 @@ on:
   workflow_call:
     inputs:
       group:
-        description: "all, or one group of scripts/ci/checks.tsv"
+        description: "all, refinement for its two halves, or one group of scripts/ci/checks.tsv"
         type: string
         default: all
       full:
@@ -65,7 +65,7 @@ jobs:
       # A failure mustn't stop the others, which may have more to say.
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.group == 'all' && '["backend", "refinement", "model", "f32"]' || format('["{0}"]', inputs.group)) }}
+        group: ${{ fromJSON(inputs.group == 'all' && '["backend", "refinement-1", "refinement-2", "model", "f32"]' || inputs.group == 'refinement' && '["refinement-1", "refinement-2"]' || format('["{0}"]', inputs.group)) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -94,9 +94,9 @@ jobs:
           kill "$sampler" && wait "$sampler" || true
           exit "$code"
 
-      # Needs what the refinement group leaves. docs/WALKTHROUGH.md quotes what this prints.
+      # Needs what the refinement groups leave. docs/WALKTHROUGH.md quotes what this prints.
       - name: Demo
-        if: matrix.group == 'refinement'
+        if: matrix.group == 'refinement-2'
         run: |
           python3.13 tools/demo.py
           python3.13 tools/demo.py --proof

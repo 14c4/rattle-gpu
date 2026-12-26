@@ -12,7 +12,7 @@ usage: check.py REFINEMENT_DIR CALLS.mir OUT_DIR        (out/refinement and out/
   - checkers, and lemmas that join their answers, with one test or premise left out are refused, each where the proof needs it.
     For the rules in Rules.antt, the tests of that premise then come out otherwise
 
-Needs scripts/setup.sh's environment and tools/mir_optimize/build.py. It isn't part of scripts/check.sh.
+Needs scripts/setup.sh's environment and tools/mir_optimize/build.py. scripts/check.sh runs it, as `m10-derived`.
 """
 import concurrent.futures
 import importlib.util
