@@ -1,0 +1,52 @@
+-- If each thread finds a byte at each address when a launch starts, so it does at each later moment. M6's claims don't say so, and the next launch asks for it.
+
+mod Bytes where
+from LaunchThread.Following use keeps_bytes
+from LaunchThread.Model use Grid, RunsTo, State, Step, goes, is_there, seen_by, threads_in
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleFunction.Processor use Cpu
+from RattleLanguage.Bytes use in_range
+from RattlePtx.Machine use File, Registers
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (file : File) (grid : Grid) where
+  abbrev pub SeeBytes : State → Type 0
+  SeeBytes now = (who : ℕ) → who < threads_in grid → (address : ℕ) → (seen_by file grid now who).bytes address < 256
+
+  -- What a thread finds in shared memory, off its stack
+  pub is_byte : (now : State) → SeeBytes now → (who : ℕ) → who < threads_in grid → (address : ℕ)
+      → in_range (grid.globals who).stack address ≡ false → now.shared address < 256
+  is_byte now bytes who is_thread address off =
+      subst (λ b. cond b (now.stacks who address) (now.shared address) < 256) off (bytes who is_thread address)
+
+  either : (b : Bool) {one other : ℕ} → (b ≡ true → one < 256) → (b ≡ false → other < 256) → cond b one other < 256
+  either true small _ = small refl
+  either false _ small = small refl
+
+  after_one : {before after : State} → Step file grid before after → SeeBytes before → SeeBytes after
+  after_one {before} step bytes = subst SeeBytes step.is_after λ who is_thread address.
+      either (in_range (grid.globals who).stack address)
+        (λ on. own_stack who is_thread address on (eqb who step.who) refl)
+        (λ off. either (in_range (grid.globals step.who).stack address) (λ _. is_byte before bytes who is_thread address off) (λ _. sees address))
+    where
+      sees : (address : ℕ) → step.sees.bytes address < 256
+      sees = subst (λ (cpu : Cpu Registers). (address : ℕ) → cpu.bytes address < 256) step.is_done (
+          keeps_bytes (grid.globals step.who) file step.unknown step.instruction (seen_by file grid before step.who) (bytes step.who step.is_thread))
+
+      -- What a thread finds on its stack
+      on_stack : (who : ℕ) → who < threads_in grid → (address : ℕ) → in_range (grid.globals who).stack address ≡ true → before.stacks who address < 256
+      on_stack who is_thread address on =
+          subst (λ b. cond b (before.stacks who address) (before.shared address) < 256) on (bytes who is_thread address)
+
+      own_stack : (who : ℕ) → who < threads_in grid → (address : ℕ) → in_range (grid.globals who).stack address ≡ true → (b : Bool) → eqb who step.who ≡ b
+          → cond b (λ address. cond (in_range (grid.globals step.who).stack address) (step.sees.bytes address) (before.stacks step.who address)) (before.stacks who) address < 256
+      own_stack who _ address on true same = either (in_range (grid.globals step.who).stack address) (λ _. sees address) (λ off.
+          let is_it : who ≡ step.who = grind only same in
+          absurd (false≢true (sym off ∙ sym (ap (λ who. in_range (grid.globals who).stack address) is_it) ∙ on)))
+      own_stack who is_thread address on false _ = on_stack who is_thread address on
+
+  pub still_bytes : {first last : State} → RunsTo file grid first last → SeeBytes first → SeeBytes last
+  still_bytes is_there bytes = bytes
+  still_bytes (goes one rest) bytes = still_bytes rest (after_one one bytes)

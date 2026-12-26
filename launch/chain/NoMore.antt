@@ -1,0 +1,63 @@
+-- **`Chain` assumes no more of how a launch starts than M6 does.** Whatever M6 takes for a launch, `IsALaunch`, starts as `Chain` asks, and has its stacks apart from the memory that
+-- M6 speaks of. So what `Chain` adds to M6's assumptions is only the time between two launches, and that they come one after another. Nothing here is trusted.
+
+mod NoMore where
+from LaunchChain.Chain use IsStarted, Stage, StacksAreApart
+from LaunchThread.Launching use IsALaunch, array
+from LaunchThread.Model use Grid, State, threads_in
+from LaunchThread.Starting use Kernel
+from LaunchThread.Statement use Launch
+from LaunchThread.Stored use Question
+from Prim.Native.Nat use ℕ
+from RattleFunction.Agreement use has_byte
+from RattleFunction.Proofs.Blocks use any_found
+from RattleLanguage.Bytes use in_range
+from RattleLanguage.Options use any
+from RattleMachine.Statics use Placement
+from RattleMemory.Memory use Memory
+from RattlePtx.Thread use with_entry
+from native.Decide use dec_lt
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.Path use refl, ◌≡◌
+
+mod _ (k : Kernel) (q : Question) (placement : Placement q.declarations.target) (statics : Memory) (grid : Grid) (it : Launch) (first : State)
+    (launched : IsALaunch k q placement statics grid it first) (answer : q.Answer) where
+  abbrev pub stage : Stage
+  stage = record { file = with_entry k.parts k.entry; entry = length k.parts; grid = grid; it = it }
+
+  -- What M6 speaks of: the program's statics, and the array
+  abbrev pub in_use : (address : ℕ) → Bool
+  in_use address = any (has_byte address) statics || in_range (array k q placement statics grid it) address
+
+  pub is_started : IsStarted stage first
+  is_started = record {
+    has_thread = launched.has_thread;
+    has_block = launched.has_block;
+    has_block_size = launched.has_block_size;
+    are_enough = launched.are_enough;
+    are_few = launched.are_few;
+    few = elim (dec_lt 0 (threads_in grid)) [
+      | yes some_there ↦ (launched.starts 0 some_there answer).few
+      | no nobody ↦ omega (nobody, launched.are_enough)
+    ];
+    is_at_entry = λ who is_thread. (launched.starts who is_thread answer).is_at_entry;
+    is_at_first = λ who is_thread. (launched.starts who is_thread answer).is_at_first;
+    has_no_caller = λ who is_thread. (launched.starts who is_thread answer).has_no_caller;
+    has_no_frame = λ who is_thread. (launched.starts who is_thread answer).has_no_frame;
+    has_context = λ who is_thread. (launched.starts who is_thread answer).has_context;
+    has_results = λ who is_thread. (launched.starts who is_thread answer).has_results;
+    has_count = λ who is_thread. (launched.starts who is_thread answer).has_count;
+    stack_is_mapped = λ who is_thread. (launched.starts who is_thread answer).stack_is_mapped;
+    are_bytes = λ who is_thread. (launched.starts who is_thread answer).are_bytes;
+  }
+
+  pub stacks_are_apart : StacksAreApart in_use stage
+  stacks_are_apart who is_thread address used = by_test (any (has_byte address) statics) refl used
+    where
+      by_test : (b : Bool) → any (has_byte address) statics ≡ b → b || in_range (array k q placement statics grid it) address ≡ true
+          → in_range (grid.globals who).stack address ≡ false
+      by_test false _ in_array = launched.stacks_are_apart who is_thread address in_array
+      by_test true there _ =
+          let (id, block, found, has) = any_found (has_byte address) statics there in
+          (launched.starts who is_thread answer).holds.are_apart id block address found (grind only has)

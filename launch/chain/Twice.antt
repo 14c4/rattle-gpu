@@ -1,0 +1,146 @@
+-- **`double`, launched twice:** the second launch's context is an element of the array that the first one left. So a launch gets its input from the one before, and that is proved.
+--
+-- It uses M6's theorem about a launch of `double` as it is, and `composes` for the two together. Nothing here is trusted.
+
+mod Twice where
+from LaunchChain.Bytes use is_byte, still_bytes
+from LaunchChain.Chain use Chain, IsStarted, Shared, Stage, StacksAreApart
+from LaunchChain.Composes use Does, IsAboutOwned, composes
+from LaunchThread.Launches use IsALaunch, array_of
+from LaunchThread.LaunchTheorem use gives_all
+from LaunchThread.Model use AllHaveEnded, Grid, RunsTo, State, seen_by, threads_in
+from LaunchThread.Statement use IsProved, Launch, the_file
+from LaunchThread.Touching use same_number
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleLanguage.Bytes use in_range
+from RattlePtx.Machine use number_at
+from RattlePtx.Storing use number_within
+from native.List use get_elem?
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- A number of 32 bits that is read where one of 64 bits was stored: the low half
+pub low_half : (memory : Shared) (at : ℕ) → ((i : ℕ) → i < 8 → memory (at + i) < 256) → number_at 4 memory at ≡ number_at 8 memory at % 2 ^ 32
+low_half memory at bytes =
+    let clean : Shared = λ address. memory address % 256 in
+    let same : (i : ℕ) → i < 8 → memory (at + i) ≡ clean (at + i) = λ i less. sym (mod-eq_of_lt (bytes i less)) in
+    same_number 4 memory clean at (λ i less. same i omega)
+    ∙ sym (ap (number_at 4 clean) omega) ∙ sym (number_within 8 0 4 clean at (λ i. mod-lt (memory i) omega) omega) ∙ omega
+    ∙ ap (λ n. n % 2 ^ 32) (sym (same_number 8 memory clean at same))
+
+-- One launch of `double`
+abbrev pub stage : Grid → Launch → Stage
+stage grid it = record { file = the_file; entry = 1; grid = grid; it = it }
+
+-- Where its buffers lie. The launcher sees to that when it gives them out.
+pub record HasPlace (owned : (address : ℕ) → Bool) (it : Launch) : Type 0 where
+  pub context_is_aligned : it.context % 4 ≡ 0
+  pub context_is_mapped : (4096 ≤ it.context) × (it.context + 4100 ≤ 2 ^ 47)
+  pub results_are_aligned : it.results % 8 ≡ 0
+  pub results_end : it.results + it.count * 8 < 2 ^ 64
+  pub is_apart : (at : ℕ) → at < 4 → in_range (array_of it) (it.context + at) ≡ false
+  pub owns_context : (at : ℕ) → at < 4 → owned (it.context + at) ≡ true
+  pub owns_results : (address : ℕ) → in_range (array_of it) address ≡ true → owned address ≡ true
+
+mod _ (owned : (address : ℕ) → Bool) where
+  -- **What the driver sees to, and what is in memory, give what M6 asks of a launch.**
+  is_a_launch : (grid : Grid) (it : Launch) (first : State) (c : ℕ) → HasPlace owned it
+      → IsStarted (stage grid it) first → StacksAreApart owned (stage grid it)
+      → number_at 4 first.shared it.context ≡ c
+      → IsALaunch c grid it first
+  is_a_launch grid it first c place started apart holds = record {
+    has_thread = started.has_thread;
+    has_block = started.has_block;
+    has_block_size = started.has_block_size;
+    are_enough = started.are_enough;
+    are_few = started.are_few;
+    starts = λ who is_thread. record {
+      is_at_entry = started.is_at_entry who is_thread;
+      is_at_first = started.is_at_first who is_thread;
+      has_no_caller = started.has_no_caller who is_thread;
+      has_no_frame = started.has_no_frame who is_thread;
+      has_context = started.has_context who is_thread;
+      has_results = started.has_results who is_thread;
+      has_count = started.has_count who is_thread;
+      few = started.few;
+      is_context =
+          same_number 4 (seen_by the_file grid first who).bytes first.shared it.context
+            (λ i less. ap (λ b. cond b (first.stacks who (it.context + i)) (first.shared (it.context + i)))
+              (apart who is_thread (it.context + i) (place.owns_context i less)))
+          ∙ holds;
+      are_bytes = started.are_bytes who is_thread;
+      context_is_aligned = place.context_is_aligned;
+      context_is_apart = λ at less. apart who is_thread (it.context + at) (place.owns_context at less);
+      results_are_aligned = place.results_are_aligned;
+      results_end = place.results_end;
+      context_is_mapped = place.context_is_mapped;
+      stack_is_mapped = started.stack_is_mapped who is_thread;
+    };
+    context_is_apart = place.is_apart;
+    stacks_are_apart = λ who is_thread address inside. apart who is_thread address (place.owns_results address inside);
+  }
+
+  mod _ (proved : (c i : ℕ) → c < 2 ^ 32 → i < 2 ^ 32 → IsProved c i) where
+    -- What one launch does, whatever its context holds
+    pub one_does : (grid : Grid) (it : Launch) (c : ℕ) → c < 2 ^ 32 → HasPlace owned it
+        → Does owned (stage grid it)
+            (λ memory. number_at 4 memory it.context ≡ c)
+            (λ memory. (index : ℕ) → index < it.count → number_at 8 memory (it.results + index * 8) ≡ c * index)
+    one_does grid it c small place first last started apart holds run ended =
+        (gives_all c grid it first (λ index less. proved c index small (omega (less, started.few)))
+          (is_a_launch grid it first c place started apart holds) last run ended).0
+
+    mod _ (one two : Grid) (first second : Launch) (c j : ℕ) (small : c < 2 ^ 32) (here : HasPlace owned first) (there : HasPlace owned second)
+        (is_result : j < first.count) (reads_it : second.context ≡ first.results + j * 8) where
+      -- What the second launch finds: the low 32 bits of the result
+      abbrev next : ℕ
+      next = c * j % 2 ^ 32
+
+      abbrev Holds : (done : ℕ) → Shared → Type 0
+      Holds zero memory = number_at 4 memory first.context ≡ c
+      Holds (suc zero) memory = (number_at 4 memory second.context ≡ next)
+      Holds (suc (suc _)) memory = (index : ℕ) → index < second.count → number_at 8 memory (second.results + index * 8) ≡ next * index
+
+      about_a_context : (it : Launch) (n : ℕ) → HasPlace owned it → IsAboutOwned owned (λ memory. number_at 4 memory it.context ≡ n)
+      about_a_context it _ place before after same holds =
+          same_number 4 after before it.context (λ i less. same (it.context + i) (place.owns_context i less)) ∙ holds
+
+      about : (n : ℕ) → IsAboutOwned owned (Holds n)
+      about zero = about_a_context first c here
+      about (suc zero) = about_a_context second next there
+      about (suc (suc _)) = λ before after same holds index less.
+          same_number 8 after before (second.results + index * 8)
+            (λ i small. same (second.results + index * 8 + i) (there.owns_results _ (inside index less i small)))
+          ∙ holds index less
+        where
+          inside : (index : ℕ) → index < second.count → (i : ℕ) → i < 8 → in_range (array_of second) (second.results + index * 8 + i) ≡ true
+          inside index less i small = grind only (less, small)
+
+      in_first : (i : ℕ) → i < 8 → in_range (array_of first) (first.results + j * 8 + i) ≡ true
+      in_first i less = grind only (less, is_result)
+
+      abbrev stages : List Stage
+      stages = [ stage one first, stage two second ]
+
+      each : (n : ℕ) (s : Stage) → get_elem? stages n ≡ some s → Does owned s (Holds n) (Holds (suc n))
+      each zero s found = subst (λ s. Does owned s (Holds 0) (Holds 1)) (some-injective _ s found)
+          λ a b started apart holds run ended.
+            let gave = one_does one first c small here a b started apart holds run ended j is_result in
+            ap (number_at 4 b.shared) reads_it
+            ∙ low_half b.shared (first.results + j * 8) (λ i less.
+                let somebody : 0 < threads_in one = omega (is_result, started.are_enough) in
+                is_byte the_file one b (still_bytes the_file one run started.are_bytes) 0 somebody (first.results + j * 8 + i)
+                  (apart 0 somebody _ (here.owns_results _ (in_first i less))))
+            ∙ ap (λ n. n % 2 ^ 32) gave
+      each (suc zero) s found = subst (λ s. Does owned s (Holds 1) (Holds 2)) (some-injective _ s found)
+          (one_does two second next (mod-lt (c * j) omega) there)
+      each (suc (suc _)) s never = absurd (none-ne-some s never)
+
+      -- **What two launches leave,** for any context, any element and any order of the threads in each
+      pub gives_both : {before after : Shared} → Chain owned stages before after
+          → number_at 4 before first.context ≡ c
+          → (index : ℕ) → index < second.count → number_at 8 after (second.results + index * 8) ≡ next * index
+      gives_both chain = composes owned Holds stages about each chain
