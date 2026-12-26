@@ -19,6 +19,7 @@ root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [f"{root}/scripts/ci", f"{root}/tests/ci"]
 import duplicate
 import gate
+import proofs
 import pulls
 import stand_in
 
@@ -130,30 +131,57 @@ def workflows():
     pulls.workflows(say, texts)
 
 
+def halves():
+    """proofs.py on run.py's list, on another one, and on logs."""
+    with open(f"{root}/{proofs.SOURCE}") as file:
+        names, heavy = proofs.lists(file.read())
+    parts = proofs.parts(names, heavy)
+    say("each proof of run.py is in one part, and both have some", sorted(parts[1] + parts[2]) == sorted(names) and all(parts.values()) and heavy <= set(names))
+    needs = {name: needed for name, (_, needed, _) in gate.table().items()}
+    say("the proofs whose files other checks read are in the parts that those need", "pixel_kernel" in parts[1] and "refinement-1" in needs["ptx-hash"]
+        and "double" in parts[2] and all("refinement-2" in needs[name] for name in ("m10-join", "m10-derived")))
+    queue = [sum(proofs.MINUTES.get(name, 0.5) for name in part if name in heavy) for part in parts.values()]
+    say("neither part has much more to check one at a time", max(queue) < 1.25 * min(queue))
+    more = proofs.parts([*names, "new"], heavy)
+    say("a new proof is in one part", sorted(more[1] + more[2]) == sorted([*names, "new"]))
+    say("the parts are the same each time", proofs.parts(names, set(sorted(heavy, reverse=True))) == parts)
+    log = "  a: the PTX does what its MIR says, by the proof\n  a: no theorem with its MIR changed\n  b: the PTX does what its MIR says\n"
+    say("the log names what passed", proofs.passed(f"{log}refinement: 2 proofs, all as expected\n") == ["a", "b"])
+    for what, text in {"it says how many problems there are": f"{log}refinement: 1 problems\n", "it has no end": log, "it has fewer proofs than it says": f"{log}refinement: 3 proofs, all as expected\n",
+                       "it is empty": ""}.items():
+        say(f"nothing passed if {what}", proofs.passed(text) == [])
+    for what, line in {"itself": "  a: the PTX does what its MIR says, by the proof: WRONG\n", "another check of it": "  a: no theorem with its MIR changed: WRONG\n"}.items():
+        text = (log.replace("  a: the PTX does what its MIR says, by the proof\n", line) if what == "itself" else log + line) + "refinement: 2 proofs, all as expected\n"
+        say(f"a proof didn't pass if the log has {what} as wrong", "a" not in proofs.passed(text))
+
+
 def gates():
     """gate.py on results that are right, and with one thing wrong."""
-    checks = gate.table()
+    checks, parts = gate.table(), proofs.current()
     groups = list(dict.fromkeys(group for group, _, _ in checks.values()))
     order = list(checks)
     say("each check comes after what it needs, and has a group that check.sh knows", set(groups) == set(stand_in.GROUPS)
         and all(need in order[:order.index(name)] for name in order for need in checks[name][1]))
 
-    def lines(own, commit=COMMIT, end="GREEN", full=1, pixels=None):
+    def lines(own, commit=COMMIT, end="GREEN", full=1, pixels=None, named=None):
         some = gate.wanted(checks, own)
+        names = [name for part in parts if f"refinement-{part}" in some for name in parts[part]] if named is None else named
         pixels = (9 if full else 2) * ("pixels" in some) if pixels is None else pixels
-        return [f"commit\t{commit}", f"full\t{full}", f"pixels\t{pixels}", f"groups\t{' '.join(own)}", *(f"check\t{name}\tok\t" for name in checks if name in some), f"end\t{end}"]
+        return [f"commit\t{commit}", f"full\t{full}", f"pixels\t{pixels}", f"proofs\t{' '.join(names)}", f"groups\t{' '.join(own)}", *(f"check\t{name}\tok\t" for name in checks if name in some), f"end\t{end}"]
 
     def passes(files, asked=("all",), mode="full"):
         with tempfile.TemporaryDirectory() as place:
             for name, text in files.items():
                 with open(f"{place}/{name}", "w") as file:
                     file.write("".join(f"{line}\n" for line in text))
-            return not gate.judge(place, COMMIT, mode, asked, checks)[0]
+            return not gate.judge(place, COMMIT, mode, asked, checks, parts)[0]
 
     whole, apart = lines(groups), {f"{group}.tsv": lines([group]) for group in groups}
     say("the gate opens for all checks in one file", passes({"all.tsv": whole}))
     say("the gate opens for each group in a file of its own", passes(apart))
     say("the gate opens for one group, if that is asked", passes({"model.tsv": lines(["model"])}, ["model"]))
+    say("the gate opens for both halves of refinement, by one name", passes({f"{group}.tsv": lines([group]) for group in gate.TOGETHER["refinement"]}, ["refinement"]))
+    say("the gate opens for both halves in one file", passes({"refinement.tsv": lines(gate.TOGETHER["refinement"])}, ["refinement"]))
     say("the gate opens for a quick run, if that is asked", passes({"all.tsv": lines(groups, full=0)}, mode="quick"))
     failed = next(at for at, line in enumerate(whole) if line.startswith("check\tsurvey"))
     for what, files, *asked in [
@@ -180,6 +208,14 @@ def gates():
         ("a group without pixels says that it had some", {**apart, "model.tsv": lines(["model"], pixels=9)}),
         ("it doesn't say in which mode it ran", {"all.tsv": lines(groups, full="")}),
         ("it has no line for the mode", {"all.tsv": whole[:1] + whole[2:]}),
+        ("a proof is missing", {"all.tsv": lines(groups, named=(parts[1] + parts[2])[1:])}),
+        ("a proof is missing in one half", {**apart, "refinement-2.tsv": lines(["refinement-2"], named=parts[2][1:])}),
+        ("a half has the proofs of the other", {**apart, "refinement-2.tsv": lines(["refinement-2"], named=parts[1])}),
+        ("a proof is there twice", {"all.tsv": lines(groups, named=parts[1] + parts[2] + parts[2][:1])}),
+        ("there is a proof that nobody knows", {"all.tsv": lines(groups, named=parts[1] + parts[2] + ["other"])}),
+        ("a group without proofs has some", {**apart, "model.tsv": lines(["model"], named=parts[1])}),
+        ("no proof is named", {"all.tsv": lines(groups, named=[])}),
+        ("one half is there and both are wanted", {"refinement-1.tsv": lines(["refinement-1"])}, ["refinement"]),
         ("no group is asked for", {"all.tsv": whole}, ()),
         ("a group is asked that doesn't exist", {"all.tsv": whole}, ["other"]),
         *((f"the group {group} is missing", {name: text for name, text in apart.items() if name != f"{group}.tsv"}) for group in groups),
@@ -197,21 +233,25 @@ def script():
         for name in checks:
             if name in some:
                 blocked = any(states.get(need) != "ok" for need in checks[name][1]) or any(states.get(first, "ok") != "ok" for first in ("build", "pixel-kernel"))
-                states[name] = "not run" if blocked else "FAIL" if name == broken else "ok"
+                states[name] = "not run" if blocked else "FAIL" if name == broken or name.startswith("refinement-") and broken.startswith("refinement") else "ok"
         return states
 
     jobs = [((), ""), (("--full",), ""), (("--full",), "a late pixel"), *((("--full", "--group", group), "") for group in stand_in.GROUPS)] + [((), broken) for broken in checks]
     for group in stand_in.GROUPS:
         jobs += [(("--group", group), broken) for broken in ["", *(name for name in checks if name in gate.wanted(checks, [group]))]]
+    jobs += [(("--group", "refinement"), broken) for broken in ("", "proved", "refinement", "survey")]
+    jobs += [((*words, "--group", group) if group else words, "a proof is left out") for words, group in (((), "refinement-1"), ((), "refinement-2"))]
     jobs += [(("--group", "model", "--group", "f32"), broken) for broken in ("", "model", "f32-kernel")]
     with stand_in.Copies() as copies, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         def attempt(job):
             words, broken = job
-            some = gate.wanted(checks, [word for word in words if word in stand_in.GROUPS] or stand_in.GROUPS)
+            asked = [word for word in words if word in stand_in.GROUPS or word in gate.TOGETHER]
+            some = gate.wanted(checks, [one for word in asked for one in gate.TOGETHER.get(word, [word])] or stand_in.GROUPS)
             with copies.one() as copy:
                 code, _ = copy.check(words, broken)
-                states, passes = copy.states(), copy.gate([word for word in words if word in stand_in.GROUPS], "full" if "--full" in words else "quick")
-            broken = "pixels" if broken == "a late pixel" else broken
+                states, passes = copy.states(), copy.gate(asked, "full" if "--full" in words else "quick")
+            # One run of run.py is for both halves, if both are asked for.
+            broken = "pixels" if broken == "a late pixel" else "refinement" if broken == "a proof is left out" else broken
             fine = states == expected(broken, some) and (code == 0) == passes == (not broken) and code in (0, 1)
             return f"check.sh {' '.join(words)}: " + (f"red, with its checks right, if `{broken}` fails" if broken else "green"), fine
 
@@ -230,17 +270,19 @@ def script():
         with copies.one() as copy:
             say("check.sh refuses --update-golden in the CI", copy.check(("--update-golden",), "", GITHUB_ACTIONS="true")[0] == 2)
         # Only golden/pixel.ptx is check.sh's own to write, and only if all else passes.
-        for broken, taken in (("golden-pixel", True), *((f"golden-pixel {name}", False) for name in ("small-kernels", "pixels", "refinement", "tree-ptx"))):
+        for broken, taken in (("golden-pixel", True), *((f"golden-pixel {name}", False) for name in ("small-kernels", "pixels", "refinement-2", "tree-ptx"))):
             with copies.one() as copy:
                 code, _ = copy.check(("--update-golden",), broken)
                 say(f"--update-golden {'takes a changed pixel.ptx if all else passes' if taken else f'leaves golden/ alone if `{broken.split()[1]}` fails'}",
-                    (code == 0) == taken == copy.has_new_golden() and ("survey" in copy.ran()) == (broken.split()[-1] != "refinement"))
+                    (code == 0) == taken == copy.has_new_golden() and ("survey" in copy.ran()) == (broken.split()[-1] != "refinement-2"))
 
 
 decisions()
 workflows()
 pulls.kinds(say)
 pulls.headings(say)
+pulls.files(say)
+halves()
 gates()
 script()
 print("the CI's scripts: " + (f"{bad} problems" if bad else "all as expected"))

@@ -7,7 +7,7 @@ usage: check.py REFINEMENT_DIR OUT_DIR        (REFINEMENT_DIR is out/refinement,
   - AnTT accepts the join, with no axioms and from an empty cache, an example that meets all of its premises, and the proof that two wrong versions aren't `AreDerived`
   - changed versions of both are refused, each for the reason named here
 
-**That the functions of tools/mir_optimize are `AreDerived` isn't checked here.** For `walk` derive/check.py does. Needs scripts/setup.sh's environment. It isn't part of scripts/check.sh.
+**That the functions of tools/mir_optimize are `AreDerived` isn't checked here.** For `walk` derive/check.py does. Needs scripts/setup.sh's environment. scripts/check.sh runs it, as `m10-join`.
 """
 import concurrent.futures
 import importlib.util

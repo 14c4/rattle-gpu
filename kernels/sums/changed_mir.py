@@ -3,7 +3,7 @@
 
 usage: changed_mir.py PROVED_DIR OUT_DIR        (PROVED_DIR is out/proved, which tests/proved/run.py leaves; about 20 seconds)
 
-The checker of refinement/ accepts some changed MIR with the code as it is. tests/refinement/run.py lists those changes in SAME_MEANING, since its other test can't say why they are
+The checker of refinement/ accepts some changed MIR with the code as it is. prove_ptx.py lists those changes in SAME_MEANING, since the test's own classifier can't say why they are
 right. This asks somebody else: upstream's interpreter, which knows nothing of PTX or of the checker. Both kernels run on slices of ten lengths, for five indices each.
   - each change that is listed has to leave every result as it was, and how the program ends
   - as controls, it runs changes at every fourth byte of the two loops that the checker refuses. Nearly all of them have to show, or this test would say nothing
@@ -19,7 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
-sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
+sys.path[:0] = [here, f"{root}/tests/refinement", f"{root}/tools"]
+import prove_ptx as proofs
 import run as refinement
 
 home = os.environ.get("RATTLE_HOME", os.path.expanduser("~/.rattle"))
@@ -117,7 +118,7 @@ def main():
             if payload.count(body) != 1 and number == 0:
                 sys.exit(f"{name}: the verdict's MIR isn't what `rattle mir` writes")
         body = proof.mir[0][1]
-        listed = {(back, more) for one, function, back, more in refinement.SAME_MEANING if one == name and function == 0}
+        listed = {(back, more) for one, function, back, more in proofs.SAME_MEANING if one == name and function == 0}
         for back in range(1, 185):
             for more in (1, 3, 255):
                 if (back, more) in listed or back % 4 == 1:
@@ -134,7 +135,7 @@ def main():
     controls = [unchanged for (*_, is_listed, _), unchanged in zip(changes, same) if not is_listed]
     listed = len(changes) - len(controls)
     print(f"  controls that the checker refuses: {controls.count(False)} of {len(controls)} show")
-    bad += listed != sum(one.startswith("sum_") for one, *_ in refinement.SAME_MEANING) or controls.count(False) < 0.9 * len(controls)
+    bad += listed != sum(one.startswith("sum_") for one, *_ in proofs.SAME_MEANING) or controls.count(False) < 0.9 * len(controls)
     print(f"changed MIR: {listed} listed, " + ("WRONG" if bad else "none shows"))
     sys.exit(1 if bad else 0)
 

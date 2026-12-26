@@ -99,6 +99,7 @@ CLAIMS.md.
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
+- [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
 
 **A sum over several launches, for M13**
 
@@ -4558,16 +4559,33 @@ It is about the `f64` kernel. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/ray_tracer/unfinished/README.md`
 
+## E153. The launch's proof made again on GitHub's machines
+
+`scripts/weekly.sh link` does what `launch/ray_tracer/unfinished/README.md` says, on a machine that had none of the project's files but the toolchain. At commit `6a0c14a`, in run 51907574681 of `.github/workflows/weekly.yml`, 22 minutes in all:
+
+| | |
+|---|---|
+| The library and the crates of `gpu/`, proved from source with one job | pass, 11 minutes |
+| `antt-core`, built from upstream's source | 1 minute |
+| `link.sh` | **accepted**, 4 minutes. Excluded middle (`Prim.Axiom.lem`) for `Final.launch_pixels`, and no axiom for the ten others, as in E152 |
+| `accepted.txt`, which `link.sh` writes again | as committed, so the proof is of the files that are here |
+
+The same run made the toolchain anew with `scripts/setup.sh`, and all of `scripts/check.sh --full` passed with it. The other parts of `scripts/weekly.sh` passed too: the rest of `launch/`'s checks, the counts of P18, the PTX of the speed test's trees, `tests/upstream` with the results that it has, and upstream's proofs about its optimizer, whose four wrong versions were refused.
+
+**This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
+
+Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
 ## E160. The two kernels of a sum over several launches (M13)
 
 `kernels/sums` has `sum_bytes`, for the first launch, and `sum_words`, for each later one. An index sums a chunk of its own: up to 256 elements from `256 * index` on. [M13_DESIGN.md](M13_DESIGN.md) has the program that they are for.
 
-**Each by itself is proved, from its contract to its PTX. Nothing is proved of several launches, and neither ran on a GPU.** No trusted file changed, and neither did rattle-ptx.
+**Each by itself is proved, from its contract to its PTX. Nothing is proved of several launches, and neither ran on a GPU.** No trusted file changed, `tests/refinement/run.py` among them, and neither did rattle-ptx.
 
 | Step | Result |
 |---|---|
 | Rattle, on the contract `result ≡ specs.part context.now.now index`, with `#[total]` | a verdict with no axioms, in 6 s. `sum_words` asks that all elements together are below 2^64, and `sum_bytes` asks nothing |
-| AnTT, on the proof that rattle-ptx writes of each, with `core`'s `len`, the entry and the whole file | accepted, no axioms |
+| AnTT, on the proof that rattle-ptx writes of each, with `core`'s `len`, the entry and the whole file. `kernels/sums/prove_ptx.py` has `run.py` do this, with its own code | accepted, no axioms |
 | The same with one instruction changed: 932 changes of `sum_bytes` and 918 of `sum_words` that give another result in the simulator | none has a proof |
 | 13 files with something else in them, and 6 other entries, for each | none has a proof, each for its own reason |
 | ptxas, for sm_75 and sm_89 | accepted, no warnings |
@@ -4590,7 +4608,7 @@ is right too, and nothing else in memory changes. With the launches in the wrong
 
 ### Changed MIR that the checker accepts
 
-`tests/refinement/run.py` changes each byte of a function's MIR, and wants the checker to refuse the code for it. For these two kernels the checker accepted 23 changes. For 4 of them the test sees by itself why that is right (`Alike.antt`). **The other 19 were looked at one by one. In each the changed MIR gives what the right one gives, so the code is right for both, and none shows a fault of the checker.**
+The tests of `tests/refinement/run.py` change each byte of a function's MIR, and want the checker to refuse the code for it. For these two kernels the checker accepted 23 changes. For 4 of them the test sees by itself why that is right (`Alike.antt`). **The other 19 were looked at one by one. In each the changed MIR gives what the right one gives, so the code is right for both, and none shows a fault of the checker.**
 They are all in the loop, which `Alike.antt` doesn't look into.
 
 The loop, as MIR has it. An exit's number says how many blocks or loops around it to leave out, from the inside:
@@ -4637,4 +4655,4 @@ Of 269 other changes, which the checker refuses, 266 show there: another result,
 - Anything on a GPU. `scripts/gpu_test.sh` runs the two kernels now, since they are in `golden/proved`.
 - The interpreter's run is a test, for those inputs. The argument for each change is the table's.
 
-Rerun: `scripts/check.sh --group refinement`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`
+Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, `python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx`, a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`

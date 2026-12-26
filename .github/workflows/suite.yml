@@ -6,13 +6,17 @@ on:
   workflow_call:
     inputs:
       group:
-        description: "all, or one group of scripts/ci/checks.tsv"
+        description: "all, refinement for its two halves, or one group of scripts/ci/checks.tsv"
         type: string
         default: all
       full:
         description: "scripts/check.sh --full"
         type: boolean
         default: true
+      fresh:
+        description: "Make the toolchain anew, whatever cache there is"
+        type: boolean
+        default: false
     outputs:
       verified:
         description: "The commit that passed, `full` or `quick`, and the group. Nothing if a check failed, didn't run or has no result"
@@ -22,7 +26,7 @@ permissions:
   contents: read
 
 jobs:
-  # Without a cache the toolchain takes 17 minutes, so one job makes it for all of them.
+  # Without a cache the toolchain takes 17 minutes, so one job makes it for all of them. A fresh one has a key of its own, which only this run reads.
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -42,7 +46,7 @@ jobs:
             ~/.rattle
             ~/.antt
             ~/rattle-gpu-env
-          key: &toolchain-key toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
+          key: &toolchain-key toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}${{ inputs.fresh && format('-run-{0}', github.run_id) || '' }}
           lookup-only: true
 
       - name: Make one
@@ -65,7 +69,7 @@ jobs:
       # A failure mustn't stop the others, which may have more to say.
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.group == 'all' && '["backend", "refinement", "model", "f32"]' || format('["{0}"]', inputs.group)) }}
+        group: ${{ fromJSON(inputs.group == 'all' && '["backend", "refinement-1", "refinement-2", "model", "f32"]' || inputs.group == 'refinement' && '["refinement-1", "refinement-2"]' || format('["{0}"]', inputs.group)) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -94,9 +98,9 @@ jobs:
           kill "$sampler" && wait "$sampler" || true
           exit "$code"
 
-      # Needs what the refinement group leaves. docs/WALKTHROUGH.md quotes what this prints.
+      # Needs what the refinement groups leave. docs/WALKTHROUGH.md quotes what this prints.
       - name: Demo
-        if: matrix.group == 'refinement'
+        if: matrix.group == 'refinement-2'
         run: |
           python3.13 tools/demo.py
           python3.13 tools/demo.py --proof

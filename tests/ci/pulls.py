@@ -1,4 +1,5 @@
 """Tests of what a pull request gets, for run.py: the shell in the workflows, changes.py on real merges, and docs.py."""
+import gzip
 import os
 import re
 import subprocess
@@ -9,10 +10,12 @@ sys.dont_write_bytecode = True
 import changes
 import docs
 import gate
+import proofs
 import stand_in
 
 COMMIT = "a" * 40
 ENDS = ("failure", "cancelled", "skipped", "")
+PROOFS = 'CHANGES_TRIED = {"y": 1}\nHEAVY = {*CHANGES_TRIED, "x"}\nPROOFS = [("x", 1)] + [(name, 2) for name in ("y", "z")]\n'
 TABLE = "a\tbackend\t-\tone\nb\tf32\ta\ttwo\n"
 
 
@@ -25,10 +28,11 @@ def workflows(say, texts):
     suite, push, pull = texts["suite.yml"], texts["check.yml"], texts["pull_request.yml"]
     groups = sorted({group for group, _, _ in gate.table().values()})
     inputs = suite.split("    outputs:\n")[0]
-    say("the matrix has the groups of checks.tsv", sorted(re.findall(r'"(\w+)"', re.search(r"'all' && '\[(.*?)\]'", suite)[1])) == groups)
-    say("a run by hand can have each group", sorted(re.search(r"options: \[(.*?)\]", push)[1].split(", ")) == sorted(["all", *groups]))
+    say("the matrix has the groups of checks.tsv", sorted(re.findall(r'"([\w-]+)"', re.search(r"'all' && '\[(.*?)\]'", suite)[1])) == groups)
+    say("the matrix has the two halves of refinement", re.findall(r'"([\w-]+)"', re.search(r"'refinement' && '\[(.*?)\]'", suite)[1]) == gate.TOGETHER["refinement"])
+    say("a run by hand can have each group", sorted(re.search(r"options: \[(.*?)\]", push)[1].split(", ")) == sorted(["all", *gate.TOGETHER, *groups]))
     say("a pull request asks for nothing less than all", "uses: ./.github/workflows/suite.yml\n\n" in pull and re.findall(r"with:\n +(.*)", pull) == ["fetch-depth: 2"]
-        and inputs.count("        default: all\n") == 1 and inputs.count("        default: true\n") == 1)
+        and inputs.count("        default: all\n") == 1 and inputs.count("        default: true\n") == 1 and "      fresh:" in inputs and inputs.count("        default: false\n") == 1)
     say("one group's failure doesn't stop the others", "fail-fast: false" in suite)
     last, job = suite.split("\n  gate:\n")[1], pull.split("\n  check:\n")[1]
     say("the gate always runs, after all jobs", last.startswith("    needs: [prepare, checks]\n    if: always()\n"))
@@ -36,7 +40,32 @@ def workflows(say, texts):
     say("`check` always runs, after all jobs", job.startswith("    needs: [changes, docs, suite]\n    if: always()\n"))
     say("the suite runs unless the answer is a clear `docs`", "    if: ${{ !cancelled() && needs.changes.outputs.kind != 'docs' }}\n    uses: ./.github/workflows/suite.yml" in pull)
 
-    say("no test in the deciding scripts is one that `bash -e` goes on after", not any(re.search(r"^\s*\[ .*(&&|\|\|)", script(part), re.M) for part in (last, job)))
+    say("no test in the deciding scripts is one that `bash -e` goes on after", not any(re.search(r"^\s*\[ .*(&&|\|\|)", script(part), re.M) for part in (last, job, texts["weekly.yml"].split("\n  all:\n")[1])))
+
+    weekly = texts["weekly.yml"]
+    with open(f"{gate.root}/scripts/weekly.sh") as file:
+        known = re.findall(r"1(\w+)", re.search(r"^  (1.*)\) ;;$", file.read(), re.M)[1])
+    say("the weekly run has every part of weekly.sh", known == re.search(r"part: \[(.*)\]", weekly)[1].split(", ") and len(known) > 1)
+    with tempfile.TemporaryDirectory() as place:
+        # What is downloaded for the launch's proof is another file than it should be, and git and cp do nothing.
+        for tool, text in {"curl": "#!/bin/sh\necho something else > bazel\n", "git": "#!/bin/sh\nmkdir -p source\n", "cp": "#!/bin/sh\n", "bash": '#!/bin/sh\nexec /bin/bash "$@"\n'}.items():
+            stand_in.write(f"{place}/bin/{tool}", text)
+        with open(f"{gate.root}/scripts/weekly.sh") as file:
+            text = re.sub(r"(?s)\npart=\$\{1:-\}.*", "\nif strictly library; then echo WENT ON; else echo STOPPED; fi\n", file.read())
+        done = subprocess.run(["bash", "-c", text, f"{place}/scripts/weekly.sh"], cwd=place, capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{place}/bin:{os.environ['PATH']}", "WEEKLY_WORK": f"{place}/work", "HOME": place})
+        say("the weekly run stops at a download with another checksum", "bazel: FAILED" in done.stdout and "STOPPED" in done.stdout and not os.path.isdir(f"{place}/work/link/source/rattle/gpu/plain_gpu"))
+    all_of_it = weekly.split("\n  all:\n")[1]
+    say("the weekly run's last job always runs", "    needs: [clean, parts]\n    if: always()\n" in all_of_it)
+
+    def weekly_passes(clean="success", parts="success", verified=f"{COMMIT} full all"):
+        given = {"CLEAN": clean, "PARTS": parts, "VERIFIED": verified, "GITHUB_SHA": COMMIT}
+        return subprocess.run(["bash", "-e", "-c", script(all_of_it)], env={**os.environ, **given}, capture_output=True).returncode == 0
+
+    say("the weekly run is green if all passed", weekly_passes())
+    for end in ENDS:
+        say(f"the weekly run is red if a part or check.sh is `{end}`", not weekly_passes(parts=end) and not weekly_passes(clean=end))
+    say("the weekly run is red if check.sh ran for another commit, or quick", not weekly_passes(verified="") and not weekly_passes(verified=f"{COMMIT} quick all"))
 
     def is_green(changed="success", kind="code", docs="skipped", suite="success", verified=f"{COMMIT} full all"):
         given = {"CHANGES": changed, "KIND": kind, "DOCS": docs, "SUITE": suite, "VERIFIED": verified, "GITHUB_SHA": COMMIT, "GITHUB_STEP_SUMMARY": "/dev/null"}
@@ -85,7 +114,7 @@ class Merge:
     def __init__(self, place):
         self.place = place
         self.git("init", "-q", "-b", "main")
-        for name, text in {"README.md": "# A\n", "docs/A.md": "one\ntwo\nthree\n", "docs/assets/build.py": "", "src/a.rs": "a\n", changes.TABLE: TABLE}.items():
+        for name, text in {"README.md": "# A\n", "docs/A.md": "one\ntwo\nthree\n", "docs/assets/build.py": "", "src/a.rs": "a\n", changes.TABLE: TABLE, proofs.SOURCE: PROOFS}.items():
             self.write(name, text)
         self.commit("base")
         self.git("checkout", "-q", "-b", "work")
@@ -148,7 +177,7 @@ def made_a_program(repository):
     os.chmod(f"{repository.place}/docs/A.md", 0o755)
 
 
-def flags(table, *names):
+def flags(table, *names, source=PROOFS):
     """The summary and the warnings, if a pull request makes this of the list of checks and edits these files."""
     with tempfile.TemporaryDirectory() as place:
         repository = Merge(place)
@@ -157,6 +186,7 @@ def flags(table, *names):
             os.remove(f"{place}/{changes.TABLE}")
         else:
             repository.write(changes.TABLE, table)
+        repository.write(proofs.SOURCE, source)
         merge, head = repository.merge()
         lines, warnings = changes.report(changes.changed(merge, head, place), place)
         return "\n".join(lines), warnings
@@ -189,10 +219,44 @@ def kinds(say):
     for what, table in {"is gone": None, "can't be read": "a backend\n"}.items():
         said, warnings = flags(table)
         say(f"a list of checks that {what} is flagged", "isn't known" in said and len(warnings) == 1)
+    said, warnings = flags(TABLE, source=PROOFS.replace('"z"', ''))
+    say("a proof that is taken out is flagged", "their names: `z`" in said and "1 proof is removed" in warnings[0])
+    said, warnings = flags(TABLE, source=PROOFS.replace('"z"', '"z", "w"'))
+    say("a new proof isn't", not warnings)
+    for source in ("PROOFS = []\n", "PROOFS = open('x')\n", "PROOFS = (\n", ""):
+        said, warnings = flags(TABLE, source=source)
+        say(f"a list of proofs that can't be read is flagged: {source.strip() or 'none'}", "Whether proofs were removed isn't known" in said and len(warnings) == 1)
     said, _ = flags(TABLE, "tests/a.py", "scripts/check.sh", "src/b.rs")
     say("files that decide whether it passes are named", "`tests/a.py`" in said and "`scripts/check.sh`" in said and "src/b.rs" not in said)
     said, _ = flags(TABLE, "tests/a\n::warning::b.py")
     say("one with a line break is named in one line", "`tests/a\\n::warning::b.py`" in said)
+
+
+def files(say):
+    """scripts/same_files.py on a folder that a check made again."""
+    def fine(edit):
+        with tempfile.TemporaryDirectory() as place:
+            repository = Merge(place)
+            os.makedirs(f"{place}/gpu")
+            for name, data in (("a.gz", gzip.compress(b"a world" * 99, 9, mtime=0)), ("b.ptx", b"a kernel")):
+                with open(f"{place}/gpu/{name}", "wb") as file:
+                    file.write(data)
+            repository.commit("files")
+            edit(f"{place}/gpu")
+            code = subprocess.run([sys.executable, f"{gate.root}/scripts/same_files.py", "gpu"], cwd=place, capture_output=True).returncode
+            return code == 0, repository.git("status", "--short")
+
+    def written(name, data):
+        def edit(place):
+            with open(f"{place}/{name}", "wb") as file:
+                file.write(data)
+        return edit
+
+    say("made files: the same", fine(lambda place: None) == (True, ""))
+    say("made files: the same, packed in another way, and then the committed one is back", fine(written("a.gz", gzip.compress(b"a world" * 99, 1, mtime=5))) == (True, ""))
+    for what, edit in {"another content": written("a.gz", gzip.compress(b"a wurld" * 99, 9, mtime=0)), "a .gz file that isn't one": written("a.gz", b"?"), "another text": written("b.ptx", b"a kernel."),
+                       "one more": written("c.ptx", b""), "one less": lambda place: os.remove(f"{place}/b.ptx")}.items():
+        say(f"made files: {what} is found", fine(edit)[0] is False)
 
 
 def headings(say):

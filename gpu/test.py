@@ -11,7 +11,7 @@ usage: test.py [OUT_DIR]             (default: out/gpu; about two and a half min
   - A scene of 2^31 things or throws of noise isn't launched, and one with fewer by one is. A picture with no pixels needs no launch, whatever the scene.
   - Copies of the crate with one thing wrong have no proof, each because of the claim that it breaks.
 
-The driver is gpu/tests/fake_cuda.c. Not part of scripts/check.sh. Needs scripts/setup.sh's environment.
+The driver is gpu/tests/fake_cuda.c. scripts/check.sh runs this, as `render-gpu`. Needs scripts/setup.sh's environment.
 """
 import concurrent.futures
 import hashlib
