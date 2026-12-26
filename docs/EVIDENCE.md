@@ -103,6 +103,7 @@ CLAIMS.md.
 - [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
 - [E171](#e171-the-proofs-made-again-in-a-container-with-a-bare-ubuntu-m11b). The proofs made again in a container with a bare Ubuntu (M11b)
 - [E172](#e172-antts-proved-kernel-accepts-the-launchs-proof-m11b). AnTT's proved kernel accepts the launch's proof (M11b)
+- [E173](#e173-the-compiler-and-the-librarys-proofs-from-upstreams-source-m11b). The compiler and the library's proofs, from upstream's source (M11b)
 - [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
 - [E181](#e181-the-ptx-of-the-blurs-two-kernels-m12). The PTX of the blur's two kernels (M12)
 
@@ -4833,6 +4834,33 @@ The statements of the two that count, by AnTT's content hash: `Final.pictures` i
 - The proofs that `scripts/check.sh` has AnTT check, from MIR to PTX, aren't given to it by themselves. That of `pixel_kernel` is among what was accepted here.
 
 Rerun: `launch/ray_tracer/unfinished/proved_kernel.sh WORK_DIR`, and the same with `--wrong`, after `link.sh WORK_DIR`
+
+## E173. The compiler and the library's proofs, from upstream's source (M11b)
+
+Up to here, nobody of this project had built the Rattle compiler that every verdict comes from. This does, from upstream's `3237c1496`, in a container with `ubuntu-base` 24.04.5, Ubuntu's packages and rustup, on 4 cores with 15.7 GB of memory and 12 GB of swap. No Rattle compiler was in it.
+
+| | Result | Time | Most memory of its processes |
+|---|---|---|---|
+| AnTT, by cargo | built | 16 min | |
+| The first compiler, by AnTT from the Rattle source | built | 4 h 1 min | 6.0 GB |
+| The full compiler, by the first | built | 47 min | 7.5 GB |
+| Itself, by itself, three times. The last two are optimized | **the last two are equal** in every file | 11, 6 and 3 min | 0.8 GB |
+| `build/rattle` | **`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, which `scripts/setup.sh` asks of its download** | | |
+| `bootstrap/pack-checked.sh` with that compiler: the logic and the library's proofs, all checked again | **`5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785`, which `setup.sh` asks of `checked.tar.gz`** | 11 min | 8.9 GB |
+
+- **The first run** took upstream's steps in upstream's order, by a copy of its `bootstrap.sh` that can go on after a stop. It didn't have to. One setting was changed on the way: how many of the first compiler's functions were compiled at once, from 3 to 4.
+- **`scripts/bootstrap.sh` hasn't come to the end of a real run yet.** One began on 2026-12-26 at 18:35 UTC, in a new container of the same kind. Its part `library` did run, on the folder that the first run left, and gave the numbers above. Its own tests use stand-ins
+- Upstream asks for 32 GB of memory. The compiler came out with 15.7 GB and used no swap. The library used 0.1 GB of it.
+
+**What this shows.** The two downloads of `setup.sh` are what upstream's source gives here. So what this project has proved with them needs no one's word for the files, only for the source and for what built it.
+
+**What this doesn't show.**
+- **That the compiler is right.** Equal files say that the source gives this program. A mistake in the source is in both, and upstream trusts its front end too.
+- **That what it began from is right:** the Rust and cargo that rustup gives, Ubuntu's C compiler and linker, and for the library Bazel, which is a prebuilt program. A bootstrap can't see a fault that one of them passes on.
+- Anything of a second party. An agent of this project ran it. The five reports of E63 are others', and weren't checked.
+- AnTT's executable isn't compared with one of anybody's. The one in the archive of E63 has another SHA-256 than the one built here. `setup.sh` doesn't take it.
+
+Rerun: `scripts/bootstrap.sh WORK_DIR`, then `scripts/bootstrap.sh WORK_DIR library`
 
 ## E180. The two kernels of a blur, and why it is rounded once (M12)
 

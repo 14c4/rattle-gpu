@@ -110,6 +110,7 @@ For M11b, which isn't done. All of it was made by this project's own agents, and
 | R1 | The CPU's results that the simulator and the GPU runs are compared with come out again: the pixels and the scene of `stairs` at 64×48 and 320×240, but for the addresses in the file, and `sin_cos` at 8 angles | shown on one CPU, with the unofficial compiler of E63 | E170, `tests/scene_dump/check.py` |
 | R2 | In a container with a bare Ubuntu, `scripts/setup.sh` works, `scripts/check.sh --full` is GREEN, and `antt-core` accepts `Final.launch_pixels` with the library proved from source | shown once, at `11e717f`, with the unofficial compiler of E63, and not in one go | E171, `scripts/reproduce.sh` |
 | R3 | **AnTT's proved kernel accepts what P13 to P15 rest on:** the eleven theorems of `link.sh`, with the same statements and the same axioms, and it refuses the seven wrong versions. For P14, which has no axiom, its authors' theorem then gives a model. For P15 it doesn't, since that has one | shown | E172, `launch/ray_tracer/unfinished/proved_kernel.sh` |
+| R4 | **The Rattle compiler that `scripts/setup.sh` downloads is what upstream's source at `3237c1496` gives,** byte for byte, and so are the library's proof results, when that compiler checks the library again. It says nothing about whether the source is right. rustup's Rust, Ubuntu's C compiler and Bazel are trusted for it | shown on one machine | E173, `scripts/bootstrap.sh` |
 
 ## Facts about the target
 
@@ -193,7 +194,7 @@ Evidence: E16, E18, E22, E24, E27, E28, E31, E33, E35, E38, E40, E47, E52, E56, 
 
 The MIR compiled is the MIR the ray tracer's proof covers: `golden/pixel.ptx` is what rattle-ptx gives for the MIR of a verdict with no axioms. The kernel's contract there is that its color is one the spec allows for its pixel.
 
-**Status:** shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with an unofficial build of the compiler, whose SHA-256 is the one that five people report from their own bootstraps (E63). That the file holds the verdict's MIR is trusted, as upstream says.
+**Status:** shown for the present `golden/pixel.ptx`, which is also what the GPU ran (E28, E31), with an unofficial build of the compiler, whose SHA-256 is the one that five people report from their own bootstraps (E63), and that upstream's source gave here (E173). That the file holds the verdict's MIR is trusted, as upstream says.
 
 Evidence: E19, `scripts/check.sh`.
 

@@ -40,12 +40,12 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 
 | Part | Pinned by | What stays |
 |---|---|---|
-| **The Rattle compiler** | SHA-256 in `scripts/setup.sh` | That the file is what upstream's source gives. Others report the same number from builds of their own (E63), and nobody here has built it from source yet. Even then, that upstream's source compiles itself says nothing about whether it is right |
-| **The library's proof results** (`checked.tar.gz`) | SHA-256 | That the library's proofs were checked. `scripts/weekly.sh link` checks them again from source (R2), with the compiler above, but nobody here has made this archive again |
+| **The Rattle compiler** | SHA-256 in `scripts/setup.sh`. `scripts/bootstrap.sh` made the same file from upstream's source (R4) | That upstream's source is right: that it compiles itself says nothing about that. And what the bootstrap began from: rustup's Rust, Ubuntu's C compiler and linker |
+| **The library's proof results** (`checked.tar.gz`) | SHA-256. `scripts/bootstrap.sh` made the same file by checking the library again (R4) | The compiler that checked them, and Bazel |
 | **AnTT** | Built from upstream's commit, crates by `Cargo.lock` | The Rust of 2026-08-15 that rustup gets. rustup takes its checksums from the same server |
 | **Bazel, and what upstream's rules fetch** | SHA-256, and a commit of Bazel's registry | Bazel itself, a prebuilt program |
-| **ptxas and nvdisasm** | The version. The checksum is what PyPI says at that moment | Closed programs. No proof rests on them, and `scripts/check.sh` does |
-| **uv and Python 3.13** | Not at `11e717f`: the newest that uv knows | The simulator, and the scripts that hand files to AnTT |
+| **ptxas and nvdisasm** | SHA-256 of each program and of the wheel it comes in | Closed programs. No proof rests on them, and `scripts/check.sh` does |
+| **uv and Python 3.13** | uv by SHA-256, and Python by its version. uv knows that one's checksum | The simulator, and the scripts that hand files to AnTT |
 | **Ubuntu's packages** | No | A C compiler and the usual tools |
 | **`tests/refinement/run.py`, `gpu/launch.py`, `link.sh`, `closure.py`** | This repository | That they give AnTT the files they say. `trim.py` and `join.py` aren't trusted for a proof, but what `Final.launch_pixels` states has to be read in what they write |
 
@@ -56,6 +56,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | `scripts/check.sh` | the PTX, the verdicts of the kernels, the proofs from MIR to PTX, the simulator's results, the small kernels' CPU results | `accepted.txt` (hashes of what `antt-core` accepted), the library's proofs, the CPU's pixels in `golden/stairs_*.dump`, `tests/trig/cpu.txt` |
 | `scripts/weekly.sh link` | the library's proofs and the launch's theorem, by each of AnTT's kernels | the compiler |
 | `tests/scene_dump/check.py` | the CPU's pixels and `cpu.txt` | the compiler |
+| `scripts/bootstrap.sh`, by hand | the compiler, and with `library` the library's proof results | upstream's source, rustup's Rust, Ubuntu's C compiler, Bazel |
 | By hand, on a GPU | – | `report.txt` as quoted in EVIDENCE.md. No CI has a GPU |
 
 A green CI is the first row on GitHub's machines. It isn't a reproduction of the launch's theorem, and it can't be of what a GPU gave.

@@ -155,6 +155,7 @@ scripts/check.sh
 CI runs [`scripts/check.sh`](scripts/check.sh) to rebuild and assemble PTX, compare reference outputs, run simulations
 and check generated proofs and rejection tests. It checks the recorded acceptance of the launch proof against the current files.
 The [final launch proof](launch/ray_tracer/unfinished/README.md) requires a separate check with the library proved from source.
+[`scripts/bootstrap.sh`](scripts/bootstrap.sh) builds the Rattle compiler from upstream's source and compares it with the download. It takes hours.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 # Tests
 
-`scripts/check.sh` runs all of these but `ci/` and `reproduce/`, in this order. Each script's head has its usage.
+`scripts/check.sh` runs all of these but `ci/`, `reproduce/` and `bootstrap/`, in this order. Each script's head has its usage.
 
 | Folder | What it checks |
 |---|---|
@@ -12,6 +12,7 @@
 | `refinement/` | `run.py`: AnTT accepts the proofs that rattle-ptx writes, and refuses changed ones. `survey.py`: which functions of the pixel kernel have a proof. `model.py`: the proofs' model of PTX agrees with the simulator |
 | `ci/` | What decides in GitHub Actions: which pushes a pull request's run already covers, that only a pull request that plainly changes nothing but docs goes without the checks, and that its job `check` is green only if all that it needs passed for that commit. Also that `scripts/check.sh` and `scripts/ci/gate.py` are red if any check fails, isn't run or has no result, with stand-ins for all the tools (`stand_in.py`). `.github/workflows/suite.yml` runs it, and it needs only Python, bash and git |
 | `reproduce/` | That `scripts/reproduce.sh` is red if a part failed, wasn't run or changed a committed file, with stand-ins for all the parts. `zombies.py`: that it says so where ended processes stay, as in a container without an init |
+| `bootstrap/` | That `scripts/bootstrap.sh` is red if another compiler or other proof results come out, or a step fails, with stand-ins for upstream's source and for Bazel |
 
 `scene_dump/` writes the scenes in `golden/`. Its `check.py` makes them again, and the CPU's results for `trig/`, and says whether they are as committed. `scripts/check.sh` doesn't run it.
 
