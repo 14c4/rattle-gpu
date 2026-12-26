@@ -7,6 +7,10 @@ on:
       full:
         type: boolean
         default: false
+      group:
+        description: "Only this group of scripts/ci/checks.tsv. Then nothing says that the commit passed"
+        type: string
+        default: ""
     outputs:
       verified:
         description: "The commit that all of this passed for, and nothing if a step failed or didn't run"
@@ -44,22 +48,36 @@ jobs:
       - name: Check
         env:
           FULL: ${{ inputs.full }}
+          GROUP: ${{ inputs.group }}
         run: |
           python3 scripts/ci/timing.py sample out/timing &
           sampler=$!
           code=0
-          if [ "$FULL" = true ]; then scripts/check.sh --full || code=$?; else scripts/check.sh || code=$?; fi
+          options=()
+          [ "$FULL" != true ] || options+=(--full)
+          [ -z "$GROUP" ] || options+=(--group "$GROUP")
+          scripts/check.sh "${options[@]}" || code=$?
           kill "$sampler" && wait "$sampler" || true
           exit "$code"
 
+      # That check.sh is green isn't enough: each check has to have a result of its own, for this commit.
+      - name: Every check has passed
+        if: always()
+        env:
+          GROUP: ${{ inputs.group }}
+        shell: bash
+        run: python3 scripts/ci/gate.py out/results "$GITHUB_SHA" $GROUP | tee -a "$GITHUB_STEP_SUMMARY"
+
       # docs/WALKTHROUGH.md quotes what this prints.
       - name: Demo
+        if: inputs.group == ''
         run: |
           python3.13 tools/demo.py
           python3.13 tools/demo.py --proof
 
       - name: Say that all of it passed
         id: verified
+        if: inputs.group == ''
         run: echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Times
@@ -78,5 +96,6 @@ jobs:
             out/sim/
             out/*.log
             out/timing/
+            out/results/
           if-no-files-found: ignore
           retention-days: 14

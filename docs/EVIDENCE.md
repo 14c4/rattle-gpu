@@ -91,6 +91,11 @@ CLAIMS.md.
 - [E118](#e118-the-ptx-of-the-kernel-with-a-tree-has-a-proof-and-awaits-a-gpu-m7). The PTX of the kernel with a tree has a proof, and awaits a GPU (M7)
 - [E119](#e119-a-gpu-runs-the-proved-kernel-with-a-tree-33-times-as-fast-as-the-loop-on-a-big-scene-m7). A GPU runs the proved kernel with a tree: 33 times as fast as the loop on a big scene (M7)
 - [E120](#e120-both-f32-kernels-under-the-theorem-about-the-whole-file-m7-m11a). Both `f32` kernels under the theorem about the whole file (M7, M11a)
+- [E121](#e121-a-cuda-baseline-built-and-not-yet-run-on-a-gpu-m7). A CUDA baseline, built and not yet run on a GPU (M7)
+- [E122](#e122-the-baseline-runs-on-a-gpu-and-a-first-tune-of-its-design-m7). The baseline runs on a GPU, and a first tune of its design (M7)
+- [E123](#e123-cubql-used-fairly-and-the-baseline-frozen-m7). cuBQL used fairly, and the baseline frozen (M7)
+- [E124](#e124-the-benchmark-against-cuda-first-run-m7). The benchmark against CUDA, first run (M7)
+- [E125](#e125-the-benchmark-again-the-proved-kernel-takes-35-to-39-times-as-long-as-cuda-m7). The benchmark again: the proved kernel takes 3.5 to 3.9 times as long as CUDA (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -3799,6 +3804,170 @@ The proofs of `tree_2`, `tree_4` and its three variants (E113, E115) hold under 
 `scripts/check.sh --full` is GREEN on the merged tree, in 63 minutes on 4 cores.
 
 Rerun: `scripts/check.sh --full`, or `kernels/f32_pixel/check.py`, `kernels/f32_pixel/prove_ptx.py`, `kernels/bvh_pixel/check.py`, `kernels/bvh_pixel/prove_ptx.py`. For the others `experiments/bvh_speed/build.py --quick`, then `experiments/bvh_speed/prove_ptx.py`
+
+## E121. A CUDA baseline, built and not yet run on a GPU (M7)
+
+`experiments/cuda_baseline` has what M7 still needs: the proved kernel with a tree beside kernels in CUDA C++. [Its README](../experiments/cuda_baseline/README.md) says what is compared, how it's timed and what it can't show. **None of the CUDA kernels is proved, and nothing here says how fast any of them is.**
+
+On the CPU, with the same C++ that nvcc compiles:
+
+| Check | Result |
+|---|---|
+| `cuda_same`, the proved kernel's algorithm by hand, and `cuda_unchecked`, without its run-time checks | the proved kernel's bytes, for `stairs` and `town` at 64×48 and 320×240 |
+| `cuda_same` against new pictures by the proved kernel's own source, at 320×180, 640×360, 1280×720 and 1920×1080 | the same SHA-256, in both scenes |
+| `tree_4` at 1280×720, by its own source | the same SHA-256 as the proved kernel, in both scenes |
+| The three trees of `cuda_best`, ray by ray against a loop over every thing, 42,206 rays and 17,498 shadow rays for each | each meets something at the same time to the bit, and no shadow ray is wrong. 13 to 76 in a scene meet another thing at that same time |
+| A tree with a link gone, or a box cut | found, in both scenes |
+| The rays that `cuda_best` sends for a picture | as many as the proved kernel, to 0.0001% |
+| `cuda_best`'s pictures at 320×240 | up to 0.013% of the bytes differ for `stairs`, and up to 0.55% for `town`, by up to 3 and 13 |
+
+**The limits for `cuda_best`'s pictures** come from 20 pictures that have to pass and 30 that mustn't, before any run on a GPU. A signed mean alone would let a wrong renderer through: one whose paths take each other's dice has a mean of 0.00004 and a mean absolute error of 0.76, of 255.
+Two things that share a face account for most of what differs in `town`. Which of them shows depends on the order in which a tree tries them, and upstream's spec allows either.
+
+**What went wrong on the way.** Two of the renderers that have to fail didn't, since a thing that they left without a shadow had none that anyone sees. The control now leaves out two things, one for each scene. A picture can't tell about such a thing, and the rays do.
+
+- **The compiler.** nvcc 13.0.88 writes PTX 9.0. NVIDIA's table gives that to driver R580 and later, and the machine of E28 has 621.47. That this driver takes these files is not tested yet. `run.py` asks it first. ptxas 12.9.86 of `scripts/setup.sh` stays as it is.
+- **cuBQL** is at `02890f880bf2dadbcd91c4950ff4da1998a79c52`, Apache 2.0: two headers, unchanged, with its license. `NOTICE` names it.
+- `test_run.py` runs the launcher and the statistics on a stand-in for the driver. It finds the ratios that were put there, and refuses a wrong picture, launches that disagree, a kernel that fails, PTX that the driver won't take, files that changed and a benchmark that isn't frozen.
+- Nothing in `refinement/`, `launch/`, `golden/`, `kernels/`, `launcher/` or `scripts/` changed.
+
+Rerun: `experiments/cuda_baseline/check_cpu.py` and `test_run.py`, half a minute each. `build.py reference` after `scripts/setup.sh`, about 20 minutes. `check_cpu.py calibrate`, about 5 minutes. On a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py quick`, then `run.py tune`
+
+## E122. The baseline runs on a GPU, and a first tune of its design (M7)
+
+`experiments/cuda_baseline/run.py quick` and `run.py tune` at commit `ee4ab12`, on the machine of E28. The project's owner ran them. **These times served to choose a design, and aren't the benchmark.** The report begins:
+
+```
+date       2026-12-25T21:28Z
+gpu        NVIDIA GeForce RTX 4080 SUPER, 80 multiprocessors, compute capability 8.9
+driver     621.47, for CUDA 13.5. A limit on a kernel's time: yes
+```
+
+- **The driver takes all of nvcc 13.0.88's PTX,** and every picture passed, from every launch. `tree_proved`, `tree_4`, `cuda_same` and `cuda_unchecked` gave the CPU's bytes at 320×240 and 1280×720, in both scenes.
+- **Twelve designs at 1280×720, by CUDA events.** Medians of 3 rounds in ms, all with 8 by 4 pixels to a warp and nvcc's own flags. The eight that aren't here lost to one that is, with the same tree:
+
+| | `stairs` | `town` | Geometric mean, as a share of `cuda_same` |
+|---|---|---|---|
+| `cuda_same` | 109.5 | 397.0 | 1 |
+| by hand, four boxes to a node | 83.8 | 292.2 | 0.750 |
+| the same, and a path starts as soon as another has ended | 90.3 | 392.7 | 0.902 |
+| cuBQL, two boxes | 127.5 | 398.3 | 1.082 |
+| cuBQL, four boxes | 131.4 | 419.1 | 1.126 |
+
+- **Flags of the first,** in 10 rounds: fast 0.746, nvcc's own 0.751, strict 0.769. Fast is faster on `stairs` and slower on `town`, so the choice between it and nvcc's own is a close one. It fell by the rule that was there before the run, the lowest geometric mean.
+- **`quick` has one round and no interval.** In it `tree_proved` took 315 ms for `stairs` and 1,050 ms for `town` at 1280×720, 2.9 and 2.6 times as long as `cuda_same`. What the benchmark says of this comes later.
+
+**cuBQL wasn't used fairly.** That it lost to `cuda_same` was looked into. Four handicaps were ours and not the library's: a block was tested twice, a thing was looked up by its number, shadow rays took the query for the nearest thing in place of cuBQL's `fixedAnyShapeQuery`, and a node took three loads.
+Seven more designs with cuBQL leave these out, with its headers unchanged ([README](../experiments/cuda_baseline/README.md)). On the CPU all of them meet what a loop over every thing meets, at the same time to the bit, for the rays of E121, and their pictures are within the limits. How fast they are isn't known yet.
+
+The first three walks have the PTX that was timed here, byte for byte. The path that starts at once and the rows of 32 pixels are gone, since both lost everywhere they were tried.
+
+Rerun: at `ee4ab12`, on a machine with an NVIDIA GPU, `experiments/cuda_baseline/run.py quick` and `run.py tune`. For the new designs: `experiments/cuda_baseline/check_cpu.py`, and `run.py tune` at this commit
+
+## E123. cuBQL used fairly, and the baseline frozen (M7)
+
+`experiments/cuda_baseline/run.py tune` at commit `44f7e7f`, on the machine of E28. The project's owner ran it. **As in E122, these times served to choose a design.** Every picture passed, from every launch.
+
+The time at 1280×720 as a share of `cuda_same`'s, by CUDA events:
+
+| | Rounds | `stairs` | `town` | Geometric mean |
+|---|---|---|---|---|
+| cuBQL, two boxes, as in E122 | 3 | 1.165 | 1.002 | 1.080 |
+| `cubql2lean1`, without the four handicaps | 10 | 1.102 | 0.876 | 0.982 |
+| `cubql2lean2` | 10 | 1.092 | 0.886 | 0.983 |
+| `cubql2lean4`, up to four things in a leaf | 10 | 1.043 | 0.870 | 0.953 |
+| the same with fast flags | 10 | 1.006 | 0.850 | **0.925** |
+| **by hand, four boxes, fast flags** | 10 | 0.786 | 0.750 | **0.767** |
+
+- **The four handicaps cost cuBQL about 9%,** from 1.080 to 0.982, though the two weren't in one contest. On four boxes to a node it stayed slower than on two.
+- **So `cuda_cubql` is `cubql2lean4` with fast flags, and `cuda_best` the walk by hand.** The last two rows are from one contest. Its intervals on `stairs` are 0.744 to 0.825 and 0.993 to 1.040, and on `town` 0.719 to 0.762 and 0.825 to 0.888.
+- **That contest was noisier than those of E122.** There the intervals of 10 rounds were within 1%. If the benchmark is as noisy, it says that it's inconclusive.
+- **Four things in a leaf was the most that was tried.** Would more be faster? That wasn't timed. On the CPU, `stairs` at 64×48 takes 13.0, 12.5, 12.2, 13.7 and 14.1 tests of a box or a thing for each ray with up to 1, 2, 4, 6 and 8 in a leaf, and `town` 31.7, 31.0, 30.8, 31.6 and 32.1.
+  So four has the fewest in both. The count was made with a changed copy of `best.h`, which isn't in the repository.
+
+**Frozen in `config.json` before the benchmark:** seven kernels, 1280×720 and 320×240, 10 rounds of 4 launches after one to warm up, and `limits.json` as in E121. The PTX of the three chosen kernels is byte for byte what was timed here. `run.py final` runs only on files as they were committed.
+
+Rerun: `experiments/cuda_baseline/build.py candidates`, and on a machine with an NVIDIA GPU `experiments/cuda_baseline/run.py tune`
+
+## E124. The benchmark against CUDA, first run (M7)
+
+`experiments/cuda_baseline/run.py scale` and `run.py final` at commit `9afbf0e`, on the machine of E28: an RTX 4080 SUPER with driver 621.47, under WSL2, with the display on the same GPU. The project's owner ran them, `final` at 2026-12-25T22:19Z.
+Every picture passed, from every launch: the bytes of the CPU's for `tree_proved`, `tree_4`, `cuda_same` and `cuda_unchecked`, and the others within `limits.json`.
+
+**One of the four cells is inconclusive by the rule that was there before the run,** `stairs` at 320×240, where the interval reaches 6.9% to one side. So the whole benchmark runs again, and this is the first of two. What counts was settled before the second: both runs are reported, 1280×720 is the size that M7 rests on, and a cell that is inconclusive twice is reported as that.
+
+The kernel's time by CUDA events in ms, the median of 10 rounds, and how many times as long `tree_proved` takes, with the interval of 95%:
+
+| | `stairs` 1280×720 | | `town` 1280×720 | | `stairs` 320×240 | | `town` 320×240 | |
+|---|---|---|---|---|---|---|---|---|
+| `tree_proved` | 320.3 | | 1,086.4 | | 34.74 | | 147.0 | |
+| `tree_4` | 297.2 | 1.09 (1.08 to 1.09) | 923.9 | 1.17 (1.15 to 1.20) | 31.91 | 1.09 (1.04 to 1.11) | 134.1 | 1.11 (1.08 to 1.12) |
+| `cuda_same` | 111.0 | 2.88 (2.75 to 2.91) | 400.8 | 2.69 (2.65 to 2.73) | 12.88 | 2.72 (2.65 to 2.81) | 62.6 | 2.38 (2.31 to 2.41) |
+| `cuda_cubql` | 113.9 | 2.88 (2.77 to 2.89) | 341.9 | 3.13 (3.10 to 3.20) | 12.00 | 2.87 (2.83 to 2.99) | 49.1 | 2.99 (2.92 to 3.06) |
+| `cuda_best_strict` | 89.3 | 3.60 (3.47 to 3.70) | 310.9 | 3.48 (3.41 to 3.60) | 9.39 | 3.69 (3.58 to 3.80) | 42.9 | 3.44 (3.30 to 3.47) |
+| **`cuda_best`** | 82.8 | **3.88 (3.82 to 3.89)** | 302.6 | **3.56 (3.52 to 3.63)** | 8.75 | inconclusive: 3.94 (3.67 to 4.07) | 42.7 | 3.43 (3.41 to 3.49) |
+
+- **The proved kernel takes 3.6 to 3.9 times as long as the CUDA baseline at 1280×720.** With IEEE flags for the baseline it's 3.5 to 3.6.
+- **Most of that is already there against the same algorithm.** `tree_proved` takes 2.7 to 2.9 times as long as `cuda_same`, which gives the same bytes. That ratio holds rattle-ptx, upstream's optimizer, NVIDIA's front end and the shape of the source, and doesn't say which counts.
+- **Without the run-time checks the port isn't always faster.** `cuda_same` / `cuda_unchecked` is 1.06 on `stairs` and 0.97 on `town`, both intervals apart from 1. So these ratios aren't costs that add up. This one has to hold something of how the compiler lays out two programs that differ a little.
+- **`tree_proved` is 9% and 17% slower than `tree_4`,** which has no proof of its contract. In E119 it was 5% faster on `town` at 320×240.
+
+**How the time grows,** in ns for a pixel, 3 rounds:
+
+| | 320×180 | 640×360 | 1280×720 | 1920×1080 |
+|---|---|---|---|---|
+| `stairs`, `tree_proved` | 562 | 381 | 348 | 357 |
+| `stairs`, `cuda_best` | 153 | 98 | 89 | 87 |
+| `town`, `tree_proved` | 2,081 | 1,453 | 1,153 | 1,099 |
+| `town`, `cuda_best` | 667 | 394 | 323 | 305 |
+
+From 320×180 to 1280×720 a pixel gets 34% to 56% cheaper, over the four kernels that were timed. From there to 1920×1080 it changes by at most 6%. So small pictures say little about large ones. `tree_proved` / `cuda_best` is 4.03 and 3.54 at 1920×1080, and 3.60 and 3.12 at 320×180.
+
+**Other times** at 1280×720, medians in ms, `stairs` and `town`:
+
+| | Driver's compiler | From scene to picture, once warm | The same, with compiling |
+|---|---|---|---|
+| `tree_proved` | 275, 274 | 334, 1,134 | 613, 1,411 |
+| `cuda_same` | 149, 149 | 117, 417 | 267, 568 |
+| `cuda_best` | 54, 54 | 86, 315 | 143, 368 |
+
+The copies take 0.3 to 0.4 ms each way or less, and an empty kernel 0.02 ms by events and 0.04 ms by the CPU's clock. Building a tree isn't in any of these.
+
+**Two things that need care:**
+
+- **The CPU's clock gives 4.2% more than the events,** for nearly every kernel, scene and size. An overhead of the launch wouldn't grow with the time. So the two clocks seem to disagree, and which is right isn't known. A time in ms is good to about 4% for that reason. The ratios are the same by either: 3.87 and 3.59 by the CPU's clock.
+- **The same `tree_proved.ptx` took 488 ms on `town` at 320×240 in E119, and 147 ms here.** On `stairs` it was 39 and 35 ms. For `tree_4.ptx` on `town` it was 516 and 134 ms. `launcher/gpu_run.c` uses managed memory under WSL2 and `bench.c` the GPU's own. That is one difference between the two, and whether it's the cause wasn't tested.
+  So the times of E102 to E119 are about that launcher too, and the factors between kernels in them, such as the 33 times of E119, may be others with memory of the GPU's own.
+
+**What this doesn't show:** anything of OptiX, of RT cores, of other GPUs or scenes, that `cuda_best` is the fastest there can be, or the price of a proof.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py scale` and `run.py final`
+
+## E125. The benchmark again: the proved kernel takes 3.5 to 3.9 times as long as CUDA (M7)
+
+`experiments/cuda_baseline/run.py final` at commit `9afbf0e` again, on the same machine, at 2026-12-25T22:38Z, 19 minutes after the first (E124). The project's owner ran it. The report has the same seven files of PTX by their hashes, and every picture passed, from every launch.
+
+How many times as long `tree_proved` takes, by CUDA events: the median of 10 rounds, and the interval of 95%:
+
+| | | `cuda_best`, the baseline | `cuda_best_strict` | `cuda_cubql` | `cuda_same` | `tree_4` |
+|---|---|---|---|---|---|---|
+| **`stairs` 1280×720** | E124 | **3.88 (3.82 to 3.89)** | 3.60 (3.47 to 3.70) | 2.88 (2.77 to 2.89) | 2.88 (2.75 to 2.91) | 1.09 (1.08 to 1.09) |
+| | now | **3.89 (3.86 to 3.90)** | 3.70 (3.61 to 3.74) | 2.89 (2.88 to 2.90) | 2.88 (2.85 to 2.90) | 1.07 (1.05 to 1.09) |
+| **`town` 1280×720** | E124 | **3.56 (3.52 to 3.63)** | 3.48 (3.41 to 3.60) | 3.13 (3.10 to 3.20) | 2.69 (2.65 to 2.73) | 1.17 (1.15 to 1.20) |
+| | now | **3.54 (3.51 to 3.61)** | 3.49 (3.46 to 3.53) | 3.09 (3.02 to 3.14) | 2.65 (2.63 to 2.69) | 1.16 (1.15 to 1.17) |
+| `stairs` 320×240 | E124 | inconclusive: 3.94 (3.67 to 4.07) | 3.69 (3.58 to 3.80) | 2.87 (2.83 to 2.99) | 2.72 (2.65 to 2.81) | 1.09 (1.04 to 1.11) |
+| | now | inconclusive: 3.95 (3.92 to 4.22) | 3.71 (3.67 to 3.98) | 2.89 (2.87 to 3.10) | 2.68 (2.63 to 2.90) | 1.09 (1.08 to 1.17) |
+| `town` 320×240 | E124 | 3.43 (3.41 to 3.49) | 3.44 (3.30 to 3.47) | 2.99 (2.92 to 3.06) | 2.38 (2.31 to 2.41) | 1.11 (1.08 to 1.12) |
+| | now | 3.46 (3.41 to 3.54) | 3.43 (3.36 to 3.53) | 3.06 (2.99 to 3.07) | 2.41 (2.39 to 2.46) | 1.12 (1.12 to 1.13) |
+
+- **The two runs agree.** At 1280×720 the medians against the baseline differ by less than 1%. There `tree_proved` took 319 ms and 1,057 ms this time, and `cuda_best` 81.9 ms and 298 ms.
+- **`stairs` at 320×240 is inconclusive twice,** and stays that. M7 rests on 1280×720, as E124 said before this run. A picture that takes `cuda_best` 9 ms may be too short for a rule of 5% on this machine. That wasn't looked into.
+- **What E124 found in the parts holds.** `cuda_same` / `cuda_unchecked` is 1.06 on `stairs` and 0.97 on `town` again, at 1280×720. The CPU's clock gives about 4% more than the events again.
+
+**What the comparison shows,** for these two scenes, this GPU, this driver and WSL2: the proved kernel renders the picture that its contract asks for in 3.5 to 3.9 times the time of an unproven CUDA renderer that was tuned for the same two scenes, and in 2.7 to 2.9 times that of its own algorithm in CUDA C++.
+**What it doesn't show** is as in E124.
+
+Rerun, on a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py final`
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

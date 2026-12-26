@@ -1,0 +1,26 @@
+# What scripts/check.sh checks: a name, the group, what has to pass before it can run (- for nothing), and what a pass says. In the order of the report.
+# check.sh reads this, and scripts/ci/gate.py wants a pass for each line. A check that has no result is never taken for a pass.
+build	backend	-	rattle-ptx builds
+pixel-kernel	backend	build	rattle-ptx compiles the pixel kernel with nothing refused
+ptxas	backend	pixel-kernel	ptxas accepts it for sm_75 and sm_89 with no warnings
+golden-pixel	backend	pixel-kernel	pixel.ptx equals golden/pixel.ptx
+launcher	backend	pixel-kernel	gpu_run builds and dry-runs
+sin-cos	backend	pixel-kernel	sin_cos at 8 angles equals the CPU, 128-bit paths included
+small-kernels	backend	pixel-kernel	the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current
+uniform	backend	pixel-kernel	no loop with a call keeps its counter in a register that a GPU's threads share
+fake-driver	backend	launcher	gpu_run reads, runs and compares as expected, on a fake driver
+gpu-model	backend	-	the random programs for a GPU pass and fail as expected, on a fake driver
+pixels	backend	pixel-kernel	the simulated pixels equal the CPU's bytes
+proved	refinement	pixel-kernel	the pixel kernel is proved, and the verdict's MIR gives the same PTX
+refinement	refinement	proved	the PTX of the small kernels and of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
+survey	refinement	proved	the pixel kernel's functions with a proof are those of golden/pixel_proofs.txt
+launch-contract	refinement	proved	the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof
+ptx-hash	refinement	refinement	the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher
+model	model	-	the proof's model of PTX and the simulator agree on random functions, and broken models don't
+mir-optimize	f32	-	mir-optimize builds, with upstream's optimizer
+f32-kernel	f32	build,mir-optimize	the f32 pixel kernel is proved, and ptxas accepts its PTX
+f32-ptx	f32	f32-kernel	the f32 pixel kernel's optimized PTX does what its optimized MIR says, and changed ones have no proof
+tree-kernel	f32	build,mir-optimize	the f32 pixel kernel with a tree is proved, and its broken versions aren't
+tree-files	f32	tree-kernel	its worlds, trees and pictures are those of the timed kernel, and it rejects wrong trees
+tree-ptx	f32	tree-kernel	its optimized PTX does what its optimized MIR says, and changed ones have no proof
+tree-golden	f32	tree-files	kernels/bvh_pixel/gpu is current
