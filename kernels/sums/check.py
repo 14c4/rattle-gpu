@@ -10,6 +10,7 @@ usage: check.py PROVED_DIR OUT_DIR        (PROVED_DIR is out/proved, which tests
 **The second part is a test of a few lengths, one thread after another.** That launches of these kernels can be put together isn't proved here.
 Needs scripts/setup.sh's environment.
 """
+import multiprocessing
 import os
 import random
 import shutil
@@ -126,7 +127,9 @@ def main():
 
     # Longest first, so that no process is left with a long one at the end.
     cases = [(length, None) for length in (65537, 65536, 65535, 513, 512, 511, 257, 256, 255, 1, 0)] + [(65537, 255), (256, 255), (1, 255), (300, 0)]
-    with ThreadPoolExecutor(3) as pool, ProcessPoolExecutor(2) as others:
+    # Not by `fork`, Python 3.13's default here. A process that is forked just as a thread starts prove.py can get the pipe for its output too. It keeps that open, and the thread waits for
+    # the pipe's end forever.
+    with ThreadPoolExecutor(3) as pool, ProcessPoolExecutor(2, multiprocessing.get_context("forkserver")) as others:
         broken = [pool.submit(refused, out, number) for number in range(len(WRONG))]
         added = [others.submit(sums_right, proved, *case) for case in cases]
         for (what, kernel, *_), each in zip(WRONG, broken):
