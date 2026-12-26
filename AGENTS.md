@@ -20,7 +20,8 @@ allows. What the launcher and the driver do, ptxas and the GPU are trusted.
 
 1. Take a milestone from `docs/ROADMAP.md`. Its completion criterion is the target.
 2. Read the doc for the task (table below), then change the code.
-3. Run `scripts/check.sh` until it prints GREEN (about 30 minutes on 4 cores). Before calling a backend change done, run `--full`. Use
+3. Run `scripts/check.sh` until it prints GREEN (about an hour on 4 cores). While you work, `--group backend`, `refinement`, `model` or
+   `f32` runs one part of it. Before calling a backend change done, run `--full`. Use
    `--update-golden` only when changed PTX is the intended effect, and give the reason in the commit message.
 4. Record each new result in `docs/EVIDENCE.md` (what ran, the output, the rerun command, and a line in its index) and its
    status in `docs/CLAIMS.md`: the table's row, and the full statement below if it has one.

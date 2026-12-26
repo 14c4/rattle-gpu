@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # The project's gate: green means a change is done.
 #
-#   scripts/check.sh                   quick: two simulated pixels (about 35 minutes on 4 cores)
+#   scripts/check.sh                   quick: two simulated pixels (about an hour on 4 cores)
 #   scripts/check.sh --full            all nine pixels of docs/EVIDENCE.md, E6
 #   scripts/check.sh --update-golden   accept a changed golden/pixel.ptx once every other check passes, and
 #                                      changed small kernels and filter once those do
+#   scripts/check.sh --group NAME      only the checks of a group, and what they need: backend, refinement, model or f32. May be given again
+#
+# scripts/ci/checks.tsv lists the checks, their groups and what each needs. One whose need failed is reported as not run, and that is RED too. The results
+# are in out/results/ as well, for scripts/ci/gate.py.
 #
 # Steps:
 #   1. rattle-ptx builds, and compiles the pixel kernel from upstream's source. ptxas accepts the PTX with no
@@ -31,34 +35,110 @@ set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+usage() { echo "usage: scripts/check.sh [--full] [--update-golden] [--group backend|refinement|model|f32]..." >&2; exit 2; }
 full=0
 update=0
-for arg in "$@"; do
-  case $arg in
+groups=()
+while [ $# != 0 ]; do
+  case $1 in
     --full) full=1 ;;
     --update-golden) update=1 ;;
-    *) echo "usage: scripts/check.sh [--full] [--update-golden]" >&2; exit 2 ;;
+    --group) shift; case ${1:-} in backend | refinement | model | f32) groups+=("$1") ;; *) usage ;; esac ;;
+    *) usage ;;
   esac
+  shift
+done
+if [ $update = 1 ]; then
+  [ ${#groups[@]} = 0 ] || { echo "check: --update-golden needs every check, so it can't go with --group" >&2; exit 2; }
+  [ "${GITHUB_ACTIONS:-}" != true ] || { echo "check: the CI never accepts new golden files" >&2; exit 2; }
+fi
+
+# The checks: `order` has their names, `wanted` those to run, and `state` what came of each: ok, FAIL or not run, with `why`.
+declare -A group needs title wanted state why
+order=()
+while IFS=$'\t' read -r id in below what; do
+  case $id in '' | '#'*) continue ;; esac
+  order+=("$id")
+  group[$id]=$in
+  needs[$id]=${below/#-/}
+  title[$id]=$what
+done < scripts/ci/checks.tsv
+want() {
+  local id
+  wanted[$1]=1
+  for id in ${needs[$1]//,/ }; do want "$id"; done
+}
+name=all
+[ ${#groups[@]} = 0 ] || name=$(IFS=+; echo "${groups[*]}")
+[ ${#groups[@]} != 0 ] || groups=(backend refinement model f32)
+for id in "${order[@]}"; do
+  for one in "${groups[@]}"; do [ "${group[$id]}" != "$one" ] || want "$id"; done
 done
 
-results=()
-failed=0
-pass() { results+=("  ok    $1"); }
-fail() { results+=("  FAIL  $1"); failed=1; }
+# A run that is stopped leaves no results.
+mkdir -p out/results out/timing
+results=out/results/$name.tsv
+rm -f "$results"
+codes=$(mktemp -d)
+trap 'rm -rf "$codes"' EXIT
+
+# can NAME: whether to run this check. If something that it needs hasn't passed, it is noted as not run.
+can() {
+  local id
+  [ -n "${wanted[$1]:-}" ] || return 1
+  for id in ${needs[$1]//,/ }; do
+    [ "${state[$id]:-}" = ok ] || { state[$1]='not run'; why[$1]="needs $id"; return 1; }
+  done
+}
+# result NAME STATUS: what came of it.
+result() { if [ "$2" = 0 ]; then state[$1]=ok; else state[$1]=FAIL; fi; }
+# check NAME STEP COMMAND...: runs a check that is one command.
+check() {
+  local id=$1
+  shift
+  can "$id" || return 1
+  timed "$@"
+  result "$id" $?
+  [ "${state[$id]}" = ok ]
+}
+# passed: whether all that is wanted has passed.
+passed() {
+  local id
+  for id in "${!wanted[@]}"; do [ "${state[$id]:-}" = ok ] || return 1; done
+}
 finish() {
+  local id end=RED
   echo
   echo "== times"
   awk -F '\t' '{ printf "  %6.0f s, %6.0f s of processor time  %s\n", $3 - $2, $4, $1 }' "$times"
   echo
   echo "== check"
-  printf '%s\n' "${results[@]}"
-  if [ $failed = 0 ]; then echo "GREEN"; else echo "RED"; fi
-  exit $failed
+  for id in "${order[@]}"; do
+    [ -n "${wanted[$id]:-}" ] || continue
+    [ -n "${state[$id]:-}" ] || can "$id" || true
+    [ -n "${state[$id]:-}" ] || { state[$id]='not run'; why[$id]="check.sh stopped before it"; }
+    case ${state[$id]} in
+      ok) why[$id]=; echo "  ok    ${title[$id]}" ;;
+      FAIL) echo "  FAIL  ${title[$id]}${why[$id]:+ (${why[$id]})}" ;;
+      *) echo "  ----  ${title[$id]} (not run: ${why[$id]})" ;;
+    esac
+  done
+  [ -z "${1:-}" ] || echo "  ok    $1"
+  ! passed || end=GREEN
+  {
+    printf 'commit\t%s\nfull\t%s\ngroups\t%s\n' "$(git rev-parse HEAD)" "$full" "${groups[*]}"
+    for id in "${order[@]}"; do
+      [ -z "${wanted[$id]:-}" ] || printf 'check\t%s\t%s\t%s\n' "$id" "${state[$id]}" "${why[$id]:-}"
+    done
+    printf 'end\t%s\n' "$end"
+  } > "$results.part" && mv "$results.part" "$results"
+  echo "$end"
+  [ $end = GREEN ]
+  exit $?
 }
 
 # timed NAME COMMAND...: runs the command and gives its exit status. Adds a line to out/timing/stages.tsv: when it began and ended, its processor time with
 # that of all it started, and the status. Steps that run side by side share the processors, so their times don't add up to the whole.
-mkdir -p out/timing
 times=out/timing/stages.tsv
 : > "$times"
 timed() {
@@ -76,163 +156,128 @@ done
 [ -x "${RATTLE_HOME:-$HOME/.rattle}/bin/rattle" ] || { echo "check: no Rattle compiler; run scripts/setup.sh" >&2; exit 2; }
 [ -d "${RATTLE_SRC:-$HOME/rattle-gpu-env/rattle/rattle}/compiler" ] || { echo "check: no upstream source; run scripts/setup.sh" >&2; exit 2; }
 
-echo "== build rattle-ptx"
-if timed 'build rattle-ptx' scripts/build_rattle_ptx.sh; then pass "rattle-ptx builds"; else fail "rattle-ptx builds"; finish; fi
+rm -f out/proved.log out/refinement.log out/model.log
 
-echo "== rebuild the pixel kernel"
-rm -rf out/regen
-if timed 'make the pixel kernel' scripts/make_kernel.sh out/regen; then
-  pass "rattle-ptx compiles the pixel kernel with nothing refused"
-else
-  fail "rattle-ptx compiles the pixel kernel with nothing refused"
-  finish
+if [ -n "${wanted[build]:-}" ]; then
+  echo "== build rattle-ptx"
+  check build 'build rattle-ptx' scripts/build_rattle_ptx.sh || finish
 fi
-if [ -f out/regen/pixel.cubin ] && [ -f out/regen/pixel.sm_75.cubin ] \
-   && ! grep -qi 'warning\|error' out/regen/ptxas.log out/regen/ptxas.sm_75.log; then
-  pass "ptxas accepts it for sm_75 and sm_89 with no warnings"
-else
-  fail "ptxas accepts it for sm_75 and sm_89 with no warnings (see out/regen/ptxas*.log)"
-fi
-echo "   $(grep -m1 -E 'Used [0-9]+ registers' out/regen/ptxas.log | sed 's/ptxas info *: //')"
-echo "   radiance: $(grep -A1 'Tracer__radiance' out/regen/ptxas.log | tail -1 | sed 's/^ *//')"
 
 golden_changed=0
-if cmp -s out/regen/pixel.ptx golden/pixel.ptx; then
-  pass "pixel.ptx equals golden/pixel.ptx"
-else
-  golden_changed=1
-  if [ $update = 1 ]; then
-    pass "pixel.ptx differs from golden/pixel.ptx (accepted with --update-golden if all else passes)"
+if [ -n "${wanted[pixel-kernel]:-}" ]; then
+  echo "== rebuild the pixel kernel"
+  rm -rf out/regen
+  check pixel-kernel 'make the pixel kernel' scripts/make_kernel.sh out/regen || finish
+fi
+if can ptxas; then
+  [ -f out/regen/pixel.cubin ] && [ -f out/regen/pixel.sm_75.cubin ] \
+    && ! grep -qi 'warning\|error' out/regen/ptxas.log out/regen/ptxas.sm_75.log
+  result ptxas $?
+  why[ptxas]="see out/regen/ptxas*.log"
+  echo "   $(grep -m1 -E 'Used [0-9]+ registers' out/regen/ptxas.log | sed 's/ptxas info *: //')"
+  echo "   radiance: $(grep -A1 'Tracer__radiance' out/regen/ptxas.log | tail -1 | sed 's/^ *//')"
+fi
+if can golden-pixel; then
+  if cmp -s out/regen/pixel.ptx golden/pixel.ptx; then
+    result golden-pixel 0
   else
-    fail "pixel.ptx differs from golden/pixel.ptx: if intended, rerun with --update-golden"
+    golden_changed=1
+    title[golden-pixel]="pixel.ptx differs from golden/pixel.ptx"
+    result golden-pixel $((1 - update))
+    if [ $update = 1 ]; then title[golden-pixel]+=" (accepted with --update-golden if all else passes)"; else why[golden-pixel]="if intended, rerun with --update-golden"; fi
   fi
 fi
 
-echo "== launcher"
-if cc -O2 -Wall -Wextra -Werror -o build/gpu_run launcher/gpu_run.c -ldl \
-   && build/gpu_run out/regen/pixel.ptx pixel golden/stairs_64x48.dump --dry-run; then
-  pass "gpu_run builds and dry-runs"
-else
-  fail "gpu_run builds and dry-runs"
+if can launcher; then
+  echo "== launcher"
+  cc -O2 -Wall -Wextra -Werror -o build/gpu_run launcher/gpu_run.c -ldl \
+    && build/gpu_run out/regen/pixel.ptx pixel golden/stairs_64x48.dump --dry-run
+  result launcher $?
 fi
 
-echo "== simulation"
-if timed 'sin_cos' python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx; then
-  pass "sin_cos at 8 angles equals the CPU, 128-bit paths included"
-else
-  fail "sin_cos at 8 angles equals the CPU, 128-bit paths included"
-fi
+echo "== simulation and proofs"
 options=()
 [ $update = 1 ] && options+=(--update-golden)
 [ $full = 1 ] && options+=(--full)
-if timed 'small kernels' python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}; then
-  pass "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
-else
-  fail "the small kernels and the filter: CPU, interpreter and simulator agree, and golden/ is current"
-fi
+check sin-cos 'sin_cos' python3.13 tests/trig/sim_trig.py out/regen/pixel.ptx
+check small-kernels 'small kernels' python3.13 tests/kernels/run.py out/regen ${options[@]+"${options[@]}"}
 # What refused.rs gives is never run.
-if timed 'uniform registers' python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx | grep -v refused); then
-  pass "no loop with a call keeps its counter in a register that a GPU's threads share"
-else
-  fail "no loop with a call keeps its counter in a register that a GPU's threads share"
-fi
-if timed 'launcher on a fake driver' python3.13 tests/launcher/run.py build/gpu_run out/launcher; then
-  pass "gpu_run reads, runs and compares as expected, on a fake driver"
-else
-  fail "gpu_run reads, runs and compares as expected, on a fake driver"
-fi
-if timed 'GPU model script on a fake driver' python3.13 tests/gpu_model/test.py out/gpu_model_test; then
-  pass "the random programs for a GPU pass and fail as expected, on a fake driver"
-else
-  fail "the random programs for a GPU pass and fail as expected, on a fake driver"
-fi
-if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
-mkdir -p out/sim
-# Beside the pixels, since each takes a minute or so.
-rm -f out/refinement.log
-(
-  golden=()
+check uniform 'uniform registers' python3.13 tools/uniform.py out/regen/pixel.ptx out/regen/filter/filter.ptx $(ls out/regen/kernels/*.ptx 2> /dev/null | grep -v refused)
+check fake-driver 'launcher on a fake driver' python3.13 tests/launcher/run.py build/gpu_run out/launcher
+check gpu-model 'GPU model script on a fake driver' python3.13 tests/gpu_model/test.py out/gpu_model_test
+
+# Beside the pixels, since each takes a minute or so. A subshell can't set `state`, so each step leaves its status in a file.
+proofs() {
+  local golden=()
   [ $update = 1 ] && golden+=(--update-golden)
-  timed proved python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1 || exit 1
-  timed refinement python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1 || exit 2
-  timed survey python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1 || exit 2
-) &
-proved=$!
-timed 'PTX model' python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
-model=$!
-pids=()
-for p in "${pixels[@]}"; do
-  timed "pixel $p" python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
-  pids+=($!)
-done
-sim_ok=1
-for i in "${!pids[@]}"; do
-  if wait "${pids[$i]}"; then
-    cat "out/sim/${pixels[$i]}.log"
-  else
-    sim_ok=0
-    echo "pixel ${pixels[$i]}: failed"
-    tail -5 "out/sim/${pixels[$i]}.log"
-  fi
-done
-if [ $sim_ok = 1 ]; then
-  pass "${#pixels[@]} simulated pixels equal the CPU's bytes"
-else
-  fail "simulated pixels equal the CPU's bytes (see out/sim/)"
+  timed proved python3.13 tests/proved/run.py out/regen/pixel.ptx out/proved ${golden[@]+"${golden[@]}"} > out/proved.log 2>&1
+  echo $? > "$codes/proved"
+  [ "$(cat "$codes/proved")" = 0 ] || return
+  timed refinement python3.13 tests/refinement/run.py out/proved out/refinement > out/refinement.log 2>&1
+  echo $? > "$codes/refinement"
+  # It may write golden/pixel_proofs.txt, which mustn't happen after a failure.
+  [ $update = 0 ] || [ "$(cat "$codes/refinement")" = 0 ] || return
+  timed survey python3.13 tests/refinement/survey.py out/proved out/refinement ${golden[@]+"${golden[@]}"} >> out/refinement.log 2>&1
+  echo $? > "$codes/survey"
+}
+proofs= model= pids=()
+if can proved; then
+  proofs &
+  proofs=$!
 fi
-wait "$proved"
-proved_status=$?
-if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
-  pass "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
-else
-  fail "the pixel kernel is proved, and the verdict's MIR gives the same PTX"
+if can model; then
+  timed 'PTX model' python3.13 tests/refinement/model.py out/model > out/model.log 2>&1 &
+  model=$!
 fi
-proofs=$(sed -n '1s/ .*//p' golden/pixel_proofs.txt)
-small=$(ls golden/proved/*.ptx | wc -l)
-if [ $proved_status = 0 ]; then
-  pass "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
-else
-  fail "the PTX of $small small kernels and of $proofs of the pixel kernel's functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+if can pixels; then
+  if [ $full = 1 ]; then pixels=(0 667 975 1290 1720 1945 2285 2395 2920); else pixels=(0 2285); fi
+  mkdir -p out/sim
+  for p in "${pixels[@]}"; do
+    timed "pixel $p" python3.13 tools/ptxsim.py out/regen/pixel.ptx pixel golden/stairs_64x48.dump "$p" > "out/sim/$p.log" 2>&1 &
+    pids+=($!)
+  done
+  sim_status=0
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then
+      cat "out/sim/${pixels[$i]}.log"
+    else
+      sim_status=1
+      echo "pixel ${pixels[$i]}: failed"
+      tail -5 "out/sim/${pixels[$i]}.log"
+    fi
+  done
+  title[pixels]="${#pixels[@]} simulated pixels equal the CPU's bytes"
+  why[pixels]="see out/sim/"
+  result pixels $sim_status
 fi
-if [ $proved_status = 0 ] || [ $proved_status = 2 ]; then
-  if timed 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch; then
-    pass "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
-  else
-    fail "the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof"
-  fi
+if [ -n "$proofs" ]; then
+  wait "$proofs"
+  for id in proved refinement survey; do
+    [ ! -s "$codes/$id" ] || result $id "$(cat "$codes/$id")"
+  done
+  if [ -z "${state[survey]:-}" ] && [ "${state[refinement]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement, with --update-golden"; fi
+  title[refinement]="the PTX of $(ls golden/proved/*.ptx | wc -l) small kernels and of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
+  title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
-if [ $proved_status = 0 ]; then
-  if timed 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files; then
-    pass "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
-  else
-    fail "the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher"
-  fi
-fi
-if wait "$model"; then
-  pass "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
-else
-  fail "the proof's model of PTX and the simulator agree on random functions, and broken models don't"
+check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
+check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
+if [ -n "$model" ]; then
+  wait "$model"
+  result model $?
 fi
 # After the others, since AnTT takes several gigabytes here too.
-if timed 'build mir-optimize' python3.13 tools/mir_optimize/build.py && timed 'f32 kernel' python3.13 kernels/f32_pixel/check.py &&
-  timed 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py; then
-  pass "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
-else
-  fail "the f32 pixel kernel is proved, and its optimized PTX does what its optimized MIR says"
-fi
-if timed 'tree kernel' python3.13 kernels/bvh_pixel/check.py --broken && timed 'tree GPU files' python3.13 kernels/bvh_pixel/make_gpu_files.py &&
-  timed 'tree PTX proof' python3.13 kernels/bvh_pixel/prove_ptx.py &&
-  git diff --quiet HEAD -- kernels/bvh_pixel/gpu; then
-  pass "the f32 pixel kernel with a tree is proved, and its optimized PTX does what its optimized MIR says"
-else
-  fail "the f32 pixel kernel with a tree is proved, and its optimized PTX does what its optimized MIR says"
-fi
-cat out/proved.log out/model.log
-[ ! -f out/refinement.log ] || cat out/refinement.log
+check mir-optimize 'build mir-optimize' python3.13 tools/mir_optimize/build.py
+check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py
+check f32-ptx 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py
+check tree-kernel 'tree kernel' python3.13 kernels/bvh_pixel/check.py --broken
+check tree-files 'tree GPU files' python3.13 kernels/bvh_pixel/make_gpu_files.py
+check tree-ptx 'tree PTX proof' python3.13 kernels/bvh_pixel/prove_ptx.py
+check tree-golden 'tree files as committed' git diff --quiet HEAD -- kernels/bvh_pixel/gpu
+for log in out/proved.log out/model.log out/refinement.log; do [ ! -f $log ] || cat $log; done
 
-if [ $update = 1 ] && [ $golden_changed = 1 ] && [ $failed = 0 ]; then
+if [ $golden_changed = 1 ] && passed; then
   cp out/regen/pixel.ptx golden/pixel.ptx
   cp out/regen/ptxas.log golden/ptxas.log
-  pass "golden/pixel.ptx and golden/ptxas.log updated"
+  finish "golden/pixel.ptx and golden/ptxas.log updated"
 fi
 finish
