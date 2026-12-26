@@ -286,6 +286,20 @@ def downloads(say):
                     there = file.read()
             return done.returncode == 0, there, os.path.exists(f"{place}/asked")
 
+    retry = re.search(r"^downloading\(\) {.*?^}$", text, re.M | re.S)[0]
+
+    def tries(says, passes_at):
+        """Whether a command that fails with this message until its Nth run passes, and how often it ran."""
+        with tempfile.TemporaryDirectory() as place:
+            stand_in.write(f"{place}/it", f"#!/bin/bash\necho >> {place}/runs\n[ $(wc -l < {place}/runs) = {passes_at} ] || {{ echo '{says}' >&2; exit 1; }}\n")
+            code = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{retry}\ndownloading {place}/log {place}/it || exit 1"], capture_output=True, env={**os.environ, "PAUSE": "0"}).returncode
+            with open(f"{place}/runs") as file:
+                return code == 0, len(file.readlines())
+
+    say("setup.sh tries again if a server is busy", tries("GET returned 503 Backend.max_conn reached", 2) == (True, 2))
+    say("setup.sh gives up after three times", tries("GET returned 503 Backend.max_conn reached", 9) == (False, 3))
+    say("setup.sh doesn't try again for another failure", tries("ERROR: a rule is wrong", 2) == (False, 1))
+    say("setup.sh doesn't try again for a file that isn't there", tries("GET returned 404 Not Found", 2) == (False, 1))
     say("setup.sh installs a tool", installed() == (True, b"a tool", True))
     say("setup.sh leaves the right tool as it is, and downloads nothing", installed(before="a tool") == (True, b"a tool", False))
     say("setup.sh replaces another tool in its place", installed(before="another") == (True, b"a tool", True))

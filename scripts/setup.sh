@@ -34,6 +34,18 @@ fetch() {
   curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
   echo "$2  $3" | sha256sum --check --status || die "$1 doesn't have the sha256 $2"
 }
+# downloading LOG COMMAND...: runs a command that downloads, with what it says on stderr in LOG. If that says that a server didn't answer, it is run again, up to
+# twice. Any other failure is one at once.
+downloading() {
+  local log=$1 left
+  shift
+  for left in 2 1 0; do
+    "$@" 2> "$log" && return
+    [ "$left" != 0 ] && grep -qE 'GET returned (429|5[0-9][0-9])|[Tt]imed out|Connection (reset|refused)|UnknownHost' "$log" || return 1
+    echo "a server didn't answer, so this is tried again in ${PAUSE:-30} s: $(grep -oE 'GET returned .*' "$log" | tail -1)"
+    sleep "${PAUSE:-30}"
+  done
+}
 # from_wheel TARGET SHA256 WHEEL SHA256_OF_WHEEL MEMBER: a program out of a wheel of PyPI's, unless that very file is there already. Both numbers are written
 # here, so neither PyPI nor a cache is taken at its word.
 from_wheel() {
@@ -121,8 +133,8 @@ else
     die "the archive's compiler isn't the one that upstream's bootstrap gives"
   chmod +x "$work/source/rattle/build/rattle"
   tar -xzf "$work/checked.tar.gz" --no-same-owner -C "$work/source/rattle/build"
-  python3.13 "$here/tools/make_toolchain.py" "$work/run-bazel" "$work/source/rattle" "$work/made" \
-    --lockfile_mode=off --registry="$registry" --color=no --curses=no 2> "$env_dir/toolchain-build.log" ||
+  downloading "$env_dir/toolchain-build.log" python3.13 "$here/tools/make_toolchain.py" "$work/run-bazel" "$work/source/rattle" "$work/made" \
+    --lockfile_mode=off --registry="$registry" --color=no --curses=no ||
     { tail -20 "$env_dir/toolchain-build.log" >&2; die "can't lay out the toolchain; see $env_dir/toolchain-build.log"; }
   (cd "$work/source/rattle" && "$work/run-bazel" shutdown > /dev/null 2>&1) || true
   tar -xzf "$work/rattle.tar.gz" --no-same-owner --strip-components=1 -C "$work/made" rattle-x86_64-unknown-linux-musl/notices
