@@ -5,7 +5,7 @@ The design of [M12](ROADMAP.md#m12-a-two-pass-image-blur). **M12 isn't done, and
 | Part | Status |
 |---|---|
 | 1. The two kernels, their contracts, and the mathematics of the two passes, the rounding and the bounds | in this repository (C45, C46, E180) |
-| 2. The proof of the kernels' PTX | the next step. Nothing in rattle-ptx or `refinement/` has to change for it |
+| 2. The proof of the kernels' PTX | in this repository (C47, E181). Nothing in rattle-ptx or `refinement/` had to change for it |
 | 3. What one launch of each kernel leaves, for any picture | waits for M13 |
 | 4. Both launches together, by M13's `composes` | waits for M13 |
 | 5. The launcher, and runs on a GPU | not begun. The launcher and the file that says what it promises would be trusted, and need the owner's OK |
@@ -97,12 +97,11 @@ M12 won't have a theorem of its own about several launches, nor a stand-in for M
 
 ## What is left to prove
 
-1. That the PTX of both kernels does what their MIR says, with the `.entry` and the whole file, by rattle-ptx's own proof.
-2. `rows`: after a launch each `u32` is `across_at`, and nothing else has changed.
-3. `columns`: the same for `down_at`, if memory held sums with `are_small`.
-4. That the second launch finds what the first one left, and that the picture's size and both contexts are as they were. It follows from the addresses, which the launcher gives out.
-5. Both: each byte is `blurred_at` of the picture. That is `composes`, then `rows_are_small` and `two_passes`.
-6. `antt-core` on the compiler's half and AnTT's half together, as for the ray tracer.
+1. `rows`: after a launch each `u32` is `across_at`, and nothing else has changed.
+2. `columns`: the same for `down_at`, if memory held sums with `are_small`.
+3. That the second launch finds what the first one left, and that the picture's size and both contexts are as they were. It follows from the addresses, which the launcher gives out.
+4. Both: each byte is `blurred_at` of the picture. That is `composes`, then `rows_are_small` and `two_passes`.
+5. `antt-core` on the compiler's half and AnTT's half together, as for the ray tracer.
 
 **It won't say that a launch ends.** Rattle proves that both kernels end, for each index. That a launch does is a premise, as in M6 and M13.
 
