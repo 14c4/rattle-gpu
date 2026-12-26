@@ -1,0 +1,41 @@
+//! Two map kernels for a sum over several launches (M13). Each index sums a chunk of its own: up to 256 elements, from `256 * index` on.
+#![targets("x86_64-linux")]
+
+/// For the first launch, which gets the bytes. No sum of 256 bytes overflows.
+#[total]
+pub fn sum_bytes(context: &&[u8], index: u32) -> u64
+    ensures { result ≡ specs.part context.now.now index }
+{
+    let all = *context;
+    let length = all.len();
+    let mut at = index as usize * 256;
+    let end = at + 256;
+    let mut sum: u64 = 0;
+    while at < end && at < length {
+        sum = sum + all[at] as u64;
+        at = at + 1;
+    }
+    sum
+}
+
+/// For each later one, which gets the sums of the launch before. It asks that all of them together fit in 64 bits.
+#[total]
+pub fn sum_words(context: &&[u64], index: u32) -> u64
+    requires { specs.total context.now.now < 2 ^ 64 }
+    ensures { result ≡ specs.part context.now.now index }
+{
+    let all = *context;
+    let length = all.len();
+    let mut at = index as usize * 256;
+    let end = at + 256;
+    let mut sum: u64 = 0;
+    while at < end && at < length {
+        sum = sum + all[at];
+        at = at + 1;
+    }
+    sum
+}
+
+fn main() -> u8 {
+    0
+}

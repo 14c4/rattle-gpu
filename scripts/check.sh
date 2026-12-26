@@ -30,6 +30,8 @@
 #  10. the f32 pixel kernel has a verdict with no axioms, and AnTT accepts the proof of its optimized PTX, and refuses
 #      changed ones (kernels/f32_pixel/check.py and prove_ptx.py)
 #  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
+#  12. the two kernels of a sum over several launches have no proof with a mistake in them, and in the simulator launches
+#      of them add up to the CPU's sum (kernels/sums/check.py)
 # Needs scripts/setup.sh's environment: RATTLE_HOME, RATTLE_SRC, ptxas and python3.13 on PATH.
 set -uo pipefail
 
@@ -261,6 +263,7 @@ if [ -n "$proofs" ]; then
   title[refinement]="the PTX of $(ls golden/proved/*.ptx | wc -l) small kernels and of the pixel kernel does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none"
   title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
+check sums 'sums' python3.13 kernels/sums/check.py out/proved out/sums
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
 check ptx-hash 'hash of the PTX' python3.13 gpu/ptx_hash.py out/refinement/pixel_kernel/files
 if [ -n "$model" ]; then

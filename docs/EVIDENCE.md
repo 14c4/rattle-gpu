@@ -100,6 +100,10 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 
+**A sum over several launches, for M13**
+
+- [E160](#e160-the-two-kernels-of-a-sum-over-several-launches-m13). The two kernels of a sum over several launches (M13)
+
 **The optimized kernel, for M10**
 
 - [E140](#e140-from-the-verdicts-mir-to-the-optimized-mir-step-by-step-m10a). From the verdict's MIR to the optimized MIR, step by step (M10a)
@@ -4553,3 +4557,84 @@ The `.ptx` file of the proof that `antt-core` took has the hash of E151. `launch
 It is about the `f64` kernel. Nothing is proved of a launch of the `f32` kernel.
 
 Rerun: `launch/ray_tracer/unfinished/README.md`
+
+## E160. The two kernels of a sum over several launches (M13)
+
+`kernels/sums` has `sum_bytes`, for the first launch, and `sum_words`, for each later one. An index sums a chunk of its own: up to 256 elements from `256 * index` on. [M13_DESIGN.md](M13_DESIGN.md) has the program that they are for.
+
+**Each by itself is proved, from its contract to its PTX. Nothing is proved of several launches, and neither ran on a GPU.** No trusted file changed, and neither did rattle-ptx.
+
+| Step | Result |
+|---|---|
+| Rattle, on the contract `result ≡ specs.part context.now.now index`, with `#[total]` | a verdict with no axioms, in 6 s. `sum_words` asks that all elements together are below 2^64, and `sum_bytes` asks nothing |
+| AnTT, on the proof that rattle-ptx writes of each, with `core`'s `len`, the entry and the whole file | accepted, no axioms |
+| The same with one instruction changed: 932 changes of `sum_bytes` and 918 of `sum_words` that give another result in the simulator | none has a proof |
+| 13 files with something else in them, and 6 other entries, for each | none has a proof, each for its own reason |
+| ptxas, for sm_75 and sm_89 | accepted, no warnings |
+| The simulator, for 1,024 indices: a slice of 1,000 bytes and one of 600 numbers, so with a chunk that isn't full, and empty ones | the CPU's bytes (`golden/proved`) |
+
+**Wrong versions.** `kernels/sums/check.py` has ten, and the theorem step refuses each at a goal about the mistake:
+
+| Wrong | Refused at |
+|---|---|
+| chunks that overlap by a byte, or miss their first or last one | the invariant, where the loop begins |
+| `<=` at the chunk's end | the invariant, after a round |
+| no check of the slice's length, or `<=` there | the element is in the slice |
+| a chunk that isn't full gives 0 | the result |
+| a counter that stands still | the measure gets smaller |
+| sums in 32 bits | the number fits its type |
+| nothing asked of the sums' size | the addition doesn't overflow. AnTT gives an example: a sum of 2^64 - 1, and then a 1 |
+
+**Launches one after another, as a test.** The same script runs the PTX in the simulator, each launch on what the one before left: 15 inputs, of 0, 1, 255, 256, 257, 511, 512, 513, 65,535, 65,536 and 65,537 bytes, some of them all 255 or all 0. With one, two and three launches it gives Python's sum. Each array on the way
+is right too, and nothing else in memory changes. With the launches in the wrong order the result is another number.
+
+### Changed MIR that the checker accepts
+
+`tests/refinement/run.py` changes each byte of a function's MIR, and wants the checker to refuse the code for it. For these two kernels the checker accepted 23 changes. For 4 of them the test sees by itself why that is right (`Alike.antt`). **The other 19 were looked at one by one. In each the changed MIR gives what the right one gives, so the code is right for both, and none shows a fault of the checker.**
+They are all in the loop, which `Alike.antt` doesn't look into.
+
+The loop, as MIR has it. An exit's number says how many blocks or loops around it to leave out, from the inside:
+
+```
+block A {
+  loop L {
+    block C {
+      block B {
+        if !(at < end) { exit 0 }          to the end of B
+        if !(at < length) { exit 0 }
+        left = length - at;  left = left - 1        nothing reads `left`
+        place = &all[at];  one = *place;  sum = sum + one as u64;  at = at + 1
+        exit 1                              to the end of C
+      }
+      exit 2                                to the end of A
+    }
+  }
+}
+```
+
+| What changed | Bytes from the end: `sum_bytes`, `sum_words` | Why the checker accepts it | Is it the same? |
+|---|---|---|---|
+| `block C` is a `loop` | 177, 168 | `exit 1` now goes to C's head, and not by its end to L's. C is all that L has, so both are one place in the code | yes. The same statements come next. No way leads to C's end but that one |
+| the first `exit 0` is `exit 3` | 146, 137 | it leaves A at once. After B comes only `exit 2`, which leaves A | yes |
+| the second `exit 0` is `exit 3` | 126, 117 | the same | yes |
+| `length - at` may wrap | 97, 88 | `sub.u64` is the code for both | yes. It is only reached with `at < length`. Nothing reads the result |
+| `left - 1` may wrap | 87, 78 | the same | yes. `left` is at least 1 there. Nothing reads the result |
+| the element's type in `&all[at]`: the function's term 0 for `u8` | 68, none | term 0 is `u8` | yes. It is the same type |
+| the element's type in `*place`, so too | 53, none | the same | yes |
+| the cast from `u8` to `u64` may lose bits | 48, none | the code keeps the low 64 bits in both | yes. A `u8` loses none |
+| `sum + one` may wrap | 37, 37 | `add.u64` is the code for both | yes, where the right one is defined, which is where the sum fits. Rattle proves that it does |
+| `at + 1` may wrap | 26, 26 | the same | yes. `at` is below `end` |
+| `exit 1` is `exit 2` | 11, 11 | it goes to L's head at once. After C the loop goes there | yes |
+
+`sum_words` has no counterpart for three of them. It casts nothing. And 3 more in the byte for `u64` where it says the element's type names a term that the function doesn't have, so the checker refuses that.
+
+**Asked of somebody else, too.** That the checker accepts them can't show that the checker is right. So `kernels/sums/changed_mir.py` gives each changed function to upstream's interpreter of MIR, which knows nothing of PTX. On slices of ten lengths from 0 to 700, for five indices each, all 19 give the 50 results of the right program and end as it does.
+Of 269 other changes, which the checker refuses, 266 show there: another result, a fault, no end, or a file that isn't MIR any more. So the test can tell. For the other three the checker says no to code that may well be right, which it may.
+
+**What this doesn't show.**
+
+- That launches can be put together, that all sums fit for each slice of some length, or that the rounds come to an end. That is what M13 has to prove.
+- Anything on a GPU. `scripts/gpu_test.sh` runs the two kernels now, since they are in `golden/proved`.
+- The interpreter's run is a test, for those inputs. The argument for each change is the table's.
+
+Rerun: `scripts/check.sh --group refinement`, or after it `python3.13 kernels/sums/check.py out/proved out/sums`, half a minute, and `python3.13 kernels/sums/changed_mir.py out/proved out/changed_mir`, 20 seconds, which isn't part of `check.sh`

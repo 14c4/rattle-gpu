@@ -190,7 +190,7 @@ PROOFS = [("double", "double/double", "double")] + [(name, "integers/integers", 
     (name, "branches/branches", name) for name in ("sorted", "graded", "limited")] + [(name, "frames/frames", name) for name in ("kept", "nested", "copied", "ignored")] + [
     (name, "loops/loops", name) for name in ("divisor", "halved", "rounds", "stored", "called")] + [
     (name, "enums/enums", name) for name in ("asked", "enclosed", "picked", "loaded", "moved", "joined")] + [(name, "arrays/arrays", name) for name in ("filled", "drawn", "sliced", "given")] + [
-    (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [
+    (name, "recursion/recursion", name) for name in ("folded", "layered", "traded")] + [(name, "sums/sums", name) for name in ("sum_bytes", "sum_words")] + [
     (name, "pixel/pixel_program", "pixel") for name in ("split_at", "color", "point", "develop", "across", "dice_line", "mark", "word", "digits", "part", "slab", "nonzero", "to_bits", "max", "min", "turns_of", "reduce", "split_further", "sine", "chord", "hit", "next", "dice_shifted", "first_hit", "sunlight", "radiance", "sample",
                                                     "pixel", "pixel_kernel")]
 
@@ -298,6 +298,27 @@ SAME_MEANING = {
     ("dice_shifted", 0, 16, 1),
     ("dice_shifted", 0, 16, 3),
     ("dice_shifted", 0, 14, 1),
+    # The two sums (docs/EVIDENCE.md, E160, has each by itself). All are in the loop, which Alike.antt doesn't look into. The body of the source's `while` is a block in a
+    # block, and that is all that the loop has.
+    # The outer of the two made into a loop. The way that went on at its end, and from there at the head of the loop around it, now goes on at its own head, which is the same place.
+    ("sum_bytes", 0, 177, 1),
+    ("sum_words", 0, 168, 1),
+    # The two ways out of the `while`: straight to the end of the block around the loop, and not by way of the inner block's end, where an exit goes there.
+    *(("sum_bytes", 0, at, 3) for at in (146, 126)),
+    *(("sum_words", 0, at, 3) for at in (137, 117)),
+    # What is left of the slice after this element, which nothing reads: two subtractions that may wrap, and don't.
+    *(("sum_bytes", 0, at, 1) for at in (97, 87)),
+    *(("sum_words", 0, at, 1) for at in (88, 78)),
+    # The element's type in its address and in its load: the function's first term, which is `u8`, for `u8`.
+    *(("sum_bytes", 0, at, 3) for at in (68, 53)),
+    # The cast from `u8` to `u64` that keeps the low bits, where it keeps them all.
+    ("sum_bytes", 0, 48, 1),
+    # The sum and the counter that may wrap, and don't.
+    *(("sum_bytes", 0, at, 1) for at in (37, 26)),
+    *(("sum_words", 0, at, 1) for at in (37, 26)),
+    # The way to the next round: straight to the loop's head, and not by way of the outer block's end, after which the loop goes there.
+    ("sum_bytes", 0, 11, 1),
+    ("sum_words", 0, 11, 1),
 }
 # And those that the checker refuses, though Alike.antt finds nothing wrong with them: a block for a value of another type, which is at the same place in
 # MIR. Here it is a `u128` where there is room for a `u64`, an `f32` in place of an enum, and in place of an array something larger, a `usize` or no type at all.
@@ -810,7 +831,7 @@ def renumbered(function):
 
 
 # How many instructions a function may take in the simulator, if it is more than this.
-STEPS, MORE_STEPS = 5000, {"radiance": 30000, "sample": 50000, "pixel": 100000}
+STEPS, MORE_STEPS = 5000, {"sum_bytes": 12000, "sum_words": 12000, "radiance": 30000, "sample": 50000, "pixel": 100000}
 
 # In the simulator, and only there, these functions give numbers made from their arguments, in the right code and in the changed one alike. `pixel` calls the
 # first two 289 times, and with them one run would take a million instructions or more. The proof is about the real ones. For a pointer to an array this says how
@@ -940,6 +961,8 @@ def random_arguments(proof, rng):
         return [AT.to_bytes(8, "little"), rng.randrange(64).to_bytes(4, "little"), rng.randrange(48).to_bytes(4, "little"), (AT + DICE).to_bytes(8, "little")]
     if proof.name in ("pixel", "pixel_kernel"):  # any pixel
         return [AT.to_bytes(8, "little"), rng.randrange(64 * 48).to_bytes(4, "little")]
+    if proof.name in ("sum_bytes", "sum_words"):  # most of the time the first chunk, which `random_slice` fills to different ends
+        return [AT.to_bytes(8, "little"), rng.choice([0, 0, 0, 1]).to_bytes(4, "little")]
     if proof.name not in ("chord", "hit", "first_hit", "radiance"):
         return [random_argument(proof, kind, rng) for kind in proof.first.parameters]
     # A 16-bit number stands for itself divided by 2 ** 15.
@@ -987,6 +1010,14 @@ def random_scene(rng):
     return (scene + things).ljust(DICE, b"\0") + rng.randbytes(32)
 
 
+def random_slice(size, counts, rng):
+    """A slice, as its place and its length, and then its elements, each of so many bytes. Other bytes come after them, so that reading one too many shows. The
+    elements of 8 bytes are below 2 ** 48, so that their sum fits in 64 bits, as `sum_words` asks."""
+    count = rng.choice(counts)
+    elements = b"".join(rng.getrandbits(min(8 * size, 48)).to_bytes(size, "little") for _ in range(count))
+    return ((AT + 16).to_bytes(8, "little") + count.to_bytes(8, "little") + elements).ljust(16 + size * (max(counts) + 1), b"\xa5")
+
+
 def random_memory(proof, rng):
     """What a pointer leads to: floats, an integer and a float, or any bytes, by what the kernel's context is."""
     if proof.name in ("blend", "slope"):
@@ -998,6 +1029,10 @@ def random_memory(proof, rng):
     if proof.name == "next":  # where the slice is, how many elements it has, and how many of them were there already
         count = rng.randrange(4)
         return b"".join(n.to_bytes(8, "little") for n in (AT, count, rng.randrange(count + 1)))
+    if proof.name == "sum_bytes":  # up to a chunk's end, and past it
+        return random_slice(1, [0, 1, 3, 9, 255, 256, 257, 260], rng)
+    if proof.name == "sum_words":
+        return random_slice(8, [0, 1, 2, 5, 9, 256, 258], rng)
     return rng.randbytes(64)
 
 
