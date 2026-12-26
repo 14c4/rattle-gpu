@@ -4723,6 +4723,7 @@ This is what `double` has in E68 and E76 for a context of four bytes, and the ra
 **Not shown:** a run of either kernel in AnTT. `Example.antt` has a slice that meets all that is asked of memory, and `launch/chain` has starts and whole runs, but of other kernels. `kernels/sums/check.py` runs these in the simulator.
 
 Rerun: `scripts/check.sh --group refinement-2`, or after it `python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out/sums_launch`, a minute
+
 ## E163. The sum of a slice, by several launches (M13)
 
 **When the last launch has ended, its one number is the sum of all bytes of the slice.** `leaves_the_sum` in `launch/sums/Sum.antt` says it for every slice that fits, with as many launches as it takes, and in whatever order the threads of each went. AnTT accepts it with no axioms. It uses `composes` (E161), which knows nothing of a sum, and what one launch leaves (E162).
