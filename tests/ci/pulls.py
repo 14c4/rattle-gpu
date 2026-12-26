@@ -1,4 +1,5 @@
 """Tests of what a pull request gets, for run.py: the shell in the workflows, changes.py on real merges, and docs.py."""
+import gzip
 import os
 import re
 import subprocess
@@ -204,6 +205,33 @@ def kinds(say):
     say("files that decide whether it passes are named", "`tests/a.py`" in said and "`scripts/check.sh`" in said and "src/b.rs" not in said)
     said, _ = flags(TABLE, "tests/a\n::warning::b.py")
     say("one with a line break is named in one line", "`tests/a\\n::warning::b.py`" in said)
+
+
+def files(say):
+    """scripts/same_files.py on a folder that a check made again."""
+    def fine(edit):
+        with tempfile.TemporaryDirectory() as place:
+            repository = Merge(place)
+            os.makedirs(f"{place}/gpu")
+            for name, data in (("a.gz", gzip.compress(b"a world" * 99, 9, mtime=0)), ("b.ptx", b"a kernel")):
+                with open(f"{place}/gpu/{name}", "wb") as file:
+                    file.write(data)
+            repository.commit("files")
+            edit(f"{place}/gpu")
+            code = subprocess.run([sys.executable, f"{gate.root}/scripts/same_files.py", "gpu"], cwd=place, capture_output=True).returncode
+            return code == 0, repository.git("status", "--short")
+
+    def written(name, data):
+        def edit(place):
+            with open(f"{place}/{name}", "wb") as file:
+                file.write(data)
+        return edit
+
+    say("made files: the same", fine(lambda place: None) == (True, ""))
+    say("made files: the same, packed in another way, and then the committed one is back", fine(written("a.gz", gzip.compress(b"a world" * 99, 1, mtime=5))) == (True, ""))
+    for what, edit in {"another content": written("a.gz", gzip.compress(b"a wurld" * 99, 9, mtime=0)), "a .gz file that isn't one": written("a.gz", b"?"), "another text": written("b.ptx", b"a kernel."),
+                       "one more": written("c.ptx", b""), "one less": lambda place: os.remove(f"{place}/b.ptx")}.items():
+        say(f"made files: {what} is found", fine(edit)[0] is False)
 
 
 def headings(say):

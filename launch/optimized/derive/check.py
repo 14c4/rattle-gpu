@@ -9,7 +9,7 @@ usage: check.py REFINEMENT_DIR CALLS.mir OUT_DIR        (out/refinement and out/
   - the same claim comes out of the general way: each function in pieces, and `AreDerived` by a lemma for any program and list of functions (WalkedInPieces.antt)
   - checkers, and lemmas that join their answers, with one test or premise left out are refused, each where the proof needs it
 
-Needs scripts/setup.sh's environment and tools/mir_optimize/build.py. It isn't part of scripts/check.sh.
+Needs scripts/setup.sh's environment and tools/mir_optimize/build.py. scripts/check.sh runs it, as `m10-derived`.
 """
 import concurrent.futures
 import importlib.util

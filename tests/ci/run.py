@@ -137,7 +137,9 @@ def halves():
         names, heavy = proofs.lists(file.read())
     parts = proofs.parts(names, heavy)
     say("each proof of run.py is in one part, and both have some", sorted(parts[1] + parts[2]) == sorted(names) and all(parts.values()) and heavy <= set(names))
-    say("the one that ptx-hash reads is in the part before it", proofs.FIRST in parts[1] and gate.table()["ptx-hash"][1] == ["refinement-1"])
+    needs = {name: needed for name, (_, needed, _) in gate.table().items()}
+    say("the proofs whose files other checks read are in the parts that those need", "pixel_kernel" in parts[1] and "refinement-1" in needs["ptx-hash"]
+        and "double" in parts[2] and all("refinement-2" in needs[name] for name in ("m10-join", "m10-derived")))
     queue = [sum(proofs.MINUTES.get(name, 0.5) for name in part if name in heavy) for part in parts.values()]
     say("neither part has much more to check one at a time", max(queue) < 1.25 * min(queue))
     more = proofs.parts([*names, "new"], heavy)
@@ -279,6 +281,7 @@ decisions()
 workflows()
 pulls.kinds(say)
 pulls.headings(say)
+pulls.files(say)
 halves()
 gates()
 script()

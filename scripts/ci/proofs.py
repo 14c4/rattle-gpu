@@ -15,8 +15,8 @@ import sys
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCE = "tests/refinement/run.py"
 PARTS = (1, 2)
-# scripts/ci/checks.tsv has `ptx-hash` in the first part, and it reads this one's files.
-FIRST = "pixel_kernel"
+# Whose files other checks read: `ptx-hash`, which scripts/ci/checks.tsv has in the first part, and M10's, in the second.
+PLACES = {"pixel_kernel": 1, "double": 2}
 # About how many minutes each takes on a slow processor. Those that aren't here take less than one.
 MINUTES = {"radiance": 7.5, "sample": 4.5, "pixel": 3.5, "joined": 3.5, "first_hit": 3.5, "pixel_kernel": 3, "filled": 2.5, "chord": 2.5, "dice_shifted": 1.5, "loaded": 1.3, "sliced": 1, "sunlight": 1,
            "reduce": 4, "given": 3.5, "added": 3, "nested": 3, "turns_of": 2.7, "clamped": 2.6, "shifted": 2.4, "copied": 2.2, "kept": 2.2, "ignored": 2.2, "ordered": 2.1, "narrow": 2.1, "limited": 2,
@@ -38,8 +38,8 @@ def lists(text):
 def parts(names, heavy):
     """The names of each part, in run.py's order."""
     where, queue, load = {}, dict.fromkeys(PARTS, 0), dict.fromkeys(PARTS, 0)
-    for name in sorted(names, key=lambda name: (name != FIRST, name not in heavy, -MINUTES.get(name, 0.5), name)):
-        part = 1 if name == FIRST else min(PARTS, key=lambda part: ((queue if name in heavy else load)[part], part))
+    for name in sorted(names, key=lambda name: (name not in PLACES, name not in heavy, -MINUTES.get(name, 0.5), name)):
+        part = PLACES.get(name) or min(PARTS, key=lambda part: ((queue if name in heavy else load)[part], part))
         where[name] = part
         load[part] += MINUTES.get(name, 0.5)
         if name in heavy:
