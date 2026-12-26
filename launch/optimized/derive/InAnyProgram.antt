@@ -1,0 +1,154 @@
+-- **`walk` in any program that has its functions and its type,** whatever else that program declares. The checkers compute with the type of the file and nothing else (`Wider`).
+--
+-- `Walked` is about the programs that ask for `walk`, which declare just that type. The program of a launch is linked, and has more.
+
+mod InAnyProgram where
+use Derive.Given
+use Rattle.mir.specs.Bodies
+use Rattle.mir.specs.Constants
+use Rattle.mir.specs.Internal.Grammar
+use Rattle.mir.specs.Internal.Nesting
+use Rattle.mir.specs.Internal.Parser
+use Rattle.mir.specs.Internal.Shape
+use Rattle.mir.specs.Internal.Shapes
+use Rattle.mir.specs.Internal.Sound
+from Derive.Derives use all_derived_wider, no_instances
+from Derive.Stories use all_told
+from Derive.Walked use are_given, kernel
+from Derive.Wider use Extends, of_file
+from OptimizedLaunch.Code use begin_id, place, place_id, program, step_id, walk_id
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Program use Program
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Options use is_some
+from RattleLanguage.Syntax use Function, FunctionId, TypeDefinition, TypeId, unit
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Declarations, instance_of, no_args
+from RattleMirOptimizer.Inlined use Functions, plain_callee
+from RattleMirOptimizer.Optimized use Derived
+from RattlePtx.Statement use declaring, decode_function, decode_types, depth
+from RattleTables.Table use IsIn
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, sym, ◌≡◌
+
+abbrev given : Functions
+given = decode_function Given.functions
+
+abbrev its_types : TypeId → Option TypeDefinition
+its_types = decode_types Given.types
+
+-- The checkers run here, on the file's type alone.
+accepted : all_told (declaring its_types) given kernel (λ _. none) Given.stories ≡ true
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+accepted = refl
+
+-- **The program is any.** Its functions may be more, and its declarations too.
+pub derived_anywhere : (p : Program)
+    → ((id : FunctionId) (f : Function) → given id ≡ some f → p.functions id ≡ some f)
+    → p.declarations.target ≡ x86_64
+    → ((id : TypeId) (definition : TypeDefinition) → its_types id ≡ some definition → p.declarations.types id ≡ some definition)
+    → depth ≤ p.declarations.limits.max_type_depth
+    → (id : FunctionId) → IsIn id [ step_id, begin_id, walk_id ] → (f : Function) × (kernel id ≡ some f) × Derived p no_instances (plain_callee id) f
+derived_anywhere p has is_x86 knows deeper =
+    all_derived_wider p given kernel has (of_file its_types p.declarations is_x86 knows deeper) Given.stories (λ _. none) (λ _ f bad. absurd (none-ne-some f bad)) accepted
+
+-- ## Such a program
+
+abbrev another : TypeDefinition
+another = record place { variants = [ [ unit ], [ unit ] ] }
+
+-- The type of the file, one more that the file doesn't know, and a deeper limit
+abbrev more_types : TypeId → Option TypeDefinition
+more_types id = elim (its_types id) [ some definition ↦ some definition | none ↦ cond (eqb 77 id) (some another) none ]
+
+abbrev larger : (c index answer : ℕ) → Program
+larger c index answer =
+    let own = program c index answer in
+    record own { declarations = record own.declarations { target = x86_64; limits = record { max_type_depth = 500 }; types = more_types } }
+
+in_a_larger_program : (c index answer : ℕ) → (id : FunctionId) → IsIn id [ step_id, begin_id, walk_id ]
+    → (f : Function) × (kernel id ≡ some f) × Derived (larger c index answer) no_instances (plain_callee id) f
+in_a_larger_program c index answer =
+    derived_anywhere (larger c index answer) (are_given c index answer) refl
+      (λ id definition found. (λ i. elim (found i) [ some definition ↦ some definition | none ↦ cond (eqb 77 id) (some another) none ])) omega
+
+-- The premise on types isn't idle: the larger program knows a type of which the file has no layout. So a checker may rest on what the file has, and not on what it lacks.
+its_layout : layout_of (declaring its_types) (instance_of 77 no_args) ≡ none
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+its_layout = refl
+
+larger_layout : is_some (layout_of (larger 40 21 35).declarations (instance_of 77 no_args)) ≡ true
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+larger_layout = refl
+
+-- ## And one that isn't
+
+-- It has another type under the same id. Then nothing follows.
+abbrev conflicting : Declarations
+conflicting = declaring (λ id. cond (eqb place_id id) (some another) none)
+
+no_conflict : Extends (declaring its_types) conflicting → ⊥
+unfolding Parser.return Parser.◌>>=◌ Parser.take_bytes Parser.byte Parser.four_bytes Parser.u32 Parser.u64
+    Parser.counted_bytes Parser.one_of Parser.option Parser.raw Parser.list Parser.items Parser.u128 Parser.i64
+    Parser.pair Shape.end Shape.both Shape.one_of Shape.option Shape.bool Shape.has_u32 Shape.has_counted
+    Shape.has_raw Shape.u32 Shape.u64 Shape.inner Shape.list Shape.accepts_all Shape.u128 Shape.i64
+    Shape.counted_bytes Shape.single Sound.is_sound Bodies.body_of Nesting.nested Grammar.int_ty Grammar.ty
+    Grammar.mode Grammar.binary_op Grammar.operand Grammar.place Grammar.projection Grammar.rvalue
+    Grammar.statement Grammar.term Grammar.generics Grammar.entry Grammar.function Grammar.repr
+    Grammar.type_definition Grammar.declaration Grammar.function_ref Grammar.generic_arg Grammar.format
+    Grammar.unary_op Grammar.rounding Grammar.wide_op Grammar.bulk_op Grammar.ordering Grammar.intrinsic
+    Grammar.mask Grammar.vector_op Grammar.abort_kind Grammar.arm Shapes.format Shapes.unary_op Shapes.int_ty
+    Shapes.ty Shapes.mode Shapes.binary_op Shapes.operand Shapes.place Shapes.projection Shapes.rvalue
+    Shapes.statement Shapes.term Shapes.generics Shapes.entry Shapes.function Shapes.repr Shapes.type_definition
+    Shapes.declaration Shapes.function_ref Shapes.generic_arg Shapes.rounding Shapes.wide_op Shapes.bulk_op
+    Shapes.ordering Shapes.intrinsic Shapes.mask Shapes.vector_op Shapes.abort_kind Shapes.arm Grammar.static
+    Grammar.constant Shapes.static Shapes.constant Constants.constants_of
+no_conflict wider =
+    let same : place ≡ another = sym (some-injective another place (wider.types place_id place refl)) in
+    omega only (ap (λ (it : TypeDefinition). length it.variants) same)

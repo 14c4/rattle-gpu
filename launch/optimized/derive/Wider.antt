@@ -1,0 +1,119 @@
+-- **A program that declares more than the checkers know.** They compute with the types of the kernel's file. A launch's program is linked and has others too.
+--
+-- `Extends` is what a program's declarations have to do for that: whatever the file's give, they give too. **It never says that the program finds nothing where the file finds nothing,**
+-- and that wouldn't be so. So a checker's proof may rest on a type that was found, and not on one that wasn't.
+
+mod Wider where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Context use Context, concrete, type_layout
+from RattleDenotation.Denotation use can_start
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Options use all, bind, is_some
+from RattleLanguage.Proofs.Options use bind_found
+from RattleLanguage.Syntax use
+    Function, Generics, Place, Rvalue, Ty, TypeDefinition, TypeId, address_of, align_of, deref, element_of, field_of, further, load, local_types, size_of, unaligned, variant_at
+from RattleLanguage.Target use x86_64
+from RattleLanguage.Types use Concrete, Declarations, Environment, concrete_type, instantiate, variants_of
+from RattleMirOptimizer.Copying use is_pure
+from RattleMirOptimizer.Operands use root_type
+from RattleMirOptimizer.Propagate use type_of_field, type_of_place
+from RattlePtx.Code use both
+from RattlePtx.Statement use declaring, depth
+from RattlePtx.Types use Below, binds, instantiates, itself, layouts_so, same_environment, variants_so
+from std.Bool use Bool, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub record Extends (its here : Declarations) : Type 0 where
+  pub same_target : here.target ≡ its.target
+  pub types : (id : TypeId) → Below (its.types id) (here.types id)
+  pub variants : (type : Concrete) → Below (variants_of its type) (variants_of here type)
+  pub layouts : (type : Concrete) → Below (layout_of its type) (layout_of here type)
+  -- Terms that all have a value have the same one.
+  pub environments : (generics : Generics) (arguments : List Concrete) (one : Environment)
+      → instantiate its generics arguments ≡ some one → all is_some one ≡ true → instantiate here generics arguments ≡ some one
+
+pub no_others : (its : Declarations) → Extends its its
+no_others its = record {
+  same_target = refl;
+  types = λ id. itself (its.types id);
+  variants = λ type. itself (variants_of its type);
+  layouts = λ type. itself (layout_of its type);
+  environments = λ _ _ _ found _. found;
+}
+
+-- **The types of a file, in a program for the same target that has them,** whatever else it declares, and however deep it lets types nest beyond what the file's are read with
+pub of_file : (types : TypeId → Option TypeDefinition) (here : Declarations)
+    → here.target ≡ x86_64 → ((id : TypeId) (definition : TypeDefinition) → types id ≡ some definition → here.types id ≡ some definition) → depth ≤ here.limits.max_type_depth
+    → Extends (declaring types) here
+of_file types here is_x86 knows deeper =
+    subst (λ target. Extends (declaring types) (record here { target = target })) (sym is_x86) (record {
+      same_target = refl;
+      types = knows;
+      variants = variants_so types here knows deeper;
+      layouts = layouts_so types here knows deeper;
+      environments = λ generics arguments one found valued.
+          let (other, is_other, below) = instantiates types here knows deeper generics arguments one found in
+          is_other ∙ ap some (same_environment types here knows deeper one other below valued);
+    })
+
+-- ## In a function's context
+
+has_more : {A : Type 0} (one other : Option A) → Below one other → is_some one ≡ true → is_some other ≡ true
+has_more none _ _ bad = absurd (false≢true bad)
+has_more (some a) other below _ = ap is_some (below a refl)
+
+all_more : {A : Type 0} (one other : A → Bool) → ((a : A) → one a ≡ true → other a ≡ true) → (list : List A) → all one list ≡ true → all other list ≡ true
+all_more _ _ _ [] _ = refl
+all_more one other more (first ∷ rest) passes = let (here, later) = both (one first) _ passes in λ i. more first here i && all_more one other more rest later i
+
+mod _ {its here : Declarations} (wider : Extends its here) (terms : Environment) where
+  abbrev pub small : Context
+  small = record { declarations = its; environment = terms }
+
+  abbrev pub large : Context
+  large = record { declarations = here; environment = terms }
+
+  pub same_concrete : (ty : Ty) → concrete small ty ≡ concrete large ty
+  same_concrete ty = λ i. concrete_type (sym wider.same_target i) terms ty
+
+  pub type_layouts : (ty : Ty) → Below (type_layout small ty) (type_layout large ty)
+  type_layouts ty layout found =
+      let (own, is_own, found) = bind_found (concrete small ty) _ found in
+      (λ i. bind ((sym (same_concrete ty) ∙ is_own) i) (layout_of here)) ∙ wider.layouts own layout found
+
+  pub is_laid : (ty : Ty) → is_some (type_layout small ty) ≡ true → is_some (type_layout large ty) ≡ true
+  is_laid ty = has_more (type_layout small ty) (type_layout large ty) (type_layouts ty)
+
+  fields_too : (variant index : ℕ) (own : Concrete) → Below (type_of_field small variant index own) (type_of_field large variant index own)
+  fields_too variant index own = binds (variants_of its own) (variants_of here own) _ _ (wider.variants own) λ _. itself _
+
+  pub places_too : (place : Place) → Below (type_of_place small place) (type_of_place large place)
+  places_too (deref _ ty) = λ own found. sym (same_concrete ty) ∙ found
+  places_too (field_of place variant index) = binds (type_of_place small place) (type_of_place large place) _ _ (places_too place) (fields_too variant index)
+  places_too (element_of place _) = binds (type_of_place small place) (type_of_place large place) _ _ (places_too place) λ _. itself _
+  places_too (further place _) = places_too place
+  places_too (unaligned place) = places_too place
+
+  pub pure_too : (e : Rvalue) → is_pure small e ≡ true → is_pure large e ≡ true
+  pure_too (load place) laid = is_laid (root_type place) laid
+  pure_too (address_of place) laid = is_laid (root_type place) laid
+  pure_too (variant_at place) laid = is_laid (root_type place) laid
+  pure_too (size_of ty) laid = is_laid ty laid
+  pure_too (align_of ty) laid = is_laid ty laid
+  pure_too _ pure = pure
+
+  pub all_laid : (types : List Ty) → all (λ ty. is_some (type_layout small ty)) types ≡ true → all (λ ty. is_some (type_layout large ty)) types ≡ true
+  all_laid = all_more (λ ty. is_some (type_layout small ty)) (λ ty. is_some (type_layout large ty)) is_laid
+
+  pub starts_too : (f : Function) → can_start small f ≡ true → can_start large f ≡ true
+  starts_too f can =
+      let (valued, laid) = both (all is_some terms) _ can in
+      λ i. valued i && all_laid (f.result ∷ local_types f) laid i
+
+-- What a test finds of a function that it starts with holds in the program too.
+pub starts_here : {its here : Declarations} → Extends its here → (f : Function) (terms : Environment)
+    → instantiate its f.generics [] ≡ some terms → can_start (record { declarations = its; environment = terms }) f ≡ true
+    → (instantiate here f.generics [] ≡ some terms) × (can_start (record { declarations = here; environment = terms }) f ≡ true)
+starts_here wider f terms has_terms can = (wider.environments f.generics [] terms has_terms (both (all is_some terms) _ can).0, starts_too wider terms f can)
