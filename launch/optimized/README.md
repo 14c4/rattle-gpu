@@ -81,6 +81,6 @@ were, and all the statics (`Suits`). So a run that has read one `main` promises 
 3. **`is_a_claim`** holds: the contract is `∥ … ∥₁`. No system calls: as in M6.
 4. **The optimizer's run on that program,** without `main` and the scene's statics, as above. Its result can differ from C36's five functions, since the optimizer weighs all that it gets (E140), and then the PTX proof has to be made again for it.
 5. **What M6 checks of the functions** (`Checks`: what they call, and that they only read statics), for the new ones.
-6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has checkers for two of them, which take 706 of the 741 steps that use these (E144). For the kernel with a tree they take 753 of 929 (E146).
+6. **`AreDerived`** for them. E108's run took 803 steps, by five of upstream's relations. `derive/` has checkers for two of them, which take 724 of the 741 steps that use these, and 799 of the 850 for the kernel with a tree (E149).
 7. **`fold_loads`** has another theorem (`folding_composes`). It has the same form, so the same join should fit, but that isn't written. It changes nothing in this kernel today, so the tool can leave it out.
 8. Enough stack for the frames of the new functions.

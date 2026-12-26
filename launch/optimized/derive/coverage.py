@@ -8,9 +8,9 @@ It takes the MIR of the kernel's verdict, follows build/mir-optimize over it (re
 no step is of a kind that has no checker, `done`, which joins them (Pieces.antt). AnTT decides. Four things are told apart, and none stands for another:
 
   1. steps       which steps the checkers take, each by itself. This says nothing of a function
-  2. functions   which functions are `Derived` all the way from the verdict's bytes to the optimizer's, in any program with these types that has the kernel's functions. For
-                 some that rests on functions that they inline and that aren't done. Those are counted apart
-  3. the verdict that the bytes which AnTT starts from are the verdict's. Compared by this script. In AnTT that a program has these functions is a premise (`HasSources`)
+  2. functions   which functions are `Derived` all the way from the verdict's bytes to the optimizer's, in any program that has the kernel's functions and types,
+                 whatever else it declares. For some that rests on functions that they inline and that aren't done. Those are counted apart
+  3. the verdict that the bytes which AnTT starts from are the verdict's. Compared by this script. In AnTT that a program has these functions is a premise (`HasThese`)
   4. the PTX     that rattle-ptx makes the committed .ptx file of the optimizer's output, byte for byte. A test: no theorem here speaks of PTX
 
 A refused step isn't wrong for that: the checker doesn't see why it is right. For each it prints the function, the step, upstream's relation, and what stands in it that the checkers
@@ -40,7 +40,7 @@ KERNEL = "single::pixel_kernel"
 # The verdict's MIR, and the committed PTX with its entry
 KERNELS = {"f32_pixel": ("out/f32_program.mir", "optimized_f32", "pixel_f32"), "bvh_pixel": ("out/tree_program.mir", "tree_proved", "tree_proved")}
 # The steps that are taken, all steps, the functions that are done, and those that only wait for others
-KNOWN = {"f32_pixel": (706, 803, 100, 13), "bvh_pixel": (753, 929, 102, 13)}
+KNOWN = {"f32_pixel": (724, 803, 107, 10), "bvh_pixel": (799, 929, 109, 10)}
 RELATIONS = {"specialize": "CopiesAt", "inline": "CopiesAt", "sweep": "CopiesAt", "finish": "CopiesAt", "propagate": "IsPropagation", "separate": "IsPropagation", "pick": "IsPropagation",
              "split": "IsSplit", "promote": "IsPromotion", "thread": "Rearranges", "tidy": "Rearranges", "devirtualize": "IsDevirtualized"}
 COVERED = {"CopiesAt", "IsPropagation"}
@@ -59,15 +59,16 @@ def common(sources, made, types):
     return f"""-- What all the functions' modules use: the verdict's MIR and the optimizer's, as bytes. Written by coverage.py.
 
 mod Kernel where
-from Prim.Native.Nat use ℕ
+from Derive.Wider use Extends, of_file
+from Prim.Native.Nat use ℕ, ◌≤◌
 from RattleDenotation.Program use Program
-from RattleLanguage.Syntax use Function, FunctionId
+from RattleLanguage.Syntax use Function, FunctionId, TypeDefinition, TypeId
 from RattleLanguage.Target use x86_64
 from RattleLanguage.Types use Declarations
 from RattleMirOptimizer.Inlined use Functions
-from RattlePtx.Statement use decode_function, decode_types
+from RattlePtx.Statement use declaring, decode_function, decode_types, depth
 from std.List use List, [], ◌∷◌
-from std.Option use none, some
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub source_bytes : List (ℕ × List ℕ)
@@ -85,23 +86,26 @@ source = decode_function source_bytes
 abbrev pub made : Functions
 made = decode_function made_bytes
 
--- The verdict's types. That a program with more of them does the same isn't shown here.
+-- What the checkers compute with: the verdict's types and nothing else
 abbrev pub its : Declarations
-its = record {{ target = x86_64; limits = record {{ max_type_depth = 128 }}; types = decode_types type_bytes; impls = λ _. none; any_trait = 0; thread_locals = λ _. none }}
+its = declaring (decode_types type_bytes)
 
-abbrev pub with_types : Program → Program
-with_types p = record p {{ declarations = its }}
+-- The premises of all that follows: the program has the verdict's functions, and its types. What else it has or declares is left open.
+pub record HasThese (p : Program) : Type 0 where
+  pub functions : (id : FunctionId) (f : Function) → source id ≡ some f → p.functions id ≡ some f
+  pub types : (id : TypeId) (definition : TypeDefinition) → decode_types type_bytes id ≡ some definition → p.declarations.types id ≡ some definition
+  pub is_x86 : p.declarations.target ≡ x86_64
+  pub is_deeper : depth ≤ p.declarations.limits.max_type_depth
 
--- A premise of all that follows: the program has the verdict's functions.
-abbrev pub HasSources : Program → Type 0
-HasSources p = (id : FunctionId) (f : Function) → source id ≡ some f → p.functions id ≡ some f
+pub wider : (p : Program) → HasThese p → Extends its p.declarations
+wider p has = of_file (decode_types type_bytes) p.declarations has.is_x86 has.types has.is_deeper
 """
 
 
 HEAD = f"""{PARSER}
 from Derive.Assembled use IsDone, only, only_so
 from Derive.Derives use no_instances
-from Derive.Pieces use Point, begun_so, can_begin, ended_so, goes_on, is_begun, is_ended, on_so, point_of
+from Derive.Pieces use Point, begun_wider, can_begin, ended_wider, goes_on, is_begun, is_ended, on_wider, point_of
 from Derive.Stories use Version, copying, propagating
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
 from RattleDenotation.Program use Program
@@ -109,7 +113,7 @@ from RattleLanguage.Options use is_some
 from RattleLanguage.Proofs.Options use All
 from RattleMirOptimizer.Inlined use plain_callee
 from RattlePtx.Statement use decode
-from Renderer.Kernel use HasSources, its, made, source, with_types
+from Renderer.Kernel use HasThese, its, made, source, wider
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Path use refl, ◌≡◌
@@ -137,22 +141,23 @@ def missing(name, before, after, story, done):
     found = []
     called = [done[id].finished for id in story.inlined if id in done] if name == "inline" else []
     every = "\n".join([before, after, *called])
-    if "Switch " in every:
-        found.append("a `switch`")
     if re.search(r"Function\(ItemId \{ hash: \d+ \}, \[[^\]]|Method\(", before):
         found.append("a call with generic arguments, or by a trait")
     for intrinsic in sorted(set(re.findall(r"Intrinsic\((\w+)", every))):
         found.append(f"the intrinsic `{intrinsic}`")
+    if "ConstValue" in every:
+        found.append("a generic constant's value")
     if RELATIONS[name] == "IsPropagation":
         new = dict(re.findall(r"^\s*Assign\((\d+), (.*)\)$", after, re.M))
-        olds = {(re.match(r"\w+", old)[0]) for local, old in re.findall(r"^\s*Assign\((\d+), (.*)\)$", before, re.M) if new.get(local, "").startswith("Operand(Constant") and not old.startswith("Operand")}
-        if olds & {"Binary", "Cast", "Unary", "TruncatingCast"}:
-            found.append("a computation on constants, done")
-        for kind, what in (("ConstValue", "a generic constant's value"), ("SizeOf", "the size of a type"), ("VariantOf", "a variant that is known")):
-            if kind in olds:
-                found.append(what)
-    elif "ConstValue" in every:
-        found.append("a generic constant's value")
+        if any(old.startswith("SizeOf") and new.get(local, "").startswith("Operand(Constant") for local, old in re.findall(r"^\s*Assign\((\d+), (.*)\)$", before, re.M)):
+            found.append("the size of a type")
+        unreachable = [len(re.findall(r"^\s*Unreachable$", text, re.M)) for text in (before, after)]
+        if unreachable[0] > unreachable[1]:
+            found.append("what comes after a block that control never leaves at its end")
+        # The first component of an array, where the old place has no component
+        firsts = [set(re.findall(r"ty: Term\((\d+)\), projections: \[Field\(0, 0\)", text)) for text in (before, after)]
+        if any(story.terms[int(term)].startswith("Array(") for term in firsts[1] - firsts[0]):
+            found.append("a pointer to an array as one to its first element")
     return found
 
 
@@ -233,17 +238,17 @@ begins = refl
         at = point_at(story, k - 1)
         text += f"\nstep_{k} : goes_on its (only made below) header inlined {at} [ version_{k} ] ≡ true\n{OPEN}\nstep_{k} = refl\n"
         steps.append(Step(story, module, new.name, f"step_{k}", largest, missing(new.name, old.text, new.text, story, done)))
-        joined += f"    let reached_{k} = on_so (with_types p) no_instances (only made below) known header begins inlined {at} [ version_{k} ] (plain_callee id) step_{k} reached_{k - 1} in\n"
+        joined += f"    let reached_{k} = on_wider p no_instances (wider p has) (only made below) known header begins inlined {at} [ version_{k} ] (plain_callee id) step_{k} reached_{k - 1} in\n"
     text += f"\nended : is_ended its header last_names {point_at(story, count - 1)} (made id) ≡ true\n{OPEN}\nended = refl\n"
     steps.append(Step(story, module, "finish", "ended", size(last.text), missing("finish", last.text, story.finished, story, done)))
     if whole:
         text += f"""
 -- **All of its way,** if the functions that it inlines are done
-pub done : (p : Program) → HasSources p → All (IsDone (with_types p) no_instances made) below → IsDone (with_types p) no_instances made id
+pub done : (p : Program) → HasThese p → All (IsDone p no_instances made) below → IsDone p no_instances made id
 done p has others =
-    let known = only_so (with_types p) no_instances made below others in
-    let reached_0 = begun_so (with_types p) no_instances header begins names version_0 id _ (has id) begun in
-{joined}    ended_so (with_types p) no_instances header begins last_names {point_at(story, count - 1)} (plain_callee id) _ ended reached_{count - 1}
+    let known = only_so p no_instances made below others in
+    let reached_0 = begun_wider p no_instances (wider p has) header begins names version_0 id _ (has.functions id) begun in
+{joined}    ended_wider p no_instances (wider p has) header begins last_names {point_at(story, count - 1)} (plain_callee id) _ ended reached_{count - 1}
 """
     return data, text, steps, whole
 
@@ -259,8 +264,8 @@ def point_at(story, number):
 
 def together(closed):
     """The functions that are done with nothing left open, callees first, in one declaration for each."""
-    text = "-- The functions whose whole way is proved, with all that they inline. Written by coverage.py.\n\nmod Together where\nfrom Derive.Assembled use IsDone\nfrom Derive.Derives use no_instances\nfrom RattleDenotation.Program use Program\nfrom RattleLanguage.Syntax use FunctionId\nfrom Renderer.Kernel use HasSources, made, with_types\n"
-    text += "".join(f"from Renderer.{module} use done as done_{module}\n" for module, _ in closed) + "\nmod _ (p : Program) (has : HasSources p) where\n  abbrev Done : FunctionId → Type 0\n  Done = IsDone (with_types p) no_instances made\n"
+    text = "-- The functions whose whole way is proved, with all that they inline. Written by coverage.py.\n\nmod Together where\nfrom Derive.Assembled use IsDone\nfrom Derive.Derives use no_instances\nfrom RattleDenotation.Program use Program\nfrom RattleLanguage.Syntax use FunctionId\nfrom Renderer.Kernel use HasThese, made\n"
+    text += "".join(f"from Renderer.{module} use done as done_{module}\n" for module, _ in closed) + "\nmod _ (p : Program) (has : HasThese p) where\n  abbrev Done : FunctionId → Type 0\n  Done = IsDone p no_instances made\n"
     for module, story in closed:
         below = "tt"
         for id in reversed(list(story.inlined)):
@@ -300,7 +305,7 @@ def report_functions(out, stories, whole, steps, fine, run):
     # Only what AnTT admitted counts.
     ids = {it["name"].removeprefix("is_done_") for it in report["declarations"] if it["name"].startswith("is_done_") and it["status"] == "admitted"}
     good &= ids == {story.id for _, story in closed}
-    print(f"2. Functions that are `Derived` from the verdict's bytes to the optimizer's, in any program with these types that has the kernel's functions: {len(ids)} of {len(stories)}"
+    print(f"2. Functions that are `Derived` from the verdict's bytes to the optimizer's, in any program that has the kernel's functions and types: {len(ids)} of {len(stories)}"
           + ("" if good else f"\n   WRONG: {report['verdict']}: " + str([it["errors"][:1] for it in report["declarations"] if it["errors"]])[:2000]))
     waiting = [stories[module] for module in joined if stories[module].id not in ids]
     print(f"   All steps are taken for {len(waiting)} more, which inline functions that aren't done: {', '.join(story.name for story in waiting) or 'none'}")
@@ -319,7 +324,7 @@ def report_rest(kernel, out, stories, verdict, output, kept, entry, ids):
     same = all(dict(file.functions.values())[id] == data for name, file in (("source_bytes", verdict), ("made_bytes", output)) for id, data in held(name).items())
     same &= held("type_bytes") == dict(verdict.declarations.values())
     print(f"3. The verdict: the {len(held('source_bytes'))} functions and {len(held('type_bytes'))} declarations in AnTT have the bytes of the verdict's file: {'yes, by this script' if same else 'NO'}\n"
-          f"   Not in AnTT: that a program has them is a premise (`HasSources`), and so are its types. {len(stories) - len(held('source_bytes'))} instances of generic functions have no source there yet")
+          f"   Not in AnTT: that a program has them is a premise (`HasThese`). {len(stories) - len(held('source_bytes'))} instances of generic functions have no source there yet")
     ptx = f"{out}/again.ptx"
     subprocess.run([os.environ.get("RATTLE_PTX", f"{root}/build/rattle-ptx"), "--verdict", f"{out}/recorded/usual.mir", "--kernel", KERNEL, "--entry", entry, "--output", ptx], check=True, capture_output=True)
     committed = f"{root}/kernels/{kernel}/gpu/{kept}.ptx"
@@ -354,7 +359,12 @@ abbrev mutual
   in_statement change n (with_storage x ty body) = let (body, left) = in_body change (some n) body in (with_storage x ty body, left)
   in_statement change n (Statement.cond a one other) =
       let (one, left) = in_body change (some n) one in let (other, left) = in_body change left other in (Statement.cond a one other, left)
+  in_statement change n (switch a arms) = let (arms, left) = in_arms change (some n) arms in (switch a arms, left)
   in_statement _ n s = (s, some n)
+
+  in_arms : (Statement → Body → Body) → Option ℕ → Arms → Arms × Option ℕ
+  in_arms change n (arm keys body rest) = let (body, left) = in_body change n body in let (rest, left) = in_arms change left rest in (arm keys body rest, left)
+  in_arms change n (otherwise body) = let (body, left) = in_body change n body in (otherwise body, left)
 
 abbrev dropping : Statement → Body → Body
 dropping _ rest = rest
@@ -413,7 +423,7 @@ def try_changed(out, stories, steps, run):
 mod {name} where
 {HEAD}
 from Derive.Stories use in_terms, is_step, local_in
-from RattleLanguage.Syntax use Body, Statement, block, local_types, loop, skip, with_storage, ◌⨾◌
+from RattleLanguage.Syntax use Arms, Body, Statement, arm, block, local_types, loop, otherwise, skip, switch, with_storage, ◌⨾◌
 from RattleLanguage.Types use instantiate
 from Renderer.{step.module.replace("Function", "Way")} use {names_in(story)}
 from std.Option use Option, none, some
@@ -515,14 +525,14 @@ in_one = refl
     joined, at = "", "start"
     for number, piece in enumerate(pieces):
         text += f"\npiece_{number} : goes_on its (only made below) header inlined {at} {lines(piece)} ≡ true\n{OPEN}\npiece_{number} = refl\n"
-        joined += f"    let reached_{number + 1} = on_so (with_types p) no_instances (only made below) known header begins inlined {at} {lines(piece)} (plain_callee id) piece_{number} reached_{number} in\n"
+        joined += f"    let reached_{number + 1} = on_wider p no_instances (wider p has) (only made below) known header begins inlined {at} {lines(piece)} (plain_callee id) piece_{number} reached_{number} in\n"
         at = f"(point_of {piece[-1] if ' ' not in piece[-1] else 'version_1'})"
     # The claim says nothing of pieces.
     text += f"""
-in_pieces : (p : Program) → All (IsDone (with_types p) no_instances made) below → Reached (with_types p) no_instances header (plain_callee id) start → IsDone (with_types p) no_instances made id
-in_pieces p others reached_0 =
-    let known = only_so (with_types p) no_instances made below others in
-{joined}    ended_so (with_types p) no_instances header begins last_names {end} (plain_callee id) _ ended reached_{len(pieces)}
+in_pieces : (p : Program) → HasThese p → All (IsDone p no_instances made) below → Reached p no_instances header (plain_callee id) start → IsDone p no_instances made id
+in_pieces p has others reached_0 =
+    let known = only_so p no_instances made below others in
+{joined}    ended_wider p no_instances (wider p has) header begins last_names {end} (plain_callee id) _ ended reached_{len(pieces)}
 """
     with open(f"{out}/src/Long.antt", "w") as file:
         file.write(text)
