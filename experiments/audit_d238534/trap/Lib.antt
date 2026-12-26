@@ -1,0 +1,37 @@
+-- Audit: `Runs`, which `IsFine`/`GoesWell` (P10, P14) say holds of each thread's next instruction, also holds at a stack check that would trap, and the
+-- model then has no step. So "no thread traps" isn't what those claims say for code with `isspacep.local`.
+from Prim.Native.Nat use ℕ
+from RattleFunction.Processor use Cpu, plain
+from RattlePtx.Machine use File, Globals, GoesOn, Registers, Runs, get
+from RattlePtx.Syntax use Function, b64, check_local, ret, trap
+from std.Bool use Bool, false, false≢true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+code : Function
+code = record { name = "f"; result = none; parameters = []; frame = 0; p_count = 1; rs_count = 0; r_count = 0; rd_count = 1; fd_count = 0; f_count = 0;
+  body = [ check_local 0 0, ret, trap, ret ]; }
+
+the_file : File
+the_file = [ code ]
+
+-- The next instruction is the check. It may read and write nothing at all, and is still "defined".
+is_fine : (cpu : Cpu Registers) → cpu.registers.now.own ≡ 0 → cpu.registers.now.pc ≡ 0
+    → (readable writable : ℕ → Bool) → Runs the_file (plain readable writable) cpu
+unfolding the_file code
+is_fine cpu own pc _ _ = record {
+  f = code;
+  is_own = rw own refl;
+  instruction = check_local 0 0;
+  is_next = rw pc refl;
+  is_declared = refl;
+  is_safe = tt;
+  is_permitted = tt;
+}
+
+-- If the address isn't on the stack (PTX: the guarded `trap` runs, and the launch fails), no step of the model is there.
+no_step : (globals : Globals) (after : Registers)
+    → globals.is_local (get b64 0 after.now) ≡ false
+    → GoesOn globals the_file (check_local 0 0) after → ⊥
+no_step globals after says_no goes_on = false≢true (sym says_no ∙ goes_on)

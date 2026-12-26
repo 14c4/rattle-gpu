@@ -1,0 +1,24 @@
+# Findings log
+- F-a: IsFine/Runs treats check_local (isspacep + guarded trap) as always defined (IsSafe _ = Unit); GoesOn removes the trapping case. So Launching.antt "So no thread traps" & P14 "On the way no thread traps" don't follow for kernels with isspacep.local. Machine.antt GoesOn/IsSafe.
+- F-b (lead): RunsKernel existential over kernel : Part; entry_names only names PTX symbols (IsNamed name callee). claim.id chosen by rattle-ptx; run.py never compares id->MIR path name with the kernel asked for. To demo: consistent wrong kernel accepted.
+- Lead 5/236: tests/refinement/run.py claims(): `size = next(n ... body[-n-4:..]== n)` heuristic smallest self-matching length; false match -> mutates only a tail. Measure.
+- Merges 12-26: all 'evil' diffs are conflict-marker resolution; no check lost (lost.py). 
+- weekly: schedule cron 37 21 * * 6; 0 schedule runs as of 22:52 UTC. No branch protection, no rulesets.
+- Vacuity lead: Contains.is_placed unsatisfiable if two parts share (id, generic_args); nothing in Refines/check demands distinctness except Naming.is_so (pixel, sums, double?). Test all proofs.
+- launch/chain/README.md stale: "No program here does yet" vs P22.
+- CONFIRMED lead 5/236 (region.py): 237 distinct functions; heuristic picks wrong size for: wide wrapping_add (19->9 bytes tried), wrapping_mul (19->9), frames looked_at (190->5), arrays add_to (81->5) = mutated wrongly; + blur rows (known, patched in prove_ptx.py); + called_0, hit_block_62, Iter drop_49 mis-sized but not mutated in those proofs (hit_block/drop: check whether mutated anywhere).
+- E165 repro: tests/sum_launch ALL PASS; kernels/sums/check.py ok. My 9 valid mutants of sum_launch.c: 6 caught; MISSED: stack<GPU_STACK guard, address lower bound, address upper bound (guards that carry Promises/Chain premises stack+mapped). pixel_launch.c has no address-range check at all though HoldsStatics.are_mapped is a premise.
+- C26 count 53/5 verified; radiance frame 192 verified. 48 entries' callee ids match MIR names (ident.py): current artifacts right.
+- C9 full statement: "last run covers the PTX in golden/ as it is now ... but for sum_bytes and sum_words" is false since golden/blur (rows, columns) added; diff 3cd088d..d238534 shows golden/blur + sums new. C45 row does say not run. LOW doc.
+- TRUST.md stale lines 48-49 (setup.sh now pins sha/versions).
+- CONFIRMED F-b (exp_identity.py, ident.log): run.py accepts integers::half's PTX+proof, symbol-renamed, as the proof of `add`: "refinement: 1 proofs, all as expected", incl. entry theorem, 13 wrong files, 266 mutations. Gate doesn't bind MIR id to kernel name. Caught elsewhere for C20 by simulation/golden; for pixel & sum by Naming.is_so with id.
+- CONFIRMED F-a (trap/src/Lib.antt, AnTT admits 4/4): Runs holds at check_local whatever is_local says, GoesOn then ⊥. pixel.ptx has 2 (dice::shifted l.916, Iter::next l.4148). P14 "On the way no thread traps" + Launching.antt comment unsupported; needs C33 (and C30 room) as named assumptions.
+- blur rows/columns, f32: callee ids match names; f32 committed PTX == regenerated. f32/tree: no check in check.sh executes their PTX (no ptxsim use in kernels/*_pixel)
+- Lead 5/236 falsification: with true sizes, added/shifted pass; ignored+filled show 12 newly accepted byte changes, all `return (constant unit 0)` of unit functions (looked_at, add_to) -> copy 0/bool/isize/WideConstant. MIR undefined or same; no unsoundness. Test coverage defect only.
+- Repro GREEN locally: launch-chain check, launch/sums/check, sums prove_ptx, blur check, f32 check, sum_launch test.
+- region2: of 240 distinct functions 8 mis-sized; 5 are byte-mutated with the wrong size (wrapping_add, wrapping_mul, looked_at, add_to, blur rows[patched]); called/hit_block/drop aren't mutated at all in run.py (BROKEN_ONLY).
+- No duplicates in any of f32/tree/blur/47+pixel -> Contains satisfiable on that count. depth 128 ok.
+- GPU-run files unchanged: optimized_f32 (2f93145), tree_proved (0f35e69), pixel.ptx (3cd088d), sum launcher+PTX (b12e613).
+- CI hangs: #1 run 51982177385 a1 refinement-2 Check 17:26-18:28 (sums, fixed #59). #2 weekly 52001021999 a1 trees "Set up" 20:01:58-20:48:39 (setup.sh apt, no timeout). 0 schedule runs by 23:16 UTC.
+- CONFIRMED (exp_wrong_f32.py): optimized.mir with one constant 289->288 (stand-in for an optimizer fault; same as BROKEN "one path is missing" which Rattle refuses in source) → rattle-ptx PTX differs in 1 line, AnTT ACCEPTS proof incl. entry. C36/C38 say no proof connects them; no check in check.sh executes the f32/tree PTX; only byte comparison with committed file.
+- REPRODUCED link.py at d238534 from source: Final.sum (33,627 items) & Final.launch_sum (33,632), axioms none; other_kernel refused.
