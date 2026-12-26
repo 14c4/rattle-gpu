@@ -2,7 +2,7 @@
 # The checks that take too long, or too much disk, for each pull request. .github/workflows/weekly.yml runs each part on a machine of its own.
 #
 #   scripts/weekly.sh launch       what launch/ checks of M6 without antt-core: a call, a thread, a launch, and that both programs of the ray tracer are as expected
-#   scripts/weekly.sh link         the launch's proof made again from source and checked by antt-core, for the files that accepted.txt names. 25 GB of disk, 15 GB of memory
+#   scripts/weekly.sh link         the launch's proof made again from source and checked by antt-core with both of its kernels, for the files that accepted.txt names. 25 GB of disk, 15 GB of memory
 #   scripts/weekly.sh renderers    how far M10's checkers get with both f32 kernels (P18), with wrong versions
 #   scripts/weekly.sh trees        the PTX of the speed test's UNPROVEN kernels with a tree comes out as committed, and has proofs from its MIR
 #   scripts/weekly.sh programs     upstream's programs on rattle-ptx: none gives a wrong result, and tests/upstream/results.tsv is current
@@ -109,6 +109,8 @@ link() {
   need "antt-core builds" strictly antt_core
   need "antt-core accepts the launch's proof" launch/ray_tracer/unfinished/link.sh "$work/link"
   run "it is for the files that accepted.txt had" git diff --exit-code HEAD -- launch/ray_tracer/unfinished/accepted.txt
+  run "AnTT's proved kernel accepts it too" launch/ray_tracer/unfinished/proved_kernel.sh "$work/link"
+  run "and refuses the seven wrong versions" launch/ray_tracer/unfinished/proved_kernel.sh "$work/link" --wrong
 }
 
 renderers() {
