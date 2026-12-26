@@ -71,6 +71,10 @@ for ptx in golden/proved/*.ptx; do
   name=$(basename "$ptx" .ptx)
   one "$name, proved" "$ptx" "$name" "golden/proved/$name.dump"
 done
+# The two passes of the blur (kernels/blur), each on what the CPU has for it. So the picture in between is compared too.
+for name in rows columns; do
+  one "blur, $name, proved" "golden/blur/$name.ptx" "$name" "golden/blur/$name.dump"
+done
 one "a kernel that panics" golden/panics/index_out_of_bounds.ptx index_out_of_bounds golden/panics/index_out_of_bounds.dump
 one "a write to the context" golden/panics/write_cell.ptx write_cell golden/panics/write_cell.dump
 one "a copy to the context" golden/panics/write_copied.ptx write_copied golden/panics/write_copied.dump
