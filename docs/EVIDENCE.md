@@ -100,6 +100,7 @@ CLAIMS.md.
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E180](#e180-the-two-kernels-of-a-blur-and-why-it-is-rounded-once-m12). The two kernels of a blur, and why it is rounded once (M12)
 
 **The optimized kernel, for M10**
 
@@ -4571,3 +4572,49 @@ The same run made the toolchain anew with `scripts/setup.sh`, and all of `script
 **This isn't the reproduction that M11b asks for.** The Rattle compiler is the unofficial build that `setup.sh` installs, pinned by its SHA-256 (E63), and what M11b's audit is about hasn't been looked at. The wrong versions of the link itself weren't tried.
 
 Rerun: `scripts/weekly.sh link`, with 25 GB of disk and 15 GB of memory, or `gh workflow run weekly.yml`
+
+## E180. The two kernels of a blur, and why it is rounded once (M12)
+
+`kernels/blur` has `rows`, for the first launch, and `columns`, for the second. [M12_DESIGN.md](M12_DESIGN.md) has the blur, what else was compared, and the program that they are for.
+
+**Each kernel is proved, and so is that the two passes together are the blur. Nothing is proved of a launch or of the PTX, and nothing ran on a GPU.** No trusted file changed, and neither did rattle-ptx.
+
+| Step | Result |
+|---|---|
+| Rattle, on both contracts, with `#[total]`, and in the same step on the lemmas in `proofs/` | a verdict with no axioms, in 4 s |
+| ptxas, for sm_75 and sm_89 | accepted, no warnings. No function has a frame |
+| This machine's results for 61 × 47 pixels, noise and shapes (`golden/blur`) | the reference's bytes, in between too |
+| The simulator: a launch of `rows` and then one of `columns` on what it left, for 32 pictures | the reference's bytes, in between too, and nothing else in memory has changed |
+| The same for 45 pixels at the corners, the edges and the middle of four pictures: 65,536 × 65,535, 2,147,483,584 × 2, 1 × 4,294,967,168 and 4,294,967,168 × 1. Only the pixels that they need were in memory | the reference's bytes |
+| 28 wrong versions | refused, each at a goal or a lemma about the mistake |
+
+**The reference** is in `check.py` and has no part of the kernels' code: one sum over 25 pixels, with places that may be negative and are then moved to the edge, and one exact division. The 32 pictures are three with no pixels, 1 × 1, one row, one column, sizes below the 5 of the square, odd and even ones, all of one value, single points, a checkerboard, a step, gradients and noise.
+For 10 of them rounding after each pass would give something else. The launches in the wrong order give another picture, and a blurred picture blurred again is right too.
+
+**What is proved in `proofs/`:**
+
+| | |
+|---|---|
+| `Sums` | sums that aren't rounded can be taken along one axis and then along the other, in either order, for any weights and any size of the square |
+| `Places` | what `near` is, and that nothing else is that. A pixel's place in the list, its x and its y give each other. Each pixel that one needs is in the picture |
+| `Passes` | `two_passes`: the two passes give the blur, for every pixel of every picture. `rows_are_small`: what the first leaves is what the second asks for |
+| `Rounding` | the result is the nearest number. It is between the least and the largest pixel that it takes, so a byte, and a picture of one color stays as it is. Rounding twice is up to 1 off, isn't the same, and depends on the order. With one row or one column it is the same |
+| `Bounds` | up to 2^32 - 128 pixels, and for no more, each has a thread with an index of its own below 2^32, in whole blocks of 128. What fits in memory, and which weights fit in 32 bits |
+
+**The wrong versions.** By layer:
+
+| Refused by | What is wrong |
+|---|---|
+| a kernel's contract, 20 | the square goes one past the edge, starts a step too far, goes on at the other side or takes the last pixel but one. A pixel is missing, or there twice, in a row or a column. Two weights exchanged. Divided by 255 or by 16, or rounded down. The row's sum is divided already, or kept in 8 bits. Nothing asked of the sums' size. A row as long as the picture is high, or one longer. x and y exchanged. The pixel after the last is read. The picture may have fewer pixels than its size says. Each result is that of the next index |
+| the theorem about both passes, 3 | both round, the second rounds down, or it takes one row five times. **Here each kernel's code keeps its own contract, which has the same mistake.** So only this theorem can see it, and nothing else complains |
+| the lemmas on bounds and rounding, 5 | a bound that is one block too high, weights that don't fit, the same as an axiom, "rounding twice gives the same", and "it differs" for a picture where it doesn't |
+
+A refusal says that the proof fails there. For some of them AnTT also prints numbers for which the goal is false.
+
+**What this doesn't show.**
+
+- That the PTX does what the MIR says. The simulator's runs are tests, one thread after another.
+- That a launch leaves what the contracts say, or that the second finds what the first left.
+- `scripts/check.sh` doesn't run `kernels/blur/check.py` yet.
+
+Rerun: `python3.13 kernels/blur/check.py out/blur`, a minute on 4 cores
