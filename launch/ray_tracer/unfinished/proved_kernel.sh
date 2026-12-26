@@ -12,7 +12,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-[ $# = 1 ] || [ "$#$2" = 2--wrong ] || { sed -n '2,12p' "$0" >&2; exit 2; }
+[ $# = 1 ] || [ "$#${2:-}" = 2--wrong ] || { sed -n '2,12p' "$0" >&2; exit 2; }
 work=$(cd "$1" && pwd)
 bin=$work/source/rattle/bazel-bin
 from=$root/out/link
