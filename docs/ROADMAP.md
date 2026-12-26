@@ -38,7 +38,7 @@ The trusted parts that M10 to M16 name are only the likely ones until a first st
 | M7. Fast | done. The `f32` kernel is proved (C35), and so is one with a BVH (C37, C38). It takes 3.5 to 3.9 times as long as a CUDA baseline (C39, E125) |
 | M8. Level 2: translation validation | done: the proofs, functions and `.entry` (E66), and the model against a GPU (E81) |
 | M9. More of upstream's programs | open. Bulk copies and statics that point to statics are done (E130, E131), and 82 of 296 programs pass in the simulator (E132) |
-| M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E147), then M10b |
+| M10. The optimized kernel, from the verdict to the launch | open. M10a is done (E140), and the gap is closed for `walk` (E143). Next: the same for both `f32` kernels (E145 to E149), then M10b |
 | M11. Let others check it | open. M11a, the complete file, is done (E150 to E152). Next: M11b |
 | M12. A two-pass image blur | open. The two kernels and their PTX are proved, and that both passes together are the blur (E180, E181). Nothing is proved of a launch yet, which waits for M13 |
 | M13. Reductions over several launches | done. Several launches leave the sum of up to 2^40 - 2^15 bytes (E160, E162 to E164), by a theorem for launches of any kernels (E161), and a GPU gives the CPU's sums (E165, E166). That each launch ends is assumed |
