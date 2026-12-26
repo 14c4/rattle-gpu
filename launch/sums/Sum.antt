@@ -274,13 +274,6 @@ mod _ (owned : (address : ℕ) → Bool) where
         let holds = composes owned (All first rest place xs) (stages first rest (length xs)) all_about each_does chain has in
         is_there rest first.results its after laid (subst (λ many. Holds rest first.results its (length (later_stages rest many)) after) same_length holds) ∙ keeps
 
-  -- **The sum.** If the launcher ran these launches, one after another, and each has ended, the last array holds the sum of all bytes. `Chain` says what it means that they ran.
-  pub leaves_the_sum : Bytes.IsProved → Words.IsProved → (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ) → Each (λ n. n < 2 ^ 8) xs → IsReady first rest place (length xs)
-      → {before after : Shared} → HasInput first rest place xs before → Chain owned (stages first rest (length xs)) before after
-      → number_at 8 after (last_array first.results rest) ≡ total xs
-  leaves_the_sum bytes_proved words_proved first rest place xs are_bytes ready has chain =
-      it_leaves bytes_proved words_proved first rest place xs are_bytes ready has chain
-
   -- **It is a finite number of launches, and at most five,** for as many bytes as a first launch can have a thread for each chunk of.
   pub are_few : (rest : List Round) (place many : ℕ) → AreLaidOut place many rest → many < 2 ^ 32 → length rest ≤ 4
   are_few [] _ _ _ _ = omega
@@ -289,3 +282,15 @@ mod _ (owned : (address : ℕ) → Bool) where
   are_few (_ ∷ _ ∷ _ ∷ []) _ _ _ _ = omega
   are_few (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ _ = omega
   are_few (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ many (_, _, _, _, (_, _, _, _, (_, _, _, _, (_, _, _, _, (more, _, _, _, _))))) few = absurd (omega (more, four_are_enough many few))
+
+-- **The sum.** If the launcher ran these launches, one after another, and each has ended, the last array holds the sum of all bytes. `Chain` says what it means that they ran.
+abbrev pub LeavesTheSum : Type 0
+LeavesTheSum = (owned : (address : ℕ) → Bool) (first : Round) (rest : List Round) (place : ℕ) (xs : List ℕ)
+    → Each (λ n. n < 2 ^ 8) xs → IsReady owned first rest place (length xs)
+    → (before after : Shared) → HasInput owned first rest place xs before → Chain owned (stages first rest (length xs)) before after
+    → number_at 8 after (last_array first.results rest) ≡ total xs
+
+-- From what Rattle proves of each kernel
+pub leaves_the_sum : Bytes.IsProved → Words.IsProved → LeavesTheSum
+leaves_the_sum bytes_proved words_proved owned first rest place xs are_bytes ready before after has chain =
+    it_leaves owned bytes_proved words_proved first rest place xs are_bytes ready has chain
