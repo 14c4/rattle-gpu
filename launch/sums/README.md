@@ -24,6 +24,7 @@ the launch before can meet it.
 | `Promised.antt` | then the number that it leaves is the sum of its bytes, and five launches were enough |
 | `Example.antt`, `TwoLaunches.antt` | slices of 3 and of 300 bytes that meet what the theorems ask of memory and of the buffers. The second takes two launches |
 | `check.py` | checks all of it, and that changed versions are refused |
+| `link.sh`, `accepted.py`, `accepted.txt` | has both of AnTT's kernels check the join, and the files that they accepted, by their hashes |
 | `link.py`, `bazel/` | [puts the two halves together](#the-two-halves), for `antt-core` |
 
 `check.py` makes the files for `sum_words` out of `Call.antt` and `Kernel.antt`, by changing the lines that differ, and `Mir`, which is the MIR that rattle-ptx was given.
@@ -60,22 +61,14 @@ python3.13 launch/sums/check.py out/refinement out/launch_chain out/sums_ptx out
 
 It needs what the checks `refinement-2`, `launch-chain` and `sums-ptx` of `scripts/check.sh` leave, and takes about a minute. It ends with `ALL PASS`.
 
-To put the halves together after that, with 15 GB of memory and 20 GB of disk. The first step proves upstream's library from source, in 11 minutes on 4 cores:
+To put the halves together after that, with 15 GB of memory and 20 GB of disk. `scripts/weekly.sh sums` does all of it, each week in the CI. By hand, first the tools:
 
 ```bash
 export REPO=$PWD W=$HOME/sums-link
-mkdir -p "$W" && git clone -q ~/rattle-gpu-env/rattle "$W/source" && mkdir -p "$W/source/rattle/build" "$W/source/rattle/gpu/sums"
+mkdir -p "$W" && git clone -q ~/rattle-gpu-env/rattle "$W/source" && mkdir -p "$W/source/rattle/build"
 cp ~/.rattle/bin/rattle "$W/source/rattle/build/rattle"
 curl -fsSL -o "$W/bazel" https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-x86_64
 echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $W/bazel" | sha256sum --check && chmod +x "$W/bazel"
-cp -r out/sums_launch/calls/{src,specs,proofs} launch/sums/bazel/BUILD.bazel "$W/source/rattle/gpu/sums"
-```
-
-```bash
-cd "$W/source/rattle"
-"$W/bazel" --output_user_root="$W/root" build --jobs=1 --lockfile_mode=off --color=no --curses=no \
-  --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/658867b5b7d938a97b9140f721e7e967d33c9ffc //gpu/sums
-"$W/bazel" --output_user_root="$W/root" shutdown
 ```
 
 ```bash
@@ -83,8 +76,8 @@ cd "$W/source/rattle"
 ```
 
 ```bash
-cd "$REPO"
-python3.13 launch/sums/link.py "$W/source/rattle/bazel-bin" out/launch_chain "$W/source/antt/target/release/antt-core" out/sums_link
+cd "$REPO" && launch/sums/link.sh "$W"
 ```
 
-The last step takes 7 minutes. No check of `scripts/check.sh` or `scripts/weekly.sh` does this yet, so it has to be run again after a change here, in `launch/chain` or in the kernels.
+The last step makes the proofs about launches again, builds the crate, has `link.py` join the halves for AnTT's main kernel, and gives the same terms to the proved one. The first time it also proves upstream's library from source, in 11 minutes on 4 cores. After that it takes about a quarter of an hour.
+**If both kernels accept, it records the files in `accepted.txt`,** and `scripts/check.sh` fails if one of them has changed since. Then `link.sh` has to be run again.

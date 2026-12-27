@@ -62,7 +62,7 @@ PTX semantics; the GPU run is the arbiter for hardware. Before trusting a passin
 - **`tools/ptxsim.py` needs Python 3.13** (`math.fma`) and runs about 25 million instructions a minute. Simulate
   a few pixels, in parallel.
 - **The proof of a launch isn't part of `scripts/check.sh`.** `scripts/weekly.sh link` checks it, each week in the CI. If `scripts/check.sh` says that its files have changed, run `launch/ray_tracer/unfinished/link.sh`.
-  It needs the library proved from source once (the README beside it).
+  It needs the library proved from source once (the README beside it). The same goes for the sum: `scripts/weekly.sh sums`, and `launch/sums/link.sh`.
 - **`golden/` is committed reference output**; `build/` and `out/` are generated.
 - **The Rattle compiler from `scripts/setup.sh` is an unofficial build,** pinned by the SHA-256 that independent
   bootstraps give (E63). For results that matter, bootstrap upstream from source.

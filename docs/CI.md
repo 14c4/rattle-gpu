@@ -35,6 +35,7 @@ It has what is too long, or needs too much disk, for each pull request. `scripts
 | `clean` | every check of `check.sh --full` passes with a toolchain that `setup.sh` has just made, and not one out of the cache |
 | `launch` | the checks of `launch/` for M6 that need no `antt-core` |
 | `link` | `antt-core` accepts `Final.launch_pixels` again, with the library proved from source, for the files that `accepted.txt` names. So does AnTT's proved kernel, which also refuses seven wrong versions |
+| `sums` | the same for `Final.sum` and `Final.launch_sum`, the sum over several launches, and `launch/sums/accepted.txt`. Both of AnTT's kernels refuse two wrong versions |
 | `renderers` | as many functions of both `f32` kernels are derived as P18 says, and wrong versions are refused |
 | `trees` | rattle-ptx still gives the speed test's PTX, and proofs that AnTT takes for five of its kernels. No contract covers these kernels |
 | `programs` | upstream's programs give no wrong result, and `tests/upstream/results.tsv` is current |
@@ -47,7 +48,7 @@ Nobody waits for this run. If it is red, GitHub tells whoever last changed its s
 ## What a pass doesn't show
 
 - What [CLAIMS.md](CLAIMS.md) says is trusted stays trusted. No machine here has a GPU, so `scripts/gpu_test.sh` is run by hand.
-- In a pull request `antt-core` doesn't check the launch's proof. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`). The weekly run has it checked.
+- In a pull request `antt-core` doesn't check the launch's proof. `gpu/launch.py` only compares the files with those that it accepted (`launch/ray_tracer/unfinished/`), and `launch/sums/accepted.py` does so for the sum's. The weekly run has both checked.
 - The machines are GitHub's, and the toolchain comes out of a cache. `setup.sh` compares the Rattle compiler, ptxas and nvdisasm with SHA-256 numbers that are written in it, each time. AnTT, which it builds from upstream's source, the library's proof results and Python come out of the cache as they are.
 - The packages of Ubuntu and the Rust that builds AnTT aren't pinned here. Upstream's source names that Rust.
 - The parts of the weekly run aren't in a pull request's. The other scripts in `experiments/` are measurements, and nothing runs them by itself.
