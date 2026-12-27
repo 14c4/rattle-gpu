@@ -21,7 +21,7 @@ import proofs
 # Files that no check reads. READMEs elsewhere are left out: scripts copy and hash whole folders.
 DOCS = re.compile(r"README\.md|docs/[A-Za-z0-9_][A-Za-z0-9_.-]*\.md")
 TABLE = "scripts/ci/checks.tsv"
-JUDGES = re.compile(r"\.github/.*|scripts/.*|tests/.*|golden/.*|launch/ray_tracer/unfinished/accepted\.(txt|py)|tools/ptxsim\.py", re.S)
+JUDGES = re.compile(r"\.github/.*|scripts/.*|tests/.*|golden/.*|launch/(ray_tracer/unfinished|sums)/accepted\.(txt|py)|tools/ptxsim\.py", re.S)
 
 
 def git(*words, place="."):

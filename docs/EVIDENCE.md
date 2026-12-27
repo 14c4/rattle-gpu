@@ -117,6 +117,7 @@ CLAIMS.md.
 - [E164](#e164-the-sums-proof-with-the-compilers-proofs-of-its-kernels-m13). The sum's proof, with the compiler's proofs of its kernels (M13)
 - [E165](#e165-the-launcher-of-the-sum-on-a-fake-driver-m13). The launcher of the sum, on a fake driver (M13)
 - [E166](#e166-the-eighteenth-run-on-a-gpu-the-sum-over-up-to-five-launches-m13). The eighteenth run on a GPU: the sum, over up to five launches (M13)
+- [E167](#e167-the-sums-proof-joined-again-by-both-kernels-and-each-week-m13). The sum's proof joined again, by both kernels, and each week (M13)
 
 **The optimized kernel, for M10**
 
@@ -4932,6 +4933,27 @@ Each length up to 20,000,003 has random bytes, all 255, and only the last byte 1
 **What this shows and doesn't.** The GPU and its driver did what the theorem asks of them in these runs. That is evidence and no proof: it is one GPU, one driver and one run of each slice.
 
 Rerun: `scripts/gpu_sum.sh --large`, on a machine with a GPU
+
+## E167. The sum's proof joined again, by both kernels, and each week (M13)
+
+**E164 and E165 had one run by hand, and nothing said for which files.** An audit of `d238534` repeated it from source: the library proved again, `antt-core` built again, and `link.py` as it was. The result is the same, down to how many items each theorem rests on. Then AnTT's proved kernel got the same terms, which it hadn't before.
+
+| | Main kernel | Proved kernel |
+|---|---|---|
+| `Final.sum`, which rests on 33,627 other items | accepted, no axioms | accepted, no axioms |
+| `Final.launch_sum`, on 33,632 | accepted, no axioms | accepted, no axioms |
+| The two kernels' proofs exchanged | refused | refused |
+| The proof about `sum_words` for both | refused | refused |
+
+The statements have the content hashes `66ea0bb27b2b11b2702a2465cab19bfd63a746bd20cd05b0c781606a2269d434` and `7f62a58ed8024cbfe7e0e52eb60fa84fd749477b16f86234dab7afeed55d53ba`.
+
+**What repeats it now.** `launch/sums/link.sh` does all of this for the files that are here, from the proofs about launches on. If both kernels accept, it writes the SHA-256 of each file that the theorems are made from to `launch/sums/accepted.txt`. `scripts/weekly.sh sums` runs it with the library proved from source and wants the same `accepted.txt`. `scripts/check.sh` has a new check, `sums-accepted`, which is red if one of those files has changed since.
+
+**So a change to any of them needs `link.sh` again,** as for the ray tracer's. Those are the kernels of the sum, their PTX and proofs, `refinement/src/`, and what `launch/thread/`, `launch/chain/` and `launch/sums/` have.
+
+**What this doesn't show.** Anything new of the theorems: what they assume of a launch, of the time between two and of the launcher is as in E163 and E165. The compiler that proved the library is the one of E63, and `antt-core` checked those proofs again.
+
+Rerun: `scripts/weekly.sh sums`, about 40 minutes, with 20 GB of disk and 15 GB of memory
 
 ## E170. The CPU's results, made again (M11b)
 
