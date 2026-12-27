@@ -1,4 +1,4 @@
-import { entry } from "./math";
+import { entry, pairs, schedule, weights } from "./math";
 import { chunks, flow } from "./figures";
 import { pages, terms, route, sitePath } from "./data";
 import { blur, dot, prefix, stages, limit } from "./math";
@@ -15,6 +15,8 @@ $("#theme").onclick = () => {
 };
 function menu(open: boolean) {
 	$("nav").classList.toggle("open", open);
+	if (open) $("nav [aria-current]").focus();
+	else if ($("nav").contains(document.activeElement)) $("#menu").focus();
 	$("#menu").setAttribute("aria-expanded", String(open));
 }
 $("#menu").onclick = () => menu(!$("nav").classList.contains("open"));
@@ -80,11 +82,52 @@ query.onkeydown = (e) => {
 		$("#matches a")?.click();
 	}
 };
-$("#matches").onclick = () => dialog.close();
+$("#matches").onclick = (e) => {
+	if ((e.target as Element).closest("a")) dialog.close();
+};
 $("#search").onclick = () => openSearch();
-for (const el of all(".term")) el.onclick = () => openSearch(el.dataset.term);
+const tooltip = document.createElement("div");
+tooltip.id = "term-definition";
+tooltip.setAttribute("role", "tooltip");
+tooltip.hidden = true;
+document.body.append(tooltip);
+let activeTerm: HTMLElement | undefined;
+function hideDefinition() {
+	activeTerm?.removeAttribute("aria-describedby");
+	activeTerm = undefined;
+	tooltip.hidden = true;
+}
+for (const el of all(".term")) {
+	const definition = terms.find(([name]) => name === el.dataset.term)?.[1];
+	if (!definition) continue;
+	const show = () => {
+		hideDefinition();
+		activeTerm = el;
+		tooltip.textContent = definition;
+		tooltip.hidden = false;
+		el.setAttribute("aria-describedby", tooltip.id);
+		const rect = el.getBoundingClientRect();
+		const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+		const rightLimit = document.documentElement.clientWidth - tooltip.offsetWidth - 12;
+		tooltip.style.left = `${Math.max(12, Math.min(left, rightLimit))}px`;
+		const above = rect.top - tooltip.offsetHeight - 8;
+		tooltip.style.top = `${above >= $("header").getBoundingClientRect().bottom ? above : rect.bottom + 8}px`;
+	};
+	el.onmouseenter = el.onfocus = el.onclick = show;
+	el.onmouseleave = el.onblur = () => {
+		if (activeTerm === el) hideDefinition();
+	};
+}
+window.addEventListener("scroll", hideDefinition);
+window.addEventListener("resize", hideDefinition);
+document.addEventListener("pointerdown", (e) => {
+	if (e.target !== activeTerm) hideDefinition();
+});
 document.addEventListener("keydown", (e) => {
-	if (e.key === "Escape") menu(false);
+	if (e.key === "Escape") {
+		hideDefinition();
+		menu(false);
+	}
 	if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
 		e.preventDefault();
 		openSearch();
@@ -138,7 +181,7 @@ if ($("#pipeline")) {
 		],
 		[
 			"Proof",
-			"The backend emits an AnTT term alongside PTX. AnTT checks this candidate against the input MIR and exact output text, independently of execution.",
+			"With --proof the backend proposes an argument about this translation. AnTT checks it against the input MIR and exact output text.",
 			"rattle-ptx/src/proof.rs",
 		],
 		[
@@ -155,7 +198,8 @@ if ($("#pipeline")) {
 			name +
 			"</strong> " +
 			d +
-			'<p><a href="https://github.com/14c4/rattle-gpu/blob/a6a1f59/' +
+			'<p><a href="' +
+			$("#pipeline").dataset.root +
 			f +
 			'">' +
 			f +
@@ -168,10 +212,10 @@ if (page === "compilation")
 			x.classList.toggle("lit", Number(x.dataset.op) === i);
 		});
 		$("#mapping").textContent = [
-			"The first two places are a_pointer 1 and an_integer u32 0. Load the context through %rd1 into %r1. The index is already in %r0.",
-			"Preserve both unsigned values as they widen. The PTX registers %rd3 and %rd4 receive the factor and index respectively.",
-			"The MIR product must agree with the value in %rd11. The term records the operation, width, destination and both source registers.",
-			"The third place is an_integer u64 2. Move the product into %rd2 and write it to the return parameter.",
+			"Read the factor 2 from memory. %rd1 holds its address, %r1 receives 2, and %r0 holds the supplied index 21.",
+			"Keep the values 2 and 21, but widen each from 32 to 64 bits so even the largest possible product fits. %rd3 and %rd4 receive them.",
+			"Multiply 2 by 21. The MIR writes 42 to local 2. PTX first puts the product in %rd11. The proof must account for that temporary.",
+			"Return the same 42 to the caller. PTX copies %rd11 into %rd2 for local 2, then writes it to the return parameter.",
 		][i];
 	});
 if (page === "validation") {
@@ -232,7 +276,7 @@ if (page === "reductions") {
 					fmt(inputs) +
 					" → " +
 					fmt(count) +
-					"</b></button>",
+					`</b><span class="buffer" aria-hidden="true"><i style="width:${(100 * Math.log2(Number(inputs) + 1)) / Math.log2(Number(n || 1n) + 1)}%"></i><i style="width:${(100 * Math.log2(Number(count) + 1)) / Math.log2(Number(n || 1n) + 1)}%"></i></span></button>`,
 			)
 			.join("");
 		all("button", steps).forEach((b, j) => {
@@ -259,7 +303,9 @@ if (page === "reductions") {
 				? [...sample.slice(0, 5), "…", ...sample.slice(-2)]
 				: sample;
 		out.innerHTML =
-			"<small>Launch " +
+			"<small>Buffer total " +
+			fmt(prefix(n)) +
+			" · Launch " +
 			(index + 1) +
 			" / " +
 			plan.length +
@@ -279,7 +325,9 @@ if (page === "reductions") {
 			fmt(start) +
 			", " +
 			fmt(end) +
-			")<span>Buffer " +
+			") · " +
+			fmt(end - start) +
+			" of 256<span>Buffer " +
 			(index + 1) +
 			" [" +
 			fmt(i) +
@@ -364,6 +412,9 @@ if ($(".inspect")) {
 				y +
 				"<small>Thread index</small>" +
 				(320 * y + x) +
+				(page === "ray-tracer"
+					? `<small>Block · position</small>${Math.floor((320 * y + x) / 128)} · ${(320 * y + x) % 128}`
+					: "") +
 				'<small>RGB</small><span style="background:rgb(' +
 				[r, g, b] +
 				')"></span>' +
@@ -374,17 +425,27 @@ if ($(".inspect")) {
 	});
 }
 if (page === "ray-tracer") {
+	choices(
+		$("#samples").parentElement!.querySelector<HTMLElement>(".choices")!,
+		(i) => {
+			all("#samples > div").forEach((el, j) => {
+				el.hidden = i !== j;
+			});
+		},
+	);
 	const angle = input("main input");
 	angle.oninput = () => {
 		const m = Number(angle.value) / 100;
 		const boxes = [-62, 62];
+		let visited = 0;
 		let first = Infinity,
 			hit = -1;
 		const shapes = boxes
 			.map((y, i) => {
 				const visit =
-					[170, 460].some((x) => Math.abs(m * x - y) <= 42) ||
-					Math.abs(m * 315 - y) < 145 * Math.abs(m);
+					Math.min(170 * m, 460 * m) <= y + 42 &&
+					Math.max(170 * m, 460 * m) >= y - 42;
+				if (visit) visited++;
 				return (
 					'<g transform="translate(40 114)" stroke="' +
 					(visit ? "var(--accent)" : "var(--muted)") +
@@ -397,7 +458,7 @@ if (page === "ray-tracer") {
 								r = 23,
 								d = (1 + m * m) * r * r - (m * x - cy) ** 2,
 								t = (x + m * cy - Math.sqrt(d)) / (1 + m * m);
-							if (t < first) {
+							if (visit && t < first) {
 								first = t;
 								hit = 3 * i + j;
 							}
@@ -432,7 +493,7 @@ if (page === "ray-tracer") {
 			(hit < 0
 				? "No surface hit."
 				: "First hit in the " + (hit < 3 ? "upper" : "lower") + " group.") +
-			" Dashed gray boxes can be skipped.";
+			` ${visited} of 2 boxes crossed. Test ${visited * 3} of 6 circles. Skip gray boxes.`;
 	};
 	angle.dispatchEvent(new Event("input"));
 }
@@ -484,20 +545,22 @@ if (page === "blur") {
 				x +
 				", " +
 				y +
-				") · neighborhood → row sums</small><pre>" +
+				") · row weights → sum × column weight</small>" +
+				'<div class="window">' +
 				col
 					.map(
-						(s, j) =>
+						(sum, j) =>
 							data
 								.window(a, 96 * Math.max(0, Math.min(59, y + j - 2)) + x)
-								.map((v) => String(v).padStart(4))
-								.join("") +
-							"  →  " +
-							s,
+								.map((v, k) => {
+									const weight = weights[k];
+									return `<span style="--amount:${weight * 5}%">${v}<i>×${weight}</i></span>`;
+								})
+								.join("") + `<b>${sum}<i>×${weights[j]}</i></b>`,
 					)
-					.join("\n") +
-				"</pre>Column · " +
-				col.map((v, j) => [1, 4, 6, 4, 1][j] + "×" + v).join(" + ") +
+					.join("") +
+				"</div>Column · " +
+				col.map((v, j) => weights[j] + "×" + v).join(" + ") +
 				" = " +
 				dot(col) +
 				"<br>Final · floor((" +
@@ -567,7 +630,116 @@ if ($("#filter"))
 		$("#empty").hidden = !!$("[data-word]:not([hidden])");
 	};
 
+if (page === "future-work") {
+	let mode: Parameters<typeof schedule>[0] = "barrier",
+		first = true,
+		step = 0;
+	const next = $<HTMLButtonElement>("#advance");
+	function draw() {
+		const frames = schedule(mode, first);
+		const { local, slots, state, active, detail, result } = frames[step];
+		const last = step === frames.length - 1;
+		const shared = mode !== "independent";
+		const barrier =
+			state[0] === "Waiting"
+				? "1 of 2 waiting"
+				: state[1] === "Done"
+					? "both released"
+					: "0 of 2 waiting";
+		const gate =
+			mode === "barrier"
+				? `Barrier · ${barrier}`
+				: shared
+					? "No barrier"
+					: "Separate outputs";
+		$("#threads").innerHTML = `<div class="lanes">${pairs
+			.map(
+				(values, t) => `
+			<div class="lane ${active === t ? "active" : ""}" data-state="${state[t]}">
+				<strong>T${t}</strong> ${state[t]}
+				<div>${values.join(" + ")} = ${local[t] ?? "?"}</div>
+				<small>${shared ? "Shared slot" : "Output"} ${t}</small>
+				<b>${!shared && state[t] !== "Done" ? "—" : slots[t]}</b>
+			</div>`,
+			)
+			.join("")}</div>
+			<div class="gate">${gate}${shared ? " · Saved sum " + (result ?? "—") : ""}</div>`;
+		const outcome = !shared
+			? "A later launch can now add 5 + 9 = 14."
+			: result !== 14
+				? "Too late. T0 already saved 5. The sum should be 14."
+				: mode === "unsafe"
+					? "Correct by chance. Try “T0 runs first”."
+					: "Both writes preceded the read. The sum is 14.";
+		$("#event").textContent = detail + (last ? " " + outcome : "");
+		$("#progress").textContent = `Step ${step} of ${frames.length - 1}`;
+		next.textContent = last ? "Replay" : "Next step";
+		next.onclick = () => {
+			step = last ? 0 : step + 1;
+			draw();
+		};
+	}
+	function reset() {
+		step = 0;
+		draw();
+	}
+	$("#restart").onclick = reset;
+	choices($("#mode"), (i) => {
+		mode = (["independent", "barrier", "unsafe"] as const)[i];
+		reset();
+	});
+	choices($("#order"), (i) => {
+		first = i === 0;
+		reset();
+	});
+}
 if (page === "architecture") {
+	choices($("#architecture").parentElement!, (i) => {
+		const rows = i
+			? [
+					["Contract", "Rattle proves a property of the original MIR."],
+					[
+						"Derivation",
+						"For f32, the original and optimized MIR still need a complete connection.",
+					],
+					[
+						"Refinement",
+						"AnTT checks the emitted proof against the backend input and complete PTX file.",
+					],
+					[
+						"Launch",
+						"For f64, a thread result and disjoint writes give a picture under the launch model.",
+					],
+					[
+						"Host",
+						"The result reaches the caller if success implies the launcher kept its promise.",
+					],
+				]
+			: [
+					[
+						"Source",
+						"Rattle lowers the function and its contract to MIR and proof obligations.",
+					],
+					[
+						"MIR",
+						"The verdict supplies the original program. The f64 backend reads it directly.",
+					],
+					[
+						"f32 only",
+						"The optimizer writes new MIR for the loop and tree renderers.",
+					],
+					[
+						"PTX",
+						"rattle-ptx emits instructions, an entry and a separate proof candidate.",
+					],
+					[
+						"Device",
+						"The driver compiles PTX to machine code. The GPU executes it. Both are trusted.",
+					],
+				];
+		$("#architecture").innerHTML =
+			`<ol class="path">${rows.map(([a, b]) => `<li><strong>${a}</strong><span>${b}</span></li>`).join("")}</ol>`;
+	});
 	const count = input("#count"),
 		lane = input("#lane");
 	function renderEntry() {

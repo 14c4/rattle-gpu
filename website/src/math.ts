@@ -62,3 +62,93 @@ export function entry(count: number, index: number) {
 		launched: block < Math.ceil(count / 128),
 	};
 }
+
+// Illustrative sequential interleaving. Each thread computes one private sum.
+// All writes are immediately visible here, even without a barrier.
+export const pairs = [
+	[2, 3],
+	[4, 5],
+];
+export function schedule(
+	mode: "independent" | "barrier" | "unsafe",
+	first: boolean,
+) {
+	const shared = mode !== "independent";
+	const slots = [0, 0];
+	const local: (number | null)[] = [null, null];
+	const state = ["Ready", "Ready"];
+	let result: number | null = null;
+	function frame(active: number, detail: string) {
+		return {
+			active,
+			detail,
+			state: [...state],
+			slots: [...slots],
+			local: [...local],
+			result,
+		};
+	}
+	const frames = [
+		frame(
+			-1,
+			shared
+				? "Both shared slots start at zero. T0 will read them once."
+				: "Each thread will write its own output. A later launch can add the two.",
+		),
+	];
+	function compute(t: number) {
+		const [a, b] = pairs[t];
+		local[t] = a + b;
+		state[t] = "Computed";
+		frames.push(
+			frame(t, `T${t} computes ${a} + ${b} = ${local[t]} privately.`),
+		);
+	}
+	function publish(t: number) {
+		slots[t] = local[t]!;
+		state[t] = !shared || (t === 1 && mode === "unsafe") ? "Done" : "Stored";
+		frames.push(
+			frame(
+				t,
+				`T${t} writes ${slots[t]} to ${shared ? "shared slot" : "output"} ${t}.`,
+			),
+		);
+	}
+	function arrive(t: number) {
+		if (t === 0) {
+			state[t] = "Waiting";
+			frames.push(
+				frame(t, "T0 reaches the barrier. It cannot read until T1 arrives."),
+			);
+		} else {
+			state[0] = "Ready to read";
+			state[1] = "Done";
+			frames.push(
+				frame(
+					t,
+					"T1 arrives. The barrier releases both threads. T0 can now read both writes.",
+				),
+			);
+		}
+	}
+	function read() {
+		result = slots[0] + slots[1];
+		state[0] = "Done";
+		frames.push(
+			frame(0, `T0 reads ${slots[0]} + ${slots[1]} and saves ${result}.`),
+		);
+	}
+	compute(0);
+	if (!first) compute(1);
+	publish(0);
+	if (first && mode === "unsafe") read();
+	if (first && mode === "barrier") arrive(0);
+	if (first) compute(1);
+	publish(1);
+	if (mode === "barrier") {
+		if (!first) arrive(0);
+		arrive(1);
+	}
+	if (shared && !(first && mode === "unsafe")) read();
+	return frames;
+}

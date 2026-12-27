@@ -1,4 +1,4 @@
-import { entry } from "../src/math.ts";
+import { schedule, entry } from "../src/math.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { stages, prefix, limit, blur } from "../src/math.ts";
@@ -6,10 +6,15 @@ test("launch sizes and overflow boundary", () => {
 	for (const [n, sizes] of [
 		[0, [1]],
 		[1, [1]],
+		[255, [1]],
 		[256, [1]],
 		[257, [2, 1]],
 		[65536, [256, 1]],
 		[65537, [257, 2, 1]],
+		[16777216, [65536, 256, 1]],
+		[16777217, [65537, 257, 2, 1]],
+		[4294967296, [16777216, 65536, 256, 1]],
+		[4294967297, [16777217, 65537, 257, 2, 1]],
 		[limit, [4294967168, 16777216, 65536, 256, 1]],
 	]) {
 		const plan = stages(BigInt(n));
@@ -69,4 +74,29 @@ test("entry wrapper distinguishes absent, inactive and active threads", () => {
 		);
 		assert.ok(threads.slice(count).every((t) => t.offset === null));
 	}
+});
+test("barrier orders both stores before the read in either schedule", () => {
+	for (const first of [true, false]) {
+		const safe = schedule("barrier", first);
+		assert.ok(safe.some((f) => f.state.includes("Waiting")));
+		assert.ok(safe.slice(0, -1).every((f) => f.result === null));
+		assert.equal(safe.at(-1).result, 14);
+		const unsafe = schedule("unsafe", first);
+		assert.equal(unsafe.at(-1).result, first ? 5 : 14);
+		assert.deepEqual(unsafe.at(-1).slots, [5, 9]);
+		const separate = schedule("independent", first).at(-1);
+		assert.equal(separate.result, null);
+		assert.deepEqual(separate.slots, [5, 9]);
+	}
+});
+test("sum stays exact at the last partial chunk and at the grid limit", () => {
+	for (const n of [0n, 255n, 257n, 65537n, limit - 1n, limit]) {
+		for (const { count, width, inputs } of stages(n)) {
+			const start = (count - 1n) * 256n;
+			assert.ok(start <= inputs && inputs - start <= 256n);
+			assert.ok(inputs * width >= n && (inputs - 1n) * width < n);
+			assert.ok(prefix(start * width) <= prefix(n));
+		}
+	}
+	assert.equal(prefix(limit), 32640n * 4294967168n);
 });

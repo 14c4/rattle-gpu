@@ -3,25 +3,25 @@ export const pages = [
 		"",
 		"Introduction",
 		"How rattle-gpu works",
-		"A GPU can calculate thousands of pixels at once. A compiler turns the recipe for one pixel into instructions that each GPU thread can run. A single wrong instruction can change the picture.",
+		"rattle-gpu is an experimental compiler backend that translates Rattle programs into NVIDIA GPU instructions. Even a correct program can give a wrong answer after translation. For a ray tracer, a proof checker has verified the translation of all 88 functions that compute a pixel.",
 	],
 	[
 		"compilation",
 		"Compilation",
 		"Inside the compiler",
-		"Follow one multiplication from a promise in Rattle to the registers of an NVIDIA program.",
+		"A single multiplication in Rattle becomes a sequence of loads, conversions and arithmetic instructions. The translation must preserve the values even as their representation changes.",
 	],
 	[
 		"validation",
 		"Translation validation",
 		"Checking one translation",
-		"A program that adds two numbers can pass a test for multiplication. Try two and two. Then change either input.",
+		"A program that adds two numbers can pass a test for multiplication. The difference between agreement on a pair of inputs and agreement on every permitted pair determines what a test can establish.",
 	],
 	[
 		"ray-tracer",
 		"The ray tracer",
 		"One thread per pixel",
-		"Each point of light in these pictures is the result of a small computation repeated across a grid. Zoom in to see what one invocation returns.",
+		"A pixel combines hundreds of sampled paths. Finding the first surface on each path can take thousands of intersection tests. Grouping objects by location can eliminate many of those tests.",
 	],
 	[
 		"reductions",
@@ -45,13 +45,19 @@ export const pages = [
 		"results",
 		"Experimental results",
 		"Reading the experiments",
-		"Each record below answers a different question. Compare methods, inputs and hardware before comparing numbers.",
+		"The original renderer has a checked translation and a conditional launch theorem. The sum extends that reasoning across launches. The faster renderers still have a gap at optimization.",
 	],
 	[
 		"architecture",
 		"Architecture",
 		"From MIR to a launch",
-		"The backend emits a program and a proposed explanation of that program. The checker can reject either.",
+		"The backend writes two artifacts. NVIDIA tools consume the instructions. AnTT checks a proposed proof about those instructions.",
+	],
+	[
+		"future-work",
+		"Future work",
+		"When threads cooperate",
+		"The current launch proof relies on each thread owning its output. A cooperative sum introduces a dependency between the moment one thread writes a value and the moment another reads it.",
 	],
 	[
 		"reproduce",
@@ -80,12 +86,12 @@ export const anchor = (s: string) =>
 export const terms: [string, string, number][] = [
 	[
 		"ABI",
-		"The calling convention. It fixes how arguments and return values travel between functions.",
+		"Application binary interface. Its calling convention specifies how independently compiled functions exchange data. Here the caller supplies parameter storage and the callee writes its result in the expected form.",
 		8,
 	],
 	[
 		"AnTT",
-		"A proof assistant. Its kernel checks that a proof term has the type expressing the proposed theorem.",
+		"A proof assistant. Its checking core verifies that the supplied deductions establish the requested statement.",
 		2,
 	],
 	[
@@ -95,32 +101,32 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"BVH",
-		"Bounding volume hierarchy. A tree of enclosing boxes that can rule out many possible intersections at once.",
+		"Bounding volume hierarchy. Each branch groups objects inside an enclosing box. A ray that misses the box can skip the entire branch, provided the box really encloses those objects.",
 		3,
 	],
 	[
 		"Contract",
-		"What a caller must supply and what a function promises in return. A total function must also finish.",
+		"An agreement expressed as conditions on a call and its result. For the word sum, the caller must supply an array whose total fits in 64 bits. The function then owes the caller the exact sum of its assigned chunk.",
 		1,
 	],
 	[
 		"CUDA",
-		"NVIDIA’s programming platform. A host program uses a driver API to load code and start work.",
+		"NVIDIA’s platform for programming GPUs. The project calls its driver interface to load PTX and start kernels. It also compares rendering times with programs written in CUDA C++.",
 		7,
 	],
 	[
 		"Derivation",
-		"Evidence that allowed transformations lead from one program representation to another.",
+		"A justification built from individual allowed steps. An optimizer derivation must connect the particular functions before and after rewriting, including any functions copied into their callers.",
 		8,
 	],
 	[
 		"Differential testing",
-		"Running different implementations on the same inputs and comparing their answers.",
+		"Running two implementations on the same data and comparing their outputs. A difference identifies a case to investigate. Agreement can still conceal a mistake shared by both implementations.",
 		7,
 	],
 	[
 		"GPU",
-		"Graphics processing unit. A processor designed to keep many computations in flight together.",
+		"Graphics processing unit. A processor designed to run many related computations concurrently. A renderer can give each execution a different pixel while sharing the same scene.",
 		0,
 	],
 	[
@@ -130,27 +136,27 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Launch",
-		"One request from the host to run a kernel across a grid of thread blocks.",
+		"A request from the host to run one kernel with specified arguments and a grid of threads. A successful request and the completion of the work are separate events.",
 		4,
 	],
 	[
 		"MIR",
-		"Mid-level intermediate representation. Rattle describes a program using typed operations, local variables and control flow.",
+		"Mid-level intermediate representation. Rattle rewrites source expressions as operations on numbered local values, with explicit types and decisions about which operation runs next. The verified program and the backend input are compared at this level.",
 		1,
 	],
 	[
 		"Mutation",
-		"A deliberate change to a program or proof used to test whether a check detects the difference.",
+		"A deliberate edit used to study a check. Replacing a multiplication with addition can change the result. Replacing a temporary register consistently with an unused one may leave the result unchanged.",
 		2,
 	],
 	[
 		"Optimizer",
-		"A compiler stage that rewrites a program for efficiency while aiming to preserve its behavior.",
+		"A compiler stage that tries to reduce execution costs by rewriting a program. For example, it may substitute the body of a small function at its call site and then simplify expressions involving known arguments.",
 		8,
 	],
 	[
 		"PTX",
-		"Parallel Thread Execution. NVIDIA’s virtual instruction set, translated again to instructions for a physical GPU.",
+		"Parallel Thread Execution. NVIDIA’s virtual instruction set specifies operations such as loading a value and multiplying two registers. A driver or assembler translates these instructions to machine code for a particular GPU.",
 		1,
 	],
 	[
@@ -160,32 +166,32 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Rattle",
-		"A programming language and toolchain with contracts that can be proved about the program’s MIR.",
+		"The upstream language and tools used to write functions with mathematical contracts. Rattle checks properties of the resulting intermediate program. This repository supplies the backend that translates that program to PTX.",
 		1,
 	],
 	[
 		"Reduction",
-		"Combining many values into one, here by repeatedly summing disjoint chunks.",
+		"Combining a collection into one answer. When grouping does not affect the result, independent threads can first reduce separate ranges, then a later stage can combine their partial answers.",
 		4,
 	],
 	[
 		"Refinement",
-		"Every covered behavior of the lower-level program is permitted by the higher-level description, under the theorem’s premises.",
+		"A relationship between descriptions of behavior. For corresponding inputs and under the stated assumptions, every covered result of the implementation must be permitted by the specification. The specification can allow several different answers.",
 		8,
 	],
 	[
 		"Register",
-		"A named temporary storage location. PTX registers are virtual and have explicit widths.",
+		"A named location for a value used by an instruction. PTX names virtual registers and specifies their widths. The downstream compiler decides where the values reside on the device.",
 		1,
 	],
 	[
 		"Simulator",
-		"A program that computes what instructions would do according to an executable model.",
-		9,
+		"Software that follows rules for the effects of instructions on registers and memory. The project’s simulator interprets PTX directly, so a later error in NVIDIA’s translation to device code cannot appear in its output.",
+		10,
 	],
 	[
 		"Thread",
-		"One execution of a kernel with its own index, temporary values and stack.",
+		"An individual execution with its own position in a block and its own temporary values. Different threads run the same kernel but may follow different branches depending on their inputs.",
 		3,
 	],
 	[
@@ -195,7 +201,7 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Block",
-		"A group of threads launched together. A position inside a block is only part of a thread’s global index.",
+		"A group of threads within a launch. With blocks of 128, position 2 in block 1 has global index 130 because the preceding block accounts for indices 0 through 127.",
 		8,
 	],
 	[
@@ -210,7 +216,7 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Entry point",
-		"The PTX function marked .entry that the host can launch. It computes an index, calls the kernel and stores its result.",
+		"The PTX routine marked .entry that the host can launch. It computes a thread index and checks whether work exists for that index. Active threads call the kernel and store the result.",
 		8,
 	],
 	[
@@ -230,7 +236,7 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Invariant",
-		"A fact preserved by each step. In a reduction, the total should stay the same as the number of entries shrinks.",
+		"A property that holds initially and that each step preserves. In the reduction the number of entries decreases while their total remains equal to the original sum. This identifies the last remaining entry.",
 		4,
 	],
 	[
@@ -255,7 +261,7 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Semantics",
-		"Rules assigning meaning to instructions. They specify which transitions between machine states are allowed.",
+		"Rules that give a program meaning. An instruction rule can specify which register changes, what value it receives and how execution proceeds. These rules allow a proof to compare two programs written in different languages.",
 		8,
 	],
 	[
@@ -265,10 +271,91 @@ export const terms: [string, string, number][] = [
 	],
 	[
 		"Verdict",
-		"Rattle’s result for a linked program with its checked obligations. Its MIR identifies the input to the backend.",
-		9,
+		"Rattle’s verification result for a particular linked program. Its intermediate representation identifies the functions covered by that result. A rewritten version needs a separate argument connecting it to the original.",
+		10,
 	],
 ];
+terms.push(
+	[
+		"Formal proof",
+		"A sequence of deductions from precise definitions and premises. Here a program checks them against the rules of a logic.",
+		2,
+	],
+	[
+		"Trusted computing base",
+		"The parts that must be correct for a guarantee to hold. Which parts count depends on whether the claim concerns a theorem or a physical run.",
+		6,
+	],
+	[
+		"Optimization",
+		"Rewriting a program to reduce costs such as instruction count. The rewrite must preserve the behavior the contract allows.",
+		8,
+	],
+	[
+		"Shared memory",
+		"In the cooperative example, storage that threads in one block can read and write. The launch proofs also use “shared” more broadly for memory outside private stacks.",
+		9,
+	],
+	[
+		"Synchronization",
+		"Coordination that ensures specified actions happen before others and the required writes become visible. In the cooperative sum both partial results must be available before the final read.",
+		9,
+	],
+	[
+		"Barrier",
+		"A meeting point. Each participating thread waits until all required participants have arrived.",
+		9,
+	],
+	[
+		"Data race",
+		"Conflicting accesses to the same location without the required ordering or atomic protection. At least one access writes.",
+		9,
+	],
+	[
+		"Deadlock",
+		"An unfinished computation in which no thread can take a next step. A missing barrier participant can leave the others waiting forever.",
+		9,
+	],
+	[
+		"Atomic operation",
+		"An indivisible action for the threads it covers. An atomic increment reads and updates a counter as one operation.",
+		9,
+	],
+	[
+		"Memory ordering",
+		"Rules constraining which writes a reader may observe. A producer might write data and then signal that it is ready. A reader needs an ordering guarantee before it can rely on seeing the data when it sees the signal.",
+		9,
+	],
+	[
+		"Memory scope",
+		"The group of participants covered by a memory operation’s guarantee. An update protected only within one block cannot by itself coordinate writers belonging to different blocks.",
+		9,
+	],
+	[
+		"Scheduling fairness",
+		"An assumption about which ready threads eventually get a turn. One version requires every continuously ready thread to run eventually.",
+		9,
+	],
+	[
+		"Termination",
+		"The computation eventually finishes. Bounding the number of launches alone cannot show that each launch ends.",
+		9,
+	],
+	[
+		"Trap",
+		"An instruction that signals a failure. A store intended for a private stack can trap if the address check fails.",
+		6,
+	],
+);
+terms.push(
+	["Precondition", "A requirement that must hold before a call for the contract to apply. A pixel index within the image is one example.", 2],
+	["Postcondition", "A property promised on return when the preconditions hold. It can relate the answer to the original inputs, such as the product of a factor and an index.", 2],
+	["Counterexample", "One permitted case that contradicts a universal claim. A factor of 2 and index 21 distinguish addition from multiplication because the results are 23 and 42.", 2],
+	["Interleaving", "An ordering of actions from several threads that preserves the sequence of each thread’s own actions in the teaching model. A write may occur before or after a different thread’s read.", 9],
+	["Lowering", "Translating an operation into more explicit steps. A source expression that reads through a reference can become a parameter load followed by a memory read.", 1],
+	["Control flow", "The order in which operations execute. A condition can select one of two paths, and a loop can return execution to a previous operation.", 1],
+	["Proof checker", "A program that verifies the steps of a proposed mathematical argument. Acceptance depends on the precise statement supplied to the checker and the rules it implements.", 6],
+);
 terms.sort(([a], [b]) => a.localeCompare(b, "en"));
 export type Finding = {
 	category: "Tests" | "Proofs" | "Timing";
@@ -279,8 +366,8 @@ export type Finding = {
 export const findings: Finding[] = [
 	{
 		category: "Tests",
-		title: "From 400 random programs to 314 GPU runs",
-		body: "The formal model and simulator agreed on 400 generated programs. ptxas accepted 314 of them. For those programs the owner compared 17,384 values on one RTX 4080 SUPER. All matched. Instrumentation exposed intermediate values in a single thread, so the experiment does not test interaction between threads.",
+		title: "From 400 random programs to 314 on hardware",
+		body: "The formal model and simulator agreed on 400 generated programs. ptxas refused 86 deliberately malformed cases. The other 314 ran twice on one RTX 4080 SUPER. All 17,384 value comparisons matched. The test restores the modeled register value after each measurement, isolating individual instructions in a single thread (C21).",
 		record: 81,
 	},
 	{
@@ -292,7 +379,7 @@ export const findings: Finding[] = [
 	{
 		category: "Tests",
 		title: "Individual optimization steps",
-		body: "On one core the four large pixel_kernel checks took 1.1, 1.0, 1.0 and 1.2 seconds respectively for inline, propagate, sweep and finish. All 36 changed versions of the first three steps were refused. Each step was checked in isolation. These are checker times, not rendering times.",
+		body: "On one core the four large pixel_kernel checks took 1.1, 1.0, 1.0 and 1.2 seconds respectively for inline, propagate, sweep and finish. All 36 changed versions of the first three steps were refused. Each step was checked in isolation. The times measure checking alone.",
 		record: 144,
 	},
 	{
@@ -317,7 +404,7 @@ export const findings: Finding[] = [
 	{
 		category: "Tests",
 		title: "When the GPU disagreed",
-		body: "At 52b2002 all three ray tracer runs failed despite 44 other tests passing. At 320 × 240, 174,607 of 230,400 values differed. The investigation traced a loop counter across calls. The subsequent machine-code check for uniform registers is specific to ptxas 12.9 and sm_89 (C23).",
+		body: "Before the fix, at 52b2002 all three ray tracer runs failed despite 44 other tests passing. At 320 × 240, 174,607 of 230,400 values differed. The assembler had put a loop counter in a register shared by threads that could take different paths. The subsequent machine-code check for uniform registers is specific to ptxas 12.9 and sm_89 (C23).",
 		record: 27,
 	},
 	{
@@ -332,22 +419,17 @@ export const findings: Finding[] = [
 		body: "Both optimized renderers have checks covering the complete PTX text, including the entry and the functions it can call. This closes a gap left by checking individual functions in isolation. The input here is optimized MIR.",
 		record: 120,
 	},
+
 	{
 		category: "Proofs",
-		title: "Optimizer derivations",
-		body: "P18 covers 107 of 159 functions for the f32 loop and 109 of 179 for the tree, given the specified x86-64 program, types and nesting bound of at least 32. Neither root nor any function left after optimization is among them. No renderer result follows from these counts.",
-		record: 149,
-	},
-	{
-		category: "Proofs",
-		title: "Clean-room reproduction",
-		body: "At 11e717f on Ubuntu 24.04.5 with four cores and 15.7 GB RAM, all 30 full checks passed in 50 minutes. The weekly link script failed after the library build. Running the remaining commands separately reproduced accepted.txt, with excluded middle for Final.launch_pixels.",
+		title: "Reproduction in stages",
+		body: "At 11e717f on Ubuntu 24.04.5 with four cores and 15.7 GB RAM, all 30 full checks passed in 50 minutes. The weekly link script failed at Bazel shutdown after the library build. Running the remaining commands separately reproduced accepted.txt, with excluded middle for Final.launch_pixels.",
 		record: 171,
 	},
 	{
 		category: "Timing",
 		title: "CUDA comparison",
-		body: "At 1280 × 720 on stairs and town the proved tree took 3.5–3.9× the baseline CUDA time and 2.7–2.9× its own algorithm in CUDA C++. Two runs of ten rounds, kernel only via CUDA events, RTX 4080 SUPER, driver 621.47 under WSL2. The baseline allows image tolerances. Stairs at 320 × 240 was inconclusive. This measures neither proof cost nor OptiX.",
+		body: "At 1280 × 720 on stairs and town the proved tree took 3.5–3.9× the baseline CUDA time and 2.7–2.9× its own algorithm in CUDA C++. Two runs of ten rounds, kernel only via CUDA events, RTX 4080 SUPER, driver 621.47 under WSL2. The unproved CUDA baseline allows image tolerances. The same algorithm in CUDA C++ matched byte for byte. Stairs at 320 × 240 was inconclusive. This measures neither proof cost nor OptiX.",
 		record: 125,
 	},
 ];
