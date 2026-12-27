@@ -7,6 +7,8 @@ usage: run.py OUT_DIR        (about 20 seconds)
   - on a driver that computes what the kernels' contracts say, it gives the CPU's sum for 80 slices (launcher/sum_run.c), also when built to catch C's undefined behavior
   - the PTX of both kernels, simulated on the memory that it made, leaves what the next launch finds, and the sum at last
   - whatever fails, it gives an error and leaves the result alone: each call of the driver, another PTX file, none, no driver, memory at an address that the proof doesn't cover, and too many bytes
+  - it refuses what the driver gives if the proof doesn't cover it: a stack that is too small, and memory below, above or across the ends of what the proof covers. Without the test for one
+    of these it doesn't
   - changed versions of it are found, each for what was changed
 
 The driver is fake_cuda.c. It ends the program if a launch begins before the last one has ended, or if the host writes to the memory between two.
@@ -47,6 +49,18 @@ WRONG = [
     ("the host writes to an array between two launches", "        void *parameters[] = {&contexts[i]", "        if (i) *(uint64_t *)(uintptr_t)results[i] = 7;\n        void *parameters[] = {&contexts[i]",
      "somebody has written to the program's memory between two launches"),
     ("it has too few threads", "(((uint64_t)counts[i] + BLOCK - 1) / BLOCK)", "(((uint64_t)counts[i] + BLOCK - 1) / BLOCK - (counts[i] > BLOCK))", "failed: 1\n"),
+]
+
+# What the proof asks of the driver, and the launcher has to look at: the case, the driver's setting for it, what the launcher says, and the test in its text with what takes its place if it
+# doesn't look. The bytes are 700, so memory 8 bytes below the end doesn't fit.
+PLACE, STACK = "an address that the proof doesn't cover", "too small a stack"
+END = 2**47 - 4096
+GUARDS = [
+    ("a stack a byte too small", {"FAKE_CUDA_STACK": "16383"}, STACK, "if (stack < GPU_STACK)", "if (0)"),
+    ("memory that isn't at a multiple of 8", {"FAKE_CUDA_LOW": "1"}, PLACE, "given % 8", "given % 4"),
+    ("memory below 4096", {"FAKE_CUDA_PLACE": "4088"}, PLACE, " || given < 4096", ""),
+    ("memory past 4096 below 2^47", {"FAKE_CUDA_PLACE": hex(END + 8)}, PLACE, " || given > ((uint64_t)1 << 47) - 4096", ""),
+    ("memory that begins before that and ends past it", {"FAKE_CUDA_PLACE": hex(END - 8)}, PLACE, " || size > ((uint64_t)1 << 47) - 4096 - given", ""),
 ]
 
 
@@ -133,6 +147,27 @@ def errors(program):
     say(f"{len(jobs)} failures: an error each time, and the result is left alone", len(names) == 12 and not bad, bad[:3])
 
 
+def is_refused(found, text):
+    """Whether it gave an error for that reason, and left the result alone."""
+    code, said = found
+    return code == 1 and text in said and "  error " in said and f"  {UNTOUCHED}, and" in said
+
+
+def guards(program):
+    """Each case is refused, and isn't if the launcher doesn't look."""
+    small = f"{out}/bytes"
+    for number, (what, settings, text, old, new) in enumerate(GUARDS):
+        source = read(LAUNCHER)
+        assert source.count(old) == 1, (old, source.count(old))
+        with open(f"{out}/careless_{number}.c", "w") as file:
+            file.write(source.replace(old, new))
+        careless = build(f"{out}/careless_{number}.c", f"{out}/careless_{number}", "-Wno-unused-variable", "-Wno-unused-but-set-variable")
+        found, other = (run(one, "--file", small, **settings) for one in (program, careless))
+        say(f"{what}: refused, and only since it looks", is_refused(found, text) and not is_refused(other, text), (found, other))
+    code, said = run(program, "--file", small, FAKE_CUDA_STACK="16384")
+    say("a stack that is just large enough: the sum", code == 0 and "  PASS  " in said, (code, said))
+
+
 def lengths():
     with open(f"{out}/lengths.c", "w") as file:
         file.write("""#include <stdint.h>
@@ -182,6 +217,7 @@ def main():
     code, said = run(f"{root}/scripts/gpu_sum.sh", GPU_SUM_OUT=f"{out}/report", FAKE_CUDA_FAIL="cuLaunchKernel", FAKE_CUDA_FAIL_AT="3")
     say("and it is red if one launch fails", code == 1 and "79 passed, 1 FAILED" in said, said[-1500:])
     errors(program)
+    guards(program)
     lengths()
     for (what, *_), (right, said) in zip(WRONG, found):
         say(f"found, {what}", right, said)

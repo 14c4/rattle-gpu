@@ -117,6 +117,7 @@ CLAIMS.md.
 - [E164](#e164-the-sums-proof-with-the-compilers-proofs-of-its-kernels-m13). The sum's proof, with the compiler's proofs of its kernels (M13)
 - [E165](#e165-the-launcher-of-the-sum-on-a-fake-driver-m13). The launcher of the sum, on a fake driver (M13)
 - [E166](#e166-the-eighteenth-run-on-a-gpu-the-sum-over-up-to-five-launches-m13). The eighteenth run on a GPU: the sum, over up to five launches (M13)
+- [E167](#e167-the-sums-proof-joined-again-by-both-kernels-and-each-week-m13). The sum's proof joined again, by both kernels, and each week (M13)
 
 **The optimized kernel, for M10**
 
@@ -2922,6 +2923,8 @@ Rerun, after the three commands of E76: `launch/ray_tracer/unfinished/README.md`
 **For every scene that fits: when all threads of a launch of `pixel.ptx` have ended, in whatever order their instructions went, each pixel's three bytes are a color that `pixel_kernel`'s contract allows for that pixel, and nothing else in shared memory has changed. On the way no thread traps, and none touches what another writes.**
 The launch may have no more results than the picture has pixels. AnTT and `antt-core` check it, on no axioms, with the compiler's proofs of the kernel and of the library, and rattle-ptx's of the PTX. Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`. The project's owner reviewed the statement before the proof.
 
+**"No thread traps" says too much,** as an audit of `d238534` found. `GoesWell` says that each next instruction is defined by `Runs` of `refinement/src/Machine.antt`, and that asks nothing of an `isspacep.local`. Where it says no the code traps, and the model has no step (`GoesOn`). So that each such check says yes is assumed (C33), and `pixel.ptx` has two. The same goes for room on the stack (C30). What the launch leaves in memory is as above, since that is about launches that have ended. The comments in `Launching.antt` and in `join.py` still say it the old way: both files are among those of `accepted.txt`.
+
 It takes what the driver sees to (`IsALaunch` in `launch/thread/Launching.antt`), and the model of a launch in `Model.antt`, both trusted.
 
 - **For any kernel** (`launch/thread/Launched.antt`): the two claims of `Launching.antt`. `Entering` has that each thread alone may always go on (E74), `Together` that this holds in every order, and `Answered` what a thread leaves (E77). `Prepared.antt` has what both take of a thread's start.
@@ -4889,6 +4892,7 @@ Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/READM
 | The same, built to stop at C's undefined behavior | the same |
 | The PTX of both kernels in the simulator, on the memory that the launcher made for 700 bytes | leaves what the next launch finds, and the sum |
 | Each call of the driver fails, the second and later ones too, another PTX file, none, a driver that can't be opened, and memory at an address that the proof doesn't cover: 24 cases | an error, and the result is left alone |
+| **Added after an audit of `d238534`:** the driver gives a stack a byte too small, or memory that isn't at a multiple of 8, is below 4096, past 4096 below 2^47, or ends past that | refused, and the result is left alone. A launcher without the test for one of these goes on, so each of the 5 tests is needed. Three of them had no test before |
 | 2^40 - 2^15 bytes, one more, and 2^64 - 1 | goes on to the driver, and refused twice before it |
 | 14 changed launchers: it doesn't wait, or not each time, a launch reads the wrong array or too few numbers, a last chunk that isn't full is dropped, it stops too early, the wrong kernel, order or result, no thread for no bytes, the host writes in between, and too few threads | each found |
 | 5 changed versions of `Promises.antt` | refused by AnTT |
@@ -4929,6 +4933,27 @@ Each length up to 20,000,003 has random bytes, all 255, and only the last byte 1
 **What this shows and doesn't.** The GPU and its driver did what the theorem asks of them in these runs. That is evidence and no proof: it is one GPU, one driver and one run of each slice.
 
 Rerun: `scripts/gpu_sum.sh --large`, on a machine with a GPU
+
+## E167. The sum's proof joined again, by both kernels, and each week (M13)
+
+**E164 and E165 had one run by hand, and nothing said for which files.** An audit of `d238534` repeated it from source: the library proved again, `antt-core` built again, and `link.py` as it was. The result is the same, down to how many items each theorem rests on. Then AnTT's proved kernel got the same terms, which it hadn't before.
+
+| | Main kernel | Proved kernel |
+|---|---|---|
+| `Final.sum`, which rests on 33,627 other items | accepted, no axioms | accepted, no axioms |
+| `Final.launch_sum`, on 33,632 | accepted, no axioms | accepted, no axioms |
+| The two kernels' proofs exchanged | refused | refused |
+| The proof about `sum_words` for both | refused | refused |
+
+The statements have the content hashes `66ea0bb27b2b11b2702a2465cab19bfd63a746bd20cd05b0c781606a2269d434` and `7f62a58ed8024cbfe7e0e52eb60fa84fd749477b16f86234dab7afeed55d53ba`.
+
+**What repeats it now.** `launch/sums/link.sh` does all of this for the files that are here, from the proofs about launches on. If both kernels accept, it writes the SHA-256 of each file that the theorems are made from to `launch/sums/accepted.txt`. `scripts/weekly.sh sums` runs it with the library proved from source and wants the same `accepted.txt`. `scripts/check.sh` has a new check, `sums-accepted`, which is red if one of those files has changed since.
+
+**So a change to any of them needs `link.sh` again,** as for the ray tracer's. Those are the kernels of the sum, their PTX and proofs, `refinement/src/`, and what `launch/thread/`, `launch/chain/` and `launch/sums/` have.
+
+**What this doesn't show.** Anything new of the theorems: what they assume of a launch, of the time between two and of the launcher is as in E163 and E165. The compiler that proved the library is the one of E63, and `antt-core` checked those proofs again.
+
+Rerun: `scripts/weekly.sh sums`, about 40 minutes, with 20 GB of disk and 15 GB of memory
 
 ## E170. The CPU's results, made again (M11b)
 

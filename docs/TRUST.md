@@ -21,7 +21,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **A launch** (`launch/thread/Model.antt`, `IsALaunch`) | That no thread touches what another writes, in every order of the model | – | That the driver starts the threads so, and that PTX's weaker memory gives what the model gives when no thread interferes |
 | **Several launches** (`launch/chain/Chain.antt`) | That each finds what the ones before it left, for any kernels (P19) | – | That the program's own memory stays as it was between two launches and the next one sees it, that a launch starts only when the one before it has ended, and that no stack lies on that memory. `launcher/sum_launch.c` has to see to it |
 | **The launcher** (`launcher/pixel_launch.c`) | – | A fake driver, each field of a scene, and a GPU for two pictures | That it gives 0 only when `MayGiveZero` holds, for every scene. It is 322 lines of C |
-| **The launcher of the sum** (`launcher/sum_launch.c`) | – | A fake driver, for 80 slices, 24 failures and 14 changed versions of it, and a GPU for 81 slices | That it gives 0 only when `launch/sums/Promises.antt` holds. It is 281 lines of C, 77 of them `pixel_launch.c`'s |
+| **The launcher of the sum** (`launcher/sum_launch.c`) | – | A fake driver, for 80 slices, 24 failures, 5 things that the driver may give and the proof doesn't cover, and 19 changed versions of it, and a GPU for 81 slices | That it gives 0 only when `launch/sums/Promises.antt` holds. It is 281 lines of C, 77 of them `pixel_launch.c`'s |
 | **The file that is loaded** | That the file in the proof is proved text throughout (C34) | Its SHA-256 is compared in the launcher and by `gpu/ptx_hash.py` | SHA-256, and that nobody changes the memory in between |
 | **CUDA's host API, ptxas or the driver's compiler, the GPU** | – | 107 tests on an RTX 4080 SUPER with driver 621.47 | All of it. ptxas 12.9 doesn't stand for the driver: T7 is wrong in one and right in the other |
 | **That a launch ends** | Nothing | It has | Not assumed either. The theorem is about launches that have ended |
@@ -45,8 +45,8 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **The library's proof results** (`checked.tar.gz`) | SHA-256 | That the library's proofs were checked. `scripts/weekly.sh link` checks them again from source (R2), with the compiler above, but nobody here has made this archive again |
 | **AnTT** | Built from upstream's commit, crates by `Cargo.lock` | The Rust of 2026-08-15 that rustup gets. rustup takes its checksums from the same server |
 | **Bazel, and what upstream's rules fetch** | SHA-256, and a commit of Bazel's registry | Bazel itself, a prebuilt program |
-| **ptxas and nvdisasm** | The version. The checksum is what PyPI says at that moment | Closed programs. No proof rests on them, and `scripts/check.sh` does |
-| **uv and Python 3.13** | Not at `11e717f`: the newest that uv knows | The simulator, and the scripts that hand files to AnTT |
+| **ptxas and nvdisasm** | The version, and SHA-256 of the wheel and of the program, in `scripts/setup.sh` | Closed programs. No proof rests on them, and `scripts/check.sh` does |
+| **uv and Python 3.13** | uv by SHA-256, and Python by its version, 3.13.18, whose SHA-256 uv knows. At `11e717f`, where E171 ran, it was the newest that uv knew | The simulator, and the scripts that hand files to AnTT |
 | **Ubuntu's packages** | No | A C compiler and the usual tools |
 | **`tests/refinement/run.py`, `tests/refinement/whose.py`, `gpu/launch.py`, `link.sh`, `closure.py`** | This repository | That they give AnTT the files they say, and that `whose.py` asks AnTT for the right kernel's id. `trim.py` and `join.py` aren't trusted for a proof, but what `Final.launch_pixels` states has to be read in what they write |
 
@@ -54,8 +54,9 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 
 | | Made again each time | Taken as it is |
 |---|---|---|
-| `scripts/check.sh` | the PTX, the verdicts of the kernels, the proofs from MIR to PTX, the simulator's results, the small kernels' CPU results | `accepted.txt` (hashes of what `antt-core` accepted), the library's proofs, the CPU's pixels in `golden/stairs_*.dump`, `tests/trig/cpu.txt` |
+| `scripts/check.sh` | the PTX, the verdicts of the kernels, the proofs from MIR to PTX, the simulator's results, the small kernels' CPU results | the two `accepted.txt` (hashes of what `antt-core` accepted), the library's proofs, the CPU's pixels in `golden/stairs_*.dump`, `tests/trig/cpu.txt` |
 | `scripts/weekly.sh link` | the library's proofs and the launch's theorem, by each of AnTT's kernels | the compiler |
+| `scripts/weekly.sh sums` | the same for the sum's theorems | the compiler |
 | `tests/scene_dump/check.py` | the CPU's pixels and `cpu.txt` | the compiler |
 | By hand, on a GPU | – | `report.txt` as quoted in EVIDENCE.md. No CI has a GPU |
 

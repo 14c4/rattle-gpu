@@ -59,6 +59,11 @@ def workflows(say, texts):
         done = subprocess.run(["bash", "-c", text, f"{place}/scripts/weekly.sh"], cwd=place, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{place}/bin:{os.environ['PATH']}", "WEEKLY_WORK": f"{place}/work", "HOME": place})
         say("the weekly run stops at a download with another checksum", "bazel: FAILED" in done.stdout and "STOPPED" in done.stdout and not os.path.isdir(f"{place}/work/link/source/rattle/gpu/plain_gpu"))
+        with open(f"{gate.root}/scripts/weekly.sh") as file:
+            text = re.sub(r"(?s)\npart=\$\{1:-\}.*", "\nif strictly sums_tools; then echo WENT ON; else echo STOPPED; fi\n", file.read())
+        done = subprocess.run(["bash", "-c", text, f"{place}/scripts/weekly.sh"], cwd=place, capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{place}/bin:{os.environ['PATH']}", "WEEKLY_WORK": f"{place}/work", "HOME": place})
+        say("and so it does for the sum's proof", "bazel: FAILED" in done.stdout and "STOPPED" in done.stdout and "WENT ON" not in done.stdout)
     all_of_it = weekly.split("\n  all:\n")[1]
     say("the weekly run's last job always runs", "    needs: [clean, parts]\n    if: always()\n" in all_of_it)
 

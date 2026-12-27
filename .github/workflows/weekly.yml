@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [launch, link, renderers, trees, programs, optimizer]
+        part: [launch, link, sums, renderers, trees, programs, optimizer]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -45,9 +45,9 @@ jobs:
             ~/rattle-gpu-env
           key: toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup.sh', 'tools/make_toolchain.py') }}
 
-      # These two need 25 GB. The machines had 80 when this was written, and GitHub promises 14. They come with tools that nothing here uses.
+      # These need up to 25 GB. The machines had 80 when this was written, and GitHub promises 14. They come with tools that nothing here uses.
       - name: Make room
-        if: matrix.part == 'link' || matrix.part == 'optimizer'
+        if: matrix.part == 'link' || matrix.part == 'sums' || matrix.part == 'optimizer'
         run: |
           df -h /
           if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 40 ]; then
@@ -78,6 +78,8 @@ jobs:
             out/*.log
             out/link/log
             out/link/*.log
+            out/sums_link/*.log
+            out/sums_link/joined/*.log
             out/upstream/*.t*
           if-no-files-found: ignore
           retention-days: 30
