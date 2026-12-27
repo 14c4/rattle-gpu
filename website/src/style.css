@@ -461,9 +461,7 @@ pre i {
 	background: var(--wash);
 	outline: 2px solid var(--wash);
 }
-#mapping {
-	min-height: 5em;
-}
+
 #steps button {
 	display: flex;
 	justify-content: space-between;
@@ -865,4 +863,192 @@ summary {
 	transform: translateX(-50%);
 	background: var(--accent);
 	box-shadow: 0 0 0 1px var(--bg);
+}
+/* Keep the readouts stable while a new operation or schedule is selected. */
+#mapping {
+	color: var(--fg);
+	min-height: 3.4em;
+}
+#samples {
+	min-height: 6em;
+}
+.sample,
+.controls {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.sample {
+	justify-content: space-between;
+}
+.buffer {
+	flex-basis: 100%;
+	display: grid;
+	gap: 3px;
+	margin: 3px auto;
+}
+.buffer i {
+	height: 4px;
+	background: var(--muted);
+	margin: auto;
+}
+.buffer i + i {
+	background: var(--alt);
+}
+#steps [aria-pressed="true"] .buffer i + i {
+	background: var(--accent);
+}
+.window {
+	display: grid;
+	grid-template-columns: repeat(5, 1fr) 1.28fr;
+	gap: 4px;
+	margin: 14px 0;
+	font: 14px / 1.3 var(--mono);
+}
+.window span,
+.window b {
+	display: grid;
+	place-items: center;
+	padding: 4px 0;
+}
+.window span {
+	background: color-mix(in srgb, var(--accent) var(--amount), var(--bg));
+	color: var(--fg);
+}
+.window i {
+	font-style: normal;
+	font-size: 0.85em;
+}
+.window b {
+	color: var(--alt);
+	border-left: 1px solid var(--line);
+}
+.path {
+	list-style: none;
+	padding: 0;
+}
+.path li {
+	display: grid;
+	grid-template-columns: 7em 1fr;
+	gap: 10px;
+	border-top: 1px solid var(--line);
+	padding: 10px 0;
+}
+.path strong {
+	color: var(--alt);
+}
+.path li:not(:last-child) strong:after {
+	content: " ↓";
+}
+.lanes {
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	gap: 10px;
+}
+.lane {
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	padding: 12px;
+	text-align: center;
+}
+.lane strong {
+	margin-right: 5px;
+}
+.lane div {
+	font: 16px var(--mono);
+	margin-top: 10px;
+}
+.lane b {
+	font: 24px var(--mono);
+}
+.lane[data-state="Done"] {
+	color: var(--alt);
+}
+.lane.active {
+	border-color: var(--accent);
+	box-shadow: inset 0 3px var(--accent);
+}
+.lane[data-state="Waiting"] {
+	background: var(--wash);
+	color: var(--accent);
+}
+.gate {
+	border-block: 1px dashed var(--muted);
+	margin: 14px 0;
+	padding: 6px 0;
+	color: var(--alt);
+	font-weight: 600;
+	text-align: center;
+}
+#event {
+	min-height: 3.4em;
+}
+.controls {
+	margin: 12px 0 0;
+}
+#progress {
+	font: 13px var(--mono);
+	color: var(--muted);
+	margin-left: auto;
+}
+#advance {
+	min-width: 100px;
+	color: var(--accent);
+	border-color: var(--accent);
+}
+#matches {
+	overflow-wrap: anywhere;
+}
+:focus-visible {
+	scroll-margin-top: 90px;
+}
+
+@media (max-width: 570px) {
+	button:not(.term),
+	input,
+	nav a {
+		min-height: 40px;
+	}
+	.gate {
+		font-size: 14px;
+	}
+	.window {
+		font-size: 12px;
+		gap: 2px;
+	}
+	.lens canvas {
+		align-self: center;
+		height: auto;
+	}
+	.lane {
+		padding: 10px 3px;
+		font-size: 14px;
+	}
+	.lane div {
+		font-size: 14px;
+	}
+	.path li {
+		grid-template-columns: 1fr;
+		gap: 2px;
+	}
+	#event {
+		min-height: 5em;
+	}
+	#mapping {
+		min-height: 7em;
+	}
+	#progress {
+		font-size: 12px;
+	}
+	.controls {
+		gap: 6px;
+	}
+	#steps button {
+		justify-content: center;
+	}
+	#steps b {
+		flex-basis: 100%;
+	}
 }

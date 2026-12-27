@@ -5,7 +5,7 @@ import '@fontsource/ibm-plex-mono/latin-400.css'
 import 'katex/dist/katex.min.css'
 import '../style.css'
 import {pages,route,sitePath,groups,anchor as id} from '../data'
-import {articles,repo} from '../source'
+import {articles,repo,rev} from '../source'
 export function getStaticPaths(){return pages.map(([page],i)=>({params:{page:page||undefined},props:{i}}))}
 const {i}=Astro.props
 const [slug,name,title,lead]=pages[i]
@@ -22,21 +22,21 @@ const num=(j:number)=>String(j+1).padStart(2,'0')
 <body data-page={slug} style={{'--dark-logo': 'url(' + sitePath("mark-dark.svg") + ')'}}>
 <a class="skip" href="#article">Skip to content</a>
 <header><div>
-<button id="menu" aria-expanded="false" aria-label="Chapters">☰</button>
+<button id="menu" aria-controls="chapters" aria-expanded="false" aria-label="Chapters">☰</button>
 <a class="brand" href={route(0)}><img src={sitePath("mark-light.svg")} alt=""/>rattle-gpu</a><span class="doc">Documentation</span>
-<button id="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
+<button id="search" aria-label="Search the guide"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <a class="git" href={repo} aria-label="GitHub repository"><svg viewBox="0 0 24 24" fill="currentColor" style="stroke:none"><path d="M12 .6a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.2c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.06-.72.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.41-1.27.74-1.56-2.57-.29-5.28-1.29-5.28-5.74 0-1.27.45-2.3 1.2-3.12-.12-.29-.52-1.47.11-3.07 0 0 .98-.31 3.2 1.19a11 11 0 0 1 5.82 0c2.22-1.5 3.2-1.19 3.2-1.19.63 1.6.23 2.78.11 3.07.75.82 1.2 1.85 1.2 3.12 0 4.46-2.71 5.44-5.3 5.73.42.36.79 1.07.79 2.16v3.22c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .6Z"/></svg>GitHub</a>
 <button id="theme" aria-label="Switch color theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg></button>
 </div></header>
 <div class="layout">
-<nav aria-label="Chapters">{pages.map((p,j)=><>{groups[j]&&<strong>{groups[j]}</strong>}<a href={route(j)} aria-current={i===j?'page':undefined}><span>{num(j)}</span>{p[1]}</a></>)}
-<a class="revision" href={repo+'/tree/a6a1f59'}>Source · a6a1f59 ↗</a></nav>
+<nav id="chapters" aria-label="Chapters">{pages.map((p,j)=><>{groups[j]&&<strong>{groups[j]}</strong>}<a href={route(j)} aria-current={i===j?'page':undefined}><span>{num(j)}</span>{p[1]}</a></>)}
+<a class="revision" href={repo+'/tree/'+rev}>Source · {rev.slice(0,7)} ↗</a></nav>
 <main id="article"><div class="eyebrow">{num(i)} <span/> {name}</div>
 <h1>{title}</h1><p class="lead">{lead}</p>
 {headings.map(([title,body])=><div class="chapter"><h2 id={id(title)}>{title}</h2><div set:html={body}/></div>)}
-<footer>{i>0&&<a href={route(i-1)}>← {pages[i-1][1]}</a>}{i<10&&<a href={route(i+1)}>{pages[i+1][1]} →</a>}</footer>
+<footer>{i>0&&<a href={route(i-1)}>← {pages[i-1][1]}</a>}{i < pages.length - 1&&<a href={route(i+1)}>{pages[i+1][1]} →</a>}</footer>
 </main>
-<aside><strong>On this page</strong>{headings.map(([s])=><a href={'#'+id(s)}>{s}</a>)}<hr/><a href={repo+'/blob/a6a1f59/docs/CLAIMS.md'}>Claim register ↗</a><a href={repo+'/blob/a6a1f59/docs/EVIDENCE.md'}>Evidence log ↗</a></aside>
+<aside><strong>On this page</strong>{headings.map(([s])=><a href={'#'+id(s)}>{s}</a>)}<hr/><a href={repo+'/blob/'+rev+'/docs/CLAIMS.md'}>Claim register ↗</a><a href={repo+'/blob/'+rev+'/docs/EVIDENCE.md'}>Evidence log ↗</a></aside>
 </div>
 <dialog><form method="dialog" role="search"><input id="query" aria-label="Search articles and terms" placeholder="Search articles and terms"/><button>Close</button></form><div id="matches"></div></dialog>
 <script>import '../client'</script>

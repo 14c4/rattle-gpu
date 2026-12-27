@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findings } from "../src/data.ts";
+import { pages, terms, findings } from "../src/data.ts";
 const read = (path) => readFileSync("../" + path, "utf8");
 test("bundled assets match docs", () => {
 	for (const name of [
@@ -66,4 +66,69 @@ test("article and control palette contrast", () => {
 				);
 			}
 	}
+});
+import {
+	references,
+	reference,
+	url,
+	rev,
+	derived,
+	samples,
+} from "../src/snapshot.ts";
+test("stable routes and contextual destinations", () => {
+	assert.deepEqual(
+		pages.map((p) => p[0]),
+		[
+			"",
+			"compilation",
+			"validation",
+			"ray-tracer",
+			"reductions",
+			"blur",
+			"trust",
+			"results",
+			"architecture",
+			"future-work",
+			"reproduce",
+			"glossary",
+		],
+	);
+	for (const [term, , i] of terms) assert.ok(pages[i], term);
+	assert.equal(new Set(terms.map(([t]) => t)).size, terms.length);
+});
+test("references resolve to the correct records in the checkout", () => {
+	const e = read("docs/EVIDENCE.md").split("\n");
+	const c = read("docs/CLAIMS.md").split("\n");
+	const ids = [
+		...e.flatMap((l) => l.match(/^## (E\d+)\./)?.[1] ?? []),
+		...c.flatMap((l) => l.match(/^\| \[?([CPRT]\d+)\b/)?.[1] ?? []),
+	];
+	assert.deepEqual([...references.keys()], ids);
+	for (const id of ids) {
+		const [, path, line] = reference(id).match(
+			/\/docs\/(CLAIMS|EVIDENCE)\.md\?plain=1#L(\d+)$/,
+		);
+		assert.ok(reference(id).includes("/blob/" + rev + "/"));
+		if (id.startsWith("E")) {
+			assert.equal(path, "EVIDENCE");
+			assert.ok(e[line - 1].startsWith("## " + id + "."));
+		} else {
+			assert.equal(path, "CLAIMS");
+			assert.equal(c[line - 1].match(/[CPRT]\d+/)[0], id);
+			if (c.some((l) => l.startsWith("### " + id + ".")))
+				assert.ok(c[line - 1].startsWith("### " + id + "."));
+		}
+	}
+	assert.throws(() => reference("E999999"));
+	assert.throws(() => reference("P999999"));
+	assert.throws(() => url("docs/missing.md"));
+});
+test("coverage in the evidence agrees with the claim register", () => {
+	const claims = read("docs/CLAIMS.md");
+	const p18 = claims.split("\n").find((l) => l.startsWith("| P18 |"));
+	for (const pair of derived)
+		assert.ok(p18.includes(pair.replace("of ", "of the ")));
+	assert.equal(read("golden/pixel_proofs.txt").match(/^proved\t/gm).length, 88);
+	for (const k of ["optimized_f32", "tree_proved"])
+		assert.equal(samples.filter((s) => s.kernel === k).length, 3);
 });
