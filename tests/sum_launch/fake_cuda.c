@@ -4,6 +4,8 @@
  *   FAKE_CUDA_FAIL_AT which call of it fails, from 1 (default: the first)
  *   FAKE_CUDA_MEMORY  a file for what each launch finds and leaves, for a few bytes only
  *   FAKE_CUDA_LOW     memory at an address that isn't a multiple of 8
+ *   FAKE_CUDA_PLACE   memory at this address, where there is none: the launcher mustn't use it
+ *   FAKE_CUDA_STACK   the largest stack that a thread can have, in bytes, whatever the launcher asks for
  *
  * It ends the program with 70 if the launcher breaks what launch/sums/Promises.antt says of it, and says how: a launch begins before the last one has ended, or somebody has written to the
  * program's memory between two launches or after the last one. A launch does its work only when the launcher waits for it, so one that isn't waited for leaves what was there.
@@ -83,7 +85,12 @@ int cuCtxDestroy_v2(void *context) {
     return context != blocks;
 }
 int cuCtxSetLimit(int limit, size_t value) { FAIL("cuCtxSetLimit"); stack = value; return limit; }
-int cuCtxGetLimit(size_t *value, int limit) { FAIL("cuCtxGetLimit"); *value = stack; return limit; }
+int cuCtxGetLimit(size_t *value, int limit) {
+    FAIL("cuCtxGetLimit");
+    const char *most = getenv("FAKE_CUDA_STACK");
+    *value = most && strtoull(most, NULL, 0) < stack ? strtoull(most, NULL, 0) : stack;
+    return limit;
+}
 int cuModuleLoadDataEx(void **module, const void *image, unsigned count, int *options, void **values) {
     (void)count, (void)options, (void)values;
     FAIL("cuModuleLoadDataEx");
@@ -108,7 +115,8 @@ int cuMemAllocManaged(unsigned long long *pointer, size_t size, unsigned flags) 
     memset(at, 0xa5, size); /* so that a byte which nobody wrote shows */
     blocks[block_count].at = at;
     blocks[block_count++].size = size;
-    *pointer = (size_t)at + (getenv("FAKE_CUDA_LOW") ? 4 : 0);
+    const char *place = getenv("FAKE_CUDA_PLACE");
+    *pointer = place ? strtoull(place, NULL, 0) : (size_t)at + (getenv("FAKE_CUDA_LOW") ? 4 : 0);
     return 0;
 }
 int cuLaunchKernel(void *function, unsigned gx, unsigned gy, unsigned gz, unsigned bx, unsigned by, unsigned bz,
