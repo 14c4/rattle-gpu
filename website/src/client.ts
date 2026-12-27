@@ -86,9 +86,48 @@ $("#matches").onclick = (e) => {
 	if ((e.target as Element).closest("a")) dialog.close();
 };
 $("#search").onclick = () => openSearch();
-for (const el of all(".term")) el.onclick = () => openSearch(el.dataset.term);
+const tooltip = document.createElement("div");
+tooltip.id = "term-definition";
+tooltip.setAttribute("role", "tooltip");
+tooltip.hidden = true;
+document.body.append(tooltip);
+let activeTerm: HTMLElement | undefined;
+function hideDefinition() {
+	activeTerm?.removeAttribute("aria-describedby");
+	activeTerm = undefined;
+	tooltip.hidden = true;
+}
+for (const el of all(".term")) {
+	const definition = terms.find(([name]) => name === el.dataset.term)?.[1];
+	if (!definition) continue;
+	const show = () => {
+		hideDefinition();
+		activeTerm = el;
+		tooltip.textContent = definition;
+		tooltip.hidden = false;
+		el.setAttribute("aria-describedby", tooltip.id);
+		const rect = el.getBoundingClientRect();
+		const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+		const rightLimit = document.documentElement.clientWidth - tooltip.offsetWidth - 12;
+		tooltip.style.left = `${Math.max(12, Math.min(left, rightLimit))}px`;
+		const above = rect.top - tooltip.offsetHeight - 8;
+		tooltip.style.top = `${above >= $("header").getBoundingClientRect().bottom ? above : rect.bottom + 8}px`;
+	};
+	el.onmouseenter = el.onfocus = el.onclick = show;
+	el.onmouseleave = el.onblur = () => {
+		if (activeTerm === el) hideDefinition();
+	};
+}
+window.addEventListener("scroll", hideDefinition);
+window.addEventListener("resize", hideDefinition);
+document.addEventListener("pointerdown", (e) => {
+	if (e.target !== activeTerm) hideDefinition();
+});
 document.addEventListener("keydown", (e) => {
-	if (e.key === "Escape") menu(false);
+	if (e.key === "Escape") {
+		hideDefinition();
+		menu(false);
+	}
 	if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
 		e.preventDefault();
 		openSearch();
