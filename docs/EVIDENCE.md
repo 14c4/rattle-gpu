@@ -4914,6 +4914,8 @@ Rerun: `scripts/gpu_sum.sh --large`, on a machine with a GPU
 | The two kernels' proofs exchanged | refused | refused |
 | The proof about `sum_words` for both | refused | refused |
 
+The statements have the content hashes `66ea0bb27b2b11b2702a2465cab19bfd63a746bd20cd05b0c781606a2269d434` and `7f62a58ed8024cbfe7e0e52eb60fa84fd749477b16f86234dab7afeed55d53ba`.
+
 **What repeats it now.** `launch/sums/link.sh` does all of this for the files that are here, from the proofs about launches on. If both kernels accept, it writes the SHA-256 of each file that the theorems are made from to `launch/sums/accepted.txt`. `scripts/weekly.sh sums` runs it with the library proved from source and wants the same `accepted.txt`. `scripts/check.sh` has a new check, `sums-accepted`, which is red if one of those files has changed since.
 
 **So a change to any of them needs `link.sh` again,** as for the ray tracer's. Those are the kernels of the sum, their PTX and proofs, `refinement/src/`, and what `launch/thread/`, `launch/chain/` and `launch/sums/` have.

@@ -77,7 +77,7 @@ assumption about ptxas, the driver and the GPU.
 ## The launch, as Rattle sees it
 
 Where a row says that `antt-core` accepts a theorem (P8, P13 to P15, P20 to P22), it ran with `--kernel new`. That is AnTT's main kernel, which `antt check` uses too. So it is a second check of the terms, without the elaborator, and not one by another kernel.
-AnTT's other kernel, whose rules its authors have proved sound, accepts what P13 to P15 rest on (R3). For P20 to P22 that isn't recorded.
+AnTT's other kernel, whose rules its authors have proved sound, accepts what P13 to P15 rest on (R3), and what P21 and P22 do (R4). The launches of P20 are part of that.
 
 | # | Claim | Status | Evidence |
 |---|---|---|---|
