@@ -23,7 +23,7 @@
 #   6. the MIR of a proved build gives the same PTX, and broken kernels get no verdict (tests/proved)
 #   7. AnTT accepts the proofs that rattle-ptx writes for the small kernels there and for functions of the pixel
 #      kernel, and refuses changed ones (tests/refinement/run.py). A kernel's proof covers its whole .ptx file. The
-#      pixel kernel's functions with a proof are those of golden/pixel_proofs.txt (survey.py)
+#      pixel kernel's functions with a proof are those of golden/pixel_proofs.txt (survey.py). Each kernel's proof is about the kernel that was asked for (whose.py)
 #   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
 #   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
 #      proof for these files (gpu/launch.py). The .ptx file in the pixel kernel's proof has the SHA-256 that the launcher
@@ -293,6 +293,8 @@ if [ -n "$proofs" ]; then
   if [ -z "${state[survey]:-}" ] && [ "${state[refinement-1]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement-1, with --update-golden"; fi
   title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
+check whose-1 'whose proofs, part 1' python3.13 tests/refinement/whose.py out/proved out/refinement 1
+check whose-2 'whose proofs, part 2' python3.13 tests/refinement/whose.py out/proved out/refinement 2
 check sums 'sums' python3.13 kernels/sums/check.py out/proved out/sums
 check sums-ptx 'PTX proofs of the sums' python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch

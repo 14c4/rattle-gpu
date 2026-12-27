@@ -4,6 +4,7 @@
 usage: prove_ptx.py [WORK_DIR]        (after check.py, whose folder WORK_DIR is; default: out/f32_pixel. About two minutes on 4 cores)
 
 As tests/refinement/run.py for the other kernels: AnTT checks refinement/ from nothing, and then the file that rattle-ptx writes, which has to need no axioms.
+The function that the entry calls has to have the id that the MIR's file gives to `single::pixel_kernel` (tests/refinement/whose.py).
 Then the checker has to refuse the code with one thing wrong, for each kind of instruction on floats in it: another operation, a wrong operand or a wrong
 constant or offset. And with something else in the .ptx file than what is proved, as a function in a comment or one that no proof covers, it has no `entry_theorem`
 (tests/refinement/wrong_files.py).
@@ -23,6 +24,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 sys.path[:0] = [f"{root}/tests/refinement", f"{root}/tools"]
 import run
+import whose
 from terms import INSTRUCTIONS, joined, split
 
 FLOATS = re.compile(r"f32|f64|\breal")
@@ -76,6 +78,10 @@ def prove(work, kept, entry):
     if not run.accepted(code, report, "Proof") or "entry_theorem" not in proof.text:
         sys.exit(f"the proof: WRONG\n{report[:4000]}")
     print(f"  proved, with no axioms: {len(proof.functions)} functions, {sum(len(function.terms) for function in proof.functions)} instructions, and the entry", flush=True)
+    said = whose.problem(f"{out}/right", f"{work}/optimized.mir", "single::pixel_kernel", entry, f"{out}/cache")
+    if said:
+        sys.exit(f"the proof isn't about single::pixel_kernel: WRONG\n{said[:4000]}")
+    print(f"  its entry, {entry}, calls single::pixel_kernel of that MIR", flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         count, problems = run.check_whole(proof, f"{out}/file", f"{out}/cache", pool)

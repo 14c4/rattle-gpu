@@ -15,7 +15,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **The file of MIR** | How AnTT decodes the bytes is upstream's own definition of the format | The PTX from `rattle mir` and from the verdict is the same | That the file is the verdict's. P13 to P15 have the linked program itself, so there it is checked |
 | **MIR's semantics,** and upstream's x86-64 layout | – | Upstream's | All of it |
 | **The optimizer,** for both `f32` renderers | Upstream's theorem about its source. For `walk`, and some functions of the renderers, that these outputs are derived (P17, P18) | The PTX gives the CPU's bytes on one GPU | That the unproved build which wrote the MIR did what its source says |
-| **rattle-ptx** | Each kernel's PTX does what its MIR says (C20, C24, C34, C36, C38, C47), so nothing is trusted for those | `tests/kernels`, `tests/upstream` | For every other kernel, all of it (C12) |
+| **rattle-ptx** | Each kernel's PTX does what its MIR says (C20, C24, C34, C36, C38, C47), so nothing is trusted for those. That a proof is about the kernel of its name is checked beside it, by the kernel's id in the MIR (E190) | `tests/kernels`, `tests/upstream` | For every other kernel, all of it (C12) |
 | **PTX's semantics** (`refinement/src/Machine.antt`, `Syntax`, `Text`, `Abi`) | – | 400 random programs against the simulator, and 314 of them on one GPU with one driver | That ptxas or the driver and the GPU do this, for every input. **One program is known for which that driver doesn't** (T7), so a kernel still has to be run |
 | **The stack:** room for each call, frames apart, each `isspacep.local` says yes (C30, C33) | – | A few kernels on one GPU | The rest. Where it fails, the theorems say nothing |
 | **A launch** (`launch/thread/Model.antt`, `IsALaunch`) | That no thread touches what another writes, in every order of the model | – | That the driver starts the threads so, and that PTX's weaker memory gives what the model gives when no thread interferes |
@@ -48,7 +48,7 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **ptxas and nvdisasm** | The version. The checksum is what PyPI says at that moment | Closed programs. No proof rests on them, and `scripts/check.sh` does |
 | **uv and Python 3.13** | Not at `11e717f`: the newest that uv knows | The simulator, and the scripts that hand files to AnTT |
 | **Ubuntu's packages** | No | A C compiler and the usual tools |
-| **`tests/refinement/run.py`, `gpu/launch.py`, `link.sh`, `closure.py`** | This repository | That they give AnTT the files they say. `trim.py` and `join.py` aren't trusted for a proof, but what `Final.launch_pixels` states has to be read in what they write |
+| **`tests/refinement/run.py`, `tests/refinement/whose.py`, `gpu/launch.py`, `link.sh`, `closure.py`** | This repository | That they give AnTT the files they say, and that `whose.py` asks AnTT for the right kernel's id. `trim.py` and `join.py` aren't trusted for a proof, but what `Final.launch_pixels` states has to be read in what they write |
 
 ## Made again, or taken as recorded
 

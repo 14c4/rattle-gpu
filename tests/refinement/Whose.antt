@@ -1,0 +1,60 @@
+-- Which function of MIR the entry of a proved file calls, for tests/refinement/whose.py. Nothing here is trusted: `is_of` is proved, and what it says of one file stands in the
+-- file that whose.py writes.
+--
+-- `RunsKernel` says that the entry calls one of the file's functions, and `IsNamed` which one, by its name in PTX. rattle-ptx chose that name. The function's id in MIR isn't
+-- rattle-ptx's to choose: the verdict's file has it beside the function's path. `Naming` of launch/thread has the same for a launch's proof.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from RattleLanguage.Syntax use FunctionId
+from RattleLanguage.Types use Concrete
+from RattlePtx.Code use both
+from RattlePtx.Entry use IsNamed, Result
+from RattlePtx.Machine use find_function
+from RattlePtx.Proved use Claim, parts_of
+from RattlePtx.Statement use Part, Table, callee_of, file_of
+from RattlePtx.Syntax use Function
+from RattlePtx.Thread use RunsKernel
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, false, false≢true, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌≡◌
+
+abbrev pub has_none : List Concrete → Bool
+has_none [] = true
+has_none (_ ∷ _) = false
+
+-- Whether this is the function with that id, which has no generic arguments
+abbrev pub is_it : FunctionId → Part → Bool
+is_it id part = eqb part.id id && has_none part.generic_args
+
+abbrev pub is_there : FunctionId → (parts : List Part) → Option ℕ → Bool
+is_there id parts (some index) = elim (get_elem? parts index) [ some part ↦ is_it id part | none ↦ false ]
+is_there _ _ none = false
+
+-- What AnTT runs for a file: whether the function with this name in PTX is the one with that id in MIR
+abbrev pub calls : Option (List Part) → (callee : String) → FunctionId → Bool
+calls (some parts) callee id = is_there id parts (find_function callee (file_of parts))
+calls none _ _ = false
+
+mod _ {ptx_file : String} {function_bytes type_bytes : List (ℕ × List ℕ)} (proof : RunsKernel ptx_file function_bytes type_bytes)
+    (tables : List Table) (claims : List Claim) (name callee : String) (result : Result)
+    (named : IsNamed function_bytes type_bytes tables claims name callee result proof)
+    (id : FunctionId) (so : calls (parts_of function_bytes claims) callee id ≡ true) where
+  -- **The entry has this name, and the function that it calls has that id in MIR.**
+  pub is_of : (proof.has_entry.entry.name ≡ name) × (callee_of proof.has_entry.kernel ≡ record { id = id; generic_args = [] })
+  is_of =
+      let there : calls (some proof.has_functions.parts) callee id ≡ true = subst (λ found. calls found callee id ≡ true) named.are_parts so in
+      let here : is_there id proof.has_functions.parts (some proof.has_entry.is_kernel.0) ≡ true =
+        subst (λ found. is_there id proof.has_functions.parts found ≡ true) named.is_callee there in
+      let its : is_it id proof.has_entry.kernel ≡ true =
+        subst (λ found. elim found [ some part ↦ is_it id part | none ↦ false ] ≡ true) proof.has_entry.is_kernel.1 here in
+      let (same_id, no_more) = both (eqb proof.has_entry.kernel.id id) (has_none proof.has_entry.kernel.generic_args) its in
+      let same : proof.has_entry.kernel.id ≡ id = grind only same_id in
+      (ap (λ (it : Function). it.name) named.is_entry, λ i. record { id = same i; generic_args = no_arguments proof.has_entry.kernel.generic_args no_more i })
+    where
+      no_arguments : (arguments : List Concrete) → has_none arguments ≡ true → arguments ≡ []
+      no_arguments [] _ = refl
+      no_arguments (_ ∷ _) never = absurd (false≢true never)

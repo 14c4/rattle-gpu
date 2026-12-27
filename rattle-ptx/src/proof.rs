@@ -1,7 +1,8 @@
 // The AnTT file that proves a function and all that it calls: for each its PTX as a term, the registers of each MIR
-// local, the tables that they read, and the claim that refinement/src/Checker.antt accepts them. Nothing here has to be trusted. AnTT prints the
+// local, the tables that they read, and the claim that refinement/src/Checker.antt accepts them. For what the file says, nothing here has to be trusted. AnTT prints the
 // terms and compares them with the .ptx file, decodes the MIR itself, and runs the checker, which is proved. So a mistake
-// here, or in the PTX, makes that file fail to check.
+// here, or in the PTX, makes that file fail to check. Which kernel the file is about is only this program's word: another one's code, with its own proof, checks
+// too. tests/refinement/whose.py asks for that.
 
 /// Where a MIR local or a field of one is: in a register, with the type of its scalar as refinement/src/Abi.antt has it, or in those of its
 /// fields. Unknown if it has no value, or one that the proofs don't have yet.
