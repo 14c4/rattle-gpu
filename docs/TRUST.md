@@ -45,8 +45,8 @@ change a level or close a milestone. An agent of this project wrote it, so it is
 | **The library's proof results** (`checked.tar.gz`) | SHA-256 | That the library's proofs were checked. `scripts/weekly.sh link` checks them again from source (R2), with the compiler above, but nobody here has made this archive again |
 | **AnTT** | Built from upstream's commit, crates by `Cargo.lock` | The Rust of 2026-08-15 that rustup gets. rustup takes its checksums from the same server |
 | **Bazel, and what upstream's rules fetch** | SHA-256, and a commit of Bazel's registry | Bazel itself, a prebuilt program |
-| **ptxas and nvdisasm** | The version. The checksum is what PyPI says at that moment | Closed programs. No proof rests on them, and `scripts/check.sh` does |
-| **uv and Python 3.13** | Not at `11e717f`: the newest that uv knows | The simulator, and the scripts that hand files to AnTT |
+| **ptxas and nvdisasm** | The version, and SHA-256 of the wheel and of the program, in `scripts/setup.sh` | Closed programs. No proof rests on them, and `scripts/check.sh` does |
+| **uv and Python 3.13** | uv by SHA-256, and Python by its version, 3.13.18, whose SHA-256 uv knows. At `11e717f`, where E171 ran, it was the newest that uv knew | The simulator, and the scripts that hand files to AnTT |
 | **Ubuntu's packages** | No | A C compiler and the usual tools |
 | **`tests/refinement/run.py`, `tests/refinement/whose.py`, `gpu/launch.py`, `link.sh`, `closure.py`** | This repository | That they give AnTT the files they say, and that `whose.py` asks AnTT for the right kernel's id. `trim.py` and `join.py` aren't trusted for a proof, but what `Final.launch_pixels` states has to be read in what they write |
 

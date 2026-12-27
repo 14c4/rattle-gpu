@@ -23,7 +23,7 @@ It takes half a minute and needs `out/refinement`, which `scripts/check.sh` leav
 
 ## What is trusted
 
-A program that launches kernels has to see to a `Chain`, by its launcher and the driver. No program here does yet. Then this is assumed:
+A program that launches kernels has to see to a `Chain`, by its launcher and the driver. `launcher/sum_launch.c` is written to (P22 of [CLAIMS.md](../../docs/CLAIMS.md)). Then this is assumed:
 
 | Assumption | In `Chain.antt` | New, or M6's |
 |---|---|---|
@@ -42,7 +42,7 @@ for little, and could prove nothing with it.
 
 - that its input is in memory. For the first launch it follows from what the host put there, which the program has to say. For each later one it follows from what the launches before it left;
 - that its input lies in the program's memory, its array too, and the two apart. It follows from the addresses, which the launcher gives out. An array may lie where an older launch had its input;
-- that no thread traps or touches what another writes. M6's theorem gives that for each launch (`goes_well`).
+- that no thread touches what another writes, or does what PTX leaves undefined. M6's theorem gives that for each launch (`goes_well`). It gives no more than the model of PTX: that each check for the stack says yes, and that each call finds room, is assumed there.
 
 ## Limits
 
@@ -50,4 +50,4 @@ for little, and could prove nothing with it.
 - One launch at a time. Two at once, or a launch that begins while another still runs, have no `Chain`.
 - Where a kernel's tables are has to be asked of the driver, as in M6 (`has_tables`). A program whose kernels have tables needs that on top of a `Chain`.
 - It says nothing of whether the launcher makes the right launches. The list of launches is part of the claim, so a launcher that makes others has another `Chain`, or none.
-- Nothing here ran on a GPU.
+- Nothing of this folder ran on a GPU. The launches of the sum, which rest on it, did (E166).
