@@ -85,7 +85,7 @@ They don't meet what the row wants proven, by the plain reading of "the kernel's
 
 - Their PTX refines the MIR **after** upstream's optimizer (C36, C38). The verdict is about the MIR before it (C35, C37). Between the two, no proof covers either renderer (P18). That is M10.
 - **Nothing is proved of a launch of either,** and there is no host program with a contract for one. So they don't have what Level 1 adds.
-- The optimizer is trusted, and no level's row names it.
+- The optimizer is trusted, and no level's row names it. Each run of the checks compares 3 pixels of each kernel, in the simulator, with the CPU's (C48). That is a test.
 
 ### Where the ladder is unclear
 
