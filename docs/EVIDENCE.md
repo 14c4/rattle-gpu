@@ -4848,8 +4848,8 @@ Up to here, nobody of this project had built the Rattle compiler that every verd
 | `build/rattle` | **`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, which `scripts/setup.sh` asks of its download** | | |
 | `bootstrap/pack-checked.sh` with that compiler: the logic and the library's proofs, all checked again | **`5e7eba556b6e8ea40790132df99c77328b25a58ea0beb02f2bbf1f9613d0f785`, which `setup.sh` asks of `checked.tar.gz`** | 11 min | 8.9 GB |
 
-- **The first run** took upstream's steps in upstream's order, by a copy of its `bootstrap.sh` that can go on after a stop. It didn't have to. One setting was changed on the way: how many of the first compiler's functions were compiled at once, from 3 to 4.
-- **`scripts/bootstrap.sh` hasn't come to the end of a real run yet.** One began on 2026-12-26 at 18:35 UTC, in a new container of the same kind. Its part `library` did run, on the folder that the first run left, and gave the numbers above. Its own tests use stand-ins
+- **The first run,** which the table has, took upstream's steps in upstream's order, by a copy of its `bootstrap.sh` that can go on after a stop. It didn't have to. One setting was changed on the way: how many of the first compiler's functions were compiled at once, from 3 to 4.
+- **The second run** was `scripts/bootstrap.sh`, and then the same with `library`, in a new container of the same kind, with nothing changed on the way. Both parts ended with 0, and gave the same two numbers. The compiler took 5 h 36 min, AnTT included, and the library 11 minutes. Its folder had 22 GB at the end.
 - Upstream asks for 32 GB of memory. The compiler came out with 15.7 GB and used no swap. The library used 0.1 GB of it.
 
 **What this shows.** The two downloads of `setup.sh` are what upstream's source gives here. So what this project has proved with them needs no one's word for the files, only for the source and for what built it.
