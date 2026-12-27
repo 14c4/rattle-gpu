@@ -4891,6 +4891,7 @@ Rerun: the four steps at the end of [launch/sums/README.md](../launch/sums/READM
 | The same, built to stop at C's undefined behavior | the same |
 | The PTX of both kernels in the simulator, on the memory that the launcher made for 700 bytes | leaves what the next launch finds, and the sum |
 | Each call of the driver fails, the second and later ones too, another PTX file, none, a driver that can't be opened, and memory at an address that the proof doesn't cover: 24 cases | an error, and the result is left alone |
+| **Added after an audit of `d238534`:** the driver gives a stack a byte too small, or memory that isn't at a multiple of 8, is below 4096, past 4096 below 2^47, or ends past that | refused, and the result is left alone. A launcher without the test for one of these goes on, so each of the 5 tests is needed. Three of them had no test before |
 | 2^40 - 2^15 bytes, one more, and 2^64 - 1 | goes on to the driver, and refused twice before it |
 | 14 changed launchers: it doesn't wait, or not each time, a launch reads the wrong array or too few numbers, a last chunk that isn't full is dropped, it stops too early, the wrong kernel, order or result, no thread for no bytes, the host writes in between, and too few threads | each found |
 | 5 changed versions of `Promises.antt` | refused by AnTT |
