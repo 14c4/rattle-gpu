@@ -4,6 +4,8 @@ import '@fontsource-variable/source-serif-4/index.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import 'katex/dist/katex.min.css'
 import '../style.css'
+import sans from '@fontsource-variable/source-sans-3/files/source-sans-3-latin-wght-normal.woff2?url'
+import serif from '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2?url'
 import {pages,route,sitePath,groups,anchor as id} from '../data'
 import {articles,repo,rev} from '../source'
 export function getStaticPaths(){return pages.map(([page],i)=>({params:{page:page||undefined},props:{i}}))}
@@ -16,6 +18,7 @@ const num=(j:number)=>String(j+1).padStart(2,'0')
 <!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+{[sans,serif].map(font=><link rel="preload" href={font} as="font" type="font/woff2" crossorigin="anonymous"/>)}
 <title>{name} · rattle-gpu</title><meta name="description" content={lead}/><link rel="icon" href={sitePath("mark-light.svg")}/>
 <script is:inline>document.documentElement.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
 </head>
