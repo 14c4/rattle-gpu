@@ -96,6 +96,7 @@ CLAIMS.md.
 - [E123](#e123-cubql-used-fairly-and-the-baseline-frozen-m7). cuBQL used fairly, and the baseline frozen (M7)
 - [E124](#e124-the-benchmark-against-cuda-first-run-m7). The benchmark against CUDA, first run (M7)
 - [E125](#e125-the-benchmark-again-the-proved-kernel-takes-35-to-39-times-as-long-as-cuda-m7). The benchmark again: the proved kernel takes 3.5 to 3.9 times as long as CUDA (M7)
+- [E126](#e126-the-optimized-f32-kernels-in-the-simulator-in-every-run-of-the-checks-m7). The optimized `f32` kernels in the simulator, in every run of the checks (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
@@ -2921,6 +2922,8 @@ Rerun, after the three commands of E76: `launch/ray_tracer/unfinished/README.md`
 **For every scene that fits: when all threads of a launch of `pixel.ptx` have ended, in whatever order their instructions went, each pixel's three bytes are a color that `pixel_kernel`'s contract allows for that pixel, and nothing else in shared memory has changed. On the way no thread traps, and none touches what another writes.**
 The launch may have no more results than the picture has pixels. AnTT and `antt-core` check it, on no axioms, with the compiler's proofs of the kernel and of the library, and rattle-ptx's of the PTX. Nothing upstream was changed, nor `Thread.antt`, `Model.antt` or `Launches.antt`. The project's owner reviewed the statement before the proof.
 
+**"No thread traps" says too much,** as an audit of `d238534` found. `GoesWell` says that each next instruction is defined by `Runs` of `refinement/src/Machine.antt`, and that asks nothing of an `isspacep.local`. Where it says no the code traps, and the model has no step (`GoesOn`). So that each such check says yes is assumed (C33), and `pixel.ptx` has two. The same goes for room on the stack (C30). What the launch leaves in memory is as above, since that is about launches that have ended. The comments in `Launching.antt` and in `join.py` still say it the old way: both files are among those of `accepted.txt`.
+
 It takes what the driver sees to (`IsALaunch` in `launch/thread/Launching.antt`), and the model of a launch in `Model.antt`, both trusted.
 
 - **For any kernel** (`launch/thread/Launched.antt`): the two claims of `Launching.antt`. `Entering` has that each thread alone may always go on (E74), `Together` that this holds in every order, and `Answered` what a thread leaves (E77). `Prepared.antt` has what both take of a thread's start.
@@ -3985,6 +3988,35 @@ How many times as long `tree_proved` takes, by CUDA events: the median of 10 rou
 **What it doesn't show** is as in E124.
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py final`
+
+## E126. The optimized `f32` kernels in the simulator, in every run of the checks (M7)
+
+**A wrong optimizer would have passed `scripts/check.sh`.** An audit of `d238534` changed one constant in the optimized MIR of the `f32` kernel, so that a pixel has 288 paths in place of 289. rattle-ptx compiles that, and AnTT accepts the proof, as it should: the proof starts from the optimized MIR (C36). Nothing ran either kernel's optimized PTX but the GPU, by hand, and
+the simulator, once, for E108 and E118. In the checks only the comparison with the committed file could have shown it, and that file is made from the same MIR.
+
+**Now `tests/f32_pixels/run.py` simulates a few pixels of each and compares them with the CPU's.** The PTX is what the kernel's `check.py` made in the same run, and the memory and the CPU's pixels are those that its `make_gpu_files.py` made again.
+
+```
+  optimized_f32, pixel 558 of stairs: 1a2330, as the CPU (5950466 steps)
+  optimized_f32, pixel 1700 of stairs: 5b372f, as the CPU (7659888 steps)
+  optimized_f32, pixel 2285 of stairs: ce924d, as the CPU (10038974 steps)
+  with 288 paths in place of 289, another color: 142130
+  tree_proved, pixel 558 of stairs: 1a2330, as the CPU (2507690 steps)
+  tree_proved, pixel 2285 of stairs: ce924d, as the CPU (7332874 steps)
+  tree_proved, pixel 1700 of town: ce9a70, as the CPU (19467003 steps)
+  with 288 paths in place of 289, another color: 142130
+```
+
+- **The control has to show.** One path less gives another color for 983 of the 3,072 pixels of `stairs`, and not for 2285, where a first version of the test looked. For 558 the wrong PTX gives what a native build with 288 paths gives, `142130`.
+- **The CPU's side has an optimizer too,** in the build that `make_gpu_files.py` makes. So all 3,072 pixels were made again once with `rattle build --baseline`, which has none, for `stairs` by both kernels and for `town` by the one with a tree. All have the same bytes.
+
+**What this doesn't show.**
+
+- That other pixels are right. It is a test of three.
+- Anything of `sin_by_f64` and `cos_by_f64`, the way in `f64` for what `f32` can't round for sure. None of these pixels runs them. The test names them, and fails if any other function doesn't run.
+- That the optimized MIR does what the verdict's does. That is M10.
+
+Rerun: `scripts/check.sh --group f32`, or after it `python3.13 tests/f32_pixels/run.py f32_pixel` and `bvh_pixel`, about a minute each on 4 cores
 
 ## E130. Bulk copies, fills and comparisons (M9)
 

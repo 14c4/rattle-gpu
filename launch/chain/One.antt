@@ -113,7 +113,8 @@ mod _ (owned : (address : ℕ) → Bool) (k : Kernel) (q : Question) (placement 
         (launches_right k q placement statics grid it Allowed first has_proof is_kernel ends ready.reads ready.has_all).0 ready.proved
           (is_a_launch first started apart ready.holds)
 
-    -- And on the way no thread traps, or touches what another writes. So M6's assumption about a GPU, which is only for such launches, is met in each launch of a chain.
+    -- And on the way no thread touches what another writes, or does what PTX leaves undefined. That a check for the stack says yes is the model's assumption, so it may trap at one.
+    -- So M6's assumption about a GPU, which is only for such launches, is met in each launch of a chain.
     pub goes_well : (now : State) → RunsTo stage.file grid first now → (who : ℕ) → who < threads_in grid
         → HasEnded stage.file grid (seen_by stage.file grid now who)
           ⊎ Runs stage.file (plain (may_read k q placement statics grid it who) (may_write k q placement statics grid it who)) (seen_by stage.file grid now who)
