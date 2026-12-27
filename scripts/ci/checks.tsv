@@ -16,6 +16,8 @@ pixels	backend	pixel-kernel	the simulated pixels equal the CPU's bytes
 proved	refinement-1	pixel-kernel	the pixel kernel is proved, and the verdict's MIR gives the same PTX
 refinement-1	refinement-1	proved	the PTX of the first part of the kernels and functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
 refinement-2	refinement-2	proved	the PTX of the second part of the kernels and functions does what its MIR says, by the proofs that rattle-ptx wrote, and changed ones have none
+whose-1	refinement-1	refinement-1	each kernel's proof of the first part is about the kernel that was asked for, by its id in the verdict's MIR, and `half` isn't taken for `add`
+whose-2	refinement-2	refinement-2	each kernel's proof of the second part is about the kernel that was asked for, by its id in the verdict's MIR, and `half` isn't taken for `add`
 survey	refinement-1	proved	the pixel kernel's functions with a proof are those of golden/pixel_proofs.txt
 launch-contract	refinement-2	proved	the contract of launch_pixels is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its proof
 ptx-hash	refinement-1	refinement-1	the pixel kernel's PTX has one SHA-256 in its proof, in golden/ and in the launcher
@@ -33,10 +35,12 @@ mir-optimize	f32	-	mir-optimize builds, with upstream's optimizer
 f32-kernel	f32	build,mir-optimize	the f32 pixel kernel is proved, ptxas accepts its PTX, and its broken versions aren't proved
 f32-ptx	f32	f32-kernel	the f32 pixel kernel's optimized PTX does what its optimized MIR says, and changed ones have no proof
 f32-files	f32	f32-ptx	its worlds and pictures for a GPU can be made again
+f32-pixels	f32	f32-files	the f32 pixel kernel's optimized PTX gives the CPU's bytes for 3 simulated pixels, and one path less for each pixel is found
 f32-golden	f32	f32-files	kernels/f32_pixel/gpu is current
 tree-kernel	f32	build,mir-optimize	the f32 pixel kernel with a tree is proved, and its broken versions aren't
 tree-files	f32	tree-kernel	its worlds, trees and pictures are those of the timed kernel, and it rejects wrong trees
 tree-ptx	f32	tree-kernel	its optimized PTX does what its optimized MIR says, and changed ones have no proof
+tree-pixels	f32	tree-files	the optimized PTX of the one with a tree gives the CPU's bytes for 3 simulated pixels of two scenes, and one path less for each pixel is found
 tree-golden	f32	tree-files	kernels/bvh_pixel/gpu is current
 m10-join	refinement-2	refinement-2	for `walk`, a launch's proof carries over to any program that is derived from the proved one, and wrong versions are refused
 m10-derived	refinement-2	refinement-2,mir-optimize	what the optimizer wrote for `walk` is derived from the verdict's MIR, and wrong versions are refused

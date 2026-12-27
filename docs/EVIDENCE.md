@@ -96,10 +96,12 @@ CLAIMS.md.
 - [E123](#e123-cubql-used-fairly-and-the-baseline-frozen-m7). cuBQL used fairly, and the baseline frozen (M7)
 - [E124](#e124-the-benchmark-against-cuda-first-run-m7). The benchmark against CUDA, first run (M7)
 - [E125](#e125-the-benchmark-again-the-proved-kernel-takes-35-to-39-times-as-long-as-cuda-m7). The benchmark again: the proved kernel takes 3.5 to 3.9 times as long as CUDA (M7)
+- [E126](#e126-the-optimized-f32-kernels-in-the-simulator-in-every-run-of-the-checks-m7). The optimized `f32` kernels in the simulator, in every run of the checks (M7)
 - [E150](#e150-a-proof-held-of-files-without-the-proved-code-m11a). A proof held of files without the proved code (M11a)
 - [E151](#e151-a-kernels-proof-covers-its-complete-ptx-file-m11a). A kernel's proof covers its complete `.ptx` file (M11a)
 - [E152](#e152-the-launchs-proof-on-top-of-it-m11a). The launch's proof on top of it (M11a)
 - [E153](#e153-the-launchs-proof-made-again-on-githubs-machines). The launch's proof made again on GitHub's machines
+- [E190](#e190-a-proof-held-of-another-kernel-under-a-kernels-name). A proof held of another kernel under a kernel's name
 - [E170](#e170-the-cpus-results-made-again-m11b). The CPU's results, made again (M11b)
 - [E171](#e171-the-proofs-made-again-in-a-container-with-a-bare-ubuntu-m11b). The proofs made again in a container with a bare Ubuntu (M11b)
 - [E172](#e172-antts-proved-kernel-accepts-the-launchs-proof-m11b). AnTT's proved kernel accepts the launch's proof (M11b)
@@ -3987,6 +3989,35 @@ How many times as long `tree_proved` takes, by CUDA events: the median of 10 rou
 
 Rerun, on a machine with an NVIDIA GPU: `experiments/cuda_baseline/run.py final`
 
+## E126. The optimized `f32` kernels in the simulator, in every run of the checks (M7)
+
+**A wrong optimizer would have passed `scripts/check.sh`.** An audit of `d238534` changed one constant in the optimized MIR of the `f32` kernel, so that a pixel has 288 paths in place of 289. rattle-ptx compiles that, and AnTT accepts the proof, as it should: the proof starts from the optimized MIR (C36). Nothing ran either kernel's optimized PTX but the GPU, by hand, and
+the simulator, once, for E108 and E118. In the checks only the comparison with the committed file could have shown it, and that file is made from the same MIR.
+
+**Now `tests/f32_pixels/run.py` simulates a few pixels of each and compares them with the CPU's.** The PTX is what the kernel's `check.py` made in the same run, and the memory and the CPU's pixels are those that its `make_gpu_files.py` made again.
+
+```
+  optimized_f32, pixel 558 of stairs: 1a2330, as the CPU (5950466 steps)
+  optimized_f32, pixel 1700 of stairs: 5b372f, as the CPU (7659888 steps)
+  optimized_f32, pixel 2285 of stairs: ce924d, as the CPU (10038974 steps)
+  with 288 paths in place of 289, another color: 142130
+  tree_proved, pixel 558 of stairs: 1a2330, as the CPU (2507690 steps)
+  tree_proved, pixel 2285 of stairs: ce924d, as the CPU (7332874 steps)
+  tree_proved, pixel 1700 of town: ce9a70, as the CPU (19467003 steps)
+  with 288 paths in place of 289, another color: 142130
+```
+
+- **The control has to show.** One path less gives another color for 983 of the 3,072 pixels of `stairs`, and not for 2285, where a first version of the test looked. For 558 the wrong PTX gives what a native build with 288 paths gives, `142130`.
+- **The CPU's side has an optimizer too,** in the build that `make_gpu_files.py` makes. So all 3,072 pixels were made again once with `rattle build --baseline`, which has none, for `stairs` by both kernels and for `town` by the one with a tree. All have the same bytes.
+
+**What this doesn't show.**
+
+- That other pixels are right. It is a test of three.
+- Anything of `sin_by_f64` and `cos_by_f64`, the way in `f64` for what `f32` can't round for sure. None of these pixels runs them. The test names them, and fails if any other function doesn't run.
+- That the optimized MIR does what the verdict's does. That is M10.
+
+Rerun: `scripts/check.sh --group f32`, or after it `python3.13 tests/f32_pixels/run.py f32_pixel` and `bvh_pixel`, about a minute each on 4 cores
+
 ## E130. Bulk copies, fills and comparisons (M9)
 
 rattle-ptx refused MIR's `Bulk` statement, with its two copies, its fill and its comparison. It now writes a loop over bytes
@@ -5041,3 +5072,21 @@ Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py ou
 **What this doesn't show.** Anything of a launch, or on a GPU. The proof holds under the model of PTX in `refinement/src/Machine.antt`, as all others here.
 
 Rerun: `scripts/check.sh --group model`, or `python3.13 kernels/blur/check.py out/blur`, a minute, then `python3.13 kernels/blur/prove_ptx.py out/blur/proved out/blur_ptx`, 3 minutes on 4 cores, and `python3.13 kernels/blur/changed_mir.py out/blur/proved out/blur_mir`, 10 seconds
+
+## E190. A proof held of another kernel under a kernel's name
+
+**`tests/refinement/run.py` accepts `half` of `kernels/integers` as `add`.** An audit of `d238534` found it. The PTX is what rattle-ptx writes for `half` with the entry `add`, and in both files its function has `add`'s name. The theorem is true of that file: its entry calls one of the file's functions, and that does what its MIR says. That this is `half`'s MIR, nobody asked.
+
+So of a kernel's proof alone, rattle-ptx was trusted for which kernel it is about. No published proof was wrong. For the ray tracer and the sum, the proof of a launch names the kernel's id in AnTT (`Naming` of `launch/thread`), and the CPU's results would have shown it for the small kernels. For both `f32` kernels nothing in `scripts/check.sh` would have.
+
+**Now AnTT has to accept, for each kernel, that its entry has the kernel's name and calls the function of MIR with the kernel's id.** `tests/refinement/whose.py` asks for it. The id comes from the verdict's file, by the kernel's path. What the scripts ask is trusted, and `Whose.antt`, which has the proof, isn't. No file of `refinement/src/` or `launch/` changed, and neither did `run.py`.
+
+| What | Result |
+|---|---|
+| The 45 small kernels of `run.py`, and the pixel kernel | each is its own |
+| `sum_bytes`, `sum_words`, `rows`, `columns`, the `f32` kernel and the one with a tree, by their `prove_ptx.py` | each is its own |
+| `half` as `add` | its proof is accepted, and it is refused as `integers::add`. As `integers::half` with the entry `add`, which it is, it is accepted, and with the entry `half` refused |
+
+**What this doesn't show.** Anything of a proof without an entry, as those of the pixel kernel's single functions. The kernel's own proof has all of those. And the kernels of `experiments/bvh_speed`, which have no contract, aren't asked about.
+
+Rerun: after `scripts/check.sh`, `python3.13 tests/refinement/whose.py out/proved out/refinement all`, a minute, and each `prove_ptx.py`

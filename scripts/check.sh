@@ -23,13 +23,14 @@
 #   6. the MIR of a proved build gives the same PTX, and broken kernels get no verdict (tests/proved)
 #   7. AnTT accepts the proofs that rattle-ptx writes for the small kernels there and for functions of the pixel
 #      kernel, and refuses changed ones (tests/refinement/run.py). A kernel's proof covers its whole .ptx file. The
-#      pixel kernel's functions with a proof are those of golden/pixel_proofs.txt (survey.py)
+#      pixel kernel's functions with a proof are those of golden/pixel_proofs.txt (survey.py). Each kernel's proof is about the kernel that was asked for (whose.py)
 #   8. the proofs' model of PTX agrees with the simulator (tests/refinement/model.py)
 #   9. the contract of gpu/'s launch is the kernel's own, as rattle-ptx writes it, and antt-core has accepted its
 #      proof for these files (gpu/launch.py). The .ptx file in the pixel kernel's proof has the SHA-256 that the launcher
 #      asks for (gpu/ptx_hash.py)
 #  10. the f32 pixel kernel has a verdict with no axioms, its broken versions have none, and AnTT accepts the proof of its
-#      optimized PTX, and refuses changed ones (kernels/f32_pixel). The files for a GPU come out as committed
+#      optimized PTX, and refuses changed ones (kernels/f32_pixel). The files for a GPU come out as committed. In the simulator that PTX
+#      gives the CPU's bytes for a few pixels (tests/f32_pixels)
 #  11. the same of that kernel with a tree, whose broken versions get no verdict (kernels/bvh_pixel)
 #  12. render_gpu is proved but for its axiom, and its launcher behaves on a fake driver (gpu/test.py)
 #  13. what the optimizer wrote for `walk` of kernels/calls is derived from the verdict's MIR, and a launch's proof carries over
@@ -292,6 +293,8 @@ if [ -n "$proofs" ]; then
   if [ -z "${state[survey]:-}" ] && [ "${state[refinement-1]:-}" = FAIL ]; then state[survey]='not run'; why[survey]="needs refinement-1, with --update-golden"; fi
   title[survey]="$(sed -n '1s/ .*//p' golden/pixel_proofs.txt) of the pixel kernel's functions have a proof, as golden/pixel_proofs.txt says"
 fi
+check whose-1 'whose proofs, part 1' python3.13 tests/refinement/whose.py out/proved out/refinement 1
+check whose-2 'whose proofs, part 2' python3.13 tests/refinement/whose.py out/proved out/refinement 2
 check sums 'sums' python3.13 kernels/sums/check.py out/proved out/sums
 check sums-ptx 'PTX proofs of the sums' python3.13 kernels/sums/prove_ptx.py out/proved out/sums_ptx
 check launch-contract 'launch contract' python3.13 gpu/launch.py out/proved out/gpu_launch
@@ -313,10 +316,12 @@ check f32-kernel 'f32 kernel' python3.13 kernels/f32_pixel/check.py --broken
 check f32-ptx 'f32 PTX proof' python3.13 kernels/f32_pixel/prove_ptx.py
 # After the proof, which compares the PTX with the committed file: this writes that file again.
 check f32-files 'f32 GPU files' python3.13 kernels/f32_pixel/make_gpu_files.py
+check f32-pixels 'f32 pixels, simulated' python3.13 tests/f32_pixels/run.py f32_pixel
 check f32-golden 'f32 files as committed' python3.13 scripts/same_files.py kernels/f32_pixel/gpu
 check tree-kernel 'tree kernel' python3.13 kernels/bvh_pixel/check.py --broken
 check tree-files 'tree GPU files' python3.13 kernels/bvh_pixel/make_gpu_files.py
 check tree-ptx 'tree PTX proof' python3.13 kernels/bvh_pixel/prove_ptx.py
+check tree-pixels 'tree pixels, simulated' python3.13 tests/f32_pixels/run.py bvh_pixel
 check tree-golden 'tree files as committed' git diff --quiet HEAD -- kernels/bvh_pixel/gpu
 check m10-join 'M10, the join' python3.13 launch/optimized/check.py out/refinement out/launch_optimized
 check m10-derived 'M10, walk is derived' python3.13 launch/optimized/derive/check.py out/refinement out/proved/calls/calls.mir out/launch_derive

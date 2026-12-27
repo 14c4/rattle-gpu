@@ -3,7 +3,7 @@
 A theorem in AnTT, and what rattle-ptx needs to write proofs with it. `rattle-ptx --proof FILE.antt` gives a kernel its PTX
 and a file that proves the kernel's function and every function that it calls. `--proof-of PATH` does that for another
 function that the kernel leads to. Nobody writes anything by hand for a kernel, and rattle-ptx doesn't have to be trusted
-for a proof: AnTT checks it.
+for what a proof says: AnTT checks it. Which function it says that of is another matter, see [Which kernel it is](#which-kernel-it-is).
 
 There are proofs for the 47 small kernels in [`kernels/`](../kernels/README.md), for the optimized `f32` pixel kernel (`kernels/f32_pixel/prove_ptx.py`), and for all 88 functions of the pixel kernel,
 which `golden/pixel_proofs.txt` lists. `scripts/check.sh` checks all of it. [CLAIMS.md](../docs/CLAIMS.md) (C20 to C33)
@@ -41,7 +41,7 @@ asks of each MIR statement that the code puts the right expression in the right 
 call the function that MIR calls, and take the answer from where the callee leaves it. The checker needs only the types of the callee's parameters for that.
 
 So a kernel's own file is short: for each function the instructions as a term and the registers of each MIR local, and one line that has AnTT
-run the checker. rattle-ptx writes it, and doesn't have to be trusted for it. A wrong term doesn't print as the `.ptx` file,
+run the checker. rattle-ptx writes it, and doesn't have to be trusted for what it says. A wrong term doesn't print as the `.ptx` file,
 and with a wrong register or a wrong instruction the checker says no.
 
 The checker takes any moves, constants and unused registers on the way to an expression, so it doesn't mind how
@@ -217,7 +217,7 @@ For frames and stores it assumes:
 - when the first proved function is called, MIR has nothing on the stack outside of the frames of the calls under way. The `.entry` has nothing there.
 
 Also trusted: upstream's semantics of MIR and its `Implements`; its definitions of IEEE 754 (`logic/semantics/ieee`), for MIR as before and now for PTX too; AnTT, with its native numbers and strings, which
-`scripts/setup.sh` builds from upstream's source; and `tests/refinement/run.py`, which copies the files into AnTT.
+`scripts/setup.sh` builds from upstream's source; `tests/refinement/run.py`, which copies the files into AnTT; and `tests/refinement/whose.py`, for the kernel that it asks AnTT about.
 
 The other files are proof. AnTT checks them, so they can't make a theorem false.
 
@@ -255,7 +255,7 @@ a kernel AnTT only compares the text. A small test (`accepts_entry`) sees that t
 **It covers kernels that give one number,** an integer of 32 or 64 bits or an `f64` of either type, **and kernels that give a struct** of integers without a sign, `bool`s and pointers, such as the ray tracer's color. Such a struct can have padding and other
 structs in it. The entry loads its numbers from the call's answer one by one and stores each, and the test sees that these are all of the struct's numbers, each in its place. rattle-ptx writes the `entry_theorem` for these kernels, which has the functions'
 theorem in it. Both rest on one answer of the checker, `accepted`, since that takes the most time.
-`entry_names` says which function that entry calls, and that the theorem is about the tables and functions that the file lists.
+`entry_names` says which function that entry calls, by its name in PTX, and that the theorem is about the tables and functions that the file lists.
 
 It leaves out a struct with an `f64` in it: the entry loads each number as an integer, and the model of the ABI doesn't let a float be read as one. A signed number is only a gap in the proof.
 
@@ -265,6 +265,14 @@ for a result of the kernel's own type. That each index has one thread, and that 
 `src/EntryExample.antt` has a thread that meets all of this, so the theorem isn't true for lack of threads: thread 5 of block 2, in blocks of 8, in a launch of 30 results. It computes index 21, and AnTT, running the PTX, finds 164 in its element
 and the elements beside it as they were. In a launch of 21 results the same thread ends after 10 instructions.
 It also has structs that the test takes, one of them with padding, and wrong entries that it refuses.
+
+## Which kernel it is
+
+`RunsKernel` says that the entry calls one of the file's functions, and `entry_names` which, by the name that rattle-ptx gave it in PTX. Neither says which kernel of the program that is. So `half` of `kernels/integers` under the name of `add` has a proof too, and `run.py` accepts it.
+
+`tests/refinement/whose.py` closes that. It finds a kernel's path in the verdict's file, `integers::add`, takes the id that stands there, and has AnTT accept that the entry of this proof has the kernel's name and calls the function with that id, which has no generic arguments. It is run for every kernel with a claim, and it has to refuse `half` as `add`.
+
+For a proof of a function without an entry, as `--proof-of` writes, nothing says so. The 34 that `run.py` has are of the pixel kernel's functions, and that kernel's own proof has all of them, each reached from its entry by the calls in MIR.
 
 ## The whole file
 
